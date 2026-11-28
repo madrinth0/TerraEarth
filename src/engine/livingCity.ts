@@ -211,50 +211,83 @@ export function clipRoadSpecsOutsideParks(
 }
 
 /**
- * Builds sculpted multi-part vehicle chassis geometry (bumper + aerodynamic hood + fender body + trunk)
- * normalized to unit [-0.5..0.5] dimensions so per-instance scale produces distinct sedans, SUVs, trucks, & buses.
+ * Builds sleek aerodynamic multi-part vehicle chassis geometry using a beveled side profile
+ * (curved hood, sculpted front/rear bumpers, recessed grille, fender flares & side skirts)
+ * normalized to unit [-0.5..0.5] dimensions so per-instance scale produces crisp sedans, SUVs, trucks & buses.
  */
 export function buildSculptedChassisGeo(): THREE.BufferGeometry {
-  const lower = new THREE.BoxGeometry(0.96, 0.44, 0.98);
-  lower.translate(0, -0.26, 0);
+  // Side profile in (z, y) extruded along X width with smooth aerodynamic bevels
+  const profile = new THREE.Shape();
+  profile.moveTo(-0.48, -0.38);
+  profile.lineTo(0.47, -0.38);
+  profile.lineTo(0.50, -0.22);
+  profile.lineTo(0.47, -0.02);
+  profile.lineTo(0.32, 0.08);
+  profile.lineTo(0.18, 0.14);
+  profile.lineTo(-0.26, 0.16);
+  profile.lineTo(-0.44, 0.10);
+  profile.lineTo(-0.50, -0.06);
+  profile.lineTo(-0.50, -0.30);
+  profile.closePath();
 
-  const hood = new THREE.BoxGeometry(0.92, 0.34, 0.36);
-  hood.translate(0, 0.04, 0.28);
+  const body = new THREE.ExtrudeGeometry(profile, {
+    depth: 0.86,
+    bevelEnabled: true,
+    bevelThickness: 0.055,
+    bevelSize: 0.038,
+    bevelSegments: 2,
+    curveSegments: 4,
+  });
+  body.translate(0, 0, -0.43);
+  // Rotate so profile X (length) aligns with +Z forward and extrude depth aligns with X width
+  body.rotateY(-Math.PI / 2);
 
-  const mid = new THREE.BoxGeometry(0.98, 0.46, 0.52);
-  mid.translate(0, 0.14, -0.04);
+  // Sculpted front chin splitter + rear bumper valance + flared side rocker skirts
+  const frontLip = new THREE.BoxGeometry(0.96, 0.16, 0.12);
+  frontLip.translate(0, -0.33, 0.46);
 
-  const trunk = new THREE.BoxGeometry(0.92, 0.38, 0.22);
-  trunk.translate(0, 0.08, -0.37);
+  const rearDiffuser = new THREE.BoxGeometry(0.96, 0.18, 0.10);
+  rearDiffuser.translate(0, -0.32, -0.47);
 
-  const frontBumper = new THREE.BoxGeometry(1.0, 0.22, 0.08);
-  frontBumper.translate(0, -0.36, 0.49);
+  const leftFender = new THREE.BoxGeometry(0.08, 0.24, 0.88);
+  leftFender.translate(-0.46, -0.18, 0);
+  const rightFender = new THREE.BoxGeometry(0.08, 0.24, 0.88);
+  rightFender.translate(0.46, -0.18, 0);
 
-  const rearBumper = new THREE.BoxGeometry(1.0, 0.24, 0.08);
-  rearBumper.translate(0, -0.35, -0.49);
-
-  const merged = safeMergeGeometries([lower, hood, mid, trunk, frontBumper, rearBumper]);
-  [lower, hood, mid, trunk, frontBumper, rearBumper].forEach((p) => p.dispose());
+  const merged = safeMergeGeometries([body, frontLip, rearDiffuser, leftFender, rightFender]);
+  [body, frontLip, rearDiffuser, leftFender, rightFender].forEach((p) => p.dispose());
   return merged;
 }
 
 /**
- * Builds sloped windshield + tinted greenhouse cabin geometry (normalized [-0.5..0.5]).
+ * Builds aerodynamic sloped greenhouse cabin with beveled roofline, A/C pillars & side mirrors (normalized [-0.5..0.5]).
  */
 export function buildSculptedCabinGeo(): THREE.BufferGeometry {
-  const core = new THREE.BoxGeometry(0.92, 0.86, 0.72);
-  core.translate(0, 0, -0.04);
+  const roofProfile = new THREE.Shape();
+  roofProfile.moveTo(-0.48, -0.44);
+  roofProfile.lineTo(0.46, -0.44);
+  roofProfile.lineTo(0.24, 0.44);
+  roofProfile.lineTo(-0.28, 0.44);
+  roofProfile.closePath();
 
-  const windshield = new THREE.BoxGeometry(0.88, 0.74, 0.26);
-  windshield.rotateX(-0.34);
-  windshield.translate(0, -0.04, 0.33);
+  const greenhouse = new THREE.ExtrudeGeometry(roofProfile, {
+    depth: 0.78,
+    bevelEnabled: true,
+    bevelThickness: 0.06,
+    bevelSize: 0.04,
+    bevelSegments: 2,
+  });
+  greenhouse.translate(0, 0, -0.39);
+  greenhouse.rotateY(-Math.PI / 2);
 
-  const rearGlass = new THREE.BoxGeometry(0.88, 0.72, 0.22);
-  rearGlass.rotateX(0.32);
-  rearGlass.translate(0, -0.04, -0.39);
+  // Side wing mirrors for realistic close-up & VR silhouette
+  const mirrorL = new THREE.BoxGeometry(0.14, 0.12, 0.09);
+  mirrorL.translate(-0.52, -0.26, 0.28);
+  const mirrorR = new THREE.BoxGeometry(0.14, 0.12, 0.09);
+  mirrorR.translate(0.52, -0.26, 0.28);
 
-  const merged = safeMergeGeometries([core, windshield, rearGlass]);
-  [core, windshield, rearGlass].forEach((p) => p.dispose());
+  const merged = safeMergeGeometries([greenhouse, mirrorL, mirrorR]);
+  [greenhouse, mirrorL, mirrorR].forEach((p) => p.dispose());
   return merged;
 }
 
@@ -906,7 +939,7 @@ export function createLivingCity(
   const spatialGrid = new Map<number, number[]>();
   const PED_GROUND_Y = 0.14;
 
-  // Evaluate smooth multi-waypoint parking curve (handles flat surface lots AND upper-deck parking garage ramps!)
+  // Evaluate smooth aisle-then-bay parking curve (ZERO diagonal cutting across neighboring parked cars!)
   const sampleParkingManeuver = (
     v: VehicleAgent,
     spot: ParkingSpotSpec,
@@ -921,40 +954,63 @@ export function createLivingCity(
     const p0y = v.startY;
     const p0z = v.startZ;
     const p1x = spot.entryX;
-    const p1y = 0.08;
+    const p1y = 0.1;
     const p1z = spot.entryZ;
     const p3x = spot.x;
     const p3y = spot.y;
     const p3z = spot.z;
+
+    // Aisle staging point directly behind the target bay so car enters straight along stall axis
+    const aisleDist = spot.isGarage ? 5.8 : 5.4;
+    const aisleX = p3x - Math.sin(spot.yaw) * aisleDist;
+    const aisleZ = p3z - Math.cos(spot.yaw) * aisleDist;
 
     let x: number;
     let y: number;
     let z: number;
 
     if (spot.rampX !== undefined && spot.rampZ !== undefined && spot.rampY !== undefined) {
-      // 3-segment piecewise path: Road -> Garage Entry -> Upper Deck Ramp -> Stall
-      if (u < 0.35) {
-        const k = u / 0.35;
+      // 4-stage garage path: Road -> Garage Entry -> Upper Deck Ramp -> Aisle -> Stall
+      if (u < 0.26) {
+        const k = u / 0.26;
+        x = THREE.MathUtils.lerp(p0x, p1x, k);
+        y = THREE.MathUtils.lerp(p0y, p1y, k);
+        z = THREE.MathUtils.lerp(p0z, p1z, k);
+      } else if (u < 0.62) {
+        const k = (u - 0.26) / 0.36;
+        x = THREE.MathUtils.lerp(p1x, spot.rampX, k);
+        y = THREE.MathUtils.lerp(p1y, spot.rampY, k);
+        z = THREE.MathUtils.lerp(p1z, spot.rampZ, k);
+      } else if (u < 0.84) {
+        const k = (u - 0.62) / 0.22;
+        x = THREE.MathUtils.lerp(spot.rampX, aisleX, k);
+        y = spot.rampY;
+        z = THREE.MathUtils.lerp(spot.rampZ, aisleZ, k);
+      } else {
+        const k = (u - 0.84) / 0.16;
+        x = THREE.MathUtils.lerp(aisleX, p3x, k);
+        y = THREE.MathUtils.lerp(spot.rampY, p3y, k);
+        z = THREE.MathUtils.lerp(aisleZ, p3z, k);
+      }
+    } else {
+      // 3-stage surface lot path: Road -> Lot Entry -> Aisle directly behind stall -> Straight into Stall!
+      if (u < 0.34) {
+        const k = u / 0.34;
         x = THREE.MathUtils.lerp(p0x, p1x, k);
         y = THREE.MathUtils.lerp(p0y, p1y, k);
         z = THREE.MathUtils.lerp(p0z, p1z, k);
       } else if (u < 0.72) {
-        const k = (u - 0.35) / 0.37;
-        x = THREE.MathUtils.lerp(p1x, spot.rampX, k);
-        y = THREE.MathUtils.lerp(p1y, spot.rampY, k);
-        z = THREE.MathUtils.lerp(p1z, spot.rampZ, k);
+        const k = (u - 0.34) / 0.38;
+        const ks = k * k * (3 - 2 * k);
+        x = THREE.MathUtils.lerp(p1x, aisleX, ks);
+        y = THREE.MathUtils.lerp(p1y, p3y, ks);
+        z = THREE.MathUtils.lerp(p1z, aisleZ, ks);
       } else {
         const k = (u - 0.72) / 0.28;
-        x = THREE.MathUtils.lerp(spot.rampX, p3x, k);
-        y = THREE.MathUtils.lerp(spot.rampY, p3y, k);
-        z = THREE.MathUtils.lerp(spot.rampZ, p3z, k);
+        x = THREE.MathUtils.lerp(aisleX, p3x, k);
+        y = p3y;
+        z = THREE.MathUtils.lerp(aisleZ, p3z, k);
       }
-    } else {
-      // Quadratic Bezier: Road -> Driveway Entry -> Parking Bay
-      const inv = 1 - u;
-      x = inv * inv * p0x + 2 * inv * u * p1x + u * u * p3x;
-      y = inv * inv * p0y + 2 * inv * u * p1y + u * u * p3y;
-      z = inv * inv * p0z + 2 * inv * u * p1z + u * u * p3z;
     }
 
     const dx = x - v.worldX;
@@ -963,16 +1019,34 @@ export function createLivingCity(
     const horiz = Math.hypot(dx, dz);
     let yaw = lerpAngle(v.startYaw, spot.yaw, u);
     let pitch = 0;
-    if (horiz > 0.04) {
+    if (horiz > 0.03) {
       const moveYaw = Math.atan2(dx, dz);
-      yaw = reversingOut && u > 0.72 ? lerpAngle(spot.yaw, moveYaw, 0.25) : lerpAngle(v.yaw, moveYaw, 0.32);
+      yaw = reversingOut && u > 0.72 ? spot.yaw : lerpAngle(v.yaw, moveYaw, 0.38);
       pitch = THREE.MathUtils.clamp(-Math.atan2(dy, horiz), -0.26, 0.26);
+    }
+    if (u > 0.84 && !reversingOut) {
+      yaw = lerpAngle(yaw, spot.yaw, 0.6);
+      pitch = 0;
     }
     if (u > 0.96 && !reversingOut) {
       yaw = spot.yaw;
       pitch = 0;
     }
     return { x, y, z, yaw, pitch };
+  };
+
+  // Spatial collision check so maneuvering or wrapping vehicles NEVER clip into any other car!
+  const isVehiclePosClear = (selfIdx: number, x: number, y: number, z: number, minDist = 4.6): boolean => {
+    const minDistSq = minDist * minDist;
+    for (let j = 0; j < carN; j++) {
+      if (j === selfIdx) continue;
+      const o = vehicles[j];
+      if (Math.abs(o.yHeight - y) > 2.2) continue;
+      const dx = o.worldX - x;
+      const dz = o.worldZ - z;
+      if (dx * dx + dz * dz < minDistSq) return false;
+    }
+    return true;
   };
 
   // Smoothly push a pedestrian cleanly outside every ObstacleRect & parked car AABB
@@ -1119,7 +1193,7 @@ export function createLivingCity(
           }
         }
 
-        // E) Look for an open nearby Parking Spot or Parking Garage bay to pull into!
+        // E) Look for an open nearby Parking Spot or Parking Garage bay (1 maneuvering car per lot at a time!)
         if (
           (v.kind === 'sedan' || v.kind === 'suv') &&
           v.parkCooldown <= 0 &&
@@ -1133,11 +1207,24 @@ export function createLivingCity(
             const entryAlong = v.axis === 'x' ? sp.entryX : sp.entryZ;
             const ahead = (entryAlong - v.pos) * v.dir;
             if (ahead > 4 && ahead < 20) {
+              // Ensure no other car is currently turning-in or pulling-out of this same lot!
+              let lotBusy = false;
+              for (let j = 0; j < carN; j++) {
+                const o = vehicles[j];
+                if (o.state === 'turning-in' || o.state === 'pulling-out') {
+                  if (Math.hypot(o.worldX - sp.entryX, o.worldZ - sp.entryZ) < 22) {
+                    lotBusy = true;
+                    break;
+                  }
+                }
+              }
+              if (lotBusy) continue;
+
               spotOccupant[sIdx] = i;
               v.parkSpotIdx = sIdx;
               v.state = 'turning-in';
               v.maneuverT = 0;
-              v.maneuverDur = sp.isGarage ? 4.8 : 3.4;
+              v.maneuverDur = sp.isGarage ? 5.2 : 3.8;
               v.startX = v.worldX;
               v.startY = v.yHeight;
               v.startZ = v.worldZ;
@@ -1149,9 +1236,26 @@ export function createLivingCity(
 
         v.braking = targetSpeed < v.currentSpeed - 1.5 || targetSpeed < 0.5;
         v.currentSpeed = THREE.MathUtils.damp(v.currentSpeed, targetSpeed, 5.5, safeDt);
-        v.pos += v.currentSpeed * v.dir * safeDt;
-        if (v.dir === 1 && v.pos > v.maxBound) v.pos = v.minBound;
-        if (v.dir === -1 && v.pos < v.minBound) v.pos = v.maxBound;
+        const nextPos = v.pos + v.currentSpeed * v.dir * safeDt;
+        if (v.dir === 1 && nextPos > v.maxBound) {
+          const wx = v.axis === 'x' ? v.minBound : v.laneCoord;
+          const wz = v.axis === 'z' ? v.minBound : v.laneCoord;
+          if (isVehiclePosClear(i, wx, v.baseY, wz, 10.5)) {
+            v.pos = v.minBound;
+          } else {
+            v.currentSpeed = 0;
+          }
+        } else if (v.dir === -1 && nextPos < v.minBound) {
+          const wx = v.axis === 'x' ? v.maxBound : v.laneCoord;
+          const wz = v.axis === 'z' ? v.maxBound : v.laneCoord;
+          if (isVehiclePosClear(i, wx, v.baseY, wz, 10.5)) {
+            v.pos = v.maxBound;
+          } else {
+            v.currentSpeed = 0;
+          }
+        } else {
+          v.pos = nextPos;
+        }
 
         v.worldX = v.axis === 'x' ? v.pos : v.laneCoord;
         v.worldZ = v.axis === 'z' ? v.pos : v.laneCoord;
@@ -1175,15 +1279,21 @@ export function createLivingCity(
         }
       } else if (v.state === 'turning-in') {
         const sp = parkingSpots[v.parkSpotIdx];
-        v.maneuverT += safeDt / v.maneuverDur;
-        const sample = sampleParkingManeuver(v, sp, v.maneuverT, false);
-        v.worldX = sample.x;
-        v.yHeight = sample.y;
-        v.worldZ = sample.z;
-        v.yaw = sample.yaw;
-        v.pitch = sample.pitch;
-        v.currentSpeed = 4.2;
-        v.braking = v.maneuverT > 0.72;
+        const nextT = v.maneuverT + safeDt / v.maneuverDur;
+        const sample = sampleParkingManeuver(v, sp, nextT, false);
+        if (nextT > 0.85 || isVehiclePosClear(i, sample.x, sample.y, sample.z, 3.8)) {
+          v.maneuverT = nextT;
+          v.worldX = sample.x;
+          v.yHeight = sample.y;
+          v.worldZ = sample.z;
+          v.yaw = sample.yaw;
+          v.pitch = sample.pitch;
+          v.currentSpeed = 4.2;
+          v.braking = v.maneuverT > 0.72;
+        } else {
+          v.currentSpeed = 0;
+          v.braking = true;
+        }
 
         if (v.maneuverT >= 1) {
           v.state = 'parked';
@@ -1272,14 +1382,20 @@ export function createLivingCity(
         }
       } else if (v.state === 'pulling-out') {
         const sp = parkingSpots[v.parkSpotIdx];
-        v.maneuverT += safeDt / v.maneuverDur;
-        const sample = sampleParkingManeuver(v, sp, v.maneuverT, true);
-        v.worldX = sample.x;
-        v.yHeight = sample.y;
-        v.worldZ = sample.z;
-        v.yaw = sample.yaw;
-        v.pitch = sample.pitch;
-        v.currentSpeed = 4.6;
+        const nextT = v.maneuverT + safeDt / v.maneuverDur;
+        const sample = sampleParkingManeuver(v, sp, nextT, true);
+        if (nextT < 0.16 || isVehiclePosClear(i, sample.x, sample.y, sample.z, 3.8)) {
+          v.maneuverT = nextT;
+          v.worldX = sample.x;
+          v.yHeight = sample.y;
+          v.worldZ = sample.z;
+          v.yaw = sample.yaw;
+          v.pitch = sample.pitch;
+          v.currentSpeed = 4.6;
+        } else {
+          v.currentSpeed = 0;
+          v.braking = true;
+        }
 
         if (v.maneuverT >= 1) {
           if (v.parkSpotIdx >= 0 && v.parkSpotIdx < spotOccupant.length) {

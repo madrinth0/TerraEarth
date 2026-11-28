@@ -399,15 +399,23 @@ export function createInfiniteWorld(
   ) => applyWeatherSurfaceShader(mat, uniforms, opts);
 
   const sharedMats = {
-    grassGround: makeSurface(new THREE.MeshStandardMaterial({ map: textures.grass, roughness: 0.92, metalness: 0.02 }), { puddleBias: 0.35 }),
-    savannaGround: makeSurface(new THREE.MeshStandardMaterial({ map: textures.grass, color: '#c4aa5e', roughness: 0.94 }), { puddleBias: 0.25 }),
-    rainforestGround: makeSurface(new THREE.MeshStandardMaterial({ map: textures.grass, color: '#27592c', roughness: 0.92 }), { puddleBias: 0.62 }),
-    tundraGround: makeSurface(new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#dce7f2', roughness: 0.82 }), { puddleBias: 0.4 }),
-    sandGround: makeSurface(new THREE.MeshStandardMaterial({ map: textures.sand, color: '#e5c48c', roughness: 0.94 }), { puddleBias: 0.1, allowSnow: false }),
-    dirtGround: makeSurface(new THREE.MeshStandardMaterial({ map: textures.dirt, roughness: 0.95 }), { puddleBias: 0.52 }),
-    canyonVertex: makeSurface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.04 }), { puddleBias: 0.25 }),
-    mountainVertex: makeSurface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.06 }), { puddleBias: 0.3 }),
-    volcanicVertex: makeSurface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0.1 }), { puddleBias: 0.42 }),
+    seamlessTerrain: makeSurface(
+      new THREE.MeshStandardMaterial({
+        map: textures.mountainRock,
+        vertexColors: true,
+        roughness: 0.91,
+        metalness: 0.03,
+      }),
+      { puddleBias: 0.34 }
+    ),
+    oceanFloor: makeSurface(
+      new THREE.MeshStandardMaterial({
+        map: textures.sand,
+        color: '#2c4654',
+        roughness: 0.94,
+      }),
+      { puddleBias: 0.1, allowSnow: false }
+    ),
     lavaGlow: new THREE.MeshStandardMaterial({
       color: '#ff5722',
       emissive: '#ff4500',
@@ -415,21 +423,23 @@ export function createInfiniteWorld(
       roughness: 0.3,
     }),
     iceberg: new THREE.MeshPhysicalMaterial({
-      color: '#cfe8f9',
-      roughness: 0.22,
-      metalness: 0.1,
-      clearcoat: 0.8,
+      map: textures.planetRegolith,
+      color: '#d8eefc',
+      roughness: 0.24,
+      metalness: 0.08,
+      clearcoat: 0.75,
     }),
-    boulder: makeSurface(new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#7a756c', roughness: 0.94 }), { puddleBias: 0.28 }),
+    boulder: makeSurface(new THREE.MeshStandardMaterial({ map: textures.mountainRock, color: '#7a756c', roughness: 0.94 }), { puddleBias: 0.28 }),
     urbanPad: makeUrban('#303742', 0.0),
     asphalt: makeSurface(new THREE.MeshStandardMaterial({ map: textures.asphalt, roughness: 0.78, metalness: 0.08 }), { isRoad: true, puddleBias: 0.72 }),
     intersectionCap: makeSurface(
       new THREE.MeshStandardMaterial({
-        color: '#2d333b',
+        map: textures.asphalt,
+        color: '#343b45',
         roughness: 0.82,
         polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
       }),
       { isRoad: true, puddleBias: 0.72 }
     ),
@@ -437,22 +447,23 @@ export function createInfiniteWorld(
       color: '#f1f5f9',
       roughness: 0.7,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
     }),
     sidewalk: makeSurface(new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#8e96a0', roughness: 0.86 }), { puddleBias: 0.58 }),
     towerShaft: makeUrban('#a6b2c0', 0.56),
     podium: makeUrban('#7e8792', 0.2, textures.concrete),
     brick: makeUrban('#b56e57', 0.14, textures.brick),
     sandstoneBldg: makeUrban('#d4be98', 0.18, textures.sandstone),
+    stuccoBldg: makeUrban('#dfd8ce', 0.16, textures.stuccoWall),
     barnWood: new THREE.MeshStandardMaterial({ map: textures.brick, color: '#9c362c', roughness: 0.86 }),
-    roofMetal: new THREE.MeshStandardMaterial({ map: textures.metal, color: '#64748b', roughness: 0.4, metalness: 0.72 }),
+    roofMetal: new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#64748b', roughness: 0.42, metalness: 0.68 }),
     hay: new THREE.MeshStandardMaterial({ map: textures.hay, roughness: 0.94 }),
-    trunk: new THREE.MeshStandardMaterial({ color: '#5c4033', roughness: 0.92 }),
-    foliage: new THREE.MeshStandardMaterial({ color: '#387638', roughness: 0.86 }),
-    jungleFoliage: new THREE.MeshStandardMaterial({ color: '#1f6b36', roughness: 0.84 }),
-    acaciaFoliage: new THREE.MeshStandardMaterial({ color: '#6b8538', roughness: 0.88 }),
-    pine: new THREE.MeshStandardMaterial({ color: '#275938', roughness: 0.88 }),
+    trunk: new THREE.MeshStandardMaterial({ map: textures.bark, color: '#7a5944', roughness: 0.92 }),
+    foliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#4c8e45', roughness: 0.86 }),
+    jungleFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#2b7d40', roughness: 0.84 }),
+    acaciaFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#829c46', roughness: 0.88 }),
+    pine: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#336d45', roughness: 0.88 }),
     beaconLight: new THREE.MeshBasicMaterial({
       color: '#fbbf24',
       transparent: true,
@@ -467,16 +478,16 @@ export function createInfiniteWorld(
   const hayCylGeo = new THREE.CylinderGeometry(1.4, 1.4, 2.1, 10);
   hayCylGeo.rotateZ(Math.PI / 2);
 
-  // Rustic mountain pathway gravel/asphalt + wooden guardrail material
+  // Rustic mountain pathway gravel/asphalt + highway embankment materials (strong polygonOffset prevents ALL terrain Z-fighting!)
   const mountainRoadMat = makeSurface(
     new THREE.MeshStandardMaterial({
       map: textures.asphalt,
-      color: '#6b7280',
+      color: '#787f8a',
       roughness: 0.88,
       metalness: 0.04,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
     }),
     { isRoad: true, puddleBias: 0.45 }
   );
@@ -484,28 +495,51 @@ export function createInfiniteWorld(
     new THREE.MeshStandardMaterial({
       map: textures.asphalt,
       color: '#464e59',
-      roughness: 0.8,
+      roughness: 0.78,
       metalness: 0.06,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
     }),
     { isRoad: true, puddleBias: 0.65 }
   );
-  const guardrailMat = new THREE.MeshStandardMaterial({ color: '#9ca3af', roughness: 0.6, metalness: 0.45 });
+  const embankmentMat = makeSurface(
+    new THREE.MeshStandardMaterial({
+      map: textures.mountainRock,
+      color: '#6b675e',
+      roughness: 0.94,
+    }),
+    { puddleBias: 0.25 }
+  );
+  const guardrailMat = new THREE.MeshStandardMaterial({ map: textures.metal, color: '#b4bcc8', roughness: 0.55, metalness: 0.52 });
   const beachSandMat = new THREE.MeshStandardMaterial({ map: textures.sand, color: '#ecd5a4', roughness: 0.92 });
   const beachUmbMat = new THREE.MeshStandardMaterial({ color: '#0ea5e9', roughness: 0.72 });
 
-  // Exact shared winding lateral curve for mountain/canyon pathways (0 at chunk edges => 100% seamless stitching!)
-  const getCorridorLateralOffset = (alongInChunk: number, biome: InfiniteBiomeKind): number => {
-    if (biome !== 'mountains' && biome !== 'canyon') return 0;
-    const u = THREE.MathUtils.clamp((alongInChunk + CHUNK_SIZE * 0.5) / CHUNK_SIZE, 0, 1);
-    return Math.sin(u * Math.PI * 2) * Math.sin(u * Math.PI) * 26.0;
+  // Continuous global multi-octave winding highway curve — bends, sweeps, & S-turns for miles on end!
+  // Smoothly passes through zero at major highway intersections (every 2*CHUNK_SIZE) so N-S & E-W corridors intersect cleanly!
+  const getGlobalCorridorOffset = (worldAlong: number, corridorIdx: number): number => {
+    const phase = (worldAlong / (CHUNK_SIZE * 2)) * Math.PI;
+    const junctionFade = Math.sin(phase); // 0 at every major highway crossing (multiples of 640m)
+    const sweep =
+      Math.sin(worldAlong * 0.0024 + corridorIdx * 1.37) * 34.0 +
+      Math.sin(worldAlong * 0.0068 - corridorIdx * 2.13) * 14.0;
+    return sweep * junctionFade;
+  };
+
+  // Gentle realistic rolling road bumps & dips along every winding country/mountain corridor
+  const sampleRoadDeckHeight = (wx: number, wz: number, worldAlong: number, corridorIdx: number): number => {
+    const baseH = sampleInfiniteGroundHeight(wx, wz);
+    const bump =
+      Math.sin(worldAlong * 0.016 + corridorIdx * 0.9) * 0.65 +
+      Math.cos(worldAlong * 0.039 - corridorIdx * 1.4) * 0.24;
+    return baseH + 0.64 + Math.max(0, bump);
   };
 
   /**
-   * Builds a continuous terrain-conforming road ribbon across a chunk (never flat-floating or cutting off in grass!).
-   * Automatically hugs slopes, winds gracefully on mountain pathways, and stops cleanly with a coastal beach turnaround before ocean!
+   * Builds a continuous terrain-conforming road ribbon with graded side embankment skirts.
+   * - Deck rides +0.64m above sampled terrain with polygonOffset -4 => ZERO terrain triangle Z-fighting!
+   * - Sloped rock/earth embankment skirts drop -2.4m into terrain => NEVER floats on hillsides!
+   * - Extends seamlessly across chunk edges for miles with organic bends, curves, and gentle bumps!
    */
   const buildTerrainRoadRibbon = (
     cg: THREE.Group,
@@ -513,43 +547,50 @@ export function createInfiniteWorld(
     axis: 'x' | 'z',
     wx0: number,
     wz0: number,
-    biome: InfiniteBiomeKind,
+    corridorIdx: number,
     width: number,
     isMountainPath: boolean,
     startAlong = -CHUNK_SIZE * 0.5,
     endAlong = CHUNK_SIZE * 0.5
   ) => {
-    const segs = 22;
-    const positions: number[] = [];
-    const normals: number[] = [];
-    const uvs: number[] = [];
-    const indices: number[] = [];
+    const segs = 28;
+    const deckPos: number[] = [];
+    const deckNorm: number[] = [];
+    const deckUv: number[] = [];
+    const deckIdx: number[] = [];
+
+    const skirtPos: number[] = [];
+    const skirtNorm: number[] = [];
+    const skirtUv: number[] = [];
+    const skirtIdx: number[] = [];
+
     const halfW = width * 0.5;
+    const skirtW = halfW + 3.2;
     const postPositions: Array<{ x: number; y: number; z: number }> = [];
     let shorelineHit: { x: number; y: number; z: number } | null = null;
     let validRunVerts = 0;
 
     for (let s = 0; s <= segs; s++) {
       const t = s / segs;
-      const along = THREE.MathUtils.lerp(startAlong, endAlong, t);
-      const lat = getCorridorLateralOffset(along, biome);
-      const cxWorld = axis === 'z' ? wx0 + lat : wx0 + along;
-      const czWorld = axis === 'z' ? wz0 + along : wz0 + lat;
+      const alongLocal = THREE.MathUtils.lerp(startAlong, endAlong, t);
+      const worldAlong = (axis === 'z' ? wz0 : wx0) + alongLocal;
+      const lat = getGlobalCorridorOffset(worldAlong, corridorIdx);
+      const cxWorld = axis === 'z' ? wx0 + lat : wx0 + alongLocal;
+      const czWorld = axis === 'z' ? wz0 + alongLocal : wz0 + lat;
 
-      const hCenter = sampleInfiniteGroundHeight(cxWorld, czWorld);
-      if (hCenter < 0.32) {
+      const hCenterRaw = sampleInfiniteGroundHeight(cxWorld, czWorld);
+      if (hCenterRaw < 0.34) {
         if (validRunVerts >= 2 && !shorelineHit) {
-          shorelineHit = { x: cxWorld, y: Math.max(0.35, hCenter), z: czWorld };
+          shorelineHit = { x: cxWorld, y: Math.max(0.4, hCenterRaw), z: czWorld };
         }
         validRunVerts = 0;
         continue;
       }
 
-      // Compute tangent for perpendicular ribbon edge expansion
-      const alongNext = Math.min(endAlong, along + 4.0);
-      const latNext = getCorridorLateralOffset(alongNext, biome);
-      const nxW = axis === 'z' ? wx0 + latNext : wx0 + alongNext;
-      const nzW = axis === 'z' ? wz0 + alongNext : wz0 + latNext;
+      const nextWorldAlong = worldAlong + 4.5;
+      const latNext = getGlobalCorridorOffset(nextWorldAlong, corridorIdx);
+      const nxW = axis === 'z' ? wx0 + latNext : nextWorldAlong;
+      const nzW = axis === 'z' ? nextWorldAlong : wz0 + latNext;
       let tx = nxW - cxWorld;
       let tz = nzW - czWorld;
       const tLen = Math.hypot(tx, tz) || 1;
@@ -563,39 +604,76 @@ export function createInfiniteWorld(
       const rx = cxWorld + perpX * halfW;
       const rz = czWorld + perpZ * halfW;
 
-      const hL = Math.max(hCenter - 0.55, sampleInfiniteGroundHeight(lx, lz)) + 0.24;
-      const hR = Math.max(hCenter - 0.55, sampleInfiniteGroundHeight(rx, rz)) + 0.24;
+      const hDeckCenter = sampleRoadDeckHeight(cxWorld, czWorld, worldAlong, corridorIdx);
+      const hL = Math.max(hDeckCenter - 0.12, sampleInfiniteGroundHeight(lx, lz) + 0.58);
+      const hR = Math.max(hDeckCenter - 0.12, sampleInfiniteGroundHeight(rx, rz) + 0.58);
+      // Slight elevation bias between N-S and E-W decks prevents intersection Z-fighting
+      const axisLift = axis === 'z' ? 0.05 : 0.0;
+      const yL = hL + axisLift;
+      const yR = hR + axisLift;
 
-      const vBase = positions.length / 3;
-      positions.push(lx, hL, lz, rx, hR, rz);
-      normals.push(0, 1, 0, 0, 1, 0);
-      uvs.push(0, t * (CHUNK_SIZE / 24), 1, t * (CHUNK_SIZE / 24));
+      const vBase = deckPos.length / 3;
+      const vCoord = worldAlong / 24.0;
+      deckPos.push(lx, yL, lz, rx, yR, rz);
+      deckNorm.push(0, 1, 0, 0, 1, 0);
+      deckUv.push(0, vCoord, 1, vCoord);
+
+      // Left & right graded embankment skirts dropping cleanly below terrain
+      const slx = cxWorld - perpX * skirtW;
+      const slz = czWorld - perpZ * skirtW;
+      const srx = cxWorld + perpX * skirtW;
+      const srz = czWorld + perpZ * skirtW;
+      const sBase = skirtPos.length / 3;
+      skirtPos.push(
+        slx, yL - 2.6, slz,
+        lx, yL - 0.02, lz,
+        rx, yR - 0.02, rz,
+        srx, yR - 2.6, srz
+      );
+      skirtNorm.push(-perpX, 0.5, -perpZ, 0, 1, 0, 0, 1, 0, perpX, 0.5, perpZ);
+      skirtUv.push(0, vCoord, 0.25, vCoord, 0.75, vCoord, 1, vCoord);
 
       if (validRunVerts >= 1) {
         const prev = vBase - 2;
-        indices.push(prev, prev + 1, vBase, prev + 1, vBase + 1, vBase);
+        deckIdx.push(prev, prev + 1, vBase, prev + 1, vBase + 1, vBase);
+        const sp = sBase - 4;
+        // Left embankment wall
+        skirtIdx.push(sp, sp + 1, sBase, sp + 1, sBase + 1, sBase);
+        // Right embankment wall
+        skirtIdx.push(sp + 2, sp + 3, sBase + 2, sp + 3, sBase + 3, sBase + 2);
       }
       validRunVerts++;
 
       if (isMountainPath && s % 2 === 0) {
         postPositions.push(
-          { x: lx - perpX * 0.45, y: hL, z: lz - perpZ * 0.45 },
-          { x: rx + perpX * 0.45, y: hR, z: rz + perpZ * 0.45 }
+          { x: lx - perpX * 0.45, y: yL, z: lz - perpZ * 0.45 },
+          { x: rx + perpX * 0.45, y: yR, z: rz + perpZ * 0.45 }
         );
       }
     }
 
-    if (indices.length > 0) {
+    if (deckIdx.length > 0) {
       const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-      geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-      geo.setIndex(indices);
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(deckPos, 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(deckNorm, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(deckUv, 2));
+      geo.setIndex(deckIdx);
       geo.computeVertexNormals();
       disposableGeos.push(geo);
       const mesh = new THREE.Mesh(geo, isMountainPath ? mountainRoadMat : wildHighwayMat);
       mesh.receiveShadow = true;
       cg.add(mesh);
+
+      const sGeo = new THREE.BufferGeometry();
+      sGeo.setAttribute('position', new THREE.Float32BufferAttribute(skirtPos, 3));
+      sGeo.setAttribute('normal', new THREE.Float32BufferAttribute(skirtNorm, 3));
+      sGeo.setAttribute('uv', new THREE.Float32BufferAttribute(skirtUv, 2));
+      sGeo.setIndex(skirtIdx);
+      sGeo.computeVertexNormals();
+      disposableGeos.push(sGeo);
+      const sMesh = new THREE.Mesh(sGeo, embankmentMat);
+      sMesh.receiveShadow = true;
+      cg.add(sMesh);
     }
 
     if (postPositions.length > 0) {
@@ -612,14 +690,8 @@ export function createInfiniteWorld(
       cg.add(posts);
     }
 
-    // Coastal Sandy Beach & Turnaround Pad wherever a highway reaches the ocean shore!
+    // Coastal Sandy Beach & Overlook wherever a highway reaches the ocean shore!
     if (shorelineHit) {
-      const padGeo = new THREE.CylinderGeometry(11.5, 12.0, 0.28, 16);
-      disposableGeos.push(padGeo);
-      const pad = new THREE.Mesh(padGeo, sharedMats.intersectionCap);
-      pad.position.set(shorelineHit.x, shorelineHit.y + 0.18, shorelineHit.z);
-      cg.add(pad);
-
       const beachGeo = new THREE.CylinderGeometry(24, 28, 0.45, 14);
       disposableGeos.push(beachGeo);
       const beachPad = new THREE.Mesh(beachGeo, beachSandMat);
@@ -714,6 +786,66 @@ export function createInfiniteWorld(
   if (wChassisInst.instanceColor) wChassisInst.instanceColor.needsUpdate = true;
   group.add(wChassisInst, wCabinInst, wHeadInst, wTailInst, wWheelInst);
 
+  // Continuous per-vertex biome surface color (100% seamless across chunk borders — ZERO 320m square patches!)
+  const _tmpColA = new THREE.Color();
+  const _tmpColB = new THREE.Color();
+  const sampleSeamlessTerrainColor = (gx: number, gz: number, y: number, out: THREE.Color) => {
+    const b = sampleInfiniteBiome(gx, gz);
+    const micro = fbm2D(gx * 0.0085 + 13.7, gz * 0.0085 - 8.2);
+    const fine = fbm2D(gx * 0.032 - 5.1, gz * 0.032 + 19.4);
+
+    if (b === 'canyon') {
+      if (y < 26) out.set('#6e5344');
+      else if (y < 78) out.set('#b45838');
+      else if (y < 140) out.set('#d27b4b');
+      else if (y < 188) out.set('#dfb078');
+      else out.set('#a8845c');
+    } else if (b === 'volcanic') {
+      if (y < 32) out.set('#3f4248');
+      else if (y < 98) out.set('#303238');
+      else if (y < 152) out.set('#543f36');
+      else out.set('#803d26');
+    } else if (b === 'mountains') {
+      if (y < 24) out.set('#4c7d44');
+      else if (y < 84) out.set('#6b7565');
+      else if (y < 148) out.set('#868a90');
+      else out.set('#edf2f7');
+    } else if (b === 'desert') {
+      out.set('#e5c58e').lerp(_tmpColA.set('#cfa162'), micro * 0.65);
+    } else if (b === 'rainforest') {
+      out.set('#286430').lerp(_tmpColA.set('#3c7d36'), micro * 0.6);
+    } else if (b === 'savanna') {
+      out.set('#b8a454').lerp(_tmpColA.set('#8f8b42'), micro * 0.55);
+    } else if (b === 'tundra') {
+      out.set('#dce7f2').lerp(_tmpColA.set('#b8c7d8'), micro * 0.55);
+    } else if (b === 'farmland') {
+      // Aerial patchwork crop field strips so flying fast & high looks like real agricultural country!
+      const plotHash = hash2(Math.floor(gx / 78), Math.floor(gz / 78));
+      const rowStripe = Math.sin((plotHash > 0.5 ? gx : gz) * 0.42) * 0.06;
+      if (plotHash < 0.32) out.set('#8c7a48');
+      else if (plotHash < 0.65) out.set('#58823c');
+      else out.set('#b59c54');
+      out.offsetHSL(0, 0, rowStripe);
+    } else if (b === 'megacity') {
+      out.set('#58606c').lerp(_tmpColA.set('#68707c'), micro * 0.45);
+    } else if (b === 'suburbs') {
+      out.set('#528044').lerp(_tmpColA.set('#6e8c52'), micro * 0.5);
+    } else if (b === 'forest') {
+      out.set('#3a6d36').lerp(_tmpColA.set('#4f8240'), micro * 0.65);
+    } else {
+      // Coastal sand transition near sea level
+      out.set('#d2bd92');
+    }
+
+    // Smooth coastal shoreline sand blend near y = 0..4m everywhere
+    if (y < 3.6 && b !== 'megacity' && b !== 'tundra') {
+      const sandT = THREE.MathUtils.clamp((3.6 - y) / 4.2, 0, 1);
+      out.lerp(_tmpColB.set('#dec696'), sandT * 0.72);
+    }
+    // Natural aerial variation so NO flat solid-color patches exist anywhere!
+    out.offsetHSL((fine - 0.5) * 0.02, (micro - 0.5) * 0.06, (fine - 0.5) * 0.12);
+  };
+
   function buildHeightfieldMesh(
     wx0: number,
     wz0: number,
@@ -723,8 +855,8 @@ export function createInfiniteWorld(
     const geo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, segs, segs);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position as THREE.BufferAttribute;
-    const useVertexColor = biome === 'canyon' || biome === 'mountains' || biome === 'volcanic';
-    const colors = useVertexColor ? new Float32Array(pos.count * 3) : null;
+    const uv = geo.attributes.uv as THREE.BufferAttribute;
+    const colors = new Float32Array(pos.count * 3);
 
     for (let i = 0; i < pos.count; i++) {
       const lx = pos.getX(i);
@@ -733,62 +865,46 @@ export function createInfiniteWorld(
       const gz = wz0 + lz;
       const y = sampleInfiniteGroundHeight(gx, gz);
       pos.setY(i, y);
+      // Continuous world-space UVs so texture never shows seams between chunks!
+      uv.setXY(i, gx / 42.0, gz / 42.0);
 
-      if (colors) {
-        if (biome === 'canyon') {
-          if (y < 26) col.set('#59443b');
-          else if (y < 76) col.set('#a84d32');
-          else if (y < 136) col.set('#c96f43');
-          else if (y < 186) col.set('#d99b66');
-          else col.set('#96734e');
-        } else if (biome === 'volcanic') {
-          if (y < 28) col.set('#33363b');
-          else if (y < 95) col.set('#26282e');
-          else if (y < 150) col.set('#443530');
-          else col.set('#6e3322');
-        } else {
-          if (y < 24) col.set('#3d6e3a');
-          else if (y < 85) col.set('#5c6658');
-          else if (y < 155) col.set('#7a7d82');
-          else col.set('#e5ecf2');
-        }
-        colors[i * 3] = col.r;
-        colors[i * 3 + 1] = col.g;
-        colors[i * 3 + 2] = col.b;
-      }
+      sampleSeamlessTerrainColor(gx, gz, y, col);
+      colors[i * 3] = col.r;
+      colors[i * 3 + 1] = col.g;
+      colors[i * 3 + 2] = col.b;
     }
 
-    if (colors) {
-      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
 
-    const mat =
-      biome === 'canyon'
-        ? sharedMats.canyonVertex
-        : biome === 'mountains'
-          ? sharedMats.mountainVertex
-          : biome === 'volcanic'
-            ? sharedMats.volcanicVertex
-            : biome === 'desert'
-              ? sharedMats.sandGround
-              : biome === 'rainforest'
-                ? sharedMats.rainforestGround
-                : biome === 'savanna'
-                  ? sharedMats.savannaGround
-                  : biome === 'tundra'
-                    ? sharedMats.tundraGround
-                    : biome === 'farmland'
-                      ? sharedMats.dirtGround
-                      : biome === 'megacity'
-                        ? sharedMats.urbanPad
-                        : sharedMats.grassGround;
-
+    const mat = biome === 'ocean' ? sharedMats.oceanFloor : sharedMats.seamlessTerrain;
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.set(wx0, 0, wz0);
     mesh.receiveShadow = true;
     return { mesh, geo };
   }
+
+  // Helper: check if world point (x, z) is too close to any global winding highway corridor
+  const isNearGlobalHighway = (x: number, z: number, clearance = 15): boolean => {
+    const nearEvenCx = Math.round(x / (CHUNK_SIZE * 2)) * 2;
+    const roadX = nearEvenCx * CHUNK_SIZE + getGlobalCorridorOffset(z, nearEvenCx);
+    if (Math.abs(x - roadX) < clearance) return true;
+
+    const nearEvenCz = Math.round(z / (CHUNK_SIZE * 2)) * 2;
+    const roadZ = nearEvenCz * CHUNK_SIZE + getGlobalCorridorOffset(x, nearEvenCz);
+    if (Math.abs(z - roadZ) < clearance) return true;
+    return false;
+  };
+
+  // Sculpted macro canopy dome geometry for dense overhead jungle/forest clusters visible when flying fast & high!
+  const canopyClusterGeo = perturbGeometryWatertight(new THREE.IcosahedronGeometry(11.5, 1), {
+    amplitudeX: 2.2,
+    amplitudeY: 1.6,
+    amplitudeZ: 2.2,
+    seed: 917,
+    keepBottomFlat: true,
+    bottomThreshold: -4.0,
+  });
 
   const doorGlowMat = new THREE.MeshBasicMaterial({
     color: '#fde68a',
@@ -817,12 +933,12 @@ export function createInfiniteWorld(
       biome === 'tundra' ||
       biome === 'volcanic'
     ) {
-      const segs = biome === 'canyon' || biome === 'mountains' || biome === 'volcanic' ? 24 : 16;
+      const segs = biome === 'canyon' || biome === 'mountains' || biome === 'volcanic' ? 24 : 18;
       const { mesh, geo } = buildHeightfieldMesh(wx0, wz0, segs, biome);
       disposableGeos.push(geo);
       cg.add(mesh);
 
-      // Organic Multi-Part Trees tailored to each Biome!
+      // LARGE DENSE TREE & JUNGLE CLUSTERS (high aerial detail + individual multi-tier trunks/canopies at 90fps!)
       if (
         biome === 'forest' ||
         biome === 'rainforest' ||
@@ -833,29 +949,66 @@ export function createInfiniteWorld(
       ) {
         const treeTarget =
           biome === 'rainforest'
-            ? 56
+            ? 210
             : biome === 'forest'
-              ? 42
+              ? 145
               : biome === 'mountains'
-                ? 28
+                ? 88
                 : biome === 'savanna'
-                  ? 22
+                  ? 56
                   : biome === 'tundra'
-                    ? 18
-                    : 14;
-        const tPositions: Array<{ x: number; y: number; z: number; s: number }> = [];
-        for (let i = 0; i < treeTarget * 2 && tPositions.length < treeTarget; i++) {
-          const tx = wx0 + (rand() - 0.5) * (CHUNK_SIZE - 20);
-          const tz = wz0 + (rand() - 0.5) * (CHUNK_SIZE - 20);
+                    ? 34
+                    : 26;
+
+        // Generate 4–7 dense grove/jungle cluster centers inside the chunk so trees form realistic natural forests!
+        const groveCount = biome === 'rainforest' ? 7 : biome === 'forest' ? 5 : 4;
+        const groves: Array<{ x: number; z: number; r: number }> = [];
+        for (let g = 0; g < groveCount; g++) {
+          groves.push({
+            x: wx0 + (rand() - 0.5) * (CHUNK_SIZE - 55),
+            z: wz0 + (rand() - 0.5) * (CHUNK_SIZE - 55),
+            r: biome === 'rainforest' ? 42 + rand() * 44 : 28 + rand() * 36,
+          });
+        }
+
+        const tPositions: Array<{ x: number; y: number; z: number; s: number; tall: number }> = [];
+        for (let i = 0; i < treeTarget * 3 && tPositions.length < treeTarget; i++) {
+          let tx: number;
+          let tz: number;
+          if (i < treeTarget * 2.2) {
+            const gr = groves[i % groveCount];
+            const ang = rand() * Math.PI * 2;
+            const dist = Math.sqrt(rand()) * gr.r;
+            tx = gr.x + Math.cos(ang) * dist;
+            tz = gr.z + Math.sin(ang) * dist;
+          } else {
+            tx = wx0 + (rand() - 0.5) * (CHUNK_SIZE - 16);
+            tz = wz0 + (rand() - 0.5) * (CHUNK_SIZE - 16);
+          }
+          if (Math.abs(tx - wx0) > CHUNK_SIZE * 0.49 || Math.abs(tz - wz0) > CHUNK_SIZE * 0.49) continue;
+          if (isNearGlobalHighway(tx, tz, 13.5)) continue;
+
           const ty = sampleInfiniteGroundHeight(tx, tz);
+          if (ty < 0.8) continue;
           if (biome === 'canyon' && ty < 178) continue;
-          if (biome === 'mountains' && (ty < 4 || ty > 125)) continue;
-          if (biome === 'tundra' && ty < 0.5) continue;
+          if (biome === 'mountains' && (ty < 4 || ty > 128)) continue;
+          if (biome === 'tundra' && ty < 0.6) continue;
+
+          const isEmergent = biome === 'rainforest' && rand() < 0.24;
+          const baseScale =
+            biome === 'rainforest'
+              ? isEmergent
+                ? 1.85 + rand() * 0.95
+                : 1.05 + rand() * 0.72
+              : biome === 'forest'
+                ? 0.92 + rand() * 0.85
+                : 0.82 + rand() * 0.68;
           tPositions.push({
             x: tx,
             y: ty,
             z: tz,
-            s: (biome === 'rainforest' ? 1.15 : 0.8) + rand() * 0.65,
+            s: baseScale,
+            tall: baseScale * (isEmergent ? 1.25 + rand() * 0.35 : 0.85 + rand() * 0.45),
           });
         }
 
@@ -879,14 +1032,14 @@ export function createInfiniteWorld(
           const leaves = new THREE.InstancedMesh(canopyGeo, canopyMat, tPositions.length);
           for (let i = 0; i < tPositions.length; i++) {
             const p = tPositions[i];
-            dummy.position.set(p.x, p.y - 0.35, p.z);
-            dummy.rotation.set((rand() - 0.5) * 0.1, rand() * Math.PI * 2, (rand() - 0.5) * 0.1);
-            dummy.scale.set(p.s, p.s * (0.85 + rand() * 0.45), p.s);
+            dummy.position.set(p.x, p.y - 0.55, p.z);
+            dummy.rotation.set((rand() - 0.5) * 0.12, rand() * Math.PI * 2, (rand() - 0.5) * 0.12);
+            dummy.scale.set(p.s, p.tall, p.s);
             dummy.updateMatrix();
             trunks.setMatrixAt(i, dummy.matrix);
             leaves.setMatrixAt(i, dummy.matrix);
 
-            col.set('#ffffff').offsetHSL((rand() - 0.5) * 0.04, 0, (rand() - 0.5) * 0.14);
+            col.set('#ffffff').offsetHSL((rand() - 0.5) * 0.06, (rand() - 0.5) * 0.08, (rand() - 0.5) * 0.18);
             leaves.setColorAt(i, col);
           }
           trunks.instanceMatrix.needsUpdate = true;
@@ -895,6 +1048,35 @@ export function createInfiniteWorld(
           trunks.computeBoundingSphere();
           leaves.computeBoundingSphere();
           cg.add(trunks, leaves);
+
+          // Macro Undergrowth & Thick Canopy Cluster Mounds in Rainforest & Forest (lush unbroken canopy when flying fast & high!)
+          if (biome === 'rainforest' || biome === 'forest') {
+            const moundCount = biome === 'rainforest' ? 32 : 16;
+            const mounds = new THREE.InstancedMesh(canopyClusterGeo, canopyMat, moundCount);
+            let mPlaced = 0;
+            for (let m = 0; m < moundCount; m++) {
+              const gr = groves[m % groves.length];
+              const mx = gr.x + (rand() - 0.5) * gr.r * 1.1;
+              const mz = gr.z + (rand() - 0.5) * gr.r * 1.1;
+              if (isNearGlobalHighway(mx, mz, 22)) continue;
+              const my = sampleInfiniteGroundHeight(mx, mz);
+              if (my < 1.0) continue;
+              const ms = biome === 'rainforest' ? 0.9 + rand() * 1.1 : 0.7 + rand() * 0.85;
+              dummy.position.set(mx, my + 2.8 * ms, mz);
+              dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+              dummy.scale.set(ms * 1.35, ms * 0.65, ms * 1.25);
+              dummy.updateMatrix();
+              mounds.setMatrixAt(mPlaced, dummy.matrix);
+              col.set('#eaf7e4').offsetHSL((rand() - 0.5) * 0.05, 0, (rand() - 0.5) * 0.16);
+              mounds.setColorAt(mPlaced, col);
+              mPlaced++;
+            }
+            mounds.count = mPlaced;
+            mounds.instanceMatrix.needsUpdate = true;
+            if (mounds.instanceColor) mounds.instanceColor.needsUpdate = true;
+            mounds.computeBoundingSphere();
+            cg.add(mounds);
+          }
         }
       }
 
@@ -1058,53 +1240,26 @@ export function createInfiniteWorld(
       cg.add(terrainMesh);
 
       const centerY = sampleInfiniteGroundHeight(wx0, wz0);
-      const isUrbanNeighbor = (nx: number, nz: number) => {
-        const nb = sampleInfiniteBiome(nx * CHUNK_SIZE, nz * CHUNK_SIZE);
-        return nb === 'suburbs' || nb === 'megacity';
-      };
 
-      // Local suburban streets connect seamlessly to neighboring urban chunks OR terminate in neat circular cul-de-sacs!
+      // Continuous connecting suburban avenues across EVERY urban chunk edge — ZERO abrupt cul-de-sac dead-ends!
       const isGlobalZ = Math.abs(cx) % 2 === 0;
       const isGlobalX = Math.abs(cz) % 2 === 0;
       if (!isGlobalZ && centerY > 0.35) {
-        const zStart = isUrbanNeighbor(cx, cz - 1) ? -CHUNK_SIZE * 0.5 : -CHUNK_SIZE * 0.36;
-        const zEnd = isUrbanNeighbor(cx, cz + 1) ? CHUNK_SIZE * 0.5 : CHUNK_SIZE * 0.36;
-        buildTerrainRoadRibbon(cg, disposableGeos, 'z', wx0, wz0, biome, 11.4, false, zStart, zEnd);
-        if (zStart > -CHUNK_SIZE * 0.45) {
-          const bulb = new THREE.Mesh(new THREE.CylinderGeometry(10.5, 10.8, 0.24, 16), sharedMats.intersectionCap);
-          bulb.position.set(wx0, sampleInfiniteGroundHeight(wx0, wz0 + zStart) + 0.16, wz0 + zStart);
-          cg.add(bulb);
-        }
-        if (zEnd < CHUNK_SIZE * 0.45) {
-          const bulb = new THREE.Mesh(new THREE.CylinderGeometry(10.5, 10.8, 0.24, 16), sharedMats.intersectionCap);
-          bulb.position.set(wx0, sampleInfiniteGroundHeight(wx0, wz0 + zEnd) + 0.16, wz0 + zEnd);
-          cg.add(bulb);
-        }
+        buildTerrainRoadRibbon(cg, disposableGeos, 'z', wx0, wz0, cx, 10.6, false, -CHUNK_SIZE * 0.5, CHUNK_SIZE * 0.5);
       }
       if (!isGlobalX && centerY > 0.35) {
-        const xStart = isUrbanNeighbor(cx - 1, cz) ? -CHUNK_SIZE * 0.5 : -CHUNK_SIZE * 0.36;
-        const xEnd = isUrbanNeighbor(cx + 1, cz) ? CHUNK_SIZE * 0.5 : CHUNK_SIZE * 0.36;
-        buildTerrainRoadRibbon(cg, disposableGeos, 'x', wx0, wz0, biome, 11.4, false, xStart, xEnd);
-        if (xStart > -CHUNK_SIZE * 0.45) {
-          const bulb = new THREE.Mesh(new THREE.CylinderGeometry(10.5, 10.8, 0.24, 16), sharedMats.intersectionCap);
-          bulb.position.set(wx0 + xStart, sampleInfiniteGroundHeight(wx0 + xStart, wz0) + 0.16, wz0);
-          cg.add(bulb);
-        }
-        if (xEnd < CHUNK_SIZE * 0.45) {
-          const bulb = new THREE.Mesh(new THREE.CylinderGeometry(10.5, 10.8, 0.24, 16), sharedMats.intersectionCap);
-          bulb.position.set(wx0 + xEnd, sampleInfiniteGroundHeight(wx0 + xEnd, wz0) + 0.16, wz0);
-          cg.add(bulb);
-        }
+        buildTerrainRoadRibbon(cg, disposableGeos, 'x', wx0, wz0, cz, 10.6, false, -CHUNK_SIZE * 0.5, CHUNK_SIZE * 0.5);
       }
 
-      // Deterministic recognizable roadside Real-World Venues in infinite suburbs & towns (IKEA, Tesco, Costco, Starbucks, Gym, Petrol, Garage!)
+      // Deterministic recognizable roadside Real-World Venues in infinite suburbs & towns (with strict building exclusion radius!)
+      let venueClear: { x: number; z: number; r: number } | null = null;
       if (centerY > 1.2 && hash2(cx * 3 + 11, cz * 5 + 17) > 0.52) {
-        const vx = wx0 + 48;
-        const vz = wz0 - 46;
+        const vx = wx0 + 62;
+        const vz = wz0 - 60;
         const vy = sampleInfiniteGroundHeight(vx, vz);
-        const vyA = sampleInfiniteGroundHeight(vx + 16, vz + 16);
-        const vyB = sampleInfiniteGroundHeight(vx - 16, vz - 16);
-        if (vy > 1.4 && Math.abs(vyA - vy) < 2.2 && Math.abs(vyB - vy) < 2.2) {
+        const vyA = sampleInfiniteGroundHeight(vx + 18, vz + 18);
+        const vyB = sampleInfiniteGroundHeight(vx - 18, vz - 18);
+        if (vy > 1.4 && Math.abs(vyA - vy) < 2.2 && Math.abs(vyB - vy) < 2.2 && !isNearGlobalHighway(vx, vz, 30)) {
           const venueKinds: RealWorldVenueKind[] = [
             'starbucks',
             'tesco',
@@ -1131,12 +1286,13 @@ export function createInfiniteWorld(
             textures,
             uniforms
           );
-          venue.group.position.y = vy - 0.05;
+          venue.group.position.y = vy - 0.04;
           venue.group.traverse((obj) => {
             const mesh = obj as THREE.Mesh;
             if (mesh.geometry) disposableGeos.push(mesh.geometry);
           });
           cg.add(venue.group);
+          venueClear = { x: vx, z: vz, r: venue.clearCenter.r + 20 };
           for (const vp of venue.portals) {
             portals.push({
               id: vp.id,
@@ -1149,7 +1305,7 @@ export function createInfiniteWorld(
         }
       }
 
-      const bldgTarget = isMega ? 24 : 18;
+      const bldgTarget = isMega ? 24 : 20;
       const shaftGeo = isMega
         ? ((cx + cz) & 1) === 0
           ? archetypes.chamferedTower
@@ -1160,7 +1316,7 @@ export function createInfiniteWorld(
       const podiumInst = new THREE.InstancedMesh(archetypes.weatheredPodium, sharedMats.podium, bldgTarget);
       const shaftInst = new THREE.InstancedMesh(
         shaftGeo,
-        isMega ? sharedMats.towerShaft : sharedMats.brick,
+        isMega ? sharedMats.towerShaft : ((cx * 3 + cz) & 1) === 0 ? sharedMats.brick : sharedMats.stuccoBldg,
         bldgTarget
       );
       const clutterInst = new THREE.InstancedMesh(archetypes.rooftopClutter, sharedMats.roofMetal, bldgTarget);
@@ -1176,8 +1332,15 @@ export function createInfiniteWorld(
         for (const qz of [-1, 1]) {
           const perQuad = Math.floor(bldgTarget / 4);
           for (let j = 0; j < perQuad && placed < bldgTarget; j++) {
-            const gx = wx0 + qx * (36 + (j % 3) * 44 + (rand() - 0.5) * 6);
-            const gz = wz0 + qz * (36 + Math.floor(j / 3) * 52 + (rand() - 0.5) * 6);
+            const gx = wx0 + qx * (38 + (j % 3) * 44 + (rand() - 0.5) * 6);
+            const gz = wz0 + qz * (38 + Math.floor(j / 3) * 52 + (rand() - 0.5) * 6);
+            // Strictly skip buildings overlapping placed RealWorldVenue (Mall/IKEA/Costco/Garage) OR winding roads!
+            if (venueClear && Math.hypot(gx - venueClear.x, gz - venueClear.z) < venueClear.r) continue;
+            if (isNearGlobalHighway(gx, gz, 18)) continue;
+            const localRoadX = wx0 + getGlobalCorridorOffset(gz, cx);
+            const localRoadZ = wz0 + getGlobalCorridorOffset(gx, cz);
+            if (Math.abs(gx - localRoadX) < 16 || Math.abs(gz - localRoadZ) < 16) continue;
+
             const gy = sampleInfiniteGroundHeight(gx, gz);
             // 4-corner dry-land & slope verification — guarantees ZERO houses float over ocean or cliffs!
             const c1 = sampleInfiniteGroundHeight(gx + 11, gz + 11);
@@ -1292,44 +1455,49 @@ export function createInfiniteWorld(
       }
 
       if (!isMega) {
-        const tCount = 18;
+        const tCount = 34;
         const trunks = new THREE.InstancedMesh(organicTrees.trunk, sharedMats.trunk, tCount);
         const leaves = new THREE.InstancedMesh(organicTrees.broadCanopy, sharedMats.foliage, tCount);
         let tPlaced = 0;
-        for (let i = 0; i < tCount; i++) {
+        for (let i = 0; i < tCount * 2 && tPlaced < tCount; i++) {
           const qx = i % 2 === 0 ? 1 : -1;
           const qz = i % 4 < 2 ? 1 : -1;
-          const tx = wx0 + qx * (22 + rand() * 115);
-          const tz = wz0 + qz * (22 + rand() * 115);
+          const tx = wx0 + qx * (24 + rand() * 120);
+          const tz = wz0 + qz * (24 + rand() * 120);
+          if (venueClear && Math.hypot(tx - venueClear.x, tz - venueClear.z) < venueClear.r) continue;
+          if (isNearGlobalHighway(tx, tz, 14)) continue;
           const ty = sampleInfiniteGroundHeight(tx, tz);
-          if (ty < 0.0) continue;
-          dummy.position.set(tx, ty - 0.15, tz);
+          if (ty < 0.8) continue;
+          dummy.position.set(tx, ty - 0.25, tz);
           dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-          dummy.scale.setScalar(0.85 + rand() * 0.35);
+          dummy.scale.setScalar(0.85 + rand() * 0.55);
           dummy.updateMatrix();
           trunks.setMatrixAt(tPlaced, dummy.matrix);
           leaves.setMatrixAt(tPlaced, dummy.matrix);
+          col.set('#ffffff').offsetHSL((rand() - 0.5) * 0.05, 0, (rand() - 0.5) * 0.14);
+          leaves.setColorAt(tPlaced, col);
           tPlaced++;
         }
         trunks.count = tPlaced;
         leaves.count = tPlaced;
         trunks.instanceMatrix.needsUpdate = true;
         leaves.instanceMatrix.needsUpdate = true;
+        if (leaves.instanceColor) leaves.instanceColor.needsUpdate = true;
         trunks.computeBoundingSphere();
         leaves.computeBoundingSphere();
         cg.add(trunks, leaves);
       }
     }
 
-    // Continuous Global Highway & Scenic Mountain Pathway Network on EVERY land biome (ZERO dead ends!)
+    // Continuous Miles-Long Global Winding Highway & Mountain Pathway Network across EVERY land biome!
     if (biome !== 'ocean') {
       const isMtn = biome === 'mountains' || biome === 'canyon';
-      const roadW = isMtn ? 8.4 : 11.4;
+      const roadW = isMtn ? 8.8 : 11.4;
       if (Math.abs(cx) % 2 === 0) {
-        buildTerrainRoadRibbon(cg, disposableGeos, 'z', wx0, wz0, biome, roadW, isMtn);
+        buildTerrainRoadRibbon(cg, disposableGeos, 'z', wx0, wz0, cx, roadW, isMtn);
       }
       if (Math.abs(cz) % 2 === 0) {
-        buildTerrainRoadRibbon(cg, disposableGeos, 'x', wx0, wz0, biome, roadW, isMtn);
+        buildTerrainRoadRibbon(cg, disposableGeos, 'x', wx0, wz0, cz, roadW, isMtn);
       }
     }
 
@@ -1462,8 +1630,6 @@ export function createInfiniteWorld(
       }
 
       const activeRoadLine = c.corridorIdx * CHUNK_SIZE;
-      const chunkAlongIdx = Math.round(c.pos / CHUNK_SIZE);
-      const localAlong = c.pos - chunkAlongIdx * CHUNK_SIZE;
       const rawX = c.axis === 'z' ? activeRoadLine : c.pos;
       const rawZ = c.axis === 'z' ? c.pos : activeRoadLine;
       const biome = sampleInfiniteBiome(rawX, rawZ);
@@ -1475,14 +1641,14 @@ export function createInfiniteWorld(
         Math.abs(rawX - activeHubOrigin[0]) < 1080 &&
         Math.abs(rawZ - activeHubOrigin[1]) < 1080;
 
-      const latCenter = getCorridorLateralOffset(localAlong, biome);
+      const latCenter = getGlobalCorridorOffset(c.pos, c.corridorIdx);
       const wx = c.axis === 'z' ? activeRoadLine + latCenter + laneOff : c.pos;
       const wz = c.axis === 'z' ? c.pos : activeRoadLine + latCenter + laneOff;
-      const hNow = sampleInfiniteGroundHeight(wx, wz);
+      const hNowRaw = sampleInfiniteGroundHeight(wx, wz);
 
-      if (inHeroFlatCore || biome === 'ocean' || hNow < 0.35) {
+      if (inHeroFlatCore || biome === 'ocean' || hNowRaw < 0.35) {
         // Hide off-road/ocean or inside hero core and gently turn around if hitting shoreline!
-        if (!inHeroFlatCore && hNow < 0.35) {
+        if (!inHeroFlatCore && hNowRaw < 0.35) {
           c.dir = c.dir === 1 ? -1 : 1;
           c.pos += c.dir * 22;
         }
@@ -1500,8 +1666,7 @@ export function createInfiniteWorld(
       // Surroundings Awareness: check ahead for water shoreline OR slower wild cars in same lane!
       let targetSpeed = biome === 'mountains' || biome === 'canyon' ? c.maxSpeed * 0.68 : c.maxSpeed;
       const lookAlong = c.pos + c.dir * 22;
-      const lookChunkIdx = Math.round(lookAlong / CHUNK_SIZE);
-      const lookLat = getCorridorLateralOffset(lookAlong - lookChunkIdx * CHUNK_SIZE, biome);
+      const lookLat = getGlobalCorridorOffset(lookAlong, c.corridorIdx);
       const lookX = c.axis === 'z' ? activeRoadLine + lookLat + laneOff : lookAlong;
       const lookZ = c.axis === 'z' ? lookAlong : activeRoadLine + lookLat + laneOff;
       if (sampleInfiniteGroundHeight(lookX, lookZ) < 0.48) {
@@ -1514,29 +1679,31 @@ export function createInfiniteWorld(
         const other = wildCars[j];
         if (other.axis !== c.axis || other.corridorIdx !== c.corridorIdx || other.dir !== c.dir) continue;
         const delta = (other.pos - c.pos) * c.dir;
-        if (delta > 0 && delta < 22) {
-          targetSpeed = Math.min(targetSpeed, delta < 9.5 ? 0 : other.speed * 0.85);
+        if (delta > -2 && delta < 24) {
+          targetSpeed = Math.min(targetSpeed, delta < 11.0 ? 0 : other.speed * 0.8);
         }
       }
 
       c.speed = THREE.MathUtils.damp(c.speed, targetSpeed, 4.5, safeDt);
       c.pos += c.speed * c.dir * safeDt;
 
-      // Sample exact road curve & terrain slope (front/rear axles) for silky hillside & mountain climbing!
+      // Sample exact road curve & deck elevation (front/rear axles) so tires ride cleanly ON TOP of asphalt!
       const step = 2.4;
-      const aheadAlong = localAlong + c.dir * step;
-      const behindAlong = localAlong - c.dir * step;
-      const latAhead = getCorridorLateralOffset(aheadAlong, biome);
-      const latBehind = getCorridorLateralOffset(behindAlong, biome);
+      const aheadWorldAlong = c.pos + c.dir * step;
+      const behindWorldAlong = c.pos - c.dir * step;
+      const latAhead = getGlobalCorridorOffset(aheadWorldAlong, c.corridorIdx);
+      const latBehind = getGlobalCorridorOffset(behindWorldAlong, c.corridorIdx);
 
-      const ax = c.axis === 'z' ? activeRoadLine + latAhead + laneOff : c.pos + c.dir * step;
-      const az = c.axis === 'z' ? c.pos + c.dir * step : activeRoadLine + latAhead + laneOff;
-      const bx = c.axis === 'z' ? activeRoadLine + latBehind + laneOff : c.pos - c.dir * step;
-      const bz = c.axis === 'z' ? c.pos - c.dir * step : activeRoadLine + latBehind + laneOff;
+      const ax = c.axis === 'z' ? activeRoadLine + latAhead + laneOff : aheadWorldAlong;
+      const az = c.axis === 'z' ? aheadWorldAlong : activeRoadLine + latAhead + laneOff;
+      const bx = c.axis === 'z' ? activeRoadLine + latBehind + laneOff : behindWorldAlong;
+      const bz = c.axis === 'z' ? behindWorldAlong : activeRoadLine + latBehind + laneOff;
 
-      const hAhead = sampleInfiniteGroundHeight(ax, az) + 0.24;
-      const hBehind = sampleInfiniteGroundHeight(bx, bz) + 0.24;
-      const cy = Math.max(hNow + 0.24, (hAhead + hBehind) * 0.5);
+      const axisLift = c.axis === 'z' ? 0.05 : 0.0;
+      const hDeckCenter = sampleRoadDeckHeight(wx, wz, c.pos, c.corridorIdx) + axisLift;
+      const hAhead = sampleRoadDeckHeight(ax, az, aheadWorldAlong, c.corridorIdx) + axisLift;
+      const hBehind = sampleRoadDeckHeight(bx, bz, behindWorldAlong, c.corridorIdx) + axisLift;
+      const cy = Math.max(hDeckCenter, (hAhead + hBehind) * 0.5);
 
       const dxf = ax - bx;
       const dzf = az - bz;
@@ -1619,11 +1786,13 @@ export function createInfiniteWorld(
     organicTrees.dispose();
     boulderGeo.dispose();
     icebergGeo.dispose();
+    canopyClusterGeo.dispose();
     unitBox.dispose();
     hayCylGeo.dispose();
     doorGlowMat.dispose();
     mountainRoadMat.dispose();
     wildHighwayMat.dispose();
+    embankmentMat.dispose();
     guardrailMat.dispose();
     beachSandMat.dispose();
     beachUmbMat.dispose();

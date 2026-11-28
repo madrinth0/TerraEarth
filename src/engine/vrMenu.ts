@@ -116,19 +116,26 @@ export class VrInteractiveMenu {
 
     const frame = new THREE.Mesh(
       new THREE.BoxGeometry(PANEL_W + 0.04, PANEL_H + 0.04, 0.018),
-      new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.38, metalness: 0.72 })
+      new THREE.MeshStandardMaterial({
+        color: '#1e293b',
+        emissive: '#0f172a',
+        emissiveIntensity: 0.45,
+        roughness: 0.42,
+        metalness: 0.52,
+        fog: false,
+      })
     );
     frame.position.z = -0.012;
 
     this.panelMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(PANEL_W, PANEL_H),
-      new THREE.MeshBasicMaterial({ map: this.texture, side: THREE.FrontSide })
+      new THREE.MeshBasicMaterial({ map: this.texture, side: THREE.FrontSide, fog: false, toneMapped: false })
     );
     this.panelMesh.name = 'VrMenuScreen';
 
     this.hitDot = new THREE.Mesh(
       new THREE.SphereGeometry(0.012, 10, 10),
-      new THREE.MeshBasicMaterial({ color: '#38bdf8' })
+      new THREE.MeshBasicMaterial({ color: '#38bdf8', fog: false })
     );
     this.hitDot.visible = false;
 

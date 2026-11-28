@@ -2,10 +2,43 @@ import * as THREE from 'three';
 import type { DestinationConfig, DestinationId } from '../types';
 import type { InfiniteBiomeKind } from './infiniteWorld';
 import { perturbGeometryWatertight, safeMergeGeometries } from './organicGeometry';
+import type { ProceduralTextureBundle } from './proceduralTextures';
 
-export type LandSpecies = 'deer' | 'camel' | 'giraffe' | 'bear';
-export type MarineSpecies = 'shark' | 'dolphin' | 'whale' | 'fish';
+export type LandSpecies =
+  | 'deer'
+  | 'camel'
+  | 'giraffe'
+  | 'bear'
+  | 'elephant'
+  | 'lion'
+  | 'zebra'
+  | 'rhino'
+  | 'wolf'
+  | 'cow'
+  | 'horse'
+  | 'gorilla'
+  | 'crocodile'
+  | 'penguin';
+
+export type MarineSpecies = 'shark' | 'dolphin' | 'whale' | 'orca' | 'manta' | 'turtle' | 'fish';
 export type WildlifeSpeciesId = LandSpecies | MarineSpecies | 'bird';
+
+const ALL_LAND_SPECIES: readonly LandSpecies[] = [
+  'deer',
+  'camel',
+  'giraffe',
+  'bear',
+  'elephant',
+  'lion',
+  'zebra',
+  'rhino',
+  'wolf',
+  'cow',
+  'horse',
+  'gorilla',
+  'crocodile',
+  'penguin',
+];
 
 export interface SpeciesHabitatRule {
   species: WildlifeSpeciesId;
@@ -33,6 +66,15 @@ export const WILDLIFE_HABITAT_RULES: Record<WildlifeSpeciesId, SpeciesHabitatRul
     lookAheadDistance: 20,
     urbanExclusionRadius: 980,
   },
+  orca: {
+    species: 'orca',
+    domain: 'marine',
+    allowedBiomes: ['ocean', 'tundra'],
+    minWaterDepth: 2.6,
+    territoryRadius: 260,
+    lookAheadDistance: 22,
+    urbanExclusionRadius: 1020,
+  },
   whale: {
     species: 'whale',
     domain: 'marine',
@@ -51,6 +93,24 @@ export const WILDLIFE_HABITAT_RULES: Record<WildlifeSpeciesId, SpeciesHabitatRul
     lookAheadDistance: 16,
     urbanExclusionRadius: 420,
   },
+  manta: {
+    species: 'manta',
+    domain: 'marine',
+    allowedBiomes: ['ocean', 'rainforest', 'savanna', 'desert'],
+    minWaterDepth: 1.5,
+    territoryRadius: 210,
+    lookAheadDistance: 16,
+    urbanExclusionRadius: 640,
+  },
+  turtle: {
+    species: 'turtle',
+    domain: 'marine',
+    allowedBiomes: ['ocean', 'rainforest', 'forest', 'savanna', 'desert'],
+    minWaterDepth: 1.0,
+    territoryRadius: 145,
+    lookAheadDistance: 14,
+    urbanExclusionRadius: 480,
+  },
   fish: {
     species: 'fish',
     domain: 'marine',
@@ -63,12 +123,12 @@ export const WILDLIFE_HABITAT_RULES: Record<WildlifeSpeciesId, SpeciesHabitatRul
   deer: {
     species: 'deer',
     domain: 'land',
-    allowedBiomes: ['forest', 'rainforest', 'canyon'],
+    allowedBiomes: ['forest', 'rainforest', 'canyon', 'farmland', 'mountains', 'desert'],
     minGroundElevation: 0.55,
-    maxGroundSlope: 0.34,
+    maxGroundSlope: 0.36,
     territoryRadius: 120,
     lookAheadDistance: 14,
-    urbanExclusionRadius: 1780,
+    urbanExclusionRadius: 1680,
   },
   camel: {
     species: 'camel',
@@ -78,7 +138,7 @@ export const WILDLIFE_HABITAT_RULES: Record<WildlifeSpeciesId, SpeciesHabitatRul
     maxGroundSlope: 0.36,
     territoryRadius: 145,
     lookAheadDistance: 14,
-    urbanExclusionRadius: 1780,
+    urbanExclusionRadius: 1680,
   },
   giraffe: {
     species: 'giraffe',
@@ -88,17 +148,117 @@ export const WILDLIFE_HABITAT_RULES: Record<WildlifeSpeciesId, SpeciesHabitatRul
     maxGroundSlope: 0.3,
     territoryRadius: 145,
     lookAheadDistance: 14,
-    urbanExclusionRadius: 1780,
+    urbanExclusionRadius: 1680,
   },
   bear: {
     species: 'bear',
     domain: 'land',
-    allowedBiomes: ['tundra', 'mountains'],
+    allowedBiomes: ['tundra', 'mountains', 'forest'],
     minGroundElevation: 0.55,
-    maxGroundSlope: 0.36,
+    maxGroundSlope: 0.38,
     territoryRadius: 125,
     lookAheadDistance: 13,
-    urbanExclusionRadius: 1780,
+    urbanExclusionRadius: 1680,
+  },
+  elephant: {
+    species: 'elephant',
+    domain: 'land',
+    allowedBiomes: ['savanna', 'rainforest'],
+    minGroundElevation: 0.55,
+    maxGroundSlope: 0.28,
+    territoryRadius: 155,
+    lookAheadDistance: 16,
+    urbanExclusionRadius: 1720,
+  },
+  lion: {
+    species: 'lion',
+    domain: 'land',
+    allowedBiomes: ['savanna', 'canyon', 'rainforest'],
+    minGroundElevation: 0.55,
+    maxGroundSlope: 0.35,
+    territoryRadius: 135,
+    lookAheadDistance: 14,
+    urbanExclusionRadius: 1700,
+  },
+  zebra: {
+    species: 'zebra',
+    domain: 'land',
+    allowedBiomes: ['savanna'],
+    minGroundElevation: 0.5,
+    maxGroundSlope: 0.3,
+    territoryRadius: 140,
+    lookAheadDistance: 14,
+    urbanExclusionRadius: 1680,
+  },
+  rhino: {
+    species: 'rhino',
+    domain: 'land',
+    allowedBiomes: ['savanna'],
+    minGroundElevation: 0.55,
+    maxGroundSlope: 0.28,
+    territoryRadius: 135,
+    lookAheadDistance: 15,
+    urbanExclusionRadius: 1720,
+  },
+  wolf: {
+    species: 'wolf',
+    domain: 'land',
+    allowedBiomes: ['forest', 'mountains', 'tundra', 'canyon', 'desert'],
+    minGroundElevation: 0.55,
+    maxGroundSlope: 0.4,
+    territoryRadius: 135,
+    lookAheadDistance: 13,
+    urbanExclusionRadius: 1680,
+  },
+  cow: {
+    species: 'cow',
+    domain: 'land',
+    allowedBiomes: ['farmland', 'savanna'],
+    minGroundElevation: 0.5,
+    maxGroundSlope: 0.28,
+    territoryRadius: 110,
+    lookAheadDistance: 12,
+    urbanExclusionRadius: 1450,
+  },
+  horse: {
+    species: 'horse',
+    domain: 'land',
+    allowedBiomes: ['farmland', 'forest', 'mountains', 'canyon'],
+    minGroundElevation: 0.5,
+    maxGroundSlope: 0.32,
+    territoryRadius: 145,
+    lookAheadDistance: 14,
+    urbanExclusionRadius: 1500,
+  },
+  gorilla: {
+    species: 'gorilla',
+    domain: 'land',
+    allowedBiomes: ['rainforest'],
+    minGroundElevation: 0.65,
+    maxGroundSlope: 0.36,
+    territoryRadius: 115,
+    lookAheadDistance: 12,
+    urbanExclusionRadius: 1720,
+  },
+  crocodile: {
+    species: 'crocodile',
+    domain: 'land',
+    allowedBiomes: ['rainforest', 'savanna'],
+    minGroundElevation: 0.35,
+    maxGroundSlope: 0.24,
+    territoryRadius: 95,
+    lookAheadDistance: 11,
+    urbanExclusionRadius: 1680,
+  },
+  penguin: {
+    species: 'penguin',
+    domain: 'land',
+    allowedBiomes: ['tundra'],
+    minGroundElevation: 0.35,
+    maxGroundSlope: 0.34,
+    territoryRadius: 105,
+    lookAheadDistance: 10,
+    urbanExclusionRadius: 1650,
   },
   bird: {
     species: 'bird',
@@ -158,7 +318,6 @@ export interface WildlifeSystemHandle {
   dispose: () => void;
 }
 
-// Urban hubs where wild terrestrial animals are strictly excluded inside their metropolitan perimeter
 const URBAN_HUB_IDS = new Set<DestinationId>([
   'new-york',
   'san-francisco',
@@ -174,7 +333,6 @@ const URBAN_HUB_IDS = new Set<DestinationId>([
   'reykjavik',
 ]);
 
-// Wilderness hubs have only a compact monument plaza exclusion (e.g. pyramids, Zermatt village, skywalk)
 const WILDERNESS_PLAZA_RADIUS: Partial<Record<DestinationId, number>> = {
   giza: 420,
   'swiss-alps': 260,
@@ -198,7 +356,7 @@ interface BirdAgent {
 }
 
 interface MarineAgent {
-  species: 'shark' | 'dolphin' | 'whale';
+  species: 'shark' | 'dolphin' | 'whale' | 'orca' | 'manta' | 'turtle';
   x: number;
   z: number;
   homeX: number;
@@ -252,6 +410,27 @@ interface LandAnimalAgent {
 
 // ==================== COMPOSITE PROCEDURAL ANIMAL GEOMETRIES ====================
 
+function paintVertexPattern(
+  geo: THREE.BufferGeometry,
+  colorFn: (x: number, y: number, z: number, ny: number) => [number, number, number]
+): THREE.BufferGeometry {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const norm = geo.attributes.normal as THREE.BufferAttribute | undefined;
+  const cols = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const ny = norm ? norm.getY(i) : 0.5;
+    const [r, g, b] = colorFn(x, y, z, ny);
+    cols[i * 3] = r;
+    cols[i * 3 + 1] = g;
+    cols[i * 3 + 2] = b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  return geo;
+}
+
 function buildBirdGeometries(): {
   body: THREE.BufferGeometry;
   leftWing: THREE.BufferGeometry;
@@ -271,7 +450,6 @@ function buildBirdGeometries(): {
   const body = safeMergeGeometries([chest, head, beak, tailFan]);
   [chest, head, beak, tailFan].forEach((p) => p.dispose());
 
-  // Swept multi-segment feathered wing pivoted cleanly at shoulder x = 0
   const makeWing = (sign: number) => {
     const inner = new THREE.BoxGeometry(0.92, 0.058, 0.46);
     inner.translate(sign * 0.46, 0, 0.04);
@@ -291,48 +469,31 @@ function buildBirdGeometries(): {
   return { body, leftWing: makeWing(-1), rightWing: makeWing(1) };
 }
 
-/**
- * Anatomically sculpted predatory ocean shark:
- * Fusiform torpedo torso, pointed hydrodynamic snout, tall iconic swept dorsal fin,
- * secondary dorsal fin, swept pectoral & pelvic fins, and asymmetric heterocercal tail fin.
- */
 function buildSharkGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-
-  // 1. Primary fusiform body (aligned along +Z forward)
   const torso = new THREE.SphereGeometry(0.54, 12, 9);
   torso.scale(0.86, 0.82, 3.15);
   torso.translate(0, 0, 0.12);
-
-  // 2. Pointed hydrodynamic snout & subterminal jaw ridge
   const snout = new THREE.ConeGeometry(0.42, 1.38, 10);
   snout.rotateX(Math.PI / 2 + 0.06);
   snout.scale(0.92, 0.72, 1.0);
   snout.translate(0, 0.02, 2.02);
-
   const lowerJaw = new THREE.SphereGeometry(0.28, 8, 6);
   lowerJaw.scale(0.95, 0.52, 1.55);
   lowerJaw.translate(0, -0.18, 1.48);
-
-  // 3. Muscular tapering caudal peduncle
   const peduncle = new THREE.ConeGeometry(0.42, 2.05, 10);
   peduncle.rotateX(-Math.PI / 2);
   peduncle.scale(0.74, 0.78, 1.0);
   peduncle.translate(0, 0.0, -2.05);
-
-  // 4. Iconic tall swept triangular dorsal fin (slices above water when patrolling swells!)
   const dorsalMain = new THREE.ConeGeometry(0.32, 1.02, 5);
   dorsalMain.rotateX(-0.34);
   dorsalMain.scale(0.22, 1.0, 1.45);
   dorsalMain.translate(0, 0.74, 0.25);
-
-  // Secondary rear dorsal fin
   const dorsalRear = new THREE.ConeGeometry(0.14, 0.36, 4);
   dorsalRear.rotateX(-0.42);
   dorsalRear.scale(0.24, 1.0, 1.25);
   dorsalRear.translate(0, 0.34, -1.65);
 
-  // 5. Long swept pectoral fins
   for (const side of [-1, 1]) {
     const pec = new THREE.ConeGeometry(0.36, 1.35, 5);
     pec.rotateZ(-side * Math.PI / 2);
@@ -351,12 +512,10 @@ function buildSharkGeometry(): THREE.BufferGeometry {
     parts.push(pelvic);
   }
 
-  // 6. Asymmetric heterocercal tail fin (tall swept upper lobe + shorter lower lobe)
   const tailUpper = new THREE.ConeGeometry(0.24, 1.28, 5);
   tailUpper.rotateX(-0.52);
   tailUpper.scale(0.2, 1.0, 1.15);
   tailUpper.translate(0, 0.48, -3.22);
-
   const tailLower = new THREE.ConeGeometry(0.18, 0.82, 5);
   tailLower.rotateX(Math.PI + 0.44);
   tailLower.scale(0.2, 1.0, 1.05);
@@ -366,6 +525,99 @@ function buildSharkGeometry(): THREE.BufferGeometry {
   const merged = safeMergeGeometries(parts);
   parts.forEach((p) => p.dispose());
   return perturbGeometryWatertight(merged, { amplitudeX: 0.025, amplitudeY: 0.022, amplitudeZ: 0.025, seed: 19 });
+}
+
+function buildOrcaGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const body = new THREE.SphereGeometry(0.82, 12, 9);
+  body.scale(0.88, 0.86, 2.85);
+  const head = new THREE.SphereGeometry(0.68, 10, 8);
+  head.scale(0.92, 0.8, 1.38);
+  head.translate(0, -0.05, 1.85);
+  const tail = new THREE.ConeGeometry(0.58, 2.5, 10);
+  tail.rotateX(-Math.PI / 2);
+  tail.translate(0, -0.04, -2.85);
+  const dorsal = new THREE.ConeGeometry(0.28, 1.55, 6);
+  dorsal.rotateX(-0.22);
+  dorsal.scale(0.26, 1.0, 1.3);
+  dorsal.translate(0, 1.12, 0.05);
+  for (const side of [-1, 1]) {
+    const fluke = new THREE.BoxGeometry(1.15, 0.1, 0.65);
+    fluke.rotateY(side * 0.28);
+    fluke.translate(side * 0.56, -0.05, -4.0);
+    const pec = new THREE.SphereGeometry(0.52, 8, 6);
+    pec.scale(1.4, 0.18, 0.85);
+    pec.rotateY(side * 0.35);
+    pec.rotateZ(-side * 0.35);
+    pec.translate(side * 0.92, -0.35, 0.72);
+    parts.push(fluke, pec);
+  }
+  parts.push(body, head, tail, dorsal);
+  const merged = safeMergeGeometries(parts);
+  parts.forEach((p) => p.dispose());
+  const g = perturbGeometryWatertight(merged, { amplitudeX: 0.025, amplitudeY: 0.025, amplitudeZ: 0.025, seed: 41 });
+  // Signature black-and-white Orca saddle & white underbelly/eye patches
+  return paintVertexPattern(g, (x, y, z) => {
+    const isBelly = y < -0.18 && z > -2.1;
+    const isEyePatch = Math.abs(x) > 0.36 && y > -0.02 && y < 0.32 && z > 1.15 && z < 1.9;
+    const isSaddle = y > 0.25 && z < -0.45 && z > -1.35 && Math.abs(x) < 0.55;
+    if (isBelly || isEyePatch) return [0.95, 0.97, 1.0];
+    if (isSaddle) return [0.58, 0.64, 0.72];
+    return [0.09, 0.11, 0.15];
+  });
+}
+
+function buildMantaGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const core = new THREE.SphereGeometry(0.65, 10, 7);
+  core.scale(1.15, 0.22, 1.65);
+  for (const side of [-1, 1]) {
+    const wing = new THREE.ConeGeometry(0.95, 2.6, 4);
+    wing.rotateZ(-side * Math.PI / 2);
+    wing.scale(1.0, 0.12, 1.2);
+    wing.rotateY(side * 0.22);
+    wing.translate(side * 1.45, 0.02, 0.08);
+    const horn = new THREE.ConeGeometry(0.12, 0.65, 5);
+    horn.rotateX(Math.PI / 2);
+    horn.translate(side * 0.38, -0.02, 1.15);
+    parts.push(wing, horn);
+  }
+  const whip = new THREE.CylinderGeometry(0.02, 0.07, 2.2, 5);
+  whip.rotateX(Math.PI / 2);
+  whip.translate(0, -0.02, -1.95);
+  parts.push(core, whip);
+  const merged = safeMergeGeometries(parts);
+  parts.forEach((p) => p.dispose());
+  return paintVertexPattern(merged, (_x, y) => (y < -0.02 ? [0.85, 0.9, 0.94] : [0.16, 0.24, 0.34]));
+}
+
+function buildTurtleGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const shell = new THREE.SphereGeometry(0.68, 10, 7);
+  shell.scale(0.92, 0.44, 1.18);
+  shell.translate(0, 0.08, 0);
+  const head = new THREE.SphereGeometry(0.22, 8, 6);
+  head.scale(0.85, 0.78, 1.25);
+  head.translate(0, 0.05, 0.92);
+  for (const side of [-1, 1]) {
+    const fFlip = new THREE.BoxGeometry(0.92, 0.08, 0.34);
+    fFlip.rotateY(side * 0.38);
+    fFlip.translate(side * 0.72, -0.02, 0.36);
+    const rFlip = new THREE.BoxGeometry(0.46, 0.07, 0.24);
+    rFlip.rotateY(-side * 0.32);
+    rFlip.translate(side * 0.44, -0.04, -0.68);
+    parts.push(fFlip, rFlip);
+  }
+  parts.push(shell, head);
+  const merged = safeMergeGeometries(parts);
+  parts.forEach((p) => p.dispose());
+  return paintVertexPattern(merged, (x, y, z) => {
+    const scute = Math.sin(x * 7.5) * Math.cos(z * 7.5);
+    if (y > 0.06 && Math.hypot(x, z) < 0.72) {
+      return scute > 0.15 ? [0.24, 0.44, 0.28] : [0.38, 0.34, 0.2];
+    }
+    return [0.36, 0.54, 0.34];
+  });
 }
 
 function buildDolphinGeometry(): THREE.BufferGeometry {
@@ -455,13 +707,180 @@ function buildFishGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * Anatomically sculpted quadruped torso + shoulder/haunch muscle sockets + head/ears/tail/antlers.
- * Every species is built around exact hip & shoulder socket coordinates so legs NEVER detach.
+ * Anatomically sculpted terrestrial species meshes (14 distinct species!),
+ * built around exact hip & shoulder socket coordinates with organic vertex shading patterns.
  */
-function buildQuadrupedBodyGeometry(kind: LandSpecies): THREE.BufferGeometry {
+function buildLandSpeciesBodyGeometry(kind: LandSpecies): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
 
-  if (kind === 'bear') {
+  if (kind === 'elephant') {
+    const torso = new THREE.SphereGeometry(1.25, 12, 9);
+    torso.scale(0.95, 0.95, 1.42);
+    torso.translate(0, 2.05, 0);
+    const head = new THREE.SphereGeometry(0.76, 10, 8);
+    head.translate(0, 2.38, 1.56);
+    const trunkTop = new THREE.CylinderGeometry(0.22, 0.34, 1.1, 8);
+    trunkTop.rotateX(0.35);
+    trunkTop.translate(0, 1.82, 2.18);
+    const trunkTip = new THREE.CylinderGeometry(0.11, 0.21, 1.05, 8);
+    trunkTip.rotateX(-0.18);
+    trunkTip.translate(0, 0.96, 2.24);
+    for (const side of [-1, 1]) {
+      const ear = new THREE.SphereGeometry(0.68, 8, 6);
+      ear.scale(0.18, 1.08, 0.88);
+      ear.rotateY(side * 0.38);
+      ear.translate(side * 0.86, 2.42, 1.46);
+      const tusk = new THREE.ConeGeometry(0.09, 1.25, 7);
+      tusk.rotateX(Math.PI * 0.38);
+      tusk.rotateZ(-side * 0.16);
+      tusk.translate(side * 0.34, 1.85, 2.38);
+      parts.push(ear, tusk);
+    }
+    const tail = new THREE.CylinderGeometry(0.05, 0.08, 1.1, 5);
+    tail.rotateX(-0.22);
+    tail.translate(0, 1.65, -1.78);
+    parts.push(torso, head, trunkTop, trunkTip, tail);
+  } else if (kind === 'rhino') {
+    const torso = new THREE.SphereGeometry(0.95, 12, 9);
+    torso.scale(0.94, 0.88, 1.62);
+    torso.translate(0, 1.38, 0);
+    const shoulder = new THREE.SphereGeometry(0.78, 10, 8);
+    shoulder.translate(0, 1.54, 0.82);
+    const head = new THREE.CylinderGeometry(0.32, 0.56, 1.15, 8);
+    head.rotateX(Math.PI / 2 + 0.18);
+    head.translate(0, 1.34, 1.72);
+    const bigHorn = new THREE.ConeGeometry(0.14, 0.78, 7);
+    bigHorn.rotateX(0.32);
+    bigHorn.translate(0, 1.62, 2.22);
+    const smallHorn = new THREE.ConeGeometry(0.1, 0.38, 6);
+    smallHorn.rotateX(0.2);
+    smallHorn.translate(0, 1.64, 1.86);
+    const tail = new THREE.CylinderGeometry(0.04, 0.06, 0.72, 5);
+    tail.rotateX(-0.25);
+    tail.translate(0, 1.15, -1.52);
+    parts.push(torso, shoulder, head, bigHorn, smallHorn, tail);
+  } else if (kind === 'lion') {
+    const torso = new THREE.SphereGeometry(0.5, 11, 8);
+    torso.scale(0.84, 0.82, 1.78);
+    torso.translate(0, 0.98, 0);
+    const mane = new THREE.SphereGeometry(0.54, 10, 8);
+    mane.scale(0.96, 1.05, 0.92);
+    mane.translate(0, 1.18, 0.78);
+    const head = new THREE.SphereGeometry(0.3, 9, 7);
+    head.scale(0.92, 0.88, 1.18);
+    head.translate(0, 1.2, 1.18);
+    const tail = new THREE.CylinderGeometry(0.045, 0.06, 1.02, 6);
+    tail.rotateX(-0.55);
+    tail.translate(0, 0.84, -1.14);
+    const tuft = new THREE.SphereGeometry(0.11, 6, 5);
+    tuft.translate(0, 0.44, -1.52);
+    parts.push(torso, mane, head, tail, tuft);
+  } else if (kind === 'zebra' || kind === 'horse') {
+    const chest = new THREE.SphereGeometry(0.56, 12, 9);
+    chest.scale(0.86, 0.9, 1.68);
+    chest.translate(0, 1.32, 0);
+    const neck = new THREE.CylinderGeometry(0.2, 0.34, 0.92, 8);
+    neck.rotateX(0.45);
+    neck.translate(0, 1.76, 0.84);
+    const mane = new THREE.BoxGeometry(0.08, 0.78, 0.24);
+    mane.rotateX(0.45);
+    mane.translate(0, 1.88, 0.66);
+    const head = new THREE.CylinderGeometry(0.12, 0.22, 0.68, 8);
+    head.rotateX(Math.PI / 2 + 0.25);
+    head.translate(0, 2.08, 1.24);
+    for (const side of [-1, 1]) {
+      const ear = new THREE.ConeGeometry(0.06, 0.22, 5);
+      ear.translate(side * 0.12, 2.32, 1.02);
+      parts.push(ear);
+    }
+    const tail = new THREE.ConeGeometry(0.12, 0.85, 6);
+    tail.rotateX(0.32);
+    tail.translate(0, 0.98, -1.04);
+    parts.push(chest, neck, mane, head, tail);
+  } else if (kind === 'wolf') {
+    const torso = new THREE.SphereGeometry(0.38, 10, 7);
+    torso.scale(0.8, 0.82, 1.72);
+    torso.translate(0, 0.74, 0);
+    const neck = new THREE.CylinderGeometry(0.16, 0.24, 0.46, 7);
+    neck.rotateX(0.48);
+    neck.translate(0, 0.94, 0.56);
+    const head = new THREE.ConeGeometry(0.19, 0.54, 7);
+    head.rotateX(Math.PI / 2 + 0.08);
+    head.translate(0, 1.04, 0.88);
+    for (const side of [-1, 1]) {
+      const ear = new THREE.ConeGeometry(0.06, 0.2, 4);
+      ear.translate(side * 0.12, 1.22, 0.68);
+      parts.push(ear);
+    }
+    const tail = new THREE.ConeGeometry(0.13, 0.68, 6);
+    tail.rotateX(-1.05);
+    tail.translate(0, 0.68, -0.84);
+    parts.push(torso, neck, head, tail);
+  } else if (kind === 'cow') {
+    const torso = new THREE.SphereGeometry(0.68, 12, 8);
+    torso.scale(0.96, 0.92, 1.56);
+    torso.translate(0, 1.24, 0);
+    const head = new THREE.BoxGeometry(0.44, 0.42, 0.68);
+    head.translate(0, 1.38, 1.22);
+    for (const side of [-1, 1]) {
+      const horn = new THREE.ConeGeometry(0.055, 0.42, 5);
+      horn.rotateZ(-side * 0.85);
+      horn.rotateX(0.25);
+      horn.translate(side * 0.34, 1.62, 1.15);
+      parts.push(horn);
+    }
+    const tail = new THREE.CylinderGeometry(0.035, 0.045, 0.78, 5);
+    tail.rotateX(-0.18);
+    tail.translate(0, 0.95, -1.1);
+    parts.push(torso, head, tail);
+  } else if (kind === 'gorilla') {
+    const torso = new THREE.SphereGeometry(0.62, 11, 8);
+    torso.scale(1.06, 1.18, 0.95);
+    torso.rotateX(0.42);
+    torso.translate(0, 1.12, 0.08);
+    const head = new THREE.SphereGeometry(0.32, 9, 7);
+    head.scale(0.95, 1.08, 1.04);
+    head.translate(0, 1.66, 0.56);
+    const crest = new THREE.SphereGeometry(0.2, 7, 5);
+    crest.translate(0, 1.88, 0.48);
+    parts.push(torso, head, crest);
+  } else if (kind === 'crocodile') {
+    const body = new THREE.SphereGeometry(0.46, 10, 7);
+    body.scale(1.12, 0.48, 2.35);
+    body.translate(0, 0.28, 0);
+    const snout = new THREE.BoxGeometry(0.42, 0.22, 1.28);
+    snout.translate(0, 0.24, 1.48);
+    const tail = new THREE.ConeGeometry(0.36, 2.15, 7);
+    tail.rotateX(-Math.PI / 2);
+    tail.scale(0.88, 0.55, 1.0);
+    tail.translate(0, 0.22, -1.85);
+    for (const side of [-1, 1]) {
+      for (const lz of [-0.62, 0.55]) {
+        const limb = new THREE.BoxGeometry(0.46, 0.16, 0.24);
+        limb.translate(side * 0.54, 0.12, lz);
+        parts.push(limb);
+      }
+    }
+    parts.push(body, snout, tail);
+  } else if (kind === 'penguin') {
+    const torso = new THREE.SphereGeometry(0.34, 10, 8);
+    torso.scale(0.88, 1.56, 0.84);
+    torso.translate(0, 0.62, 0);
+    const head = new THREE.SphereGeometry(0.22, 9, 7);
+    head.translate(0, 1.18, 0.04);
+    const beak = new THREE.ConeGeometry(0.06, 0.24, 5);
+    beak.rotateX(Math.PI / 2 + 0.15);
+    beak.translate(0, 1.15, 0.28);
+    for (const side of [-1, 1]) {
+      const flipper = new THREE.BoxGeometry(0.08, 0.48, 0.18);
+      flipper.rotateZ(-side * 0.28);
+      flipper.translate(side * 0.34, 0.66, 0);
+      const foot = new THREE.BoxGeometry(0.14, 0.06, 0.24);
+      foot.translate(side * 0.14, 0.03, 0.08);
+      parts.push(flipper, foot);
+    }
+    parts.push(torso, head, beak);
+  } else if (kind === 'bear') {
     const ribcage = new THREE.SphereGeometry(0.68, 12, 9);
     ribcage.scale(0.96, 0.88, 1.48);
     ribcage.translate(0, 1.12, 0.02);
@@ -538,6 +957,7 @@ function buildQuadrupedBodyGeometry(kind: LandSpecies): THREE.BufferGeometry {
     tail.translate(0, 1.08, -1.04);
     parts.push(chest, haunch, shoulder, hump, neckLow, neckUp, head, earL, earR, tail);
   } else {
+    // Deer
     const chest = new THREE.SphereGeometry(0.44, 12, 9);
     chest.scale(0.86, 0.88, 1.68);
     chest.translate(0, 1.08, 0.0);
@@ -587,7 +1007,48 @@ function buildQuadrupedBodyGeometry(kind: LandSpecies): THREE.BufferGeometry {
 
   const merged = safeMergeGeometries(parts);
   parts.forEach((p) => p.dispose());
-  return perturbGeometryWatertight(merged, { amplitudeX: 0.02, amplitudeY: 0.018, amplitudeZ: 0.02, seed: 77 });
+  const organic = perturbGeometryWatertight(merged, {
+    amplitudeX: 0.018,
+    amplitudeY: 0.016,
+    amplitudeZ: 0.018,
+    seed: 77 + kind.length * 13,
+  });
+
+  // Paint distinctive per-vertex coat markings (Zebra stripes, Giraffe reticulations, Penguin tuxedo, Elephant ivory tusks, Lion mane)
+  return paintVertexPattern(organic, (x, y, z) => {
+    if (kind === 'zebra') {
+      const stripe = Math.sin(z * 16.5 + y * 5.0) > 0.05;
+      return stripe ? [0.96, 0.96, 0.96] : [0.14, 0.14, 0.16];
+    }
+    if (kind === 'giraffe') {
+      const spot = Math.sin(x * 8.5) * Math.sin(y * 7.2) * Math.cos(z * 8.2);
+      return spot > 0.12 ? [0.58, 0.36, 0.16] : [0.98, 0.84, 0.54];
+    }
+    if (kind === 'penguin') {
+      if (z > 0.18 && y > 1.05) return [0.96, 0.62, 0.14]; // Beak
+      if (y < 0.08) return [0.92, 0.58, 0.14]; // Feet
+      return z > 0.06 && y < 1.02 ? [0.96, 0.97, 0.99] : [0.12, 0.14, 0.19]; // Tuxedo belly vs black back
+    }
+    if (kind === 'elephant') {
+      if (z > 2.05 && Math.abs(x) > 0.2 && y > 1.35 && y < 2.2) return [0.98, 0.95, 0.84]; // Ivory tusks!
+      return [0.88, 0.88, 0.9];
+    }
+    if (kind === 'lion') {
+      if (z > 0.42 && z < 1.08 && y > 0.86) return [0.52, 0.34, 0.18]; // Rich dark mane
+      return [0.96, 0.86, 0.68];
+    }
+    if (kind === 'cow') {
+      const patch = Math.sin(x * 4.2 + z * 3.1) * Math.cos(y * 4.5 - z * 2.2);
+      return patch > 0.25 ? [0.22, 0.2, 0.19] : [0.96, 0.95, 0.93];
+    }
+    if (kind === 'gorilla') {
+      // Silverback saddle highlight!
+      return y > 1.0 && z < 0.15 && Math.abs(x) < 0.45 ? [0.74, 0.76, 0.8] : [0.22, 0.22, 0.24];
+    }
+    // Natural countershading (slightly lighter underbelly, deeper back)
+    const shade = THREE.MathUtils.clamp(0.84 + y * 0.06, 0.78, 1.04);
+    return [shade, shade, shade];
+  });
 }
 
 function buildSculptedLegGeometry(): THREE.BufferGeometry {
@@ -605,54 +1066,75 @@ function buildSculptedLegGeometry(): THREE.BufferGeometry {
   return merged;
 }
 
-// ==================== GEOGRAPHIC HABITAT VALIDATION HELPERS ====================
+// ==================== MULTI-SPECIES ECOSYSTEM RESOLUTION ====================
 
-function resolveLandSpeciesForBiome(biome: InfiniteBiomeKind): LandSpecies | null {
-  switch (biome) {
-    case 'forest':
-    case 'rainforest':
-    case 'farmland':
-    case 'canyon':
-      return 'deer';
-    case 'desert':
-      return 'camel';
-    case 'savanna':
-      return 'giraffe';
-    case 'tundra':
-    case 'mountains':
-      return 'bear';
-    default:
-      return null;
-  }
+const BIOME_LAND_POOLS: Partial<Record<InfiniteBiomeKind, readonly LandSpecies[]>> = {
+  savanna: ['giraffe', 'elephant', 'zebra', 'lion', 'rhino', 'crocodile'],
+  forest: ['deer', 'wolf', 'bear', 'horse'],
+  rainforest: ['gorilla', 'crocodile', 'elephant', 'lion', 'deer'],
+  farmland: ['cow', 'horse', 'deer'],
+  desert: ['camel', 'wolf', 'deer'],
+  mountains: ['bear', 'wolf', 'deer', 'horse'],
+  tundra: ['penguin', 'bear', 'wolf'],
+  canyon: ['deer', 'wolf', 'lion', 'horse'],
+};
+
+function resolveLandSpeciesForBiome(biome: InfiniteBiomeKind, seedIdx: number): LandSpecies | null {
+  const pool = BIOME_LAND_POOLS[biome];
+  if (!pool || pool.length === 0) return null;
+  return pool[Math.abs(seedIdx) % pool.length];
 }
 
 function resolveCoatColor(species: LandSpecies, biome: InfiniteBiomeKind, seedIdx: number): string {
-  const vary = seedIdx % 3;
-  if (species === 'bear') {
-    if (biome === 'tundra') return vary === 0 ? '#eef2f6' : vary === 1 ? '#e2e8f0' : '#f1f5f9';
-    return vary === 0 ? '#5c4033' : vary === 1 ? '#4a3225' : '#6b4c3b';
+  const vary = seedIdx % 4;
+  switch (species) {
+    case 'bear':
+      if (biome === 'tundra') return ['#f1f5f9', '#e2e8f0', '#f8fafc', '#e6edf5'][vary];
+      return ['#5c4033', '#4a3225', '#6b4c3b', '#3d281e'][vary];
+    case 'camel':
+      return ['#c89b62', '#b88950', '#d6ad78', '#be9157'][vary];
+    case 'giraffe':
+      return ['#f5d08a', '#e8c174', '#fcd896', '#dfb668'][vary];
+    case 'elephant':
+      return ['#7d8084', '#6d7176', '#8a8984', '#74706c'][vary];
+    case 'rhino':
+      return ['#74787c', '#64686d', '#807d78', '#5e6267'][vary];
+    case 'lion':
+      return biome === 'rainforest'
+        ? ['#d69e4a', '#c98f3a', '#dfb05e', '#b87f32'][vary] // Jungle big cat
+        : ['#d9a65a', '#c89448', '#e2b46b', '#bf8a40'][vary];
+    case 'zebra':
+      return ['#ffffff', '#f8f8f5', '#f4f2ee', '#fcfcfc'][vary];
+    case 'wolf':
+      if (biome === 'tundra') return ['#e5ebf0', '#d8e0e8', '#f1f5f9', '#cbd5e1'][vary];
+      if (biome === 'desert') return ['#d4a46a', '#c49258', '#deb47e', '#b8864c'][vary];
+      return ['#646b72', '#52575e', '#786e64', '#484d52'][vary];
+    case 'cow':
+      return ['#ffffff', '#e6d8c8', '#c9a684', '#f2efe9'][vary];
+    case 'horse':
+      return ['#7c4a2d', '#3a2b22', '#c89862', '#d8d4cc'][vary];
+    case 'gorilla':
+      return ['#c8cbd0', '#b8bcc2', '#d2d4d8', '#adb1b8'][vary];
+    case 'crocodile':
+      return ['#485e3b', '#3b5030', '#546944', '#3f5434'][vary];
+    case 'penguin':
+      return ['#ffffff', '#f8fafc', '#f1f5f9', '#ffffff'][vary];
+    default:
+      return ['#9c6b43', '#875938', '#ad7a50', '#7a4f30'][vary];
   }
-  if (species === 'camel') {
-    return vary === 0 ? '#c89b62' : vary === 1 ? '#b88950' : '#d6ad78';
-  }
-  if (species === 'giraffe') {
-    return vary === 0 ? '#d9a441' : vary === 1 ? '#c99334' : '#e2b355';
-  }
-  // Deer: tawny russet / forest chestnut / canyon buck
-  return vary === 0 ? '#9c6b43' : vary === 1 ? '#875938' : '#ad7a50';
 }
 
 function resolveBirdColor(biome: InfiniteBiomeKind, seedIdx: number): string {
-  if (biome === 'ocean') return seedIdx % 2 === 0 ? '#f8fafc' : '#cbd5e1'; // Seagulls
+  if (biome === 'ocean') return ['#f8fafc', '#e2e8f0', '#cbd5e1', '#f1f5f9'][seedIdx % 4];
   if (biome === 'rainforest') {
-    const macaw = ['#ef4444', '#22c55e', '#3b82f6', '#eab308'];
-    return macaw[seedIdx % macaw.length];
+    return ['#ef4444', '#22c55e', '#3b82f6', '#eab308', '#f97316', '#ec4899'][seedIdx % 6];
   }
+  if (biome === 'savanna') return ['#f8fafc', '#d97706', '#334155', '#fb7185'][seedIdx % 4];
   if (biome === 'canyon' || biome === 'mountains') {
-    return seedIdx % 2 === 0 ? '#4b3629' : '#33261d'; // Golden & mountain eagles
+    return ['#4b3629', '#33261d', '#6b4f3a', '#261c15'][seedIdx % 4];
   }
-  if (biome === 'tundra') return '#f1f5f9'; // Snowy owls / arctic terns
-  return seedIdx % 3 === 0 ? '#f8fafc' : seedIdx % 3 === 1 ? '#645242' : '#cbd5e1';
+  if (biome === 'tundra') return '#f1f5f9';
+  return ['#f8fafc', '#645242', '#cbd5e1', '#475569'][seedIdx % 4];
 }
 
 function wrapAngleDiff(target: number, current: number): number {
@@ -664,35 +1146,45 @@ function wrapAngleDiff(target: number, current: number): number {
 
 const SPECIES_RIG_SPEC: Record<
   LandSpecies,
-  { hipY: number; legScaleY: number; legXOff: number; frontZOff: number; rearZOff: number }
+  { hipY: number; legScaleY: number; legThickness: number; legXOff: number; frontZOff: number; rearZOff: number; hasLegs: boolean }
 > = {
-  deer: { hipY: 1.0, legScaleY: 0.98, legXOff: 0.24, frontZOff: 0.5, rearZOff: -0.52 },
-  camel: { hipY: 1.35, legScaleY: 1.34, legXOff: 0.24, frontZOff: 0.6, rearZOff: -0.62 },
-  giraffe: { hipY: 1.9, legScaleY: 1.88, legXOff: 0.28, frontZOff: 0.56, rearZOff: -0.64 },
-  bear: { hipY: 1.02, legScaleY: 1.0, legXOff: 0.38, frontZOff: 0.6, rearZOff: -0.6 },
+  deer: { hipY: 1.0, legScaleY: 0.98, legThickness: 0.95, legXOff: 0.24, frontZOff: 0.5, rearZOff: -0.52, hasLegs: true },
+  camel: { hipY: 1.35, legScaleY: 1.34, legThickness: 1.05, legXOff: 0.24, frontZOff: 0.6, rearZOff: -0.62, hasLegs: true },
+  giraffe: { hipY: 1.9, legScaleY: 1.88, legThickness: 1.05, legXOff: 0.28, frontZOff: 0.56, rearZOff: -0.64, hasLegs: true },
+  bear: { hipY: 1.02, legScaleY: 1.0, legThickness: 1.55, legXOff: 0.38, frontZOff: 0.6, rearZOff: -0.6, hasLegs: true },
+  elephant: { hipY: 1.65, legScaleY: 1.64, legThickness: 2.35, legXOff: 0.62, frontZOff: 0.88, rearZOff: -0.92, hasLegs: true },
+  rhino: { hipY: 1.15, legScaleY: 1.14, legThickness: 1.85, legXOff: 0.46, frontZOff: 0.78, rearZOff: -0.82, hasLegs: true },
+  lion: { hipY: 0.92, legScaleY: 0.9, legThickness: 1.15, legXOff: 0.25, frontZOff: 0.54, rearZOff: -0.58, hasLegs: true },
+  zebra: { hipY: 1.24, legScaleY: 1.22, legThickness: 1.0, legXOff: 0.24, frontZOff: 0.58, rearZOff: -0.6, hasLegs: true },
+  horse: { hipY: 1.26, legScaleY: 1.24, legThickness: 1.04, legXOff: 0.25, frontZOff: 0.6, rearZOff: -0.62, hasLegs: true },
+  wolf: { hipY: 0.7, legScaleY: 0.68, legThickness: 0.85, legXOff: 0.18, frontZOff: 0.42, rearZOff: -0.44, hasLegs: true },
+  cow: { hipY: 1.12, legScaleY: 1.1, legThickness: 1.28, legXOff: 0.34, frontZOff: 0.64, rearZOff: -0.64, hasLegs: true },
+  gorilla: { hipY: 0.96, legScaleY: 0.96, legThickness: 1.48, legXOff: 0.44, frontZOff: 0.42, rearZOff: -0.34, hasLegs: true },
+  crocodile: { hipY: 0.2, legScaleY: 0.2, legThickness: 1.0, legXOff: 0.3, frontZOff: 0.4, rearZOff: -0.4, hasLegs: false },
+  penguin: { hipY: 0.2, legScaleY: 0.2, legThickness: 1.0, legXOff: 0.15, frontZOff: 0, rearZOff: 0, hasLegs: false },
 };
 
 /**
- * TerraFlightEngine Procedural Wildlife Management System:
- * - Procedurally spawns biome-specific wildlife per exact world coordinate (x, z) so adjacent biomes
- *   simultaneously host their own native species (e.g., Ocean Sharks patrolling offshore while Forest Deer
- *   roam coastal woods, Polar Bears in Tundra, Grizzly Bears in Alps, Camels in Sahara, Giraffes in Savanna).
- * - Enforces strict per-animal geographic boundaries via home-territory anchors, urban exclusion perimeters,
- *   water-depth/slope gating, and look-ahead boundary steering so animals NEVER cross into cities or invalid biomes.
+ * TerraFlightEngine High-Density Procedural Wildlife System (760+ GPU-instanced animals, 22 species!):
+ * - Dynamic per-species compact instance counts (`mesh.count = activeIdx`) keep Quest 3 GPU cost minimal!
+ * - Every animal uses organic procedural fur/hide micro-texturing (`textures.animalHide`) + vertex patterns.
  */
 export class WildlifeManager implements WildlifeSystemHandle {
   public readonly group: THREE.Group;
   public readonly totalCount: number;
   public activeCount = 0;
 
-  private readonly BIRD_COUNT = 64;
-  private readonly SHARK_COUNT = 18;
-  private readonly DOLPHIN_COUNT = 22;
-  private readonly WHALE_COUNT = 6;
-  private readonly FISH_SCHOOL_COUNT = 6;
-  private readonly FISH_PER_SCHOOL = 15;
-  private readonly FISH_COUNT = 90;
-  private readonly LAND_COUNT = 48;
+  private readonly BIRD_COUNT = 148;
+  private readonly SHARK_COUNT = 26;
+  private readonly ORCA_COUNT = 18;
+  private readonly DOLPHIN_COUNT = 32;
+  private readonly WHALE_COUNT = 12;
+  private readonly MANTA_COUNT = 28;
+  private readonly TURTLE_COUNT = 28;
+  private readonly FISH_SCHOOL_COUNT = 14;
+  private readonly FISH_PER_SCHOOL = 22;
+  private readonly FISH_COUNT = 308;
+  private readonly LAND_COUNT = 220;
 
   private birdGeos: { body: THREE.BufferGeometry; leftWing: THREE.BufferGeometry; rightWing: THREE.BufferGeometry };
   private birdMat: THREE.MeshStandardMaterial;
@@ -702,37 +1194,44 @@ export class WildlifeManager implements WildlifeSystemHandle {
   private birds: BirdAgent[] = [];
 
   private sharkGeo: THREE.BufferGeometry;
+  private orcaGeo: THREE.BufferGeometry;
   private dolphinGeo: THREE.BufferGeometry;
   private whaleGeo: THREE.BufferGeometry;
+  private mantaGeo: THREE.BufferGeometry;
+  private turtleGeo: THREE.BufferGeometry;
   private fishGeo: THREE.BufferGeometry;
   private spoutGeo: THREE.BufferGeometry;
   private sharkMat: THREE.MeshStandardMaterial;
+  private orcaMat: THREE.MeshStandardMaterial;
   private dolphinMat: THREE.MeshStandardMaterial;
   private whaleMat: THREE.MeshStandardMaterial;
+  private mantaMat: THREE.MeshStandardMaterial;
+  private turtleMat: THREE.MeshStandardMaterial;
   private fishMat: THREE.MeshStandardMaterial;
   private spoutMat: THREE.MeshBasicMaterial;
   private sharkInst: THREE.InstancedMesh;
+  private orcaInst: THREE.InstancedMesh;
   private dolphinInst: THREE.InstancedMesh;
   private whaleInst: THREE.InstancedMesh;
+  private mantaInst: THREE.InstancedMesh;
+  private turtleInst: THREE.InstancedMesh;
   private spoutInst: THREE.InstancedMesh;
   private fishInst: THREE.InstancedMesh;
   private sharks: MarineAgent[] = [];
+  private orcas: MarineAgent[] = [];
   private dolphins: MarineAgent[] = [];
   private whales: MarineAgent[] = [];
+  private mantas: MarineAgent[] = [];
+  private turtles: MarineAgent[] = [];
   private fishSchools: FishSchool[] = [];
   private fishList: FishAgent[] = [];
 
-  private deerGeo: THREE.BufferGeometry;
-  private camelGeo: THREE.BufferGeometry;
-  private giraffeGeo: THREE.BufferGeometry;
-  private bearGeo: THREE.BufferGeometry;
+  private landGeos: Record<LandSpecies, THREE.BufferGeometry>;
+  private landMeshes: Record<LandSpecies, THREE.InstancedMesh>;
+  private speciesActiveWriteIdx: Record<LandSpecies, number>;
   private legGeo: THREE.BufferGeometry;
   private landMat: THREE.MeshStandardMaterial;
   private legMat: THREE.MeshStandardMaterial;
-  private deerMesh: THREE.InstancedMesh;
-  private camelMesh: THREE.InstancedMesh;
-  private giraffeMesh: THREE.InstancedMesh;
-  private bearMesh: THREE.InstancedMesh;
   private legInst: THREE.InstancedMesh;
   private landAnimals: LandAnimalAgent[] = [];
 
@@ -756,20 +1255,30 @@ export class WildlifeManager implements WildlifeSystemHandle {
     birds: 0,
   };
 
-  constructor() {
+  constructor(textures?: ProceduralTextureBundle) {
     this.group = new THREE.Group();
     this.group.name = 'TerraWildlifeManagementSystem';
     this.totalCount =
       this.BIRD_COUNT +
       this.SHARK_COUNT +
+      this.ORCA_COUNT +
       this.DOLPHIN_COUNT +
       this.WHALE_COUNT +
+      this.MANTA_COUNT +
+      this.TURTLE_COUNT +
       this.FISH_COUNT +
       this.LAND_COUNT;
 
-    // 1. Sky Birds (biome-tinted plumage via instanceColor)
+    const hideMap = textures?.animalHide ?? null;
+
+    // 1. Sky Birds (148 biome-adapted birds)
     this.birdGeos = buildBirdGeometries();
-    this.birdMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.72, metalness: 0.05 });
+    this.birdMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      map: hideMap,
+      roughness: 0.72,
+      metalness: 0.05,
+    });
     this.birdBodies = new THREE.InstancedMesh(this.birdGeos.body, this.birdMat, this.BIRD_COUNT);
     this.birdWingsL = new THREE.InstancedMesh(this.birdGeos.leftWing, this.birdMat, this.BIRD_COUNT);
     this.birdWingsR = new THREE.InstancedMesh(this.birdGeos.rightWing, this.birdMat, this.BIRD_COUNT);
@@ -780,19 +1289,19 @@ export class WildlifeManager implements WildlifeSystemHandle {
 
     for (let i = 0; i < this.BIRD_COUNT; i++) {
       const a = (i / this.BIRD_COUNT) * Math.PI * 2;
-      const flockCluster = Math.floor(i / 8);
+      const flockCluster = Math.floor(i / 10);
       this.birds.push({
         homeX: 0,
         homeZ: 0,
         biome: 'forest',
-        altitude: 44 + (i % 7) * 24 + ((i * 19) % 35),
-        orbitRadius: 48 + (i % 8) * 14 + flockCluster * 16,
+        altitude: 38 + (i % 9) * 22 + ((i * 19) % 42),
+        orbitRadius: 42 + (i % 10) * 14 + flockCluster * 12,
         angle: a,
-        angularSpeed: (0.14 + ((i * 7) % 13) * 0.012) * (i % 2 === 0 ? 1 : -1),
+        angularSpeed: (0.13 + ((i * 7) % 13) * 0.012) * (i % 2 === 0 ? 1 : -1),
         flapPhase: (i * 1.13) % (Math.PI * 2),
-        flapFreq: 4.5 + ((i * 11) % 10) * 0.3,
-        scale: 0.9 + ((i * 5) % 10) * 0.11,
-        bank: 0.18 + ((i * 3) % 7) * 0.025,
+        flapFreq: 4.4 + ((i * 11) % 10) * 0.3,
+        scale: 0.85 + ((i * 5) % 10) * 0.12,
+        bank: 0.16 + ((i * 3) % 7) * 0.025,
         active: false,
       });
       this._tmpColor.set('#e2e8f0');
@@ -801,17 +1310,23 @@ export class WildlifeManager implements WildlifeSystemHandle {
       this.birdWingsR.setColorAt(i, this._tmpColor);
     }
 
-    // 2. Marine Wildlife: Ocean Sharks, Dolphins, Great Whales, Fish Schools
+    // 2. Marine Wildlife: Sharks, Orcas, Dolphins, Great Whales, Manta Rays, Sea Turtles, 308 Fish
     this.sharkGeo = buildSharkGeometry();
+    this.orcaGeo = buildOrcaGeometry();
     this.dolphinGeo = buildDolphinGeometry();
     this.whaleGeo = buildWhaleGeometry();
+    this.mantaGeo = buildMantaGeometry();
+    this.turtleGeo = buildTurtleGeometry();
     this.fishGeo = buildFishGeometry();
     this.spoutGeo = new THREE.ConeGeometry(0.85, 6.2, 6);
     this.spoutGeo.translate(0, 3.1, 0);
 
-    this.sharkMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.28, metalness: 0.22 });
-    this.dolphinMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.22, metalness: 0.28 });
-    this.whaleMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.32, metalness: 0.2 });
+    this.sharkMat = new THREE.MeshStandardMaterial({ color: '#ffffff', map: hideMap, roughness: 0.32, metalness: 0.2 });
+    this.orcaMat = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.24, metalness: 0.18 });
+    this.dolphinMat = new THREE.MeshStandardMaterial({ color: '#64748b', map: hideMap, roughness: 0.24, metalness: 0.26 });
+    this.whaleMat = new THREE.MeshStandardMaterial({ color: '#334155', map: hideMap, roughness: 0.34, metalness: 0.18 });
+    this.mantaMat = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.28, metalness: 0.22 });
+    this.turtleMat = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, map: hideMap, roughness: 0.56, metalness: 0.08 });
     this.fishMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.22, metalness: 0.62 });
     this.spoutMat = new THREE.MeshBasicMaterial({
       color: '#e0f2fe',
@@ -821,12 +1336,24 @@ export class WildlifeManager implements WildlifeSystemHandle {
     });
 
     this.sharkInst = new THREE.InstancedMesh(this.sharkGeo, this.sharkMat, this.SHARK_COUNT);
+    this.orcaInst = new THREE.InstancedMesh(this.orcaGeo, this.orcaMat, this.ORCA_COUNT);
     this.dolphinInst = new THREE.InstancedMesh(this.dolphinGeo, this.dolphinMat, this.DOLPHIN_COUNT);
     this.whaleInst = new THREE.InstancedMesh(this.whaleGeo, this.whaleMat, this.WHALE_COUNT);
+    this.mantaInst = new THREE.InstancedMesh(this.mantaGeo, this.mantaMat, this.MANTA_COUNT);
+    this.turtleInst = new THREE.InstancedMesh(this.turtleGeo, this.turtleMat, this.TURTLE_COUNT);
     this.spoutInst = new THREE.InstancedMesh(this.spoutGeo, this.spoutMat, this.WHALE_COUNT);
     this.fishInst = new THREE.InstancedMesh(this.fishGeo, this.fishMat, this.FISH_COUNT);
 
-    [this.sharkInst, this.dolphinInst, this.whaleInst, this.spoutInst, this.fishInst].forEach((im) => {
+    [
+      this.sharkInst,
+      this.orcaInst,
+      this.dolphinInst,
+      this.whaleInst,
+      this.mantaInst,
+      this.turtleInst,
+      this.spoutInst,
+      this.fishInst,
+    ].forEach((im) => {
       im.frustumCulled = false;
       this.group.add(im);
     });
@@ -853,6 +1380,25 @@ export class WildlifeManager implements WildlifeSystemHandle {
       this.sharkInst.setMatrixAt(i, this._zeroMat);
     }
     if (this.sharkInst.instanceColor) this.sharkInst.instanceColor.needsUpdate = true;
+
+    for (let i = 0; i < this.ORCA_COUNT; i++) {
+      this.orcas.push({
+        species: 'orca',
+        x: 0,
+        z: 0,
+        homeX: 0,
+        homeZ: 0,
+        heading: (i * 1.19) % (Math.PI * 2),
+        targetHeading: (i * 1.19) % (Math.PI * 2),
+        speed: 6.4 + (i % 4) * 0.8,
+        phase: i * 1.07,
+        cycleFreq: 0.48 + (i % 4) * 0.07,
+        scale: 1.25 + (i % 3) * 0.25,
+        cruiseDepth: 0.72,
+        active: false,
+      });
+      this.orcaInst.setMatrixAt(i, this._zeroMat);
+    }
 
     for (let i = 0; i < this.DOLPHIN_COUNT; i++) {
       this.dolphins.push({
@@ -893,6 +1439,44 @@ export class WildlifeManager implements WildlifeSystemHandle {
       this.spoutInst.setMatrixAt(i, this._zeroMat);
     }
 
+    for (let i = 0; i < this.MANTA_COUNT; i++) {
+      this.mantas.push({
+        species: 'manta',
+        x: 0,
+        z: 0,
+        homeX: 0,
+        homeZ: 0,
+        heading: (i * 2.09) % (Math.PI * 2),
+        targetHeading: (i * 2.09) % (Math.PI * 2),
+        speed: 4.8 + (i % 4) * 0.65,
+        phase: i * 0.83,
+        cycleFreq: 1.45 + (i % 3) * 0.22,
+        scale: 1.15 + (i % 4) * 0.22,
+        cruiseDepth: 0.9 + (i % 3) * 0.35,
+        active: false,
+      });
+      this.mantaInst.setMatrixAt(i, this._zeroMat);
+    }
+
+    for (let i = 0; i < this.TURTLE_COUNT; i++) {
+      this.turtles.push({
+        species: 'turtle',
+        x: 0,
+        z: 0,
+        homeX: 0,
+        homeZ: 0,
+        heading: (i * 1.53) % (Math.PI * 2),
+        targetHeading: (i * 1.53) % (Math.PI * 2),
+        speed: 2.6 + (i % 4) * 0.4,
+        phase: i * 0.94,
+        cycleFreq: 0.6 + (i % 3) * 0.12,
+        scale: 0.85 + (i % 4) * 0.18,
+        cruiseDepth: 0.45 + (i % 3) * 0.28,
+        active: false,
+      });
+      this.turtleInst.setMatrixAt(i, this._zeroMat);
+    }
+
     for (let s = 0; s < this.FISH_SCHOOL_COUNT; s++) {
       this.fishSchools.push({
         homeX: 0,
@@ -905,18 +1489,18 @@ export class WildlifeManager implements WildlifeSystemHandle {
       });
     }
 
-    const fishColors = ['#38bdf8', '#f59e0b', '#fb7185', '#34d399', '#e2e8f0'];
+    const fishColors = ['#38bdf8', '#f59e0b', '#fb7185', '#34d399', '#e2e8f0', '#facc15', '#a78bfa'];
     for (let i = 0; i < this.FISH_COUNT; i++) {
       const sIdx = Math.floor(i / this.FISH_PER_SCHOOL);
       const ang = (i % this.FISH_PER_SCHOOL) * 2.39996;
-      const rad = 2.0 + ((i % this.FISH_PER_SCHOOL) / this.FISH_PER_SCHOOL) * 7.5;
+      const rad = 1.8 + ((i % this.FISH_PER_SCHOOL) / this.FISH_PER_SCHOOL) * 9.5;
       this.fishList.push({
         schoolIdx: sIdx,
         ox: Math.cos(ang) * rad,
         oz: Math.sin(ang) * rad,
-        depth: 0.5 + (i % 5) * 0.24,
+        depth: 0.45 + (i % 6) * 0.22,
         phase: i * 0.73,
-        scale: 0.75 + (i % 4) * 0.18,
+        scale: 0.72 + (i % 4) * 0.18,
       });
       this._tmpColor.set(fishColors[i % fishColors.length]);
       this.fishInst.setColorAt(i, this._tmpColor);
@@ -924,27 +1508,47 @@ export class WildlifeManager implements WildlifeSystemHandle {
     }
     if (this.fishInst.instanceColor) this.fishInst.instanceColor.needsUpdate = true;
 
-    // 3. Multi-Biome Terrestrial Wildlife (simultaneous per-species coexistence!)
-    this.deerGeo = buildQuadrupedBodyGeometry('deer');
-    this.camelGeo = buildQuadrupedBodyGeometry('camel');
-    this.giraffeGeo = buildQuadrupedBodyGeometry('giraffe');
-    this.bearGeo = buildQuadrupedBodyGeometry('bear');
+    // 3. Multi-Biome Terrestrial Wildlife (220 simultaneous animals across 14 sculpted textured species!)
+    this.landMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      map: hideMap,
+      vertexColors: true,
+      roughness: 0.84,
+      metalness: 0.03,
+    });
+    this.legMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      map: hideMap,
+      roughness: 0.86,
+      metalness: 0.02,
+    });
     this.legGeo = buildSculptedLegGeometry();
 
-    // Neutral white base materials tinted per instance so multiple biomes & species render simultaneously
-    this.landMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.86, metalness: 0.02 });
-    this.legMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.88, metalness: 0.02 });
+    this.landGeos = {} as Record<LandSpecies, THREE.BufferGeometry>;
+    this.landMeshes = {} as Record<LandSpecies, THREE.InstancedMesh>;
+    this.speciesActiveWriteIdx = {} as Record<LandSpecies, number>;
 
-    this.deerMesh = new THREE.InstancedMesh(this.deerGeo, this.landMat, this.LAND_COUNT);
-    this.camelMesh = new THREE.InstancedMesh(this.camelGeo, this.landMat, this.LAND_COUNT);
-    this.giraffeMesh = new THREE.InstancedMesh(this.giraffeGeo, this.landMat, this.LAND_COUNT);
-    this.bearMesh = new THREE.InstancedMesh(this.bearGeo, this.landMat, this.LAND_COUNT);
+    const maxPerSpecies = 130; // Compact GPU buffer per species, packed dynamically via mesh.count!
+    for (const sp of ALL_LAND_SPECIES) {
+      const geo = buildLandSpeciesBodyGeometry(sp);
+      const im = new THREE.InstancedMesh(geo, this.landMat, maxPerSpecies);
+      im.frustumCulled = false;
+      im.count = 0;
+      this._tmpColor.set('#ffffff');
+      for (let k = 0; k < maxPerSpecies; k++) {
+        im.setColorAt(k, this._tmpColor);
+      }
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      this.group.add(im);
+      this.landGeos[sp] = geo;
+      this.landMeshes[sp] = im;
+      this.speciesActiveWriteIdx[sp] = 0;
+    }
+
     this.legInst = new THREE.InstancedMesh(this.legGeo, this.legMat, this.LAND_COUNT * 4);
-
-    [this.deerMesh, this.camelMesh, this.giraffeMesh, this.bearMesh, this.legInst].forEach((m) => {
-      m.frustumCulled = false;
-      this.group.add(m);
-    });
+    this.legInst.frustumCulled = false;
+    this.legInst.count = 0;
+    this.group.add(this.legInst);
 
     for (let i = 0; i < this.LAND_COUNT; i++) {
       this.landAnimals.push({
@@ -956,39 +1560,21 @@ export class WildlifeManager implements WildlifeSystemHandle {
         homeZ: 0,
         heading: (i * 1.91) % (Math.PI * 2),
         targetHeading: (i * 1.91) % (Math.PI * 2),
-        speed: 2.0 + (i % 5) * 0.42,
+        speed: 1.8 + (i % 6) * 0.45,
         walkPhase: i * 0.83,
-        grazeTimer: 1.5 + (i % 6) * 0.7,
-        scale: 0.88 + (i % 5) * 0.07,
+        grazeTimer: 1.2 + (i % 7) * 0.65,
+        scale: 0.84 + (i % 6) * 0.065,
         coatTint: new THREE.Color('#9c6b43'),
         legTint: new THREE.Color('#704c2f'),
         active: false,
       });
-      this._tmpColor.set('#9c6b43');
-      this.deerMesh.setColorAt(i, this._tmpColor);
-      this.camelMesh.setColorAt(i, this._tmpColor);
-      this.giraffeMesh.setColorAt(i, this._tmpColor);
-      this.bearMesh.setColorAt(i, this._tmpColor);
-      this.deerMesh.setMatrixAt(i, this._zeroMat);
-      this.camelMesh.setMatrixAt(i, this._zeroMat);
-      this.giraffeMesh.setMatrixAt(i, this._zeroMat);
-      this.bearMesh.setMatrixAt(i, this._zeroMat);
     }
     for (let l = 0; l < this.LAND_COUNT * 4; l++) {
       this._tmpColor.set('#704c2f');
       this.legInst.setColorAt(l, this._tmpColor);
-      this.legInst.setMatrixAt(l, this._zeroMat);
     }
-    [
-      this.birdBodies,
-      this.birdWingsL,
-      this.birdWingsR,
-      this.deerMesh,
-      this.camelMesh,
-      this.giraffeMesh,
-      this.bearMesh,
-      this.legInst,
-    ].forEach((mesh) => {
+    if (this.legInst.instanceColor) this.legInst.instanceColor.needsUpdate = true;
+    [this.birdBodies, this.birdWingsL, this.birdWingsR].forEach((mesh) => {
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     });
   }
@@ -997,10 +1583,6 @@ export class WildlifeManager implements WildlifeSystemHandle {
     return { ...this.stats };
   }
 
-  /**
-   * Core geographic boundary validator: checks biome match, urban exclusion perimeters,
-   * wilderness monument clearances, water depth (marine), and dry-land/slope constraints (land).
-   */
   private isPointInsideHabitat(
     species: WildlifeSpeciesId,
     x: number,
@@ -1015,7 +1597,6 @@ export class WildlifeManager implements WildlifeSystemHandle {
       return false;
     }
 
-    // Check hub exclusion perimeters at the animal's exact (x, z) coordinates
     if (rule.urbanExclusionRadius > 0) {
       const nearestHub = ctx.getNearestHubAt(x, z);
       const hubId = nearestHub.dest.id;
@@ -1038,7 +1619,6 @@ export class WildlifeManager implements WildlifeSystemHandle {
     }
 
     if (rule.domain === 'land') {
-      // 4-point 52m perimeter check ensures wild animals NEVER wander onto suburban streets or residential walls!
       const buf = 52;
       for (const [ox, oz] of [
         [buf, 0],
@@ -1051,7 +1631,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
       }
 
       const h = ctx.getGroundHeightAt(x, z);
-      if (ctx.hasWater && h <= ctx.waterLevel + 1.25) return false;
+      if (ctx.hasWater && h <= ctx.waterLevel + 1.15) return false;
       if (h < (rule.minGroundElevation ?? 0.45)) return false;
 
       if (checkSlope) {
@@ -1080,10 +1660,9 @@ export class WildlifeManager implements WildlifeSystemHandle {
     const px = ctx.playerPos.x;
     const pz = ctx.playerPos.z;
 
-    // Recycle out-of-range or inactive marine agents onto validated ocean coordinates
     if (!agent.active || Math.hypot(agent.x - px, agent.z - pz) > maxDistFromPlayer) {
       agent.active = false;
-      for (let attempt = 0; attempt < 6; attempt++) {
+      for (let attempt = 0; attempt < 5; attempt++) {
         const ang = (idx * 2.39996 + attempt * 1.0472 + ctx.elapsed * 0.04) % (Math.PI * 2);
         const dist = spawnMinR + (((idx * 7 + attempt * 13) % 17) / 17) * (spawnMaxR - spawnMinR);
         const sx = px + Math.cos(ang) * dist;
@@ -1103,10 +1682,8 @@ export class WildlifeManager implements WildlifeSystemHandle {
 
     if (!agent.active) return false;
 
-    // Gentle wandering patrol curve
     agent.targetHeading += Math.sin(ctx.elapsed * 0.35 + agent.phase) * 0.24 * ctx.dt;
 
-    // Look-ahead geographic boundary containment (shoreline, shallow shoals, urban harbours, territory edge)
     const lookDist = rule.lookAheadDistance;
     const probeX = agent.x + Math.sin(agent.heading) * lookDist;
     const probeZ = agent.z + Math.cos(agent.heading) * lookDist;
@@ -1116,7 +1693,6 @@ export class WildlifeManager implements WildlifeSystemHandle {
       distFromHome > rule.territoryRadius ||
       !this.isPointInsideHabitat(agent.species, probeX, probeZ, ctx, false)
     ) {
-      // Smoothly steer back toward validated home ocean interior
       const homeAngle = Math.atan2(agent.homeX - agent.x, agent.homeZ - agent.z);
       agent.targetHeading = homeAngle + Math.sin(agent.phase + ctx.elapsed * 0.5) * 0.35;
     }
@@ -1131,7 +1707,6 @@ export class WildlifeManager implements WildlifeSystemHandle {
       agent.x = nx;
       agent.z = nz;
     } else {
-      // Never step across coastline or biome boundary; pivot inward immediately
       agent.heading = Math.atan2(agent.homeX - agent.x, agent.homeZ - agent.z);
       agent.targetHeading = agent.heading;
       if (!this.isPointInsideHabitat(agent.species, agent.x, agent.z, ctx, false)) {
@@ -1157,21 +1732,25 @@ export class WildlifeManager implements WildlifeSystemHandle {
 
     let birdActive = 0;
     let sharkActive = 0;
+    let orcaActive = 0;
     let dolphinActive = 0;
     let whaleActive = 0;
+    let mantaActive = 0;
+    let turtleActive = 0;
     let fishActive = 0;
     let deerCount = 0;
     let camelCount = 0;
     let giraffeCount = 0;
     let bearCount = 0;
+    let otherLandCount = 0;
 
-    // ==================== 1. BIOME-ADAPTED SKY BIRDS ====================
+    // ==================== 1. BIOME-ADAPTED SKY BIRDS (148) ====================
     let birdColorsDirty = false;
     for (let i = 0; i < this.BIRD_COUNT; i++) {
       const b = this.birds[i];
-      if (!b.active || Math.hypot(b.homeX - px, b.homeZ - pz) > 920) {
+      if (!b.active || Math.hypot(b.homeX - px, b.homeZ - pz) > 960) {
         const ang = (i * 1.61803 + elapsed * 0.02) % (Math.PI * 2);
-        const dist = 110 + (i % 7) * 72;
+        const dist = 95 + (i % 9) * 68;
         b.homeX = px + Math.cos(ang) * dist;
         b.homeZ = pz + Math.sin(ang) * dist;
         b.biome = ctx.sampleBiomeAt(b.homeX, b.homeZ);
@@ -1187,7 +1766,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
       const bx = b.homeX + Math.cos(b.angle) * b.orbitRadius;
       const bz = b.homeZ + Math.sin(b.angle) * b.orbitRadius;
       const groundHere = ctx.getGroundHeightAt(bx, bz);
-      const by = Math.max(groundHere + 26, waterLevel + 24, b.altitude + Math.sin(elapsed * 0.65 + b.flapPhase) * 8);
+      const by = Math.max(groundHere + 24, waterLevel + 22, b.altitude + Math.sin(elapsed * 0.65 + b.flapPhase) * 8);
       const heading = b.angle + (b.angularSpeed > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
 
       const glideCycle = Math.sin(elapsed * 0.55 + i * 0.9);
@@ -1226,23 +1805,24 @@ export class WildlifeManager implements WildlifeSystemHandle {
       if (this.birdWingsR.instanceColor) this.birdWingsR.instanceColor.needsUpdate = true;
     }
 
-    // ==================== 2. OCEAN SHARKS, DOLPHINS, WHALES & FISH ====================
+    // ==================== 2. OCEAN SHARKS, ORCAS, DOLPHINS, WHALES, MANTAS, TURTLES & 308 FISH ====================
     const showMarine = hasWater && playerPos.y < 860;
     this.sharkInst.visible = showMarine;
+    this.orcaInst.visible = showMarine;
     this.dolphinInst.visible = showMarine;
     this.whaleInst.visible = showMarine;
+    this.mantaInst.visible = showMarine;
+    this.turtleInst.visible = showMarine;
     this.spoutInst.visible = showMarine;
-    this.fishInst.visible = showMarine && playerPos.y < 340;
+    this.fishInst.visible = showMarine && playerPos.y < 380;
 
     if (showMarine) {
-      // 2A. Ocean Patrol Sharks (strictly confined to deep open ocean boundaries!)
       for (let i = 0; i < this.SHARK_COUNT; i++) {
         const s = this.sharks[i];
-        if (!this.steerMarineAgent(s, i, ctx, 840, 85, 580)) {
+        if (!this.steerMarineAgent(s, i, ctx, 860, 80, 600)) {
           this.sharkInst.setMatrixAt(i, this._zeroMat);
           continue;
         }
-        // Periodic shallow surface cruise so the iconic dorsal fin slices the ocean swells
         const surfWave = Math.sin(elapsed * s.cycleFreq + s.phase);
         const depthOffset = surfWave > 0.35 ? -0.34 - (1 - surfWave) * 0.4 : -s.cruiseDepth - (0.35 - surfWave) * 0.45;
         const tailSwish = Math.sin(elapsed * 4.4 + s.phase) * 0.13;
@@ -1257,10 +1837,27 @@ export class WildlifeManager implements WildlifeSystemHandle {
       }
       this.sharkInst.instanceMatrix.needsUpdate = true;
 
-      // 2B. Leaping Dolphins (ocean & outer bays, strictly water-depth bounded)
+      for (let i = 0; i < this.ORCA_COUNT; i++) {
+        const o = this.orcas[i];
+        if (!this.steerMarineAgent(o, i + 170, ctx, 920, 110, 660)) {
+          this.orcaInst.setMatrixAt(i, this._zeroMat);
+          continue;
+        }
+        const wave = Math.sin(elapsed * o.cycleFreq + o.phase);
+        const yOff = wave > 0.25 ? (wave - 0.25) * 2.1 : -o.cruiseDepth + wave * 0.65;
+        const pitch = -Math.cos(elapsed * o.cycleFreq + o.phase) * 0.28;
+        this._dummy.position.set(o.x, waterLevel + yOff, o.z);
+        this._dummy.rotation.set(pitch, o.heading, 0, 'YXZ');
+        this._dummy.scale.setScalar(o.scale);
+        this._dummy.updateMatrix();
+        this.orcaInst.setMatrixAt(i, this._dummy.matrix);
+        orcaActive++;
+      }
+      this.orcaInst.instanceMatrix.needsUpdate = true;
+
       for (let i = 0; i < this.DOLPHIN_COUNT; i++) {
         const d = this.dolphins[i];
-        if (!this.steerMarineAgent(d, i + 40, ctx, 760, 75, 520)) {
+        if (!this.steerMarineAgent(d, i + 40, ctx, 780, 70, 540)) {
           this.dolphinInst.setMatrixAt(i, this._zeroMat);
           continue;
         }
@@ -1277,10 +1874,9 @@ export class WildlifeManager implements WildlifeSystemHandle {
       }
       this.dolphinInst.instanceMatrix.needsUpdate = true;
 
-      // 2C. Surfacing Great Whales (deep open ocean only)
       for (let i = 0; i < this.WHALE_COUNT; i++) {
         const w = this.whales[i];
-        if (!this.steerMarineAgent(w, i + 90, ctx, 1080, 190, 720)) {
+        if (!this.steerMarineAgent(w, i + 90, ctx, 1120, 180, 760)) {
           this.whaleInst.setMatrixAt(i, this._zeroMat);
           this.spoutInst.setMatrixAt(i, this._zeroMat);
           continue;
@@ -1314,16 +1910,47 @@ export class WildlifeManager implements WildlifeSystemHandle {
       this.whaleInst.instanceMatrix.needsUpdate = true;
       this.spoutInst.instanceMatrix.needsUpdate = true;
 
-      // 2D. Fish Schools (anchored to validated water pockets with shoreline containment)
+      for (let i = 0; i < this.MANTA_COUNT; i++) {
+        const m = this.mantas[i];
+        if (!this.steerMarineAgent(m, i + 230, ctx, 800, 70, 560)) {
+          this.mantaInst.setMatrixAt(i, this._zeroMat);
+          continue;
+        }
+        const wingPulse = Math.sin(elapsed * m.cycleFreq + m.phase);
+        this._dummy.position.set(m.x, waterLevel - m.cruiseDepth + wingPulse * 0.22, m.z);
+        this._dummy.rotation.set(wingPulse * 0.08, m.heading, Math.cos(elapsed * m.cycleFreq + m.phase) * 0.14, 'YXZ');
+        this._dummy.scale.set(m.scale, m.scale * (0.88 + wingPulse * 0.24), m.scale);
+        this._dummy.updateMatrix();
+        this.mantaInst.setMatrixAt(i, this._dummy.matrix);
+        mantaActive++;
+      }
+      this.mantaInst.instanceMatrix.needsUpdate = true;
+
+      for (let i = 0; i < this.TURTLE_COUNT; i++) {
+        const t = this.turtles[i];
+        if (!this.steerMarineAgent(t, i + 290, ctx, 680, 55, 480)) {
+          this.turtleInst.setMatrixAt(i, this._zeroMat);
+          continue;
+        }
+        const bob = Math.sin(elapsed * t.cycleFreq + t.phase) * 0.18;
+        this._dummy.position.set(t.x, waterLevel - t.cruiseDepth + bob, t.z);
+        this._dummy.rotation.set(bob * 0.3, t.heading, Math.sin(elapsed * 2.2 + t.phase) * 0.1, 'YXZ');
+        this._dummy.scale.setScalar(t.scale);
+        this._dummy.updateMatrix();
+        this.turtleInst.setMatrixAt(i, this._dummy.matrix);
+        turtleActive++;
+      }
+      this.turtleInst.instanceMatrix.needsUpdate = true;
+
       if (this.fishInst.visible) {
         const fishRule = WILDLIFE_HABITAT_RULES.fish;
         for (let s = 0; s < this.FISH_SCHOOL_COUNT; s++) {
           const sc = this.fishSchools[s];
-          if (!sc.active || Math.hypot(sc.x - px, sc.z - pz) > 360) {
+          if (!sc.active || Math.hypot(sc.x - px, sc.z - pz) > 420) {
             sc.active = false;
             for (let attempt = 0; attempt < 5; attempt++) {
               const ang = (s * 1.87 + attempt * 1.25 + elapsed * 0.05) % (Math.PI * 2);
-              const dist = 48 + ((s + attempt * 2) % 6) * 42;
+              const dist = 42 + ((s + attempt * 2) % 7) * 44;
               const sx = px + Math.cos(ang) * dist;
               const sz = pz + Math.sin(ang) * dist;
               if (this.isPointInsideHabitat('fish', sx, sz, ctx, false)) {
@@ -1380,32 +2007,30 @@ export class WildlifeManager implements WildlifeSystemHandle {
       }
     }
 
-    // ==================== 3. MULTI-BIOME TERRESTRIAL WILDLIFE ====================
-    const showLand = playerPos.y < 600;
-    this.deerMesh.visible = showLand;
-    this.camelMesh.visible = showLand;
-    this.giraffeMesh.visible = showLand;
-    this.bearMesh.visible = showLand;
+    // ==================== 3. 220 MULTI-BIOME TERRESTRIAL ANIMALS (14 SCULPTED SPECIES!) ====================
+    const showLand = playerPos.y < 680;
+    for (const sp of ALL_LAND_SPECIES) {
+      this.landMeshes[sp].visible = showLand;
+      this.speciesActiveWriteIdx[sp] = 0;
+    }
     this.legInst.visible = showLand;
 
     if (showLand) {
       let legIdx = 0;
-      let landColorsDirty = false;
 
       for (let i = 0; i < this.LAND_COUNT; i++) {
         const a = this.landAnimals[i];
 
-        // Recycle inactive or far-away terrestrial animals by sampling the exact biome at candidate world coordinates
-        if (!a.active || Math.hypot(a.x - px, a.z - pz) > 470) {
+        if (!a.active || Math.hypot(a.x - px, a.z - pz) > 540) {
           a.active = false;
-          for (let attempt = 0; attempt < 6; attempt++) {
+          for (let attempt = 0; attempt < 5; attempt++) {
             const ang = (i * 2.39996 + attempt * 1.0472 + elapsed * 0.03) % (Math.PI * 2);
-            const dist = 58 + (((i * 5 + attempt * 11) % 13) / 13) * 340;
+            const dist = 48 + (((i * 7 + attempt * 13) % 19) / 19) * 420;
             const cx = px + Math.cos(ang) * dist;
             const cz = pz + Math.sin(ang) * dist;
 
             const candidateBiome = ctx.sampleBiomeAt(cx, cz);
-            const candidateSpecies = resolveLandSpeciesForBiome(candidateBiome);
+            const candidateSpecies = resolveLandSpeciesForBiome(candidateBiome, i + attempt);
             if (!candidateSpecies) continue;
 
             if (this.isPointInsideHabitat(candidateSpecies, cx, cz, ctx, true)) {
@@ -1419,31 +2044,21 @@ export class WildlifeManager implements WildlifeSystemHandle {
               a.targetHeading = a.heading;
               a.active = true;
               a.coatTint.set(resolveCoatColor(candidateSpecies, candidateBiome, i));
-              a.legTint.copy(a.coatTint).multiplyScalar(0.76);
-              landColorsDirty = true;
+              a.legTint.copy(a.coatTint).multiplyScalar(candidateSpecies === 'zebra' ? 0.55 : 0.76);
               break;
             }
           }
         }
 
-        if (!a.active) {
-          this.deerMesh.setMatrixAt(i, this._zeroMat);
-          this.camelMesh.setMatrixAt(i, this._zeroMat);
-          this.giraffeMesh.setMatrixAt(i, this._zeroMat);
-          this.bearMesh.setMatrixAt(i, this._zeroMat);
-          for (let l = 0; l < 4; l++) this.legInst.setMatrixAt(legIdx++, this._zeroMat);
-          continue;
-        }
+        if (!a.active) continue;
 
         const rule = WILDLIFE_HABITAT_RULES[a.species];
-
-        // Grazing & wandering state machine with proactive geographic boundary steering
         a.grazeTimer -= dt;
         if (a.grazeTimer <= 0) {
-          a.grazeTimer = 2.6 + ((i * 1.7) % 5.2);
+          a.grazeTimer = 2.4 + ((i * 1.7) % 5.4);
           a.targetHeading = a.heading + Math.sin(elapsed + i * 3.1) * 1.35;
         }
-        const grazing = a.grazeTimer < 1.45;
+        const grazing = a.grazeTimer < 1.35;
 
         if (!grazing) {
           const distFromHome = Math.hypot(a.x - a.homeX, a.z - a.homeZ);
@@ -1454,112 +2069,115 @@ export class WildlifeManager implements WildlifeSystemHandle {
             distFromHome > rule.territoryRadius ||
             !this.isPointInsideHabitat(a.species, lookX, lookZ, ctx, true)
           ) {
-            // Smoothly steer back toward the interior of its validated biome territory
             a.targetHeading = Math.atan2(a.homeX - a.x, a.homeZ - a.z);
           }
 
           const turnDelta = wrapAngleDiff(a.targetHeading, a.heading);
           a.heading += turnDelta * Math.min(1, dt * 2.4);
 
-          const nx = a.x + Math.sin(a.heading) * a.speed * dt;
-          const nz = a.z + Math.cos(a.heading) * a.speed * dt;
+          const speedMult = a.species === 'penguin' || a.species === 'crocodile' ? 0.45 : a.species === 'elephant' ? 0.7 : 1.0;
+          const nx = a.x + Math.sin(a.heading) * a.speed * speedMult * dt;
+          const nz = a.z + Math.cos(a.heading) * a.speed * speedMult * dt;
           if (this.isPointInsideHabitat(a.species, nx, nz, ctx, true)) {
             a.x = nx;
             a.z = nz;
-            a.walkPhase += a.speed * dt * 3.0;
+            a.walkPhase += a.speed * speedMult * dt * 3.0;
           } else {
-            // Hard boundary guard: never cross biome edge, cliff, water, or urban perimeter
             a.targetHeading = Math.atan2(a.homeX - a.x, a.homeZ - a.z);
             a.heading = a.targetHeading;
           }
         }
 
-        // Final integrity check in case water level changed dynamically
         if (!this.isPointInsideHabitat(a.species, a.x, a.z, ctx, false)) {
           a.active = false;
-          this.deerMesh.setMatrixAt(i, this._zeroMat);
-          this.camelMesh.setMatrixAt(i, this._zeroMat);
-          this.giraffeMesh.setMatrixAt(i, this._zeroMat);
-          this.bearMesh.setMatrixAt(i, this._zeroMat);
-          for (let l = 0; l < 4; l++) this.legInst.setMatrixAt(legIdx++, this._zeroMat);
           continue;
         }
 
+        const mesh = this.landMeshes[a.species];
+        const wIdx = this.speciesActiveWriteIdx[a.species];
+        if (wIdx >= mesh.instanceMatrix.count) continue;
+
         const gy = ctx.getGroundHeightAt(a.x, a.z);
-        const bob = grazing ? -0.025 : Math.abs(Math.sin(a.walkPhase)) * 0.055;
+        const bob = grazing ? -0.02 : Math.abs(Math.sin(a.walkPhase)) * 0.055;
+        const waddle = a.species === 'penguin' && !grazing ? Math.sin(a.walkPhase * 1.4) * 0.16 : 0;
+
         this._dummy.position.set(a.x, gy + bob * a.scale, a.z);
-        this._dummy.rotation.set(0, a.heading, 0, 'YXZ');
+        this._dummy.rotation.set(0, a.heading, waddle, 'YXZ');
         this._dummy.scale.setScalar(a.scale);
         this._dummy.updateMatrix();
 
-        // Populate ONLY the instanced mesh matching this agent's species; zero the other 3
-        this.deerMesh.setMatrixAt(i, a.species === 'deer' ? this._dummy.matrix : this._zeroMat);
-        this.camelMesh.setMatrixAt(i, a.species === 'camel' ? this._dummy.matrix : this._zeroMat);
-        this.giraffeMesh.setMatrixAt(i, a.species === 'giraffe' ? this._dummy.matrix : this._zeroMat);
-        this.bearMesh.setMatrixAt(i, a.species === 'bear' ? this._dummy.matrix : this._zeroMat);
+        mesh.setMatrixAt(wIdx, this._dummy.matrix);
+        mesh.setColorAt(wIdx, a.coatTint);
+        this.speciesActiveWriteIdx[a.species] = wIdx + 1;
 
-        if (a.species === 'deer') {
-          this.deerMesh.setColorAt(i, a.coatTint);
-          deerCount++;
-        } else if (a.species === 'camel') {
-          this.camelMesh.setColorAt(i, a.coatTint);
-          camelCount++;
-        } else if (a.species === 'giraffe') {
-          this.giraffeMesh.setColorAt(i, a.coatTint);
-          giraffeCount++;
-        } else {
-          this.bearMesh.setColorAt(i, a.coatTint);
-          bearCount++;
-        }
+        if (a.species === 'deer') deerCount++;
+        else if (a.species === 'camel') camelCount++;
+        else if (a.species === 'giraffe') giraffeCount++;
+        else if (a.species === 'bear') bearCount++;
+        else otherLandCount++;
 
-        // Socketed 4-leg articulated gait locked to exact species hip/shoulder coordinates
         const rig = SPECIES_RIG_SPEC[a.species];
-        const sinH = Math.sin(a.heading);
-        const cosH = Math.cos(a.heading);
-        const legOffsets: readonly [number, number, number][] = [
-          [-rig.legXOff, rig.frontZOff, 0],
-          [rig.legXOff, rig.frontZOff, Math.PI],
-          [-rig.legXOff, rig.rearZOff, Math.PI],
-          [rig.legXOff, rig.rearZOff, 0],
-        ];
-        for (const [lx, lz, ph] of legOffsets) {
-          const swing = grazing ? 0 : Math.sin(a.walkPhase + ph) * 0.38;
-          const wx = a.x + (lx * cosH + lz * sinH) * a.scale;
-          const wz = a.z + (-lx * sinH + lz * cosH) * a.scale;
-          this._legDummy.position.set(wx, gy + (rig.hipY + bob) * a.scale, wz);
-          this._legDummy.rotation.set(swing, a.heading, 0, 'YXZ');
-          this._legDummy.scale.set(a.scale, rig.legScaleY * a.scale, a.scale);
-          this._legDummy.updateMatrix();
-          this.legInst.setMatrixAt(legIdx, this._legDummy.matrix);
-          this.legInst.setColorAt(legIdx, a.legTint);
-          legIdx++;
+        if (rig.hasLegs && legIdx + 4 <= this.LAND_COUNT * 4) {
+          const sinH = Math.sin(a.heading);
+          const cosH = Math.cos(a.heading);
+          const legOffsets: readonly [number, number, number][] = [
+            [-rig.legXOff, rig.frontZOff, 0],
+            [rig.legXOff, rig.frontZOff, Math.PI],
+            [-rig.legXOff, rig.rearZOff, Math.PI],
+            [rig.legXOff, rig.rearZOff, 0],
+          ];
+          for (const [lx, lz, ph] of legOffsets) {
+            const swing = grazing ? 0 : Math.sin(a.walkPhase + ph) * 0.36;
+            const wx = a.x + (lx * cosH + lz * sinH) * a.scale;
+            const wz = a.z + (-lx * sinH + lz * cosH) * a.scale;
+            this._legDummy.position.set(wx, gy + (rig.hipY + bob) * a.scale, wz);
+            this._legDummy.rotation.set(swing, a.heading, 0, 'YXZ');
+            this._legDummy.scale.set(
+              rig.legThickness * a.scale,
+              rig.legScaleY * a.scale,
+              rig.legThickness * a.scale
+            );
+            this._legDummy.updateMatrix();
+            this.legInst.setMatrixAt(legIdx, this._legDummy.matrix);
+            this.legInst.setColorAt(legIdx, a.legTint);
+            legIdx++;
+          }
         }
       }
 
-      this.deerMesh.instanceMatrix.needsUpdate = true;
-      this.camelMesh.instanceMatrix.needsUpdate = true;
-      this.giraffeMesh.instanceMatrix.needsUpdate = true;
-      this.bearMesh.instanceMatrix.needsUpdate = true;
-      this.legInst.instanceMatrix.needsUpdate = true;
-
-      if (landColorsDirty) {
-        if (this.deerMesh.instanceColor) this.deerMesh.instanceColor.needsUpdate = true;
-        if (this.camelMesh.instanceColor) this.camelMesh.instanceColor.needsUpdate = true;
-        if (this.giraffeMesh.instanceColor) this.giraffeMesh.instanceColor.needsUpdate = true;
-        if (this.bearMesh.instanceColor) this.bearMesh.instanceColor.needsUpdate = true;
-        if (this.legInst.instanceColor) this.legInst.instanceColor.needsUpdate = true;
+      for (const sp of ALL_LAND_SPECIES) {
+        const mesh = this.landMeshes[sp];
+        mesh.count = this.speciesActiveWriteIdx[sp];
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       }
+      this.legInst.count = legIdx;
+      this.legInst.instanceMatrix.needsUpdate = true;
+      if (this.legInst.instanceColor) this.legInst.instanceColor.needsUpdate = true;
     }
 
     const activeTotal =
-      birdActive + sharkActive + dolphinActive + whaleActive + fishActive + deerCount + camelCount + giraffeCount + bearCount;
+      birdActive +
+      sharkActive +
+      orcaActive +
+      dolphinActive +
+      whaleActive +
+      mantaActive +
+      turtleActive +
+      fishActive +
+      deerCount +
+      camelCount +
+      giraffeCount +
+      bearCount +
+      otherLandCount;
+
     this.activeCount = activeTotal;
     this.stats.activeTotal = activeTotal;
-    this.stats.sharks = sharkActive;
-    this.stats.dolphins = dolphinActive;
-    this.stats.whales = whaleActive;
+    this.stats.sharks = sharkActive + orcaActive;
+    this.stats.dolphins = dolphinActive + mantaActive;
+    this.stats.whales = whaleActive + turtleActive;
     this.stats.fish = fishActive;
-    this.stats.deer = deerCount;
+    this.stats.deer = deerCount + otherLandCount;
     this.stats.camels = camelCount;
     this.stats.giraffes = giraffeCount;
     this.stats.bears = bearCount;
@@ -1572,25 +2190,30 @@ export class WildlifeManager implements WildlifeSystemHandle {
     this.birdGeos.rightWing.dispose();
     this.birdMat.dispose();
     this.sharkGeo.dispose();
+    this.orcaGeo.dispose();
     this.dolphinGeo.dispose();
     this.whaleGeo.dispose();
+    this.mantaGeo.dispose();
+    this.turtleGeo.dispose();
     this.fishGeo.dispose();
     this.spoutGeo.dispose();
     this.sharkMat.dispose();
+    this.orcaMat.dispose();
     this.dolphinMat.dispose();
     this.whaleMat.dispose();
+    this.mantaMat.dispose();
+    this.turtleMat.dispose();
     this.fishMat.dispose();
     this.spoutMat.dispose();
-    this.deerGeo.dispose();
-    this.camelGeo.dispose();
-    this.giraffeGeo.dispose();
-    this.bearGeo.dispose();
+    for (const sp of ALL_LAND_SPECIES) {
+      this.landGeos[sp].dispose();
+    }
     this.legGeo.dispose();
     this.landMat.dispose();
     this.legMat.dispose();
   }
 }
 
-export function createWildlifeSystem(): WildlifeSystemHandle {
-  return new WildlifeManager();
+export function createWildlifeSystem(textures?: ProceduralTextureBundle): WildlifeSystemHandle {
+  return new WildlifeManager(textures);
 }

@@ -761,12 +761,16 @@ export function applyWeatherSurfaceShader(
       float wsCamDist = length(wsToCam);
       vec3 wsView = wsToCam / max(wsCamDist, 0.001);
 
-      if (uUfWetness > 0.01 && wsCamDist < 680.0) {
+      float wsMacroDetail = (ufFbm2(vUfWorldPos.xz * 0.011) - 0.5) * 0.16 + (ufNoise(vUfWorldPos.xz * 0.045) - 0.5) * 0.08;
+      diffuseColor.rgb *= clamp(1.0 + wsMacroDetail * (1.0 - uWsIsRoad * 0.7), 0.82, 1.18);
+
+      float wsWetDistFade = smoothstep(720.0, 340.0, wsCamDist);
+      if (uUfWetness > 0.01 && wsWetDistFade > 0.005) {
         float canPool = max(uWsIsRoad, smoothstep(0.50, 0.62, uWsPuddleBias));
         float pNoise = ufFbm2(vUfWorldPos.xz * (uWsIsRoad > 0.5 ? 0.09 : 0.05));
         float thresh = mix(0.68, 0.38, uWsPuddleBias) - uUfWetness * 0.22;
-        wsPuddleMask = wsFlat * canPool * smoothstep(thresh, thresh + 0.20, pNoise) * uUfWetness;
-        wsWetMask = clamp(uUfWetness * mix(0.42, 0.92, wsUp), 0.0, 1.0);
+        wsPuddleMask = wsFlat * canPool * smoothstep(thresh, thresh + 0.20, pNoise) * uUfWetness * wsWetDistFade;
+        wsWetMask = clamp(uUfWetness * mix(0.42, 0.92, wsUp), 0.0, 1.0) * wsWetDistFade;
 
         diffuseColor.rgb *= mix(1.0, uWsIsRoad > 0.5 ? 0.50 : 0.76, wsWetMask * (0.45 + 0.45 * wsPuddleMask));
 
@@ -785,7 +789,7 @@ export function applyWeatherSurfaceShader(
           * (0.25 + 0.50 * ufNoise(vUfWorldPos.xz * 0.20)) * uUfNightFactor * uWsIsRoad;
 
         vec3 reflCol = skyRefl + vec3(1.0, 0.93, 0.80) * sunGlint * 1.35 + lampGlow;
-        float mixAmt = clamp((wsPuddleMask * 0.80 + wsWetMask * 0.18 * uWsIsRoad) * (0.20 + 0.80 * fresnel), 0.0, 0.86);
+        float mixAmt = clamp((wsPuddleMask * 0.80 + wsWetMask * 0.18 * uWsIsRoad) * (0.20 + 0.80 * fresnel), 0.0, 0.86) * wsWetDistFade;
         diffuseColor.rgb = mix(diffuseColor.rgb, reflCol, mixAmt);
         wsEmissiveBoost = lampGlow * 0.44 * wsPuddleMask;
       }

@@ -15,6 +15,13 @@ export interface ProceduralTextureBundle {
   officeCarpet: THREE.CanvasTexture;
   tileFloor: THREE.CanvasTexture;
   grimeDecal: THREE.CanvasTexture;
+  mountainRock: THREE.CanvasTexture;
+  planetRegolith: THREE.CanvasTexture;
+  bark: THREE.CanvasTexture;
+  foliage: THREE.CanvasTexture;
+  stuccoWall: THREE.CanvasTexture;
+  corrugatedMetal: THREE.CanvasTexture;
+  animalHide: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -580,6 +587,339 @@ function createTileFloorCanvas(): HTMLCanvasElement {
   return canvas;
 }
 
+function createMountainRockCanvas(): HTMLCanvasElement {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#b4b2ac';
+  ctx.fillRect(0, 0, size, size);
+
+  // Seamless periodic stratified sedimentary/alpine bands (no grid seams!)
+  for (let y = 0; y < size; y++) {
+    const t = (y / size) * Math.PI * 2;
+    const band =
+      Math.sin(t * 3) * 14 +
+      Math.sin(t * 7 + 1.2) * 8 +
+      Math.cos(t * 15 - 0.5) * 4;
+    const v = Math.max(125, Math.min(228, Math.round(178 + band)));
+    ctx.fillStyle = `rgb(${v},${v - 2},${v - 6})`;
+    ctx.fillRect(0, y, size, 1);
+  }
+
+  // Tileable organic mineral mottling, rock strata & moss/scree variations (wrapped across edges!)
+  const drawWrappedDisc = (cx: number, cy: number, r: number, color: string) => {
+    ctx.fillStyle = color;
+    for (let ox = -size; ox <= size; ox += size) {
+      for (let oy = -size; oy <= size; oy += size) {
+        const x = cx + ox;
+        const y = cy + oy;
+        if (x + r < 0 || x - r > size || y + r < 0 || y - r > size) continue;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  };
+
+  for (let i = 0; i < 420; i++) {
+    const cx = Math.random() * size;
+    const cy = Math.random() * size;
+    const r = 8 + Math.random() * 34;
+    const shade = Math.random();
+    const col =
+      shade < 0.35
+        ? 'rgba(65, 68, 72, 0.22)'
+        : shade < 0.7
+          ? 'rgba(232, 230, 224, 0.22)'
+          : 'rgba(130, 122, 108, 0.20)';
+    drawWrappedDisc(cx, cy, r, col);
+  }
+
+  // Crisp fractured rock fissures & pebble grain
+  ctx.strokeStyle = 'rgba(42, 46, 52, 0.28)';
+  for (let i = 0; i < 160; i++) {
+    let x = Math.random() * size;
+    let y = Math.random() * size;
+    ctx.lineWidth = 0.8 + Math.random() * 1.6;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    for (let s = 0; s < 5; s++) {
+      x += (Math.random() - 0.35) * 28;
+      y += (Math.random() - 0.5) * 14;
+      ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  for (let i = 0; i < 7500; i++) {
+    const x = Math.random() * size;
+    const y = Math.random() * size;
+    const light = Math.random() > 0.5;
+    ctx.fillStyle = light ? 'rgba(245,243,238,0.34)' : 'rgba(52,55,60,0.34)';
+    ctx.fillRect(x, y, 1 + Math.random() * 2.5, 1 + Math.random() * 2);
+  }
+
+  return canvas;
+}
+
+function createPlanetRegolithCanvas(): HTMLCanvasElement {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  // Neutral bright base so vertex colors & planet tints multiply cleanly without darkening or grid lines!
+  ctx.fillStyle = '#c8c6c2';
+  ctx.fillRect(0, 0, size, size);
+
+  const drawWrapped = (cx: number, cy: number, r: number, drawFn: (x: number, y: number) => void) => {
+    for (let ox = -size; ox <= size; ox += size) {
+      for (let oy = -size; oy <= size; oy += size) {
+        const x = cx + ox;
+        const y = cy + oy;
+        if (x + r < 0 || x - r > size || y + r < 0 || y - r > size) continue;
+        drawFn(x, y);
+      }
+    }
+  };
+
+  // Organic wind-carved dust swirls & porous mineral patches (100% seamless wrap!)
+  for (let i = 0; i < 360; i++) {
+    const cx = Math.random() * size;
+    const cy = Math.random() * size;
+    const r = 10 + Math.random() * 38;
+    const col = Math.random() > 0.5 ? 'rgba(242,240,236,0.18)' : 'rgba(88,86,92,0.18)';
+    drawWrapped(cx, cy, r, (x, y) => {
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+
+  // Micro-impact craters with subtle rim highlight & interior shadow (wrapped seamlessly)
+  for (let i = 0; i < 42; i++) {
+    const cx = Math.random() * size;
+    const cy = Math.random() * size;
+    const r = 6 + Math.random() * 20;
+    drawWrapped(cx, cy, r + 4, (x, y) => {
+      ctx.fillStyle = 'rgba(72, 70, 76, 0.22)';
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(245, 244, 240, 0.24)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(x - 1, y - 1, r * 1.04, 0, Math.PI * 2);
+      ctx.stroke();
+    });
+  }
+
+  // Fine regolith basalt gravel & crystalline mineral speckles
+  for (let i = 0; i < 8200; i++) {
+    const x = Math.random() * size;
+    const y = Math.random() * size;
+    const v = Math.random();
+    ctx.fillStyle =
+      v < 0.45
+        ? 'rgba(60, 58, 64, 0.32)'
+        : v < 0.88
+          ? 'rgba(242, 240, 235, 0.30)'
+          : 'rgba(255, 255, 255, 0.48)';
+    ctx.fillRect(x, y, 1 + Math.random() * 2, 1 + Math.random() * 2);
+  }
+
+  return canvas;
+}
+
+function createBarkCanvas(): HTMLCanvasElement {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#5a4232';
+  ctx.fillRect(0, 0, size, size);
+
+  // Vertical fibrous bark ridges & deep dark fissures
+  for (let x = 0; x < size; x += 4) {
+    const ridge = Math.sin((x / size) * Math.PI * 16) * 18 + (Math.random() - 0.5) * 20;
+    const r = Math.max(45, Math.min(130, Math.round(92 + ridge)));
+    const g = Math.max(32, Math.min(100, Math.round(68 + ridge * 0.78)));
+    const b = Math.max(24, Math.min(78, Math.round(50 + ridge * 0.6)));
+    ctx.fillStyle = `rgb(${r},${g},${b})`;
+    ctx.fillRect(x, 0, 4, size);
+  }
+
+  for (let i = 0; i < 240; i++) {
+    const x = Math.random() * size;
+    const y = Math.random() * size;
+    const h = 18 + Math.random() * 52;
+    ctx.fillStyle = Math.random() > 0.38 ? 'rgba(28, 18, 12, 0.46)' : 'rgba(138, 108, 82, 0.32)';
+    ctx.fillRect(x, y, 1.5 + Math.random() * 2.5, h);
+  }
+
+  // Lichen knots & moss flecks
+  for (let i = 0; i < 70; i++) {
+    ctx.fillStyle = 'rgba(104, 126, 78, 0.25)';
+    ctx.beginPath();
+    ctx.arc(Math.random() * size, Math.random() * size, 2 + Math.random() * 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  return canvas;
+}
+
+function createFoliageCanvas(): HTMLCanvasElement {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  // Bright leafy base so per-instance HSL colors tint lushly without turning muddy
+  ctx.fillStyle = '#8fa87e';
+  ctx.fillRect(0, 0, size, size);
+
+  // Layered overlapping leaf clusters (deep shadow pockets + sunlit tips)
+  for (let i = 0; i < 1600; i++) {
+    const x = Math.random() * size;
+    const y = Math.random() * size;
+    const rx = 3 + Math.random() * 7;
+    const ry = 2 + Math.random() * 4;
+    const ang = Math.random() * Math.PI * 2;
+    const tone = Math.random();
+    ctx.fillStyle =
+      tone < 0.28
+        ? 'rgba(42, 68, 34, 0.55)'
+        : tone < 0.66
+          ? 'rgba(132, 168, 108, 0.58)'
+          : 'rgba(196, 224, 152, 0.55)';
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(ang);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  return canvas;
+}
+
+function createStuccoWallCanvas(): HTMLCanvasElement {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#e5e2dc';
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle architectural panel seams & rain-streaked weathering
+  ctx.strokeStyle = 'rgba(110, 108, 104, 0.16)';
+  ctx.lineWidth = 1.5;
+  for (let y = 0; y < size; y += 128) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(size, y);
+    ctx.stroke();
+  }
+  for (let x = 0; x < size; x += 128) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, size);
+    ctx.stroke();
+  }
+
+  for (let i = 0; i < 320; i++) {
+    const x = Math.random() * size;
+    const y = Math.random() * size;
+    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.16)' : 'rgba(120,116,108,0.12)';
+    ctx.beginPath();
+    ctx.arc(x, y, 8 + Math.random() * 28, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Fine plaster trowel stipple
+  for (let i = 0; i < 7000; i++) {
+    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.22)' : 'rgba(90,88,82,0.18)';
+    ctx.fillRect(Math.random() * size, Math.random() * size, 2, 2);
+  }
+
+  return canvas;
+}
+
+function createCorrugatedMetalCanvas(): HTMLCanvasElement {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#cfd5dc';
+  ctx.fillRect(0, 0, size, size);
+
+  // Vertical ribbed architectural metal cladding (warehouses, IKEA, Costco, garages)
+  for (let x = 0; x < size; x++) {
+    const wave = Math.sin((x / 16) * Math.PI * 2);
+    const v = Math.round(202 + wave * 34);
+    ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+    ctx.fillRect(x, 0, 1, size);
+  }
+
+  // Horizontal bolt seams & subtle weather streaks
+  ctx.fillStyle = 'rgba(55, 65, 81, 0.25)';
+  ctx.fillRect(0, 126, size, 3);
+  for (let x = 8; x < size; x += 32) {
+    ctx.fillStyle = 'rgba(40, 48, 58, 0.42)';
+    ctx.fillRect(x, 122, 3, 3);
+    ctx.fillRect(x, 130, 3, 3);
+  }
+  for (let i = 0; i < 1600; i++) {
+    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.12)' : 'rgba(40,48,58,0.1)';
+    ctx.fillRect(Math.random() * size, Math.random() * size, 1, 6 + Math.random() * 16);
+  }
+
+  return canvas;
+}
+
+function createAnimalHideCanvas(): HTMLCanvasElement {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#dcd7ce';
+  ctx.fillRect(0, 0, size, size);
+
+  // Organic mottled fur/hide shading + fine directional hair strokes
+  for (let i = 0; i < 180; i++) {
+    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.18)' : 'rgba(92,82,70,0.16)';
+    ctx.beginPath();
+    ctx.arc(Math.random() * size, Math.random() * size, 6 + Math.random() * 20, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (let i = 0; i < 4500; i++) {
+    const x = Math.random() * size;
+    const y = Math.random() * size;
+    ctx.strokeStyle = Math.random() > 0.48 ? 'rgba(252,248,242,0.28)' : 'rgba(72,62,52,0.26)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + 3 + Math.random() * 4, y + (Math.random() - 0.5) * 2);
+    ctx.stroke();
+  }
+  return canvas;
+}
+
 export function createProceduralTextureBundle(
   maxAnisotropy: number
 ): ProceduralTextureBundle {
@@ -597,6 +937,13 @@ export function createProceduralTextureBundle(
   const officeCarpet = finalizeTexture(createOfficeCarpetCanvas(), 10, 10, maxAnisotropy);
   const tileFloor = finalizeTexture(createTileFloorCanvas(), 8, 8, maxAnisotropy);
   const grimeDecal = finalizeTexture(createGrimeDecalCanvas(), 1, 1, maxAnisotropy, true);
+  const mountainRock = finalizeTexture(createMountainRockCanvas(), 10, 10, maxAnisotropy);
+  const planetRegolith = finalizeTexture(createPlanetRegolithCanvas(), 16, 16, maxAnisotropy);
+  const bark = finalizeTexture(createBarkCanvas(), 2, 3, maxAnisotropy);
+  const foliage = finalizeTexture(createFoliageCanvas(), 2, 2, maxAnisotropy);
+  const stuccoWall = finalizeTexture(createStuccoWallCanvas(), 3, 3, maxAnisotropy);
+  const corrugatedMetal = finalizeTexture(createCorrugatedMetalCanvas(), 4, 2, maxAnisotropy);
+  const animalHide = finalizeTexture(createAnimalHideCanvas(), 2, 2, maxAnisotropy);
 
   return {
     grass,
@@ -613,6 +960,13 @@ export function createProceduralTextureBundle(
     officeCarpet,
     tileFloor,
     grimeDecal,
+    mountainRock,
+    planetRegolith,
+    bark,
+    foliage,
+    stuccoWall,
+    corrugatedMetal,
+    animalHide,
     dispose: () => {
       grass.dispose();
       dirt.dispose();
@@ -628,6 +982,13 @@ export function createProceduralTextureBundle(
       officeCarpet.dispose();
       tileFloor.dispose();
       grimeDecal.dispose();
+      mountainRock.dispose();
+      planetRegolith.dispose();
+      bark.dispose();
+      foliage.dispose();
+      stuccoWall.dispose();
+      corrugatedMetal.dispose();
+      animalHide.dispose();
     },
   };
 }

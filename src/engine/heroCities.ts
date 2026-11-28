@@ -200,14 +200,14 @@ function addGrassPark(
   const trunkGeo = opts.palmStyle ? orgTrees.palmTrunk : orgTrees.trunk;
   const trunks = new THREE.InstancedMesh(
     trunkGeo,
-    new THREE.MeshStandardMaterial({ color: '#5c4033', roughness: 0.92 }),
+    new THREE.MeshStandardMaterial({ map: textures.bark, color: '#7a5946', roughness: 0.92 }),
     opts.treeCount
   );
 
   const canopyGeo = opts.palmStyle ? orgTrees.palmFronds : orgTrees.broadCanopy;
   const canopies = new THREE.InstancedMesh(
     canopyGeo,
-    new THREE.MeshStandardMaterial({ color: '#3b7a38', roughness: 0.86, metalness: 0.02 }),
+    new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#4d9247', roughness: 0.86, metalness: 0.02 }),
     opts.treeCount
   );
 
@@ -652,11 +652,11 @@ function addAvenueRoadGrid(
     roadMesh.receiveShadow = true;
     parent.add(roadMesh);
 
-    // Check if road endpoints connect to a cross-street or bridge ramp; if not, add a neat cul-de-sac bulb!
+    // Extend any open outer city avenue smoothly outward toward the endless country highways (NO dead-end circle campuses!)
     const crossList = road.axis === 'z' ? xRoads : zRoads;
-    const endChecks: Array<{ val: number; isBridge: boolean }> = [
-      { val: road.min, isBridge: Boolean(road.isBridgeEndMin) },
-      { val: road.max, isBridge: Boolean(road.isBridgeEndMax) },
+    const endChecks: Array<{ val: number; dir: 1 | -1; isBridge: boolean }> = [
+      { val: road.min, dir: -1, isBridge: Boolean(road.isBridgeEndMin) },
+      { val: road.max, dir: 1, isBridge: Boolean(road.isBridgeEndMax) },
     ];
     for (const ec of endChecks) {
       if (ec.isBridge) continue;
@@ -669,9 +669,36 @@ function addAvenueRoadGrid(
       }
       if (!hasCross) {
         deadEnds.push({
-          x: road.axis === 'z' ? road.center : ec.val,
-          z: road.axis === 'z' ? ec.val : road.center,
+          x: road.axis === 'z' ? road.center : ec.val + ec.dir * 45,
+          z: road.axis === 'z' ? ec.val + ec.dir * 45 : road.center,
         });
+        const extLen = 90;
+        const extTex = textures.asphalt.clone();
+        extTex.needsUpdate = true;
+        extTex.repeat.set(1, 4);
+        if (road.axis === 'x') {
+          extTex.rotation = Math.PI / 2;
+          extTex.center.set(0.5, 0.5);
+        }
+        const extMesh = new THREE.Mesh(
+          road.axis === 'z'
+            ? new THREE.BoxGeometry(12.2, 0.08, extLen)
+            : new THREE.BoxGeometry(extLen, 0.08, 12.2),
+          new THREE.MeshStandardMaterial({
+            map: extTex,
+            roughness: 0.78,
+            metalness: 0.06,
+            polygonOffset: true,
+            polygonOffsetFactor: -1,
+          })
+        );
+        extMesh.position.set(
+          road.axis === 'z' ? road.center : ec.val + ec.dir * (extLen * 0.5),
+          roadY,
+          road.axis === 'z' ? ec.val + ec.dir * (extLen * 0.5) : road.center
+        );
+        extMesh.receiveShadow = true;
+        parent.add(extMesh);
       }
     }
 
@@ -723,21 +750,9 @@ function addAvenueRoadGrid(
     }
   }
 
-  // 2. Render Clean Circular Turnaround Cul-De-Sac Bulbs at any open street terminuses!
-  if (deadEnds.length > 0) {
-    const bulbGeo = new THREE.CylinderGeometry(12.8, 13.0, 0.09, 20);
-    const curbRingGeo = new THREE.CylinderGeometry(15.2, 15.4, 0.06, 20);
-    const islandGeo = new THREE.CylinderGeometry(4.4, 4.6, 0.36, 16);
-    for (const de of deadEnds) {
-      const curb = new THREE.Mesh(curbRingGeo, sidewalkMat);
-      curb.position.set(de.x, baseY + 0.03, de.z);
-      const pad = new THREE.Mesh(bulbGeo, ixCapMat);
-      pad.position.set(de.x, baseY + 0.05, de.z);
-      const island = new THREE.Mesh(islandGeo, planterGrassMat);
-      island.position.set(de.x, baseY + 0.2, de.z);
-      parent.add(curb, pad, island);
-    }
-  }
+  // 2. Outbound road extensions already seamlessly feed into the infinite countryside highway network (no cul-de-sac bulbs!)
+  void deadEnds;
+  void planterGrassMat;
 
   // 3. Clean Flush Asphalt Intersection Caps + 4-Way Zebra Crosswalks!
   if (intersections.length > 0) {

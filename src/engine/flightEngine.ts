@@ -365,7 +365,7 @@ export class TerraFlightEngine {
     this.cosmos = createCosmicSystem();
     this.scene.add(this.cosmos.group);
 
-    this.wildlife = createWildlifeSystem();
+    this.wildlife = createWildlifeSystem(this.textures);
     this.scene.add(this.wildlife.group);
 
     this.interiorRoot = new THREE.Group();
@@ -420,6 +420,7 @@ export class TerraFlightEngine {
     this.wristCtx = wrist.ctx;
     this.wristTexture = wrist.texture;
     this.wristPanel = wrist.mesh;
+    this.updateWristHudCanvas(0, 0, 0);
     this.controller0.add(this.wristPanel);
 
     const vig = this.buildComfortVignette();
@@ -485,8 +486,29 @@ export class TerraFlightEngine {
     texture.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
     const mesh = new THREE.Mesh(
       new THREE.PlaneGeometry(0.2, 0.1),
-      new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, side: THREE.DoubleSide })
+      new THREE.MeshBasicMaterial({
+        map: texture,
+        transparent: true,
+        depthWrite: false,
+        side: THREE.FrontSide,
+        fog: false,
+        toneMapped: false,
+      })
     );
+    // Clean slate-rimmed back shell so looking at the back of the left wrist never shows a stark pitch-black rectangle
+    const backShell = new THREE.Mesh(
+      new THREE.BoxGeometry(0.204, 0.104, 0.006),
+      new THREE.MeshStandardMaterial({
+        color: '#1e293b',
+        emissive: '#0f172a',
+        emissiveIntensity: 0.45,
+        roughness: 0.48,
+        metalness: 0.4,
+        fog: false,
+      })
+    );
+    backShell.position.z = -0.004;
+    mesh.add(backShell);
     mesh.position.set(0.055, 0.08, -0.045);
     mesh.rotation.set(-0.45, 0.25, 0);
     mesh.visible = false;
@@ -529,12 +551,13 @@ export class TerraFlightEngine {
     ctx.roundRect(20, 132, 360, 48, 10);
     ctx.fill();
     ctx.fillStyle = '#070b14';
-    ctx.font = '700 19px sans-serif';
+    ctx.font = '700 18px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(
-      this.vrMenu.isOpen ? 'CLOSE VR MENU (X/Y or Grip)' : 'OPEN FULL VR MENU (Point + Trigger / X / Grip)',
+      this.vrMenu.isOpen ? 'CLOSE VR MENU (X / Y / Grip)' : 'OPEN VR MENU (Trigger / X / Grip)',
       200,
-      163
+      163,
+      344
     );
     ctx.textAlign = 'left';
 

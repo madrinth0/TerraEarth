@@ -492,7 +492,7 @@ export function createSwissAlpsTerrainAndLandmarks(textures: ProceduralTextureBu
   hornGeo.computeVertexNormals();
   const matterhorn = new THREE.Mesh(
     hornGeo,
-    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 })
+    new THREE.MeshStandardMaterial({ map: textures.mountainRock, vertexColors: true, roughness: 0.86 })
   );
   matterhorn.position.set(-40, 195, -240);
   matterhorn.castShadow = true;
