@@ -1,0 +1,2458 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  findDestinationAhead,
+  findNearestWorldDestination,
+} from '../data/destinations';
+import type {
+  ActiveInterior,
+  AtmosphereConfig,
+  CosmicRealm,
+  DestinationConfig,
+  DestinationId,
+  FlightTelemetry,
+  GameMode,
+  InteriorArchetype,
+  NearPortalInfo,
+  PerformanceProfile,
+  PlanetId,
+  ProceduralPlanetSpec,
+  ShaderEnhancementConfig,
+  VrPerformanceConfig,
+} from '../types';
+import {
+  createAtmosphereSystem,
+  type AtmosphereSystem,
+  type ResolvedWeather,
+} from './atmosphere';
+import { FlightAudioEngine } from './audio';
+import {
+  createCosmicSystem,
+  createPlanetarySurface,
+  createProceduralPlanetarySurface,
+  type CosmicSystemHandle,
+  type FixedPlanetId,
+  type PlanetarySurfaceHandle,
+} from './cosmos';
+import { buildHeroCity, type HeroCityHandle } from './heroCities';
+import {
+  createInfiniteWorld,
+  sampleInfiniteBiome,
+  type InfiniteBiomeKind,
+  type InfiniteWorldHandle,
+} from './infiniteWorld';
+import { createInteriorScene, type InteriorSceneHandle } from './interiors';
+import {
+  createProceduralTextureBundle,
+  type ProceduralTextureBundle,
+} from './proceduralTextures';
+import {
+  createUrbanShaderUniforms,
+  syncUrbanShaderUniforms,
+  type UrbanShaderUniforms,
+} from './urbanShader';
+import { VrInteractiveMenu } from './vrMenu';
+import {
+  createWildlifeSystem,
+  type WildlifeStats,
+  type WildlifeSystemHandle,
+  type WildlifeUpdateContext,
+} from './wildlife';
+import type { BiomeWeatherTargets } from './weatherParticles';
+
+interface PlanetTransitionState {
+  mode: 'entering-planet' | 'leaving-to-space' | 'returning-earth';
+  targetPlanet: PlanetId;
+  sourcePlanet: PlanetId;
+  proceduralSpec?: ProceduralPlanetSpec;
+  returnPos?: THREE.Vector3;
+  progress: number;
+  duration: number;
+  swapped: boolean;
+  tintHex: string;
+  label: string;
+  startY: number;
+}
+
+const PLANET_TRANSITION_META: Record<
+  PlanetId,
+  { name: string; tintHex: string }
+> = {
+  earth: { name: 'Earth', tintHex: '#9ecdf7' },
+  mars: { name: 'Mars', tintHex: '#d9784a' },
+  europa: { name: 'Europa', tintHex: '#93d5f5' },
+  titan: { name: 'Titan', tintHex: '#df9d48' },
+  kepler: { name: 'Kepler-442b', tintHex: '#5fd4a0' },
+  procedural: { name: 'Procedural Exoplanet', tintHex: '#38bdf8' },
+};
+
+const WEATHER_DISPLAY_LABELS: Record<ResolvedWeather, string> = {
+  clear: 'Clear Skies',
+  'partly-cloudy': 'Partly Cloudy',
+  overcast: 'Overcast',
+  fog: 'Dense Fog & Mist',
+  rain: 'Rainfall',
+  storm: 'Thunderstorm',
+  snow: 'Snowfall',
+  sandstorm: 'Desert Sandstorm',
+};
+
+export interface FlightEngineCallbacks {
+  onTelemetry: (telemetry: FlightTelemetry) => void;
+  onDestinationAutoChange: (dest: DestinationConfig) => void;
+  onInteriorChange: (interior: ActiveInterior) => void;
+  onSyncConfigs?: (sync: {
+    gameMode?: GameMode;
+    shaderConfig?: ShaderEnhancementConfig;
+    atmosphereConfig?: AtmosphereConfig;
+    vrConfig?: VrPerformanceConfig;
+  }) => void;
+}
+
+const PROFILE_SETTINGS: Record<
+  PerformanceProfile,
+  { foveation: number; pixelRatioCap: number; cloudCount: number }
+> = {
+  'quest3-90hz': { foveation: 0.78, pixelRatioCap: 1.5, cloudCount: 72 },
+  balanced: { foveation: 0.4, pixelRatioCap: 1.85, cloudCount: 115 },
+  ultra: { foveation: 0.12, pixelRatioCap: 2.0, cloudCount: 160 },
+};
+
+function detectSoftwareWebGL(): boolean {
+  try {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param) || '');
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
+}
+
+export class TerraFlightEngine {
+  private container: HTMLElement;
+  private callbacks: FlightEngineCallbacks;
+  private isSoftwareGl: boolean;
+
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private flightRig: THREE.Group;
+  private atmosphere: AtmosphereSystem;
+  private urbanUniforms: UrbanShaderUniforms;
+  private textures: ProceduralTextureBundle;
+  private audio: FlightAudioEngine;
+
+  // Infinite Procedural Chunk World + Seamlessly Streamed Hero Hubs + Alien Planets + Infinite Cosmos
+  private infiniteWorld: InfiniteWorldHandle;
+  private heroCity: HeroCityHandle | null = null;
+  private loadedHubId: DestinationId | null = null;
+  private loadedHubOrigin: [number, number] | null = null;
+  private heroRoot: THREE.Group;
+
+  private planetRoot: THREE.Group;
+  private activePlanetSurface: PlanetarySurfaceHandle | null = null;
+  private landedPlanet: PlanetId = 'earth';
+  private activeProceduralSpec: ProceduralPlanetSpec | null = null;
+  private activeProceduralReturnPos = new THREE.Vector3();
+  private cosmos: CosmicSystemHandle;
+  private wildlife: WildlifeSystemHandle;
+  private readonly sampleGroundHeightBound = (x: number, z: number) =>
+    this.infiniteWorld.getGroundHeightAt(x, z);
+  private readonly wildlifeCtx: WildlifeUpdateContext = {
+    elapsed: 0,
+    dt: 0,
+    playerPos: new THREE.Vector3(),
+    playerBiome: 'suburbs',
+    waterLevel: -2,
+    hasWater: false,
+    visible: false,
+    sampleBiomeAt: sampleInfiniteBiome,
+    getGroundHeightAt: this.sampleGroundHeightBound,
+    getNearestHubAt: findNearestWorldDestination,
+  };
+  private planetTransition: PlanetTransitionState | null = null;
+  private activeWeatherLabel = 'Partly Cloudy';
+
+  private interiorRoot: THREE.Group;
+  private activeInteriorHandle: InteriorSceneHandle | null = null;
+  private activeInterior: ActiveInterior = 'none';
+  private activeBuildingLabel: string | null = null;
+  private nearPortal: NearPortalInfo | null = null;
+  private doorCooldown = 0;
+  private planetLandCooldown = 0;
+  private savedOutdoorPos = new THREE.Vector3();
+  private savedOutdoorYaw = 0;
+  private savedOutdoorPitch = -0.18;
+
+  private currentRealm: CosmicRealm = 'city';
+  private currentBiomeName = 'Manhattan Core';
+  private cosmicLayer = 1;
+  private nearPlanetName: string | null = null;
+  private activeGalaxyName: string | null = null;
+  private activeStarSystemName: string | null = null;
+  private universeIndex = 1;
+  private universeName = 'Universe Prime (Alpha)';
+  private oceanHeadingCountry: string | null = null;
+  private oceanProgress = 0;
+
+  private ringsGroup: THREE.Group;
+  private ringMeshes: Array<{
+    group: THREE.Group;
+    outer: THREE.Mesh;
+    inner: THREE.Mesh;
+    beacon: THREE.Mesh;
+    collected: boolean;
+  }> = [];
+
+  // WebXR Controllers, Interactive 3D In-VR Menu, Wrist HUD & Comfort Vignette
+  private controller0: THREE.Group;
+  private controller1: THREE.Group;
+  private vrMenu: VrInteractiveMenu;
+  private wristCtx: CanvasRenderingContext2D;
+  private wristTexture: THREE.CanvasTexture;
+  private wristPanel: THREE.Mesh;
+  private vignetteMesh: THREE.Mesh;
+  private vignetteUniforms: { uIntensity: { value: number } };
+  private xrSession: XRSession | null = null;
+  private xrSupported = false;
+  private snapTurnCooldown = 0;
+  private menuToggleCooldown = 0;
+  private readonly _wristRaycaster = new THREE.Raycaster();
+  private readonly _wristOrigin = new THREE.Vector3();
+  private readonly _wristDir = new THREE.Vector3();
+  private readonly _wristQuat = new THREE.Quaternion();
+  private rightTriggerPrevForWrist = false;
+
+  // Config State
+  private destination: DestinationConfig;
+  private gameMode: GameMode = 'free-flight';
+  private shaderConfig: ShaderEnhancementConfig;
+  private atmosphereConfig: AtmosphereConfig;
+  private vrConfig: VrPerformanceConfig;
+
+  // Kinematics
+  private velocity = new THREE.Vector3();
+  private targetVelocity = new THREE.Vector3();
+  private yaw = 0;
+  private pitch = -0.18;
+  private roll = 0;
+  private targetYaw = 0;
+  private targetPitch = -0.18;
+  private orbitAngle = 0.65;
+  private manualOverride = false;
+  private wheelBoost = 1.0;
+
+  // Input state
+  private keys = new Set<string>();
+  private isDragging = false;
+  private lastPointerX = 0;
+  private lastPointerY = 0;
+
+  // Ring Run Scoring
+  private score = 0;
+  private ringsCollected = 0;
+  private activeRingIndex = 0;
+  private combo = 1;
+
+  // Loop & Telemetry
+  private clock = new THREE.Clock();
+  private frameId = 0;
+  private disposed = false;
+  private telemetryAccum = 0;
+  private fpsFrames = 0;
+  private fpsAccum = 0;
+  private currentFps = 60;
+  private contextLost = false;
+
+  // Zero-GC scratch vectors
+  private readonly _forward = new THREE.Vector3();
+  private readonly _right = new THREE.Vector3();
+  private readonly _up = new THREE.Vector3(0, 1, 0);
+  private readonly _ctrlDir = new THREE.Vector3();
+  private readonly _ctrlQuat = new THREE.Quaternion();
+  private readonly _worldPos = new THREE.Vector3();
+  private readonly _localHeroPos = new THREE.Vector3();
+  private readonly _lookTarget = new THREE.Vector3();
+  private readonly _euler = new THREE.Euler(0, 0, 0, 'YXZ');
+
+  constructor(
+    container: HTMLElement,
+    initialDest: DestinationConfig,
+    initialShader: ShaderEnhancementConfig,
+    initialAtmosphere: AtmosphereConfig,
+    initialVr: VrPerformanceConfig,
+    callbacks: FlightEngineCallbacks
+  ) {
+    this.container = container;
+    this.destination = initialDest;
+    this.shaderConfig = { ...initialShader };
+    this.atmosphereConfig = { ...initialAtmosphere };
+    this.vrConfig = { ...initialVr };
+    this.callbacks = callbacks;
+    this.isSoftwareGl = detectSoftwareWebGL();
+    this.audio = new FlightAudioEngine();
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(
+      68,
+      Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
+      0.15,
+      560000
+    );
+
+    this.flightRig = new THREE.Group();
+    this.flightRig.name = 'FlightRig';
+    this.flightRig.add(this.camera);
+    this.scene.add(this.flightRig);
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+      alpha: false,
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    const cap = PROFILE_SETTINGS[initialVr.profile].pixelRatioCap;
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, cap)
+    );
+    this.renderer.setSize(
+      Math.max(1, container.clientWidth),
+      Math.max(1, container.clientHeight)
+    );
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.xr.enabled = true;
+    this.renderer.xr.setReferenceSpaceType('local-floor');
+
+    container.appendChild(this.renderer.domElement);
+
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+
+    this.textures = createProceduralTextureBundle(
+      this.renderer.capabilities.getMaxAnisotropy()
+    );
+
+    this.urbanUniforms = createUrbanShaderUniforms(this.shaderConfig);
+    this.updateResolutionUniform();
+
+    this.atmosphere = createAtmosphereSystem(this.scene, this.isSoftwareGl);
+    this.atmosphere.updateConfig(this.atmosphereConfig, this.urbanUniforms);
+    this.atmosphere.setCloudCount(PROFILE_SETTINGS[initialVr.profile].cloudCount);
+
+    // 1. Minecraft-Style Infinite Procedural Chunk World
+    this.infiniteWorld = createInfiniteWorld(this.urbanUniforms, this.textures);
+    this.scene.add(this.infiniteWorld.group);
+
+    // 2. Hero Landmark Hub Root (mounted continuously at destination.worldOrigin!)
+    this.heroRoot = new THREE.Group();
+    this.heroRoot.name = 'HeroCityRoot';
+    this.scene.add(this.heroRoot);
+
+    this.planetRoot = new THREE.Group();
+    this.planetRoot.name = 'AlienPlanetRoot';
+    this.planetRoot.visible = false;
+    this.scene.add(this.planetRoot);
+
+    this.cosmos = createCosmicSystem();
+    this.scene.add(this.cosmos.group);
+
+    this.wildlife = createWildlifeSystem();
+    this.scene.add(this.wildlife.group);
+
+    this.interiorRoot = new THREE.Group();
+    this.interiorRoot.name = 'WalkableInteriorRoot';
+    this.interiorRoot.visible = false;
+    this.scene.add(this.interiorRoot);
+
+    this.ringsGroup = new THREE.Group();
+    this.ringsGroup.name = 'SkylineRingsGroup';
+    this.scene.add(this.ringsGroup);
+
+    // 3. WebXR Controllers + Full Interactive 3D In-VR Menu + Wrist HUD + Comfort Vignette
+    this.controller0 = this.buildVrController(0, '#38bdf8');
+    this.controller1 = this.buildVrController(1, '#f59e0b');
+    this.flightRig.add(this.controller0, this.controller1);
+
+    this.vrMenu = new VrInteractiveMenu(this.renderer.capabilities.getMaxAnisotropy(), {
+      onSelectDestination: (dest) => {
+        this.setDestination(dest);
+        this.callbacks.onDestinationAutoChange(dest);
+      },
+      onChangeGameMode: (mode) => {
+        this.setGameMode(mode);
+        this.callbacks.onSyncConfigs?.({ gameMode: mode });
+      },
+      onFlyToDoor: (type) => this.flyToBuildingDoor(type),
+      onExitInterior: () => this.exitInterior(),
+      onSelectFloor: (fl) => this.teleportToFloor(fl),
+      onJumpCosmicRealm: (realm) => this.jumpToCosmicRealm(realm),
+      onLandPlanet: (p) => this.landOnPlanet(p),
+      onReturnEarth: () => this.returnToEarth(),
+      onChangeShaderConfig: (next) => {
+        this.updateShaderConfig(next);
+        this.callbacks.onSyncConfigs?.({ shaderConfig: next });
+      },
+      onChangeAtmosphereConfig: (next) => {
+        this.updateAtmosphereConfig(next);
+        this.callbacks.onSyncConfigs?.({ atmosphereConfig: next });
+      },
+      onChangeVrConfig: (next) => {
+        this.updateVrConfig(next);
+        this.callbacks.onSyncConfigs?.({ vrConfig: next });
+      },
+      onResetCamera: () => this.resetCameraToDestination(this.destination),
+      onExitVR: () => {
+        void this.toggleVR();
+      },
+    });
+    this.flightRig.add(this.vrMenu.group);
+
+    const wrist = this.buildWristHud();
+    this.wristCtx = wrist.ctx;
+    this.wristTexture = wrist.texture;
+    this.wristPanel = wrist.mesh;
+    this.controller0.add(this.wristPanel);
+
+    const vig = this.buildComfortVignette();
+    this.vignetteMesh = vig.mesh;
+    this.vignetteUniforms = vig.uniforms;
+    this.camera.add(this.vignetteMesh);
+
+    this.mountHeroHubAtWorldOrigin(this.destination);
+    this.buildCourseRings(this.destination);
+    this.resetCameraToDestination(this.destination);
+
+    this.checkXrSupport();
+    this.bindEvents();
+
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    this.clock.start();
+    this.startDesktopLoop();
+  }
+
+  private buildVrController(index: number, accentHex: string): THREE.Group {
+    const ctrl = this.renderer.xr.getController(index);
+    const visual = new THREE.Group();
+    const gripMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.45, metalness: 0.55 });
+    const accentMat = new THREE.MeshStandardMaterial({
+      color: accentHex,
+      emissive: accentHex,
+      emissiveIntensity: 1.4,
+      roughness: 0.2,
+      metalness: 0.3,
+    });
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.13, 12), gripMat);
+    handle.rotation.x = Math.PI * 0.35;
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.0045, 8, 24), accentMat);
+    ring.position.set(0, 0.02, -0.045);
+    ring.rotation.x = Math.PI * 0.18;
+    const rayGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 0, -0.04),
+      new THREE.Vector3(0, 0, -3.2),
+    ]);
+    const ray = new THREE.Line(
+      rayGeo,
+      new THREE.LineBasicMaterial({ color: accentHex, transparent: true, opacity: 0.58 })
+    );
+    visual.add(handle, ring, ray);
+    ctrl.add(visual);
+    return ctrl;
+  }
+
+  private buildWristHud(): {
+    ctx: CanvasRenderingContext2D;
+    texture: THREE.CanvasTexture;
+    mesh: THREE.Mesh;
+  } {
+    const canvas = document.createElement('canvas');
+    canvas.width = 400;
+    canvas.height = 200;
+    const ctx = canvas.getContext('2d')!;
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+    const mesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.2, 0.1),
+      new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, side: THREE.DoubleSide })
+    );
+    mesh.position.set(0.055, 0.08, -0.045);
+    mesh.rotation.set(-0.45, 0.25, 0);
+    mesh.visible = false;
+    return { ctx, texture, mesh };
+  }
+
+  private updateWristHudCanvas(alt: number, spd: number, hdg: number): void {
+    const ctx = this.wristCtx;
+    ctx.clearRect(0, 0, 400, 200);
+    ctx.fillStyle = 'rgba(7, 11, 20, 0.92)';
+    ctx.strokeStyle = 'rgba(245, 158, 11, 0.72)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(6, 6, 388, 188, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#f59e0b';
+    ctx.font = '700 18px sans-serif';
+    const title =
+      this.activeInterior !== 'none'
+        ? `INSIDE · FLOOR ${this.activeInteriorHandle?.getFloorIndex(this.flightRig.position.y) ?? 1}`
+        : this.landedPlanet !== 'earth'
+          ? `PLANET · ${this.activePlanetSurface?.name.toUpperCase() ?? ''}`
+          : `${this.currentRealm.toUpperCase()} · ${this.destination.name.toUpperCase()}`;
+    ctx.fillText(title, 20, 34);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '600 24px monospace';
+    ctx.fillText(`ALT ${Math.round(alt)}m`, 20, 74);
+    ctx.fillText(`SPD ${Math.round(spd)}km/h`, 204, 74);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '500 17px monospace';
+    ctx.fillText(`HDG ${Math.round(hdg)}° · SIZE ${this.vrConfig.playerScale.toFixed(1)}x`, 20, 112);
+
+    // Interactive Clickable Wrist Button Badge ("OPEN FULL VR MENU" — click with Right laser or press X/Y/Grip!)
+    ctx.fillStyle = this.vrMenu.isOpen ? '#38bdf8' : '#f59e0b';
+    ctx.beginPath();
+    ctx.roundRect(20, 132, 360, 48, 10);
+    ctx.fill();
+    ctx.fillStyle = '#070b14';
+    ctx.font = '700 19px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      this.vrMenu.isOpen ? 'CLOSE VR MENU (X/Y or Grip)' : 'OPEN FULL VR MENU (Point + Trigger / X / Grip)',
+      200,
+      163
+    );
+    ctx.textAlign = 'left';
+
+    this.wristTexture.needsUpdate = true;
+  }
+
+  private buildComfortVignette(): {
+    mesh: THREE.Mesh;
+    uniforms: { uIntensity: { value: number } };
+  } {
+    const uniforms = { uIntensity: { value: 0.0 } };
+    const mat = new THREE.ShaderMaterial({
+      uniforms,
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uIntensity;
+        varying vec2 vUv;
+        void main() {
+          float dist = length(vUv - vec2(0.5)) * 2.0;
+          float alpha = smoothstep(0.55 - uIntensity * 0.25, 1.05, dist) * uIntensity * 0.85;
+          gl_FragColor = vec4(0.02, 0.03, 0.06, clamp(alpha, 0.0, 0.85));
+        }
+      `,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 2.2), mat);
+    mesh.position.set(0, 0, -0.65);
+    mesh.renderOrder = 999;
+    mesh.visible = false;
+    return { mesh, uniforms };
+  }
+
+  private mountHeroHubAtWorldOrigin(dest: DestinationConfig): void {
+    if (this.heroCity && this.loadedHubId === dest.id) return;
+
+    this.unmountHeroHub();
+    this.heroCity = buildHeroCity(dest.id, this.urbanUniforms, this.textures);
+    this.loadedHubId = dest.id;
+    this.loadedHubOrigin = [dest.worldOrigin[0], dest.worldOrigin[1]];
+    this.heroRoot.position.set(dest.worldOrigin[0], 0, dest.worldOrigin[1]);
+    this.heroRoot.add(this.heroCity.group);
+  }
+
+  private unmountHeroHub(): void {
+    if (this.heroCity) {
+      this.heroRoot.remove(this.heroCity.group);
+      this.heroCity.dispose();
+      this.heroCity = null;
+    }
+    this.loadedHubId = null;
+    this.loadedHubOrigin = null;
+  }
+
+  private buildCourseRings(dest: DestinationConfig): void {
+    while (this.ringsGroup.children.length > 0) {
+      this.ringsGroup.remove(this.ringsGroup.children[0]);
+    }
+    this.ringMeshes = [];
+    this.activeRingIndex = 0;
+    this.ringsCollected = 0;
+    this.score = 0;
+    this.combo = 1;
+
+    this.ringsGroup.position.set(dest.worldOrigin[0], 0, dest.worldOrigin[1]);
+
+    dest.rings.forEach((r, idx) => {
+      const group = new THREE.Group();
+      group.position.set(r.x, r.y, r.z);
+      const next = dest.rings[(idx + 1) % dest.rings.length];
+      group.lookAt(next.x, next.y, next.z);
+
+      const outerMat = new THREE.MeshStandardMaterial({
+        color: '#38bdf8',
+        emissive: '#38bdf8',
+        emissiveIntensity: 1.6,
+        roughness: 0.2,
+        metalness: 0.8,
+      });
+      const innerMat = new THREE.MeshStandardMaterial({
+        color: '#f59e0b',
+        emissive: '#f59e0b',
+        emissiveIntensity: 1.4,
+        roughness: 0.2,
+        metalness: 0.7,
+      });
+      const outer = new THREE.Mesh(new THREE.TorusGeometry(r.radius, 1.35, 12, 36), outerMat);
+      const inner = new THREE.Mesh(new THREE.TorusGeometry(r.radius * 0.82, 0.55, 8, 28), innerMat);
+      group.add(outer, inner);
+
+      const beacon = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.5, 4.5, 340, 12, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: '#f59e0b',
+          transparent: true,
+          opacity: 0.22,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        })
+      );
+      beacon.position.y = 140;
+      beacon.visible = idx === 0;
+      group.add(beacon);
+
+      this.ringsGroup.add(group);
+      this.ringMeshes.push({ group, outer, inner, beacon, collected: false });
+    });
+
+    this.ringsGroup.visible = this.gameMode === 'ring-run' && this.activeInterior === 'none';
+  }
+
+  public toggleVrMenu(): void {
+    this.vrMenu.toggle(this.camera, this.flightRig);
+  }
+
+  // ==================== FLY-TO-DOOR BUILDING ENTRY & MULTI-FLOOR TRAVERSAL ====================
+
+  public enterInterior(type: InteriorArchetype, seed = 1, label?: string): void {
+    const nextLabel = label ?? null;
+    if (this.activeInterior === type && this.activeBuildingLabel === nextLabel) return;
+
+    if (this.activeInterior === 'none') {
+      this.savedOutdoorPos.copy(this.flightRig.position);
+      this.savedOutdoorYaw = this.yaw;
+      this.savedOutdoorPitch = this.pitch;
+    }
+
+    if (this.activeInteriorHandle) {
+      this.interiorRoot.remove(this.activeInteriorHandle.group);
+      this.activeInteriorHandle.dispose();
+      this.activeInteriorHandle = null;
+    }
+
+    const handle = createInteriorScene(type, this.textures, seed, label);
+    this.activeInteriorHandle = handle;
+    this.activeInterior = type;
+    this.activeBuildingLabel = nextLabel;
+    this.interiorRoot.add(handle.group);
+    this.interiorRoot.visible = true;
+
+    const eyeH = this.getEffectiveEyeHeight(true);
+    this.flightRig.position.set(handle.spawnPos.x, this.xrSession ? 0 : eyeH, handle.spawnPos.z);
+    this.velocity.set(0, 0, 0);
+    this.targetVelocity.set(0, 0, 0);
+    this.yaw = handle.spawnYaw;
+    this.targetYaw = handle.spawnYaw;
+    this.pitch = -0.04;
+    this.targetPitch = -0.04;
+    this.roll = 0;
+    this.manualOverride = true;
+    this.doorCooldown = 1.6;
+    this.vrMenu.markDirty();
+
+    this.audio.playTeleportWhoosh();
+    this.callbacks.onInteriorChange(type);
+  }
+
+  public exitInterior(): void {
+    if (this.activeInterior === 'none') return;
+
+    if (this.activeInteriorHandle) {
+      this.interiorRoot.remove(this.activeInteriorHandle.group);
+      this.activeInteriorHandle.dispose();
+      this.activeInteriorHandle = null;
+    }
+    this.interiorRoot.visible = false;
+    this.activeInterior = 'none';
+    this.activeBuildingLabel = null;
+    this.doorCooldown = 3.8;
+
+    this.flightRig.position.copy(this.savedOutdoorPos);
+    this.flightRig.position.z += 16;
+    if (this.flightRig.position.y < this.getEffectiveEyeHeight(false)) {
+      this.flightRig.position.y = Math.max(this.getEffectiveEyeHeight(false), 6);
+    }
+    this.yaw = this.savedOutdoorYaw;
+    this.targetYaw = this.savedOutdoorYaw;
+    this.pitch = -0.08;
+    this.targetPitch = -0.08;
+    this.velocity.set(0, 0, 0);
+    this.vrMenu.markDirty();
+
+    this.audio.playTeleportWhoosh();
+    this.callbacks.onInteriorChange('none');
+  }
+
+  public teleportToFloor(floorNumber: number): void {
+    const h = this.activeInteriorHandle;
+    if (!h) return;
+    const idx = THREE.MathUtils.clamp(floorNumber - 1, 0, h.floorHeights.length - 1);
+    const floorY = h.floorHeights[idx];
+    const eyeH = this.xrSession ? 0 : this.getEffectiveEyeHeight(true);
+    this.flightRig.position.y = floorY + eyeH;
+    this.flightRig.position.x = THREE.MathUtils.clamp(this.flightRig.position.x, h.bounds.minX + 1, h.bounds.maxX - 3.5);
+    this.flightRig.position.z = THREE.MathUtils.clamp(this.flightRig.position.z, h.bounds.minZ + 1, h.bounds.maxZ - 2.5);
+    this.vrMenu.markDirty();
+  }
+
+  public flyToBuildingDoor(type: InteriorArchetype): void {
+    if (this.activeInterior !== 'none') {
+      this.exitInterior();
+    }
+    if (this.landedPlanet !== 'earth') {
+      this.returnToEarth();
+    }
+    const portal = this.heroCity?.portals.find((p) => p.id === type);
+    if (portal) {
+      const ox = this.heroRoot.position.x;
+      const oz = this.heroRoot.position.z;
+      this.manualOverride = true;
+      this.flightRig.position.set(ox + portal.position.x, portal.position.y + 4.5, oz + portal.position.z + 24);
+      this.yaw = 0;
+      this.targetYaw = 0;
+      this.pitch = -0.06;
+      this.targetPitch = -0.06;
+      this.velocity.set(0, 0, 0);
+      this.audio.playTeleportWhoosh();
+      return;
+    }
+    const worldPortal = this.infiniteWorld.getActivePortals().find((p) => p.id === type);
+    if (worldPortal) {
+      this.manualOverride = true;
+      this.flightRig.position.set(worldPortal.worldPos.x, worldPortal.worldPos.y + 4.5, worldPortal.worldPos.z + 24);
+      this.yaw = 0;
+      this.targetYaw = 0;
+      this.pitch = -0.06;
+      this.targetPitch = -0.06;
+      this.velocity.set(0, 0, 0);
+      this.audio.playTeleportWhoosh();
+      return;
+    }
+    this.enterInterior(type, 101);
+  }
+
+  // ==================== COSMIC REALMS, SMOOTH ATMOSPHERIC PLANET ENTRY & EXIT ====================
+
+  private applyPlanetSurfaceImmediate(
+    planetId: Exclude<PlanetId, 'earth'>,
+    proceduralSpec?: ProceduralPlanetSpec
+  ): void {
+    if (this.activePlanetSurface) {
+      this.planetRoot.remove(this.activePlanetSurface.group);
+      this.activePlanetSurface.dispose();
+      this.activePlanetSurface = null;
+    }
+
+    const surface =
+      planetId === 'procedural' && proceduralSpec
+        ? createProceduralPlanetarySurface(proceduralSpec, this.textures)
+        : createPlanetarySurface(planetId === 'procedural' ? 'kepler' : planetId, this.textures);
+    this.activePlanetSurface = surface;
+    this.landedPlanet = planetId;
+    this.activeProceduralSpec = planetId === 'procedural' ? (proceduralSpec ?? null) : null;
+    this.planetRoot.add(surface.group);
+    this.planetRoot.visible = true;
+    this.heroRoot.visible = false;
+    this.infiniteWorld.group.visible = false;
+    this.planetLandCooldown = 4.5;
+
+    this.atmosphere.setPlanetOverride({
+      skyZenith: surface.skyZenith,
+      skyHorizon: surface.skyHorizon,
+      fogColor: surface.fogColor,
+      sunColor: surface.sunColor,
+    });
+
+    this.manualOverride = true;
+    this.yaw = 0;
+    this.targetYaw = 0;
+    this.pitch = -0.22;
+    this.targetPitch = -0.22;
+    this.velocity.set(0, 0, 0);
+    this.vrMenu.markDirty();
+  }
+
+  private applyEarthSurfaceImmediate(highCloudDescent: boolean): void {
+    if (this.activePlanetSurface) {
+      this.planetRoot.remove(this.activePlanetSurface.group);
+      this.activePlanetSurface.dispose();
+      this.activePlanetSurface = null;
+    }
+    this.landedPlanet = 'earth';
+    this.activeProceduralSpec = null;
+    this.planetRoot.visible = false;
+    this.heroRoot.visible = true;
+    this.infiniteWorld.group.visible = true;
+    this.atmosphere.setPlanetOverride(null);
+    this.mountHeroHubAtWorldOrigin(this.destination);
+    this.resetCameraToDestination(this.destination);
+    if (highCloudDescent) {
+      const ox = this.destination.worldOrigin[0];
+      const oz = this.destination.worldOrigin[1];
+      this.flightRig.position.set(
+        ox + this.destination.spawnPos[0],
+        Math.max(820, this.destination.spawnPos[1] + 580),
+        oz + this.destination.spawnPos[2]
+      );
+      this.manualOverride = true;
+    }
+    this.vrMenu.markDirty();
+  }
+
+  public landOnPlanet(planetId: FixedPlanetId): void {
+    if (this.activeInterior !== 'none') this.exitInterior();
+    if (this.planetTransition) return;
+
+    const meta = PLANET_TRANSITION_META[planetId];
+    this.manualOverride = true;
+    this.planetLandCooldown = 5.0;
+    this.planetTransition = {
+      mode: 'entering-planet',
+      targetPlanet: planetId,
+      sourcePlanet: this.landedPlanet,
+      progress: 0,
+      duration: 2.5,
+      swapped: false,
+      tintHex: meta.tintHex,
+      label: `Entering ${meta.name} Atmosphere · Gliding through Cloud Deck`,
+      startY: this.flightRig.position.y,
+    };
+    this.audio.playTeleportWhoosh();
+  }
+
+  public landOnProceduralPlanet(spec: ProceduralPlanetSpec, planetWorldPos?: THREE.Vector3): void {
+    if (this.activeInterior !== 'none') this.exitInterior();
+    if (this.planetTransition) return;
+
+    if (planetWorldPos) {
+      this.activeProceduralReturnPos
+        .copy(planetWorldPos)
+        .add(new THREE.Vector3(0, spec.radius * 2.25, spec.radius * 2.25));
+    } else {
+      this.activeProceduralReturnPos.copy(this.flightRig.position);
+    }
+
+    this.manualOverride = true;
+    this.planetLandCooldown = 5.0;
+    this.planetTransition = {
+      mode: 'entering-planet',
+      targetPlanet: 'procedural',
+      sourcePlanet: this.landedPlanet,
+      proceduralSpec: spec,
+      returnPos: this.activeProceduralReturnPos.clone(),
+      progress: 0,
+      duration: 2.5,
+      swapped: false,
+      tintHex: spec.skyHorizonHex,
+      label: `Entering ${spec.name} (${spec.biome}) · ${spec.galaxyName}`,
+      startY: this.flightRig.position.y,
+    };
+    this.audio.playTeleportWhoosh();
+  }
+
+  public returnToEarth(): void {
+    if (this.activeInterior !== 'none') this.exitInterior();
+    if (this.planetTransition) return;
+
+    const meta = PLANET_TRANSITION_META.earth;
+    this.manualOverride = true;
+    this.planetLandCooldown = 4.0;
+    this.planetTransition = {
+      mode: 'returning-earth',
+      targetPlanet: 'earth',
+      sourcePlanet: this.landedPlanet,
+      progress: 0,
+      duration: 2.2,
+      swapped: false,
+      tintHex: meta.tintHex,
+      label: `Re-entering Earth Atmosphere · Descending toward ${this.destination.name}`,
+      startY: this.flightRig.position.y,
+    };
+    this.audio.playTeleportWhoosh();
+  }
+
+  private startPlanetLaunchToSpace(fromPlanet: Exclude<PlanetId, 'earth'>): void {
+    if (this.planetTransition) return;
+    const isProc = fromPlanet === 'procedural' && this.activeProceduralSpec !== null;
+    const name = isProc ? this.activeProceduralSpec!.name : PLANET_TRANSITION_META[fromPlanet].name;
+    const tint = isProc ? this.activeProceduralSpec!.skyHorizonHex : PLANET_TRANSITION_META[fromPlanet].tintHex;
+    this.planetLandCooldown = 5.5;
+    this.planetTransition = {
+      mode: 'leaving-to-space',
+      targetPlanet: 'earth',
+      sourcePlanet: fromPlanet,
+      returnPos: isProc ? this.activeProceduralReturnPos.clone() : undefined,
+      progress: 0,
+      duration: 2.0,
+      swapped: false,
+      tintHex: tint,
+      label: `Breaking ${name} Orbit · Returning to ${isProc ? this.activeProceduralSpec!.starSystemName : 'Interplanetary Space'}`,
+      startY: this.flightRig.position.y,
+    };
+    this.audio.playTeleportWhoosh();
+  }
+
+  private updatePlanetTransition(dt: number): void {
+    const tr = this.planetTransition;
+    if (!tr) return;
+
+    tr.progress = Math.min(1, tr.progress + dt / tr.duration);
+    const p = tr.progress;
+
+    const veilIn = THREE.MathUtils.smoothstep(p, 0.0, 0.44);
+    const veilOut = 1.0 - THREE.MathUtils.smoothstep(p, 0.56, 1.0);
+    const veilIntensity = Math.min(veilIn, veilOut);
+    this.atmosphere.setAtmosphereVeil(veilIntensity, tr.tintHex);
+
+    if (tr.mode === 'entering-planet') {
+      if (p < 0.5) {
+        this.camera.getWorldDirection(this._forward);
+        this.flightRig.position.addScaledVector(this._forward, dt * 420);
+        this.targetPitch = THREE.MathUtils.damp(this.targetPitch, -0.25, 3, dt);
+      } else {
+        if (!tr.swapped && tr.targetPlanet !== 'earth') {
+          this.applyPlanetSurfaceImmediate(tr.targetPlanet, tr.proceduralSpec);
+          this.flightRig.position.set(0, 680, 220);
+          tr.swapped = true;
+        }
+        const dT = THREE.MathUtils.smoothstep(p, 0.5, 1.0);
+        const targetY = THREE.MathUtils.lerp(680, 62, dT);
+        const targetZ = THREE.MathUtils.lerp(220, 74, dT);
+        this.flightRig.position.y = targetY;
+        this.flightRig.position.z = targetZ;
+        this.targetPitch = THREE.MathUtils.lerp(-0.34, -0.14, dT);
+      }
+    } else if (tr.mode === 'returning-earth') {
+      if (p < 0.5) {
+        this.flightRig.position.y += dt * 480;
+        this.targetPitch = THREE.MathUtils.damp(this.targetPitch, 0.12, 3, dt);
+      } else {
+        if (!tr.swapped) {
+          this.applyEarthSurfaceImmediate(true);
+          tr.swapped = true;
+        }
+        const dT = THREE.MathUtils.smoothstep(p, 0.5, 1.0);
+        const highY = Math.max(820, this.destination.spawnPos[1] + 580);
+        this.flightRig.position.y = THREE.MathUtils.lerp(highY, this.destination.spawnPos[1], dT);
+        this.targetPitch = THREE.MathUtils.lerp(-0.32, -0.18, dT);
+      }
+    } else if (tr.mode === 'leaving-to-space') {
+      if (p < 0.5) {
+        this.flightRig.position.y += dt * 520;
+      } else {
+        if (!tr.swapped) {
+          const leftPlanet =
+            tr.sourcePlanet !== 'procedural'
+              ? this.cosmos.planets.find((pl) => pl.id === tr.sourcePlanet)
+              : null;
+          if (this.activePlanetSurface) {
+            this.planetRoot.remove(this.activePlanetSurface.group);
+            this.activePlanetSurface.dispose();
+            this.activePlanetSurface = null;
+          }
+          this.landedPlanet = 'earth';
+          this.activeProceduralSpec = null;
+          this.planetRoot.visible = false;
+          this.atmosphere.setPlanetOverride(null);
+          if (tr.returnPos) {
+            this.flightRig.position.copy(tr.returnPos);
+          } else if (leftPlanet) {
+            this.flightRig.position
+              .copy(leftPlanet.position)
+              .add(new THREE.Vector3(0, leftPlanet.radius * 2.15, leftPlanet.radius * 2.15));
+          }
+          tr.swapped = true;
+          this.vrMenu.markDirty();
+        }
+        this.flightRig.position.y += dt * 360;
+        this.flightRig.position.z += dt * 320;
+      }
+    }
+
+    if (p >= 1.0) {
+      this.atmosphere.setAtmosphereVeil(0);
+      this.planetTransition = null;
+    }
+  }
+
+  private resolveEffectiveWeather(
+    biomeKind: InfiniteBiomeKind,
+    distToNearestHub: number
+  ): { weather: ResolvedWeather; targets?: BiomeWeatherTargets } {
+    if (this.atmosphereConfig.weather !== 'auto') {
+      return { weather: this.atmosphereConfig.weather };
+    }
+    if (this.landedPlanet === 'procedural' && this.activeProceduralSpec) {
+      const b = this.activeProceduralSpec.biome;
+      if (b === 'cryo') {
+        return {
+          weather: 'snow',
+          targets: { rain: 0, storm: 0, snow: 0.85, fog: 0.45, sand: 0, wetness: 0.25, snowCover: 0.95, windStrength: 1.3, fogTintHex: this.activeProceduralSpec.fogColorHex },
+        };
+      }
+      if (b === 'desert' || b === 'gas-moon') {
+        return {
+          weather: 'sandstorm',
+          targets: { rain: 0, storm: 0, snow: 0, fog: 0.52, sand: 0.72, wetness: 0, snowCover: 0, windStrength: 1.8, fogTintHex: this.activeProceduralSpec.fogColorHex },
+        };
+      }
+      if (b === 'oceanic' || b === 'bioluminescent') {
+        return {
+          weather: 'rain',
+          targets: { rain: 0.65, storm: 0.15, snow: 0, fog: 0.58, sand: 0, wetness: 0.85, snowCover: 0, windStrength: 1.1, fogTintHex: this.activeProceduralSpec.fogColorHex },
+        };
+      }
+      if (b === 'volcanic') {
+        return {
+          weather: 'overcast',
+          targets: { rain: 0, storm: 0.2, snow: 0, fog: 0.68, sand: 0.35, wetness: 0, snowCover: 0, windStrength: 1.5, fogTintHex: this.activeProceduralSpec.fogColorHex },
+        };
+      }
+      return {
+        weather: 'partly-cloudy',
+        targets: { rain: 0, storm: 0, snow: 0, fog: 0.3, sand: 0, wetness: 0.25, snowCover: 0, windStrength: 0.85, fogTintHex: this.activeProceduralSpec.fogColorHex },
+      };
+    }
+    if (this.landedPlanet === 'mars') {
+      return {
+        weather: 'sandstorm',
+        targets: { rain: 0, storm: 0, snow: 0, fog: 0.52, sand: 0.78, wetness: 0, snowCover: 0, windStrength: 2.1, fogTintHex: '#d98a5f' },
+      };
+    }
+    if (this.landedPlanet === 'europa') {
+      return {
+        weather: 'snow',
+        targets: { rain: 0, storm: 0, snow: 0.72, fog: 0.45, sand: 0, wetness: 0.2, snowCover: 0.95, windStrength: 1.2, fogTintHex: '#b8dcf5' },
+      };
+    }
+    if (this.landedPlanet === 'titan') {
+      return {
+        weather: 'fog',
+        targets: { rain: 0.22, storm: 0, snow: 0, fog: 0.88, sand: 0, wetness: 0.65, snowCover: 0, windStrength: 0.9, fogTintHex: '#d9a452' },
+      };
+    }
+    if (this.landedPlanet === 'kepler') {
+      return {
+        weather: 'partly-cloudy',
+        targets: { rain: 0.15, storm: 0, snow: 0, fog: 0.48, sand: 0, wetness: 0.48, snowCover: 0, windStrength: 0.9, fogTintHex: '#7ed4b4' },
+      };
+    }
+
+    // Landmark-aware dynamic biome weather!
+    if (this.loadedHubId && distToNearestHub < 1500) {
+      if (this.loadedHubId === 'swiss-alps' || this.loadedHubId === 'reykjavik') {
+        return {
+          weather: 'snow',
+          targets: { rain: 0, storm: 0, snow: 0.88, fog: 0.56, sand: 0, wetness: 0.28, snowCover: 0.9, windStrength: 1.15, fogTintHex: '#dce8f5' },
+        };
+      }
+      if (this.loadedHubId === 'london') {
+        return {
+          weather: 'rain',
+          targets: { rain: 0.82, storm: 0.18, snow: 0, fog: 0.62, sand: 0, wetness: 0.96, snowCover: 0, windStrength: 1.35, fogTintHex: '#94a6b8' },
+        };
+      }
+      if (this.loadedHubId === 'san-francisco') {
+        return {
+          weather: 'fog',
+          targets: { rain: 0, storm: 0, snow: 0, fog: 0.86, sand: 0, wetness: 0.52, snowCover: 0, windStrength: 0.72, fogTintHex: '#d5e0eb' },
+        };
+      }
+      if (this.loadedHubId === 'giza' || this.loadedHubId === 'dubai') {
+        return {
+          weather: 'clear',
+          targets: { rain: 0, storm: 0, snow: 0, fog: 0.08, sand: 0.06, wetness: 0, snowCover: 0, windStrength: 0.8, fogTintHex: '#e6c89a' },
+        };
+      }
+      if (this.loadedHubId === 'rio') {
+        return {
+          weather: 'partly-cloudy',
+          targets: { rain: 0.25, storm: 0, snow: 0, fog: 0.42, sand: 0, wetness: 0.58, snowCover: 0, windStrength: 0.9, fogTintHex: '#c8ded8' },
+        };
+      }
+      if (this.loadedHubId === 'new-york' || this.loadedHubId === 'tokyo' || this.loadedHubId === 'paris') {
+        return {
+          weather: 'partly-cloudy',
+          targets: { rain: 0, storm: 0, snow: 0, fog: 0.24, sand: 0, wetness: 0.34, snowCover: 0, windStrength: 0.85, fogTintHex: '#d2dde8' },
+        };
+      }
+    }
+
+    // 12-Biome procedural weather generation!
+    if (biomeKind === 'tundra' || biomeKind === 'mountains') {
+      return {
+        weather: 'snow',
+        targets: { rain: 0, storm: 0, snow: 0.9, fog: 0.54, sand: 0, wetness: 0.26, snowCover: 0.92, windStrength: 1.25, fogTintHex: '#dde8f5' },
+      };
+    }
+    if (biomeKind === 'rainforest') {
+      return {
+        weather: 'rain',
+        targets: { rain: 0.88, storm: 0.28, snow: 0, fog: 0.74, sand: 0, wetness: 0.98, snowCover: 0, windStrength: 1.2, fogTintHex: '#a4bfb5' },
+      };
+    }
+    if (biomeKind === 'desert') {
+      const deepDunes = distToNearestHub > 2400;
+      return {
+        weather: deepDunes ? 'sandstorm' : 'clear',
+        targets: {
+          rain: 0,
+          storm: 0,
+          snow: 0,
+          fog: deepDunes ? 0.55 : 0.08,
+          sand: deepDunes ? 0.86 : 0.08,
+          wetness: 0,
+          snowCover: 0,
+          windStrength: deepDunes ? 2.2 : 0.8,
+          fogTintHex: '#dfba82',
+        },
+      };
+    }
+    if (biomeKind === 'volcanic') {
+      return {
+        weather: 'overcast',
+        targets: { rain: 0.14, storm: 0.1, snow: 0, fog: 0.68, sand: 0.12, wetness: 0.32, snowCover: 0, windStrength: 1.4, fogTintHex: '#8d8782' },
+      };
+    }
+    if (biomeKind === 'ocean') {
+      return {
+        weather: 'partly-cloudy',
+        targets: { rain: 0.12, storm: 0, snow: 0, fog: 0.48, sand: 0, wetness: 0.48, snowCover: 0, windStrength: 1.15, fogTintHex: '#c8dae8' },
+      };
+    }
+    if (biomeKind === 'forest') {
+      return {
+        weather: 'partly-cloudy',
+        targets: { rain: 0, storm: 0, snow: 0, fog: 0.44, sand: 0, wetness: 0.36, snowCover: 0, windStrength: 0.7, fogTintHex: '#cdded6' },
+      };
+    }
+    if (biomeKind === 'canyon' || biomeKind === 'savanna') {
+      return {
+        weather: 'clear',
+        targets: { rain: 0, storm: 0, snow: 0, fog: 0.14, sand: 0.08, wetness: 0.05, snowCover: 0, windStrength: 0.9, fogTintHex: '#e0c4a0' },
+      };
+    }
+    return {
+      weather: 'partly-cloudy',
+      targets: { rain: 0, storm: 0, snow: 0, fog: 0.22, sand: 0, wetness: 0.28, snowCover: 0, windStrength: 0.85, fogTintHex: '#d2dde8' },
+    };
+  }
+
+  public jumpToCosmicRealm(realm: CosmicRealm): void {
+    if (this.activeInterior !== 'none') this.exitInterior();
+
+    if (realm === 'city') {
+      this.returnToEarth();
+      return;
+    }
+
+    if (this.activePlanetSurface) {
+      this.planetRoot.remove(this.activePlanetSurface.group);
+      this.activePlanetSurface.dispose();
+      this.activePlanetSurface = null;
+      this.landedPlanet = 'earth';
+      this.planetRoot.visible = false;
+      this.atmosphere.setPlanetOverride(null);
+    }
+
+    this.manualOverride = true;
+    this.velocity.set(0, 0, 0);
+    this.planetLandCooldown = 3.0;
+
+    if (realm === 'ocean') {
+      // Position over open procedural corridor between New York & London
+      this.flightRig.position.set(2200, 155, -600);
+      this.yaw = -Math.PI / 2;
+      this.targetYaw = -Math.PI / 2;
+      this.pitch = -0.1;
+      this.targetPitch = -0.1;
+    } else if (realm === 'orbit') {
+      this.flightRig.position.set(this.destination.worldOrigin[0] + 220, 4100, this.destination.worldOrigin[1] + 950);
+      this.yaw = 0.2;
+      this.targetYaw = 0.2;
+      this.pitch = -0.45;
+      this.targetPitch = -0.45;
+    } else if (realm === 'planets') {
+      this.flightRig.position.set(0, 19500, 9200);
+      this.yaw = 0;
+      this.targetYaw = 0;
+      this.pitch = -0.05;
+      this.targetPitch = -0.05;
+    } else if (realm === 'galaxies') {
+      this.flightRig.position.set(0, 82000, 32000);
+      this.yaw = 0;
+      this.targetYaw = 0;
+      this.pitch = -0.08;
+      this.targetPitch = -0.08;
+    } else if (realm === 'multiverse') {
+      this.flightRig.position.set(0, 198000, 46000);
+      this.yaw = 0;
+      this.targetYaw = 0;
+      this.pitch = 0.04;
+      this.targetPitch = 0.04;
+    } else if (realm === 'hypercosmos') {
+      this.flightRig.position.set(0, 340000, 52000);
+      this.yaw = 0;
+      this.targetYaw = 0;
+      this.pitch = 0.06;
+      this.targetPitch = 0.06;
+    }
+    this.vrMenu.markDirty();
+    this.audio.playTeleportWhoosh();
+  }
+
+  public setDestination(dest: DestinationConfig): void {
+    if (this.activeInterior !== 'none') this.exitInterior();
+    if (this.activePlanetSurface) {
+      this.planetRoot.remove(this.activePlanetSurface.group);
+      this.activePlanetSurface.dispose();
+      this.activePlanetSurface = null;
+      this.landedPlanet = 'earth';
+      this.planetRoot.visible = false;
+      this.atmosphere.setPlanetOverride(null);
+    }
+
+    this.destination = dest;
+    this.audio.playTeleportWhoosh();
+    this.mountHeroHubAtWorldOrigin(dest);
+    this.buildCourseRings(dest);
+    this.resetCameraToDestination(dest);
+    this.vrMenu.markDirty();
+  }
+
+  public resetCameraToDestination(dest: DestinationConfig): void {
+    if (this.activeInterior !== 'none') this.exitInterior();
+    const ox = dest.worldOrigin[0];
+    const oz = dest.worldOrigin[1];
+    this.flightRig.position.set(ox + dest.spawnPos[0], dest.spawnPos[1], oz + dest.spawnPos[2]);
+    this.velocity.set(0, 0, 0);
+    this.targetVelocity.set(0, 0, 0);
+    this.manualOverride = false;
+    this.orbitAngle = Math.atan2(dest.spawnPos[0], dest.spawnPos[2]);
+
+    this._lookTarget.set(ox + dest.spawnLookAt[0], dest.spawnLookAt[1], oz + dest.spawnLookAt[2]);
+    const dx = this._lookTarget.x - this.flightRig.position.x;
+    const dy = this._lookTarget.y - this.flightRig.position.y;
+    const dz = this._lookTarget.z - this.flightRig.position.z;
+    this.yaw = Math.atan2(-dx, -dz);
+    this.pitch = Math.atan2(dy, Math.max(1, Math.hypot(dx, dz)));
+    this.targetYaw = this.yaw;
+    this.targetPitch = this.pitch;
+    this.roll = 0;
+
+    if (!this.xrSession) {
+      this._euler.set(this.pitch, this.yaw, 0, 'YXZ');
+      this.camera.quaternion.setFromEuler(this._euler);
+    }
+  }
+
+  public updateShaderConfig(config: ShaderEnhancementConfig): void {
+    this.shaderConfig = { ...config };
+    syncUrbanShaderUniforms(this.urbanUniforms, this.shaderConfig);
+    this.vrMenu.markDirty();
+  }
+
+  public updateAtmosphereConfig(config: AtmosphereConfig): void {
+    this.atmosphereConfig = { ...config };
+    this.atmosphere.updateConfig(this.atmosphereConfig, this.urbanUniforms);
+    this.vrMenu.markDirty();
+  }
+
+  public updateVrConfig(config: VrPerformanceConfig): void {
+    const prevProfile = this.vrConfig.profile;
+    const prevMode = this.vrConfig.movementMode;
+    this.vrConfig = { ...config };
+    this.audio.setEnabled(config.audioEnabled);
+
+    if (!config.autopilotOrbit || config.movementMode === 'walk') {
+      this.manualOverride = true;
+    } else if (this.activeInterior === 'none' && this.flightRig.position.y < 1200) {
+      this.manualOverride = false;
+    }
+
+    if (prevMode !== config.movementMode && config.movementMode === 'walk' && this.activeInterior === 'none') {
+      const groundBase = this.getOutdoorGroundHeight(this.flightRig.position.x, this.flightRig.position.z);
+      this.flightRig.position.y = groundBase + this.getEffectiveEyeHeight(false);
+      this.velocity.y = 0;
+      this.pitch = 0;
+      this.targetPitch = 0;
+    }
+
+    if (prevProfile !== config.profile) {
+      const prof = PROFILE_SETTINGS[config.profile];
+      if (!this.isSoftwareGl) {
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, prof.pixelRatioCap));
+      }
+      this.atmosphere.setCloudCount(prof.cloudCount);
+      if (this.xrSession && typeof this.renderer.xr.setFoveation === 'function') {
+        this.renderer.xr.setFoveation(prof.foveation);
+      }
+    }
+
+    if (this.xrSession) {
+      this.flightRig.scale.setScalar(this.vrConfig.playerScale);
+    }
+    this.vrMenu.markDirty();
+  }
+
+  private getOutdoorGroundHeight(worldX: number, worldZ: number): number {
+    if (this.landedPlanet !== 'earth') {
+      const h = this.activePlanetSurface?.getGroundHeightAt(worldX, worldZ) ?? 1.5;
+      const wl = this.activePlanetSurface?.hasWater ? this.activePlanetSurface.waterLevel : -100;
+      return Math.max(h, wl + 0.5);
+    }
+    if (this.loadedHubOrigin && this.loadedHubId) {
+      const dHub = Math.hypot(worldX - this.loadedHubOrigin[0], worldZ - this.loadedHubOrigin[1]);
+      if (dHub < 1220) {
+        if (
+          this.loadedHubId === 'grand-canyon' ||
+          this.loadedHubId === 'giza' ||
+          this.loadedHubId === 'swiss-alps' ||
+          this.loadedHubId === 'great-wall'
+        ) {
+          return this.infiniteWorld.getGroundHeightAt(worldX, worldZ);
+        }
+        return 0.25;
+      }
+    }
+    return Math.max(0.25, this.infiniteWorld.getGroundHeightAt(worldX, worldZ));
+  }
+
+  private getEffectiveEyeHeight(inside: boolean): number {
+    const clampedScale = inside
+      ? THREE.MathUtils.clamp(this.vrConfig.playerScale, 0.2, 1.8)
+      : THREE.MathUtils.clamp(this.vrConfig.playerScale, 0.15, 35);
+    return 1.68 * clampedScale;
+  }
+
+  public setGameMode(mode: GameMode): void {
+    this.gameMode = mode;
+    if (mode === 'ring-run' && this.activeInterior !== 'none') this.exitInterior();
+    this.ringsGroup.visible = mode === 'ring-run' && this.activeInterior === 'none';
+    if (mode === 'ring-run') {
+      this.buildCourseRings(this.destination);
+      this.manualOverride = true;
+    }
+    this.vrMenu.markDirty();
+  }
+
+  private async checkXrSupport(): Promise<void> {
+    try {
+      this.xrSupported = Boolean(
+        navigator.xr &&
+          typeof navigator.xr.isSessionSupported === 'function' &&
+          (await navigator.xr.isSessionSupported('immersive-vr'))
+      );
+    } catch {
+      this.xrSupported = false;
+    }
+  }
+
+  public async toggleVR(): Promise<string | null> {
+    if (this.xrSession) {
+      await this.xrSession.end();
+      return null;
+    }
+    if (!navigator.xr) {
+      return 'WebXR headset not detected in this browser. Open on Meta Quest 3 Browser or enable WebXR emulator.';
+    }
+    try {
+      const supported = await navigator.xr.isSessionSupported('immersive-vr');
+      if (!supported) {
+        return 'No immersive VR headset connected. Use WASD + Mouse Drag for Desktop 6DoF flight & walking.';
+      }
+      const session = await navigator.xr.requestSession('immersive-vr', {
+        optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'],
+      });
+      this.xrSession = session;
+      this.manualOverride = true;
+      this.wristPanel.visible = true;
+      this.vignetteMesh.visible = this.vrConfig.comfortVignette;
+      this.flightRig.scale.setScalar(this.vrConfig.playerScale);
+
+      cancelAnimationFrame(this.frameId);
+      clearTimeout(this.frameId);
+
+      session.addEventListener('end', () => {
+        this.xrSession = null;
+        this.wristPanel.visible = false;
+        this.vignetteMesh.visible = false;
+        this.vrMenu.close();
+        this.flightRig.scale.setScalar(1);
+        this.renderer.setAnimationLoop(null);
+        if (!this.disposed) this.startDesktopLoop();
+      });
+
+      const prof = PROFILE_SETTINGS[this.vrConfig.profile];
+      if (typeof this.renderer.xr.setFoveation === 'function') {
+        this.renderer.xr.setFoveation(prof.foveation);
+      }
+      await this.renderer.xr.setSession(session);
+      this.renderer.setAnimationLoop(() => this.tick());
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : 'Unable to start WebXR session.';
+    }
+  }
+
+  private updateResolutionUniform(): void {
+    const pr = this.renderer.getPixelRatio();
+    const w = this.container.clientWidth * pr;
+    const h = this.container.clientHeight * pr;
+    this.urbanUniforms.uUfResolution.value.set(Math.max(1, w), Math.max(1, h));
+  }
+
+  private bindEvents(): void {
+    window.addEventListener('resize', this.handleResize);
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
+
+    const dom = this.renderer.domElement;
+    dom.addEventListener('pointerdown', this.handlePointerDown);
+    window.addEventListener('pointermove', this.handlePointerMove);
+    window.addEventListener('pointerup', this.handlePointerUp);
+    dom.addEventListener('wheel', this.handleWheel, { passive: true });
+    dom.addEventListener('webglcontextlost', this.handleContextLost);
+    dom.addEventListener('webglcontextrestored', this.handleContextRestored);
+  }
+
+  private handleResize = (): void => {
+    if (this.disposed) return;
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+    this.updateResolutionUniform();
+  };
+
+  private handleKeyDown = (e: KeyboardEvent): void => {
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+    const code = e.code;
+    this.keys.add(code);
+
+    if (code === 'KeyM') {
+      this.toggleVrMenu();
+      return;
+    }
+
+    if (this.activeInterior !== 'none') {
+      if (code === 'Digit1') this.teleportToFloor(1);
+      if (code === 'Digit2') this.teleportToFloor(2);
+      if (code === 'Digit3') this.teleportToFloor(3);
+      if (code === 'Escape' || code === 'KeyF') {
+        this.exitInterior();
+        return;
+      }
+    } else if (code === 'KeyF' && this.nearPortal) {
+      this.enterInterior(this.nearPortal.id, this.nearPortal.seed ?? 1, this.nearPortal.label);
+      return;
+    }
+
+    if (
+      ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(
+        code
+      )
+    ) {
+      this.manualOverride = true;
+    }
+  };
+
+  private handleKeyUp = (e: KeyboardEvent): void => {
+    this.keys.delete(e.code);
+  };
+
+  private handlePointerDown = (e: PointerEvent): void => {
+    if (e.button !== 0) return;
+    this.isDragging = true;
+    this.lastPointerX = e.clientX;
+    this.lastPointerY = e.clientY;
+    this.manualOverride = true;
+  };
+
+  private handlePointerMove = (e: PointerEvent): void => {
+    if (!this.isDragging) return;
+    const dx = e.clientX - this.lastPointerX;
+    const dy = e.clientY - this.lastPointerY;
+    this.lastPointerX = e.clientX;
+    this.lastPointerY = e.clientY;
+
+    this.targetYaw -= dx * 0.0034;
+    this.targetPitch = THREE.MathUtils.clamp(
+      this.targetPitch - dy * 0.003,
+      -Math.PI * 0.45,
+      Math.PI * 0.45
+    );
+  };
+
+  private handlePointerUp = (): void => {
+    this.isDragging = false;
+  };
+
+  private handleWheel = (e: WheelEvent): void => {
+    if (this.activeInterior !== 'none') return;
+    this.manualOverride = true;
+    const delta = -Math.sign(e.deltaY);
+    this.wheelBoost = THREE.MathUtils.clamp(this.wheelBoost + delta * 0.14, 0.25, 4.0);
+  };
+
+  private handleContextLost = (e: Event): void => {
+    e.preventDefault();
+    this.contextLost = true;
+  };
+
+  private handleContextRestored = (): void => {
+    this.contextLost = false;
+  };
+
+  private startDesktopLoop(): void {
+    const loop = () => {
+      if (this.disposed || this.xrSession) return;
+      this.tick();
+      if (this.isSoftwareGl) {
+        this.afterDraw(loop);
+      } else {
+        this.frameId = requestAnimationFrame(loop);
+      }
+    };
+    this.frameId = requestAnimationFrame(loop);
+  }
+
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (!gl || typeof gl.fenceSync !== 'function') {
+      this.frameId = window.setTimeout(cb, 80);
+      return;
+    }
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.disposed || this.xrSession) {
+        if (sync) gl.deleteSync(sync);
+        return;
+      }
+      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private updateInteriorWalk(dt: number, menuPointing: boolean): void {
+    const interior = this.activeInteriorHandle;
+    if (!interior) return;
+
+    const scaleWalk = THREE.MathUtils.clamp(this.vrConfig.speedMultiplier, 0.25, 3.0);
+    const walkSpeed = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 6.8 : 4.2) * scaleWalk;
+    this.targetVelocity.set(0, 0, 0);
+
+    if (this.xrSession) {
+      this.snapTurnCooldown = Math.max(0, this.snapTurnCooldown - dt);
+      if (!menuPointing) {
+        for (const source of this.xrSession.inputSources) {
+          const gp = source.gamepad;
+          if (!gp) continue;
+          const axisX = gp.axes[2] ?? gp.axes[0] ?? 0;
+          const axisY = gp.axes[3] ?? gp.axes[1] ?? 0;
+          if (source.handedness === 'left' && (Math.abs(axisX) > 0.15 || Math.abs(axisY) > 0.15)) {
+            this.camera.getWorldDirection(this._forward);
+            this._forward.y = 0;
+            this._forward.normalize();
+            this._right.crossVectors(this._forward, this._up).normalize();
+            this.targetVelocity.addScaledVector(this._forward, -axisY * walkSpeed);
+            this.targetVelocity.addScaledVector(this._right, axisX * walkSpeed * 0.85);
+          } else if (source.handedness === 'right' && Math.abs(axisX) > 0.45) {
+            if (this.vrConfig.snapTurn) {
+              if (this.snapTurnCooldown <= 0) {
+                this.flightRig.rotation.y -= Math.sign(axisX) * THREE.MathUtils.degToRad(30);
+                this.snapTurnCooldown = 0.28;
+              }
+            } else {
+              this.flightRig.rotation.y -= axisX * dt * 1.4;
+            }
+          }
+        }
+      }
+    } else {
+      if (this.keys.has('ArrowLeft')) this.targetYaw += dt * 1.65;
+      if (this.keys.has('ArrowRight')) this.targetYaw -= dt * 1.65;
+      if (this.keys.has('ArrowUp')) this.targetPitch = Math.min(Math.PI * 0.42, this.targetPitch + dt * 1.2);
+      if (this.keys.has('ArrowDown')) this.targetPitch = Math.max(-Math.PI * 0.42, this.targetPitch - dt * 1.2);
+
+      this.camera.getWorldDirection(this._forward);
+      this._forward.y = 0;
+      if (this._forward.lengthSq() > 1e-4) this._forward.normalize();
+      this._right.crossVectors(this._forward, this._up).normalize();
+
+      if (this.keys.has('KeyW')) this.targetVelocity.addScaledVector(this._forward, walkSpeed);
+      if (this.keys.has('KeyS')) this.targetVelocity.addScaledVector(this._forward, -walkSpeed * 0.8);
+      if (this.keys.has('KeyD')) this.targetVelocity.addScaledVector(this._right, walkSpeed * 0.85);
+      if (this.keys.has('KeyA')) this.targetVelocity.addScaledVector(this._right, -walkSpeed * 0.85);
+
+      this.yaw = THREE.MathUtils.damp(this.yaw, this.targetYaw, 10, dt);
+      this.pitch = THREE.MathUtils.damp(this.pitch, this.targetPitch, 10, dt);
+      this._euler.set(this.pitch, this.yaw, 0, 'YXZ');
+      this.camera.quaternion.setFromEuler(this._euler);
+    }
+
+    this.velocity.x = THREE.MathUtils.damp(this.velocity.x, this.targetVelocity.x, 8.5, dt);
+    this.velocity.z = THREE.MathUtils.damp(this.velocity.z, this.targetVelocity.z, 8.5, dt);
+
+    const nextX = THREE.MathUtils.clamp(
+      this.flightRig.position.x + this.velocity.x * dt,
+      interior.bounds.minX,
+      interior.bounds.maxX
+    );
+    const nextZ = THREE.MathUtils.clamp(
+      this.flightRig.position.z + this.velocity.z * dt,
+      interior.bounds.minZ,
+      interior.bounds.maxZ
+    );
+    this.flightRig.position.x = nextX;
+    this.flightRig.position.z = nextZ;
+
+    const eyeH = this.xrSession ? 0 : this.getEffectiveEyeHeight(true);
+    const currentFloorY = Math.max(0, this.flightRig.position.y - eyeH);
+    const targetFloorY = interior.getFloorHeightAt(nextX, nextZ, currentFloorY);
+    this.flightRig.position.y = THREE.MathUtils.damp(this.flightRig.position.y, targetFloorY + eyeH, 10, dt);
+
+    if (this.doorCooldown <= 0 && interior.isAtExitDoor(this.flightRig.position)) {
+      this.exitInterior();
+    }
+  }
+
+  private updateFlightAndOutdoorWalk(dt: number, elapsed: number, menuPointing: boolean): void {
+    if (this.activeInterior !== 'none') {
+      this.updateInteriorWalk(dt, menuPointing);
+      return;
+    }
+
+    const altitude = Math.max(1, this.flightRig.position.y);
+    const isWalking = this.vrConfig.movementMode === 'walk';
+
+    // Unbounded Infinite Cosmic Speed Curve: crisp street speed on Earth, blistering warp up into infinite galaxies!
+    const baseSpeed = isWalking
+      ? 5.4 * Math.sqrt(Math.max(0.2, this.vrConfig.playerScale))
+      : altitude > 240000
+        ? 52000 + (altitude - 240000) * 0.2
+        : altitude > 140000
+          ? 42000
+          : altitude > 42000
+            ? 15500
+            : altitude > 8500
+              ? 3900
+              : altitude > 1700
+                ? 1150
+                : THREE.MathUtils.clamp(32 + altitude * 0.56, 26, 680);
+
+    const effectiveSpeed = baseSpeed * this.vrConfig.speedMultiplier * this.wheelBoost;
+
+    if (this.xrSession) {
+      this.updateWebXrControls(dt, effectiveSpeed, isWalking, menuPointing);
+      return;
+    }
+
+    if (!this.manualOverride && this.vrConfig.autopilotOrbit && !isWalking && altitude < 1600) {
+      this.orbitAngle += dt * 0.082;
+      const radius = 340;
+      const ox = this.destination.worldOrigin[0];
+      const oz = this.destination.worldOrigin[1];
+      const targetX = ox + Math.sin(this.orbitAngle) * radius;
+      const targetZ = oz + Math.cos(this.orbitAngle) * radius;
+      const targetY = this.destination.spawnPos[1] + Math.sin(elapsed * 0.35) * 26;
+
+      this.flightRig.position.x = THREE.MathUtils.damp(this.flightRig.position.x, targetX, 2.2, dt);
+      this.flightRig.position.y = THREE.MathUtils.damp(this.flightRig.position.y, targetY, 2.2, dt);
+      this.flightRig.position.z = THREE.MathUtils.damp(this.flightRig.position.z, targetZ, 2.2, dt);
+
+      const lx = ox + this.destination.spawnLookAt[0] - this.flightRig.position.x;
+      const ly = this.destination.spawnLookAt[1] - this.flightRig.position.y;
+      const lz = oz + this.destination.spawnLookAt[2] - this.flightRig.position.z;
+      this.targetYaw = Math.atan2(-lx, -lz);
+      this.targetPitch = Math.atan2(ly, Math.max(1, Math.hypot(lx, lz)));
+
+      this.velocity.set(
+        Math.cos(this.orbitAngle) * radius * 0.082,
+        0,
+        -Math.sin(this.orbitAngle) * radius * 0.082
+      );
+    } else {
+      const boost = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 2.8 : 1.0;
+      const brake = this.keys.has('Space');
+
+      if (this.keys.has('ArrowLeft')) this.targetYaw += dt * 1.45;
+      if (this.keys.has('ArrowRight')) this.targetYaw -= dt * 1.45;
+      if (this.keys.has('ArrowUp')) this.targetPitch = Math.min(Math.PI * 0.45, this.targetPitch + dt * 1.1);
+      if (this.keys.has('ArrowDown')) this.targetPitch = Math.max(-Math.PI * 0.46, this.targetPitch - dt * 1.1);
+
+      this.camera.getWorldDirection(this._forward);
+      if (isWalking) {
+        this._forward.y = 0;
+        if (this._forward.lengthSq() > 1e-4) this._forward.normalize();
+      }
+      this._right.crossVectors(this._forward, this._up).normalize();
+
+      this.targetVelocity.set(0, 0, 0);
+      if (!brake) {
+        if (this.keys.has('KeyW')) this.targetVelocity.addScaledVector(this._forward, effectiveSpeed * boost);
+        if (this.keys.has('KeyS')) this.targetVelocity.addScaledVector(this._forward, -effectiveSpeed * boost * 0.8);
+        if (this.keys.has('KeyD')) this.targetVelocity.addScaledVector(this._right, effectiveSpeed * boost * 0.85);
+        if (this.keys.has('KeyA')) this.targetVelocity.addScaledVector(this._right, -effectiveSpeed * boost * 0.85);
+        if (!isWalking) {
+          if (this.keys.has('KeyE')) this.targetVelocity.y += effectiveSpeed * 0.78 * boost;
+          if (this.keys.has('KeyQ')) this.targetVelocity.y -= effectiveSpeed * 0.78 * boost;
+        }
+      }
+
+      const dampLambda = brake ? 7.5 : isWalking ? 8.5 : 3.8;
+      this.velocity.x = THREE.MathUtils.damp(this.velocity.x, this.targetVelocity.x, dampLambda, dt);
+      this.velocity.y = THREE.MathUtils.damp(this.velocity.y, this.targetVelocity.y, dampLambda, dt);
+      this.velocity.z = THREE.MathUtils.damp(this.velocity.z, this.targetVelocity.z, dampLambda, dt);
+
+      this.flightRig.position.addScaledVector(this.velocity, dt);
+
+      const minEye = this.getEffectiveEyeHeight(false);
+      const groundY = this.getOutdoorGroundHeight(this.flightRig.position.x, this.flightRig.position.z);
+      if (isWalking) {
+        this.flightRig.position.y = THREE.MathUtils.damp(this.flightRig.position.y, groundY + minEye, 10, dt);
+      } else {
+        // ZERO ceiling — ascend continuously into Space, Galaxies, Multiverse & Infinite Hyper-Cosmos forever!
+        this.flightRig.position.y = Math.max(groundY + Math.min(minEye, 2.5), this.flightRig.position.y);
+      }
+    }
+
+    const prevYaw = this.yaw;
+    this.yaw = THREE.MathUtils.damp(this.yaw, this.targetYaw, 8.5, dt);
+    this.pitch = THREE.MathUtils.damp(this.pitch, this.targetPitch, 8.5, dt);
+    const yawRate = (this.yaw - prevYaw) / Math.max(0.001, dt);
+    const desiredRoll = isWalking ? 0 : THREE.MathUtils.clamp(yawRate * 0.14, -0.22, 0.22);
+    this.roll = THREE.MathUtils.damp(this.roll, desiredRoll, 6.0, dt);
+
+    this._euler.set(this.pitch, this.yaw, this.roll, 'YXZ');
+    this.camera.quaternion.setFromEuler(this._euler);
+  }
+
+  private updateWebXrControls(
+    dt: number,
+    effectiveSpeed: number,
+    isWalking: boolean,
+    menuPointing: boolean
+  ): void {
+    const session = this.xrSession;
+    if (!session) return;
+
+    this.snapTurnCooldown = Math.max(0, this.snapTurnCooldown - dt);
+    this.targetVelocity.set(0, 0, 0);
+    let turningIntensity = 0;
+
+    if (!menuPointing) {
+      for (const source of session.inputSources) {
+        const gp = source.gamepad;
+        if (!gp) continue;
+        const trigger = gp.buttons[0]?.value ?? 0;
+        const axisX = gp.axes[2] ?? gp.axes[0] ?? 0;
+        const axisY = gp.axes[3] ?? gp.axes[1] ?? 0;
+
+        if (source.handedness === 'right') {
+          if (trigger > 0.1 && !isWalking) {
+            this.controller1.getWorldQuaternion(this._ctrlQuat);
+            this._ctrlDir.set(0, 0, -1).applyQuaternion(this._ctrlQuat).normalize();
+            this.targetVelocity.addScaledVector(this._ctrlDir, effectiveSpeed * trigger * 1.45);
+          }
+          if (Math.abs(axisX) > 0.45) {
+            if (this.vrConfig.snapTurn) {
+              if (this.snapTurnCooldown <= 0) {
+                this.flightRig.rotation.y -= Math.sign(axisX) * THREE.MathUtils.degToRad(30);
+                this.snapTurnCooldown = 0.28;
+                turningIntensity = 1.0;
+              }
+            } else {
+              this.flightRig.rotation.y -= axisX * dt * 1.35;
+              turningIntensity = Math.abs(axisX);
+            }
+          }
+          if (Math.abs(axisY) > 0.18 && !isWalking) {
+            this.targetVelocity.y -= axisY * effectiveSpeed * 0.85;
+          }
+        } else if (source.handedness === 'left') {
+          if (Math.abs(axisX) > 0.15 || Math.abs(axisY) > 0.15) {
+            this.camera.getWorldDirection(this._forward);
+            this._forward.y = 0;
+            this._forward.normalize();
+            this._right.crossVectors(this._forward, this._up).normalize();
+            this.targetVelocity.addScaledVector(this._forward, -axisY * effectiveSpeed);
+            this.targetVelocity.addScaledVector(this._right, axisX * effectiveSpeed * 0.85);
+          }
+          if (trigger > 0.25) {
+            this.targetVelocity.multiplyScalar(1.0 + trigger * 1.6);
+          }
+        }
+      }
+    }
+
+    this.velocity.x = THREE.MathUtils.damp(this.velocity.x, this.targetVelocity.x, 4.2, dt);
+    this.velocity.y = THREE.MathUtils.damp(this.velocity.y, this.targetVelocity.y, 4.2, dt);
+    this.velocity.z = THREE.MathUtils.damp(this.velocity.z, this.targetVelocity.z, 4.2, dt);
+    this.flightRig.position.addScaledVector(this.velocity, dt);
+
+    const groundY = this.getOutdoorGroundHeight(this.flightRig.position.x, this.flightRig.position.z);
+    if (isWalking) {
+      this.flightRig.position.y = THREE.MathUtils.damp(this.flightRig.position.y, groundY, 10, dt);
+    } else {
+      // ZERO ceiling in VR too!
+      this.flightRig.position.y = Math.max(groundY, this.flightRig.position.y);
+    }
+
+    if (this.vrConfig.comfortVignette) {
+      this.vignetteMesh.visible = true;
+      const speedNorm = Math.min(1, this.velocity.length() / 220);
+      this.vignetteUniforms.uIntensity.value = THREE.MathUtils.damp(
+        this.vignetteUniforms.uIntensity.value,
+        Math.max(speedNorm * 0.55, turningIntensity * 0.75),
+        8,
+        dt
+      );
+    } else {
+      this.vignetteMesh.visible = false;
+    }
+  }
+
+  private pollVrMenuAndWristInteraction(elapsed: number, dt: number): boolean {
+    this.menuToggleCooldown = Math.max(0, this.menuToggleCooldown - dt);
+    if (!this.xrSession) {
+      return false;
+    }
+
+    let leftTrig = false;
+    let rightTrig = false;
+    let togglePressed = false;
+
+    for (const source of this.xrSession.inputSources) {
+      const gp = source.gamepad;
+      if (!gp) continue;
+      const trig = (gp.buttons[0]?.value ?? 0) > 0.55;
+      const grip = gp.buttons[1]?.pressed ?? false;
+      const btnA = gp.buttons[4]?.pressed ?? false; // Quest 3 X / A button
+      const btnB = gp.buttons[5]?.pressed ?? false; // Quest 3 Y / B button
+
+      if (source.handedness === 'left') {
+        leftTrig = trig;
+        if (btnA || btnB || grip) togglePressed = true;
+      } else if (source.handedness === 'right') {
+        rightTrig = trig;
+      }
+    }
+
+    // Check clicking the Wrist "OPEN FULL VR MENU" badge with the right controller laser!
+    const rightJustPressed = rightTrig && !this.rightTriggerPrevForWrist;
+    this.rightTriggerPrevForWrist = rightTrig;
+    if (rightJustPressed && this.wristPanel.visible) {
+      this.controller1.getWorldPosition(this._wristOrigin);
+      this.controller1.getWorldQuaternion(this._wristQuat);
+      this._wristDir.set(0, 0, -1).applyQuaternion(this._wristQuat).normalize();
+      this._wristRaycaster.set(this._wristOrigin, this._wristDir);
+      this._wristRaycaster.far = 2.0;
+      if (this._wristRaycaster.intersectObject(this.wristPanel, false).length > 0) {
+        togglePressed = true;
+      }
+    }
+
+    if (togglePressed && this.menuToggleCooldown <= 0) {
+      this.vrMenu.toggle(this.camera, this.flightRig);
+      this.menuToggleCooldown = 0.45;
+    }
+
+    const floorIdx = this.activeInteriorHandle
+      ? this.activeInteriorHandle.getFloorIndex(this.flightRig.position.y)
+      : 1;
+
+    return this.vrMenu.updateInteraction(
+      elapsed,
+      [this.controller0, this.controller1],
+      [leftTrig, rightTrig],
+      {
+        destination: this.destination,
+        gameMode: this.gameMode,
+        activeInterior: this.activeInterior,
+        currentFloor: floorIdx,
+        totalFloors: this.activeInteriorHandle?.floorHeights.length ?? 1,
+        realm: this.currentRealm,
+        landedPlanet: this.landedPlanet,
+        shaderConfig: this.shaderConfig,
+        atmosphereConfig: this.atmosphereConfig,
+        vrConfig: this.vrConfig,
+        biomeName: this.currentBiomeName,
+        alienCivilizationName: this.activePlanetSurface?.alienCivilizationName ?? null,
+      }
+    );
+  }
+
+  private updateRings(elapsed: number): number | null {
+    if (
+      this.gameMode !== 'ring-run' ||
+      this.activeInterior !== 'none' ||
+      this.landedPlanet !== 'earth' ||
+      this.flightRig.position.y > 1600 ||
+      this.ringMeshes.length === 0
+    ) {
+      return null;
+    }
+
+    this.camera.getWorldPosition(this._worldPos);
+    const active = this.ringMeshes[this.activeRingIndex];
+    const waypoint = this.destination.rings[this.activeRingIndex];
+    if (!active || !waypoint) return null;
+
+    this.ringMeshes.forEach((rm, idx) => {
+      rm.inner.rotation.z = elapsed * (idx === this.activeRingIndex ? 2.4 : 0.7);
+      const isTarget = idx === this.activeRingIndex;
+      rm.beacon.visible = isTarget;
+      const outerMat = rm.outer.material as THREE.MeshStandardMaterial;
+      if (rm.collected) {
+        outerMat.color.set('#10b981');
+        outerMat.emissive.set('#10b981');
+        outerMat.emissiveIntensity = 0.6;
+      } else if (isTarget) {
+        outerMat.color.set('#f59e0b');
+        outerMat.emissive.set('#f59e0b');
+        outerMat.emissiveIntensity = 2.2;
+      } else {
+        outerMat.color.set('#38bdf8');
+        outerMat.emissive.set('#38bdf8');
+        outerMat.emissiveIntensity = 1.1;
+      }
+    });
+
+    const ringWorldPos = this._lookTarget.copy(active.group.position).add(this.ringsGroup.position);
+    const dist = this._worldPos.distanceTo(ringWorldPos);
+    if (dist < waypoint.radius + 14) {
+      active.collected = true;
+      this.ringsCollected++;
+      this.score += 250 * this.combo;
+      this.combo = Math.min(8, this.combo + 1);
+      this.audio.playRingChime(this.combo);
+      if (this.ringsCollected >= this.ringMeshes.length) {
+        this.ringMeshes.forEach((rm) => {
+          rm.collected = false;
+        });
+        this.ringsCollected = 0;
+        this.activeRingIndex = 0;
+      } else {
+        this.activeRingIndex = (this.activeRingIndex + 1) % this.ringMeshes.length;
+      }
+    }
+    return dist;
+  }
+
+  private tick(): void {
+    if (this.disposed || this.contextLost) return;
+
+    const dt = Math.min(this.clock.getDelta(), 0.08);
+    const elapsed = this.clock.elapsedTime;
+    this.doorCooldown = Math.max(0, this.doorCooldown - dt);
+    this.planetLandCooldown = Math.max(0, this.planetLandCooldown - dt);
+
+    const menuPointing = this.pollVrMenuAndWristInteraction(elapsed, dt);
+
+    this.urbanUniforms.uUfTime.value = elapsed;
+    if (this.planetTransition) {
+      this.updatePlanetTransition(dt);
+      // Keep camera smoothly aligned during atmospheric entry/exit
+      if (!this.xrSession) {
+        this.yaw = THREE.MathUtils.damp(this.yaw, this.targetYaw, 6, dt);
+        this.pitch = THREE.MathUtils.damp(this.pitch, this.targetPitch, 6, dt);
+        this.roll = THREE.MathUtils.damp(this.roll, 0, 6, dt);
+        this._euler.set(this.pitch, this.yaw, this.roll, 'YXZ');
+        this.camera.quaternion.setFromEuler(this._euler);
+      }
+    } else {
+      this.updateFlightAndOutdoorWalk(dt, elapsed, menuPointing);
+    }
+    this.camera.getWorldPosition(this._worldPos);
+
+    const isInside = this.activeInterior !== 'none';
+
+    if (isInside) {
+      this.heroRoot.visible = false;
+      this.infiniteWorld.group.visible = false;
+      this.planetRoot.visible = false;
+      this.cosmos.group.visible = false;
+      this.ringsGroup.visible = false;
+      this.interiorRoot.visible = true;
+      this.activeInteriorHandle?.update(elapsed);
+      this.nearPortal = null;
+      this.wildlifeCtx.elapsed = elapsed;
+      this.wildlifeCtx.dt = dt;
+      this.wildlifeCtx.playerPos.copy(this._worldPos);
+      this.wildlifeCtx.playerBiome = 'suburbs';
+      this.wildlifeCtx.waterLevel = -50;
+      this.wildlifeCtx.hasWater = false;
+      this.wildlifeCtx.visible = false;
+      this.wildlife.update(this.wildlifeCtx);
+      this.atmosphere.setAtmosphereVeil(0);
+      this.atmosphere.updateFrame(elapsed, dt, this._worldPos, this.velocity, -50, false, 0, -50);
+    } else {
+      this.interiorRoot.visible = false;
+
+      // Update Infinite Continuous Cosmos (Orbit -> Solar System -> Enterable Galaxies -> Multiverse -> Infinite Hyper-Cosmos!)
+      const cosmicState = this.cosmos.update(elapsed, this._worldPos, this.landedPlanet);
+      this.nearPlanetName =
+        cosmicState.nearProceduralPlanet?.spec.name ?? cosmicState.nearPlanet?.name ?? null;
+      this.activeGalaxyName = cosmicState.activeGalaxyName;
+      this.activeStarSystemName = cosmicState.activeStarSystemName;
+      this.cosmicLayer = cosmicState.cosmicLayer;
+
+      if (cosmicState.enteredUniverse) {
+        this.universeIndex = cosmicState.enteredUniverse.index;
+        this.universeName = cosmicState.enteredUniverse.name;
+      } else if (cosmicState.realm === 'hypercosmos') {
+        this.universeIndex = 5 + cosmicState.cosmicLayer;
+        this.universeName = `Hyper-Cosmos Sector ${cosmicState.cosmicLayer}`;
+      }
+
+      if (this.landedPlanet !== 'earth') {
+        this.activePlanetSurface?.update(elapsed, this._worldPos);
+        this.planetRoot.visible = cosmicState.spaceFactor < 0.92;
+        this.heroRoot.visible = false;
+        this.infiniteWorld.group.visible = false;
+        this.ringsGroup.visible = false;
+        this.nearPortal = null;
+        this.oceanHeadingCountry = null;
+        this.oceanProgress = 0;
+
+        const resolved = this.resolveEffectiveWeather('desert', 0);
+        this.atmosphere.setEffectiveWeather(resolved.weather, resolved.targets);
+        this.activeWeatherLabel = WEATHER_DISPLAY_LABELS[resolved.weather];
+
+        this.wildlifeCtx.elapsed = elapsed;
+        this.wildlifeCtx.dt = dt;
+        this.wildlifeCtx.playerPos.copy(this._worldPos);
+        this.wildlifeCtx.playerBiome = 'desert';
+        this.wildlifeCtx.waterLevel = -100;
+        this.wildlifeCtx.hasWater = false;
+        this.wildlifeCtx.visible = false;
+        this.wildlife.update(this.wildlifeCtx);
+
+        if (!this.planetTransition) {
+          const climbVeil = THREE.MathUtils.smoothstep(this._worldPos.y, 1350, 2150) * 0.72;
+          const planetTint =
+            this.landedPlanet === 'procedural' && this.activeProceduralSpec
+              ? this.activeProceduralSpec.skyHorizonHex
+              : PLANET_TRANSITION_META[this.landedPlanet].tintHex;
+          this.atmosphere.setAtmosphereVeil(climbVeil, planetTint);
+          if (this._worldPos.y > 2150 && this.planetLandCooldown <= 0) {
+            this.startPlanetLaunchToSpace(this.landedPlanet);
+          }
+        }
+
+        this.currentRealm = this._worldPos.y > 1800 ? 'planets' : 'city';
+        this.atmosphere.updateFrame(
+          elapsed,
+          dt,
+          this._worldPos,
+          this.velocity,
+          -100,
+          false,
+          cosmicState.spaceFactor,
+          this.getOutdoorGroundHeight(this._worldPos.x, this._worldPos.z)
+        );
+      } else {
+        const inSpace = this._worldPos.y > 1850;
+        this.heroRoot.visible = !inSpace && this.heroCity !== null;
+        this.infiniteWorld.group.visible = !inSpace;
+        this.planetRoot.visible = false;
+        this.ringsGroup.visible = this.gameMode === 'ring-run' && !inSpace && this.heroCity !== null;
+
+        if (!this.planetTransition) {
+          const stratT = THREE.MathUtils.clamp((this._worldPos.y - 1250) / 1150, 0, 1);
+          const stratVeil = Math.sin(stratT * Math.PI) * 0.36;
+          this.atmosphere.setAtmosphereVeil(stratVeil, '#8ec5f5');
+        }
+
+        if (!inSpace) {
+          const nearest = findNearestWorldDestination(this._worldPos.x, this._worldPos.z);
+          if (nearest.distance < 1950) {
+            if (this.loadedHubId !== nearest.dest.id) {
+              this.destination = nearest.dest;
+              this.mountHeroHubAtWorldOrigin(nearest.dest);
+              this.buildCourseRings(nearest.dest);
+              this.callbacks.onDestinationAutoChange(nearest.dest);
+            }
+          } else if (this.loadedHubId !== null && nearest.distance > 2350) {
+            this.unmountHeroHub();
+          }
+
+          const chunkInfo = this.infiniteWorld.update(
+            this._worldPos.x,
+            this._worldPos.z,
+            this.loadedHubId,
+            this.loadedHubOrigin
+          );
+          const inHeroCore = nearest.distance < 1280;
+          this.currentBiomeName = inHeroCore ? nearest.dest.name : chunkInfo.biomeName;
+
+          // 3. Scan BOTH Hero City Portals AND Infinite Procedural World Portals (100s of Enterable Buildings!)
+          let bestPortal: NearPortalInfo | null = null;
+          let bestPortalDist = 65;
+
+          if (this.heroCity && this.loadedHubOrigin) {
+            this._localHeroPos.set(
+              this._worldPos.x - this.loadedHubOrigin[0],
+              this._worldPos.y,
+              this._worldPos.z - this.loadedHubOrigin[1]
+            );
+            this.heroCity.update(elapsed, dt, this._localHeroPos);
+
+            for (const p of this.heroCity.portals) {
+              const dist = this._localHeroPos.distanceTo(p.position);
+              if (dist < bestPortalDist) {
+                bestPortalDist = dist;
+                bestPortal = {
+                  id: p.id,
+                  label: p.label,
+                  distance: Math.round(dist),
+                  seed: p.seed,
+                };
+              }
+            }
+          }
+
+          for (const wp of this.infiniteWorld.getActivePortals()) {
+            const dist = this._worldPos.distanceTo(wp.worldPos);
+            if (dist < bestPortalDist) {
+              bestPortalDist = dist;
+              bestPortal = {
+                id: wp.id,
+                label: wp.label,
+                distance: Math.round(dist),
+                seed: wp.seed,
+              };
+            }
+          }
+
+          this.nearPortal = bestPortal;
+          if (bestPortal && bestPortalDist < 13 && this.doorCooldown <= 0) {
+            this.enterInterior(bestPortal.id, bestPortal.seed ?? 1, bestPortal.label);
+          }
+
+          // 4. Horizon Guide Compass
+          const currentBiomeKind = chunkInfo.biomeKind ?? sampleInfiniteBiome(this._worldPos.x, this._worldPos.z);
+          if (!inHeroCore) {
+            this.currentRealm = currentBiomeKind === 'ocean' ? 'ocean' : 'city';
+            this.camera.getWorldDirection(this._forward);
+            const ahead = findDestinationAhead(
+              this._worldPos.x,
+              this._worldPos.z,
+              this._forward.x,
+              this._forward.z,
+              this.loadedHubId ?? undefined
+            );
+            if (ahead && ahead.distance < 14000) {
+              const km = (ahead.distance / 1000).toFixed(1);
+              this.oceanHeadingCountry = `${ahead.dest.name} (${km} km · HDG ${Math.round(ahead.bearingDeg)}°)`;
+              this.oceanProgress = THREE.MathUtils.clamp(1 - (ahead.distance - 1500) / 5500, 0, 1);
+            } else {
+              this.oceanHeadingCountry = `Endless Frontier · ${chunkInfo.biomeName}`;
+              this.oceanProgress = 0;
+            }
+          } else {
+            this.currentRealm = 'city';
+            this.oceanHeadingCountry = null;
+            this.oceanProgress = 0;
+          }
+
+          // 5. Biome-Accurate Water Level & Dynamic Particle Weather
+          const isDesert =
+            currentBiomeKind === 'desert' ||
+            (this.loadedHubId === 'giza' && nearest.distance < 1900);
+          const isCanyon =
+            currentBiomeKind === 'canyon' ||
+            (this.loadedHubId === 'grand-canyon' && nearest.distance < 1900);
+          const effectiveHasWater = !isDesert;
+          const effectiveWaterY = isCanyon ? 12.0 : -2.0;
+
+          const resolved = this.resolveEffectiveWeather(currentBiomeKind, nearest.distance);
+          this.atmosphere.setEffectiveWeather(resolved.weather, resolved.targets);
+          this.activeWeatherLabel = WEATHER_DISPLAY_LABELS[resolved.weather];
+
+          // 6. Per-Coordinate Wildlife Management System (biome-native spawning + strict geographic boundary containment)
+          this.wildlifeCtx.elapsed = elapsed;
+          this.wildlifeCtx.dt = dt;
+          this.wildlifeCtx.playerPos.copy(this._worldPos);
+          this.wildlifeCtx.playerBiome = currentBiomeKind;
+          this.wildlifeCtx.waterLevel = effectiveWaterY;
+          this.wildlifeCtx.hasWater = effectiveHasWater;
+          this.wildlifeCtx.visible = true;
+          this.wildlife.update(this.wildlifeCtx);
+
+          const groundFloorY = this.getOutdoorGroundHeight(this._worldPos.x, this._worldPos.z);
+          this.atmosphere.updateFrame(
+            elapsed,
+            dt,
+            this._worldPos,
+            this.velocity,
+            effectiveWaterY,
+            effectiveHasWater,
+            cosmicState.spaceFactor,
+            groundFloorY
+          );
+        } else {
+          this.currentRealm = cosmicState.realm;
+          this.currentBiomeName = cosmicState.activeStarSystemName
+            ? `${cosmicState.activeStarSystemName} · ${cosmicState.activeGalaxyName ?? 'Deep Space'}`
+            : cosmicState.realm === 'hypercosmos'
+              ? `Infinite Hyper-Cosmos · Layer ${cosmicState.cosmicLayer}`
+              : cosmicState.realm === 'multiverse'
+                ? this.universeName
+                : cosmicState.realm === 'galaxies'
+                  ? 'Spiral Galaxy Supercluster'
+                  : cosmicState.realm === 'planets'
+                    ? 'Solar System'
+                    : 'Low Earth Orbit';
+          this.oceanHeadingCountry = null;
+          this.oceanProgress = 0;
+          this.nearPortal = null;
+          this.activeWeatherLabel = 'Orbital Vacuum';
+
+          this.wildlifeCtx.elapsed = elapsed;
+          this.wildlifeCtx.dt = dt;
+          this.wildlifeCtx.playerPos.copy(this._worldPos);
+          this.wildlifeCtx.playerBiome = 'ocean';
+          this.wildlifeCtx.waterLevel = -2;
+          this.wildlifeCtx.hasWater = false;
+          this.wildlifeCtx.visible = false;
+          this.wildlife.update(this.wildlifeCtx);
+
+          // Smooth atmospheric approach & seamless landing on EITHER Solar System OR SpaceEngine Procedural Galaxy Planets!
+          if (this.planetLandCooldown <= 0 && !this.planetTransition) {
+            if (cosmicState.nearProceduralPlanet) {
+              const pp = cosmicState.nearProceduralPlanet;
+              const dToPlanet = this._worldPos.distanceTo(pp.position);
+              const outerR = pp.radius * 2.5;
+              const innerR = pp.radius * 1.55;
+              if (dToPlanet < outerR) {
+                const approachT = THREE.MathUtils.clamp((outerR - dToPlanet) / Math.max(1, outerR - innerR), 0, 1);
+                this.atmosphere.setAtmosphereVeil(approachT * 0.48, pp.spec.skyHorizonHex);
+              }
+              if (dToPlanet < innerR) {
+                this.landOnProceduralPlanet(pp.spec, pp.position);
+              }
+            } else if (cosmicState.nearPlanet) {
+              const dToPlanet = this._worldPos.distanceTo(cosmicState.nearPlanet.position);
+              const outerR = cosmicState.nearPlanet.radius * 2.4;
+              const innerR = cosmicState.nearPlanet.radius * 1.55;
+              if (dToPlanet < outerR) {
+                const approachT = THREE.MathUtils.clamp((outerR - dToPlanet) / Math.max(1, outerR - innerR), 0, 1);
+                const meta = PLANET_TRANSITION_META[cosmicState.nearPlanet.id];
+                this.atmosphere.setAtmosphereVeil(approachT * 0.45, meta.tintHex);
+              }
+              if (dToPlanet < innerR) {
+                this.landOnPlanet(cosmicState.nearPlanet.id);
+              }
+            }
+          }
+
+          this.atmosphere.updateFrame(
+            elapsed,
+            dt,
+            this._worldPos,
+            this.velocity,
+            -2.0,
+            false,
+            cosmicState.spaceFactor,
+            0
+          );
+        }
+      }
+    }
+
+    const nextRingDist = this.updateRings(elapsed);
+    this.renderer.render(this.scene, this.camera);
+
+    const speedKmh = this.velocity.length() * 3.6;
+    const altMeters = isInside
+      ? (this.activeInteriorHandle?.getFloorIndex(this.flightRig.position.y) ?? 1) * 4
+      : Math.max(0, this._worldPos.y);
+    this.audio.updateFlight(isInside ? 0 : Math.min(speedKmh, 1200), Math.min(altMeters, 3000));
+
+    this.fpsFrames++;
+    this.fpsAccum += dt;
+    if (this.fpsAccum >= 0.5) {
+      this.currentFps = Math.round(this.fpsFrames / this.fpsAccum);
+      this.fpsFrames = 0;
+      this.fpsAccum = 0;
+    }
+
+    this.telemetryAccum += dt;
+    if (this.telemetryAccum >= 0.14) {
+      this.telemetryAccum = 0;
+      this.camera.getWorldDirection(this._forward);
+      const heading =
+        ((THREE.MathUtils.radToDeg(Math.atan2(this._forward.x, -this._forward.z)) % 360) + 360) % 360;
+
+      const ox = this.destination.worldOrigin[0];
+      const oz = this.destination.worldOrigin[1];
+      const dLat = isInside ? 0 : -(this._worldPos.z - oz) / 111320;
+      const dLng = isInside
+        ? 0
+        : (this._worldPos.x - ox) /
+          (111320 * Math.max(0.15, Math.cos(THREE.MathUtils.degToRad(this.destination.lat))));
+
+      if (this.xrSession) {
+        this.updateWristHudCanvas(altMeters, speedKmh, heading);
+      }
+
+      const floorIdx = this.activeInteriorHandle
+        ? this.activeInteriorHandle.getFloorIndex(this.flightRig.position.y)
+        : 1;
+      const floorLabel = this.activeInteriorHandle
+        ? this.activeInteriorHandle.floorLabels[floorIdx - 1] ?? ''
+        : '';
+
+      this.callbacks.onTelemetry({
+        altitudeMeters: Math.round(altMeters),
+        speedKmh: Math.round(speedKmh),
+        headingDeg: Math.round(heading),
+        lat: this.destination.lat + dLat,
+        lng: this.destination.lng + dLng,
+        fps: this.currentFps,
+        xrSupported: this.xrSupported,
+        xrActive: Boolean(this.xrSession),
+        vrMenuOpen: this.vrMenu.isOpen,
+        activeInterior: this.activeInterior,
+        activeBuildingLabel: this.activeBuildingLabel,
+        currentFloor: floorIdx,
+        totalFloors: this.activeInteriorHandle?.floorHeights.length ?? 1,
+        floorLabel,
+        nearPortal: this.nearPortal,
+        realm: this.currentRealm,
+        infiniteBiome: this.currentBiomeName,
+        cosmicLayer: this.cosmicLayer,
+        landedPlanet: this.landedPlanet,
+        landedPlanetName: this.activePlanetSurface?.name ?? 'Earth',
+        nearPlanetName: this.nearPlanetName,
+        activeGalaxyName: this.activeGalaxyName,
+        activeStarSystemName: this.activeStarSystemName,
+        universeIndex: this.universeIndex,
+        universeName: this.universeName,
+        oceanHeadingCountry: this.oceanHeadingCountry,
+        oceanProgress: this.oceanProgress,
+        carCount: this.heroCity?.carCount ?? 0,
+        pedestrianCount: this.heroCity?.pedestrianCount ?? 0,
+        crowdMoods: this.heroCity?.moodCounts ?? {
+          calm: 0,
+          chatting: 0,
+          nervous: 0,
+          angry: 0,
+          interacting: 0,
+        },
+        score: this.score,
+        ringsCollected: this.ringsCollected,
+        totalRings: this.destination.rings.length,
+        combo: this.combo,
+        nextRingDist: nextRingDist !== null ? Math.round(nextRingDist) : null,
+        activeWeather: this.activeWeatherLabel,
+        surfaceWetnessPct: Math.round(this.atmosphere.getLiveWeather().wetness * 100),
+        planetTransitionText: this.planetTransition?.label ?? null,
+        wildlifeCount: this.wildlife.activeCount,
+        alienCivilizationName: this.activePlanetSurface?.alienCivilizationName ?? null,
+      });
+    }
+  }
+
+  public getWildlifeStats(): WildlifeStats {
+    return this.wildlife.getStats();
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+    this.renderer.setAnimationLoop(null);
+
+    if (this.xrSession) {
+      void this.xrSession.end();
+      this.xrSession = null;
+    }
+
+    window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('pointermove', this.handlePointerMove);
+    window.removeEventListener('pointerup', this.handlePointerUp);
+
+    const dom = this.renderer.domElement;
+    dom.removeEventListener('pointerdown', this.handlePointerDown);
+    dom.removeEventListener('wheel', this.handleWheel);
+    dom.removeEventListener('webglcontextlost', this.handleContextLost);
+    dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
+
+    this.unmountHeroHub();
+    this.infiniteWorld.dispose();
+    this.activePlanetSurface?.dispose();
+    this.cosmos.dispose();
+    this.wildlife.dispose();
+    this.activeInteriorHandle?.dispose();
+    this.vrMenu.dispose();
+    this.textures.dispose();
+    this.atmosphere.dispose();
+    this.audio.dispose();
+    this.wristTexture.dispose();
+
+    this.renderer.dispose();
+    if (dom.parentElement === this.container) {
+      this.container.removeChild(dom);
+    }
+  }
+}
