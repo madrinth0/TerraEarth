@@ -3,11 +3,17 @@ import { DESTINATIONS } from '../data/destinations';
 import type { DestinationId } from '../types';
 import { computeStructuralEnvelope } from './architecture';
 import {
+  buildDualLampGeo,
+  buildSculptedCabinGeo,
+  buildSculptedChassisGeo,
+} from './livingCity';
+import {
   createImperfectBuildingArchetypes,
   createOrganicTreeGeometries,
   perturbGeometryWatertight,
 } from './organicGeometry';
 import type { ProceduralTextureBundle } from './proceduralTextures';
+import { createRealWorldVenue, type RealWorldVenueKind } from './realWorldPlaces';
 import {
   applyUrbanFidelityShader,
   applyWeatherSurfaceShader,
@@ -46,6 +52,14 @@ export interface InfiniteWorldHandle {
     activeHubId: DestinationId | null,
     activeHubOrigin: [number, number] | null
   ) => { biomeName: string; biomeKind: InfiniteBiomeKind; groundHeight: number };
+  updateTraffic: (
+    elapsed: number,
+    dt: number,
+    worldX: number,
+    worldZ: number,
+    activeHubId: DestinationId | null,
+    activeHubOrigin: [number, number] | null
+  ) => void;
   getGroundHeightAt: (worldX: number, worldZ: number) => number;
   getActivePortals: () => ProceduralChunkPortal[];
   dispose: () => void;
@@ -453,6 +467,177 @@ export function createInfiniteWorld(
   const hayCylGeo = new THREE.CylinderGeometry(1.4, 1.4, 2.1, 10);
   hayCylGeo.rotateZ(Math.PI / 2);
 
+  // Rustic mountain pathway gravel/asphalt + wooden guardrail material
+  const mountainRoadMat = makeSurface(
+    new THREE.MeshStandardMaterial({
+      map: textures.asphalt,
+      color: '#6b7280',
+      roughness: 0.88,
+      metalness: 0.04,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    }),
+    { isRoad: true, puddleBias: 0.45 }
+  );
+  const wildHighwayMat = makeSurface(
+    new THREE.MeshStandardMaterial({
+      map: textures.asphalt,
+      color: '#464e59',
+      roughness: 0.8,
+      metalness: 0.06,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    }),
+    { isRoad: true, puddleBias: 0.65 }
+  );
+  const guardrailMat = new THREE.MeshStandardMaterial({ color: '#9ca3af', roughness: 0.6, metalness: 0.45 });
+  const beachSandMat = new THREE.MeshStandardMaterial({ map: textures.sand, color: '#ecd5a4', roughness: 0.92 });
+  const beachUmbMat = new THREE.MeshStandardMaterial({ color: '#0ea5e9', roughness: 0.72 });
+
+  // Exact shared winding lateral curve for mountain/canyon pathways (0 at chunk edges => 100% seamless stitching!)
+  const getCorridorLateralOffset = (alongInChunk: number, biome: InfiniteBiomeKind): number => {
+    if (biome !== 'mountains' && biome !== 'canyon') return 0;
+    const u = THREE.MathUtils.clamp((alongInChunk + CHUNK_SIZE * 0.5) / CHUNK_SIZE, 0, 1);
+    return Math.sin(u * Math.PI * 2) * Math.sin(u * Math.PI) * 26.0;
+  };
+
+  /**
+   * Builds a continuous terrain-conforming road ribbon across a chunk (never flat-floating or cutting off in grass!).
+   * Automatically hugs slopes, winds gracefully on mountain pathways, and stops cleanly with a coastal beach turnaround before ocean!
+   */
+  const buildTerrainRoadRibbon = (
+    cg: THREE.Group,
+    disposableGeos: THREE.BufferGeometry[],
+    axis: 'x' | 'z',
+    wx0: number,
+    wz0: number,
+    biome: InfiniteBiomeKind,
+    width: number,
+    isMountainPath: boolean,
+    startAlong = -CHUNK_SIZE * 0.5,
+    endAlong = CHUNK_SIZE * 0.5
+  ) => {
+    const segs = 22;
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    const halfW = width * 0.5;
+    const postPositions: Array<{ x: number; y: number; z: number }> = [];
+    let shorelineHit: { x: number; y: number; z: number } | null = null;
+    let validRunVerts = 0;
+
+    for (let s = 0; s <= segs; s++) {
+      const t = s / segs;
+      const along = THREE.MathUtils.lerp(startAlong, endAlong, t);
+      const lat = getCorridorLateralOffset(along, biome);
+      const cxWorld = axis === 'z' ? wx0 + lat : wx0 + along;
+      const czWorld = axis === 'z' ? wz0 + along : wz0 + lat;
+
+      const hCenter = sampleInfiniteGroundHeight(cxWorld, czWorld);
+      if (hCenter < 0.32) {
+        if (validRunVerts >= 2 && !shorelineHit) {
+          shorelineHit = { x: cxWorld, y: Math.max(0.35, hCenter), z: czWorld };
+        }
+        validRunVerts = 0;
+        continue;
+      }
+
+      // Compute tangent for perpendicular ribbon edge expansion
+      const alongNext = Math.min(endAlong, along + 4.0);
+      const latNext = getCorridorLateralOffset(alongNext, biome);
+      const nxW = axis === 'z' ? wx0 + latNext : wx0 + alongNext;
+      const nzW = axis === 'z' ? wz0 + alongNext : wz0 + latNext;
+      let tx = nxW - cxWorld;
+      let tz = nzW - czWorld;
+      const tLen = Math.hypot(tx, tz) || 1;
+      tx /= tLen;
+      tz /= tLen;
+      const perpX = -tz;
+      const perpZ = tx;
+
+      const lx = cxWorld - perpX * halfW;
+      const lz = czWorld - perpZ * halfW;
+      const rx = cxWorld + perpX * halfW;
+      const rz = czWorld + perpZ * halfW;
+
+      const hL = Math.max(hCenter - 0.55, sampleInfiniteGroundHeight(lx, lz)) + 0.24;
+      const hR = Math.max(hCenter - 0.55, sampleInfiniteGroundHeight(rx, rz)) + 0.24;
+
+      const vBase = positions.length / 3;
+      positions.push(lx, hL, lz, rx, hR, rz);
+      normals.push(0, 1, 0, 0, 1, 0);
+      uvs.push(0, t * (CHUNK_SIZE / 24), 1, t * (CHUNK_SIZE / 24));
+
+      if (validRunVerts >= 1) {
+        const prev = vBase - 2;
+        indices.push(prev, prev + 1, vBase, prev + 1, vBase + 1, vBase);
+      }
+      validRunVerts++;
+
+      if (isMountainPath && s % 2 === 0) {
+        postPositions.push(
+          { x: lx - perpX * 0.45, y: hL, z: lz - perpZ * 0.45 },
+          { x: rx + perpX * 0.45, y: hR, z: rz + perpZ * 0.45 }
+        );
+      }
+    }
+
+    if (indices.length > 0) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      disposableGeos.push(geo);
+      const mesh = new THREE.Mesh(geo, isMountainPath ? mountainRoadMat : wildHighwayMat);
+      mesh.receiveShadow = true;
+      cg.add(mesh);
+    }
+
+    if (postPositions.length > 0) {
+      const posts = new THREE.InstancedMesh(unitBox, guardrailMat, postPositions.length);
+      postPositions.forEach((pp, idx) => {
+        dummy.position.set(pp.x, pp.y - 0.1, pp.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(0.24, 1.15, 0.24);
+        dummy.updateMatrix();
+        posts.setMatrixAt(idx, dummy.matrix);
+      });
+      posts.instanceMatrix.needsUpdate = true;
+      posts.computeBoundingSphere();
+      cg.add(posts);
+    }
+
+    // Coastal Sandy Beach & Turnaround Pad wherever a highway reaches the ocean shore!
+    if (shorelineHit) {
+      const padGeo = new THREE.CylinderGeometry(11.5, 12.0, 0.28, 16);
+      disposableGeos.push(padGeo);
+      const pad = new THREE.Mesh(padGeo, sharedMats.intersectionCap);
+      pad.position.set(shorelineHit.x, shorelineHit.y + 0.18, shorelineHit.z);
+      cg.add(pad);
+
+      const beachGeo = new THREE.CylinderGeometry(24, 28, 0.45, 14);
+      disposableGeos.push(beachGeo);
+      const beachPad = new THREE.Mesh(beachGeo, beachSandMat);
+      beachPad.position.set(shorelineHit.x, shorelineHit.y + 0.04, shorelineHit.z);
+      cg.add(beachPad);
+
+      for (const ang of [-1.2, 0.4, 1.9]) {
+        const umb = new THREE.Mesh(new THREE.ConeGeometry(1.8, 0.7, 7), beachUmbMat);
+        umb.position.set(
+          shorelineHit.x + Math.cos(ang) * 16,
+          shorelineHit.y + 2.1,
+          shorelineHit.z + Math.sin(ang) * 16
+        );
+        cg.add(umb);
+      }
+    }
+  };
+
   const chunks = new Map<string, StreamedChunk>();
   const dummy = new THREE.Object3D();
   const col = new THREE.Color();
@@ -468,6 +653,66 @@ export function createInfiniteWorld(
     beaconEntries.push({ mesh: beam, x: d.worldOrigin[0], z: d.worldOrigin[1] });
   }
   group.add(regionBeacons);
+
+  // ======================= WILD & MOUNTAIN AI TRAFFIC STREAMER (Zero-GC Instanced!) =======================
+  interface WildCarAgent {
+    axis: 'x' | 'z';
+    corridorIdx: number; // even chunk index (cx or cz % 2 === 0)
+    pos: number; // world coordinate along road axis
+    dir: 1 | -1;
+    speed: number;
+    maxSpeed: number;
+    length: number;
+    width: number;
+    height: number;
+    isSUV: boolean;
+    visible: boolean;
+  }
+
+  const WILD_CAR_COUNT = 44;
+  const wildCars: WildCarAgent[] = [];
+  const wChassisGeo = buildSculptedChassisGeo();
+  const wCabinGeo = buildSculptedCabinGeo();
+  const wLampGeo = buildDualLampGeo();
+  const wWheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.28, 10);
+  wWheelGeo.rotateZ(Math.PI / 2);
+
+  const wChassisMat = new THREE.MeshStandardMaterial({ roughness: 0.26, metalness: 0.62 });
+  const wCabinMat = new THREE.MeshStandardMaterial({ color: '#172538', roughness: 0.12, metalness: 0.85 });
+  const wHeadMat = new THREE.MeshStandardMaterial({ color: '#fffbeb', emissive: '#fef3c7', emissiveIntensity: 2.2 });
+  const wTailMat = new THREE.MeshStandardMaterial({ color: '#ef4444', emissive: '#ef4444', emissiveIntensity: 2.0 });
+  const wWheelMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.82 });
+
+  const wChassisInst = new THREE.InstancedMesh(wChassisGeo, wChassisMat, WILD_CAR_COUNT);
+  const wCabinInst = new THREE.InstancedMesh(wCabinGeo, wCabinMat, WILD_CAR_COUNT);
+  const wHeadInst = new THREE.InstancedMesh(wLampGeo, wHeadMat, WILD_CAR_COUNT);
+  const wTailInst = new THREE.InstancedMesh(wLampGeo, wTailMat, WILD_CAR_COUNT);
+  const wWheelInst = new THREE.InstancedMesh(wWheelGeo, wWheelMat, WILD_CAR_COUNT * 4);
+  [wChassisInst, wCabinInst, wHeadInst, wTailInst, wWheelInst].forEach((m) => {
+    m.frustumCulled = false;
+  });
+
+  const wildPalette = ['#e2e8f0', '#2563eb', '#dc2626', '#16a34a', '#f59e0b', '#334155', '#0ea5e9', '#94a3b8'];
+  for (let i = 0; i < WILD_CAR_COUNT; i++) {
+    const isSUV = i % 3 === 0;
+    wildCars.push({
+      axis: i % 2 === 0 ? 'z' : 'x',
+      corridorIdx: 0,
+      pos: (i - WILD_CAR_COUNT * 0.5) * 35,
+      dir: i % 4 < 2 ? 1 : -1,
+      speed: 14,
+      maxSpeed: isSUV ? 15.5 + (i % 5) * 1.4 : 18.0 + (i % 6) * 1.6,
+      length: isSUV ? 4.95 : 4.45,
+      width: isSUV ? 2.05 : 1.9,
+      height: isSUV ? 1.38 : 1.08,
+      isSUV,
+      visible: false,
+    });
+    col.set(wildPalette[i % wildPalette.length]);
+    wChassisInst.setColorAt(i, col);
+  }
+  if (wChassisInst.instanceColor) wChassisInst.instanceColor.needsUpdate = true;
+  group.add(wChassisInst, wCabinInst, wHeadInst, wTailInst, wWheelInst);
 
   function buildHeightfieldMesh(
     wx0: number,
@@ -813,60 +1058,95 @@ export function createInfiniteWorld(
       cg.add(terrainMesh);
 
       const centerY = sampleInfiniteGroundHeight(wx0, wz0);
-      const isFlatEnoughForRoads =
-        Math.abs(sampleInfiniteGroundHeight(wx0 + 110, wz0) - centerY) < 4.5 &&
-        Math.abs(sampleInfiniteGroundHeight(wx0 - 110, wz0) - centerY) < 4.5 &&
-        Math.abs(sampleInfiniteGroundHeight(wx0, wz0 + 110) - centerY) < 4.5 &&
-        Math.abs(sampleInfiniteGroundHeight(wx0, wz0 - 110) - centerY) < 4.5 &&
-        centerY > -0.2;
+      const isUrbanNeighbor = (nx: number, nz: number) => {
+        const nb = sampleInfiniteBiome(nx * CHUNK_SIZE, nz * CHUNK_SIZE);
+        return nb === 'suburbs' || nb === 'megacity';
+      };
 
-      if (isFlatEnoughForRoads) {
-        const roadZ = new THREE.Mesh(unitBox, sharedMats.asphalt);
-        roadZ.position.set(wx0, centerY + 0.01, wz0);
-        roadZ.scale.set(13.2, 0.12, CHUNK_SIZE);
-        const roadX = new THREE.Mesh(unitBox, sharedMats.asphalt);
-        roadX.position.set(wx0, centerY + 0.005, wz0);
-        roadX.scale.set(CHUNK_SIZE, 0.12, 13.2);
-        const ixCap = new THREE.Mesh(unitBox, sharedMats.intersectionCap);
-        ixCap.position.set(wx0, centerY + 0.025, wz0);
-        ixCap.scale.set(14.0, 0.12, 14.0);
-        cg.add(roadZ, roadX, ixCap);
+      // Local suburban streets connect seamlessly to neighboring urban chunks OR terminate in neat circular cul-de-sacs!
+      const isGlobalZ = Math.abs(cx) % 2 === 0;
+      const isGlobalX = Math.abs(cz) % 2 === 0;
+      if (!isGlobalZ && centerY > 0.35) {
+        const zStart = isUrbanNeighbor(cx, cz - 1) ? -CHUNK_SIZE * 0.5 : -CHUNK_SIZE * 0.36;
+        const zEnd = isUrbanNeighbor(cx, cz + 1) ? CHUNK_SIZE * 0.5 : CHUNK_SIZE * 0.36;
+        buildTerrainRoadRibbon(cg, disposableGeos, 'z', wx0, wz0, biome, 11.4, false, zStart, zEnd);
+        if (zStart > -CHUNK_SIZE * 0.45) {
+          const bulb = new THREE.Mesh(new THREE.CylinderGeometry(10.5, 10.8, 0.24, 16), sharedMats.intersectionCap);
+          bulb.position.set(wx0, sampleInfiniteGroundHeight(wx0, wz0 + zStart) + 0.16, wz0 + zStart);
+          cg.add(bulb);
+        }
+        if (zEnd < CHUNK_SIZE * 0.45) {
+          const bulb = new THREE.Mesh(new THREE.CylinderGeometry(10.5, 10.8, 0.24, 16), sharedMats.intersectionCap);
+          bulb.position.set(wx0, sampleInfiniteGroundHeight(wx0, wz0 + zEnd) + 0.16, wz0 + zEnd);
+          cg.add(bulb);
+        }
+      }
+      if (!isGlobalX && centerY > 0.35) {
+        const xStart = isUrbanNeighbor(cx - 1, cz) ? -CHUNK_SIZE * 0.5 : -CHUNK_SIZE * 0.36;
+        const xEnd = isUrbanNeighbor(cx + 1, cz) ? CHUNK_SIZE * 0.5 : CHUNK_SIZE * 0.36;
+        buildTerrainRoadRibbon(cg, disposableGeos, 'x', wx0, wz0, biome, 11.4, false, xStart, xEnd);
+        if (xStart > -CHUNK_SIZE * 0.45) {
+          const bulb = new THREE.Mesh(new THREE.CylinderGeometry(10.5, 10.8, 0.24, 16), sharedMats.intersectionCap);
+          bulb.position.set(wx0 + xStart, sampleInfiniteGroundHeight(wx0 + xStart, wz0) + 0.16, wz0);
+          cg.add(bulb);
+        }
+        if (xEnd < CHUNK_SIZE * 0.45) {
+          const bulb = new THREE.Mesh(new THREE.CylinderGeometry(10.5, 10.8, 0.24, 16), sharedMats.intersectionCap);
+          bulb.position.set(wx0 + xEnd, sampleInfiniteGroundHeight(wx0 + xEnd, wz0) + 0.16, wz0);
+          cg.add(bulb);
+        }
+      }
 
-        const halfSeg = CHUNK_SIZE * 0.5 - 12;
-        for (const sx of [-1, 1]) {
-          for (const sz of [-1, 1]) {
-            const swZ = new THREE.Mesh(unitBox, sharedMats.sidewalk);
-            swZ.position.set(wx0 + sx * 9.0, centerY + 0.01, wz0 + sz * (12 + halfSeg * 0.5));
-            swZ.scale.set(4.2, 0.16, halfSeg);
-            const swX = new THREE.Mesh(unitBox, sharedMats.sidewalk);
-            swX.position.set(wx0 + sx * (12 + halfSeg * 0.5), centerY + 0.01, wz0 + sz * 9.0);
-            swX.scale.set(halfSeg, 0.16, 4.2);
-            cg.add(swZ, swX);
+      // Deterministic recognizable roadside Real-World Venues in infinite suburbs & towns (IKEA, Tesco, Costco, Starbucks, Gym, Petrol, Garage!)
+      if (centerY > 1.2 && hash2(cx * 3 + 11, cz * 5 + 17) > 0.52) {
+        const vx = wx0 + 48;
+        const vz = wz0 - 46;
+        const vy = sampleInfiniteGroundHeight(vx, vz);
+        const vyA = sampleInfiniteGroundHeight(vx + 16, vz + 16);
+        const vyB = sampleInfiniteGroundHeight(vx - 16, vz - 16);
+        if (vy > 1.4 && Math.abs(vyA - vy) < 2.2 && Math.abs(vyB - vy) < 2.2) {
+          const venueKinds: RealWorldVenueKind[] = [
+            'starbucks',
+            'tesco',
+            'ikea',
+            'costco',
+            'gym',
+            'petrol-station',
+            'shopping-centre',
+            'parking-garage',
+            'diner',
+            'cinema',
+          ];
+          const chosen = venueKinds[Math.abs(cx * 7 + cz * 13) % venueKinds.length];
+          const venue = createRealWorldVenue(
+            {
+              kind: chosen,
+              x: vx,
+              z: vz,
+              rotY: 0,
+              roadAxis: 'x',
+              roadCoord: wz0,
+              seed: chunkSeedBase + 991,
+            },
+            textures,
+            uniforms
+          );
+          venue.group.position.y = vy - 0.05;
+          venue.group.traverse((obj) => {
+            const mesh = obj as THREE.Mesh;
+            if (mesh.geometry) disposableGeos.push(mesh.geometry);
+          });
+          cg.add(venue.group);
+          for (const vp of venue.portals) {
+            portals.push({
+              id: vp.id,
+              label: vp.label,
+              worldPos: new THREE.Vector3(vp.position.x, vy + 1.8, vp.position.z),
+              triggerRadius: 9.0,
+              seed: vp.seed ?? chunkSeedBase + 991,
+            });
           }
         }
-
-        const cwInst = new THREE.InstancedMesh(unitBox, sharedMats.crosswalk, 16);
-        let cwi = 0;
-        for (let s = 0; s < 4; s++) {
-          const off = -4.5 + s * 3.0;
-          for (const dir of [-1, 1]) {
-            dummy.position.set(wx0 + off, centerY + 0.145, wz0 + dir * 9.2);
-            dummy.rotation.set(0, 0, 0);
-            dummy.scale.set(1.1, 0.02, 3.0);
-            dummy.updateMatrix();
-            cwInst.setMatrixAt(cwi++, dummy.matrix);
-          }
-          for (const dir of [-1, 1]) {
-            dummy.position.set(wx0 + dir * 9.2, centerY + 0.145, wz0 + off);
-            dummy.rotation.set(0, 0, 0);
-            dummy.scale.set(3.0, 0.02, 1.1);
-            dummy.updateMatrix();
-            cwInst.setMatrixAt(cwi++, dummy.matrix);
-          }
-        }
-        cwInst.instanceMatrix.needsUpdate = true;
-        cwInst.computeBoundingSphere();
-        cg.add(cwInst);
       }
 
       const bldgTarget = isMega ? 24 : 18;
@@ -1041,6 +1321,18 @@ export function createInfiniteWorld(
       }
     }
 
+    // Continuous Global Highway & Scenic Mountain Pathway Network on EVERY land biome (ZERO dead ends!)
+    if (biome !== 'ocean') {
+      const isMtn = biome === 'mountains' || biome === 'canyon';
+      const roadW = isMtn ? 8.4 : 11.4;
+      if (Math.abs(cx) % 2 === 0) {
+        buildTerrainRoadRibbon(cg, disposableGeos, 'z', wx0, wz0, biome, roadW, isMtn);
+      }
+      if (Math.abs(cz) % 2 === 0) {
+        buildTerrainRoadRibbon(cg, disposableGeos, 'x', wx0, wz0, biome, roadW, isMtn);
+      }
+    }
+
     group.add(cg);
     return { key, cx, cz, biome, group: cg, disposableGeos, portals };
   }
@@ -1134,6 +1426,190 @@ export function createInfiniteWorld(
     return { biomeName: BIOME_LABELS[biome], biomeKind: biome, groundHeight };
   };
 
+  // Surroundings-Aware AI Traffic driving continuously on wild countryside highways & winding mountain pathways!
+  const updateTraffic = (
+    _elapsed: number,
+    dt: number,
+    worldX: number,
+    worldZ: number,
+    activeHubId: DestinationId | null,
+    activeHubOrigin: [number, number] | null
+  ) => {
+    const safeDt = Math.min(dt, 0.05);
+    const isNaturalHub =
+      activeHubId === 'grand-canyon' ||
+      activeHubId === 'swiss-alps' ||
+      activeHubId === 'great-wall' ||
+      activeHubId === 'giza';
+
+    const nearestEvenChunk = (coord: number) => Math.round(coord / (CHUNK_SIZE * 2)) * 2;
+    const baseCx = nearestEvenChunk(worldX);
+    const baseCz = nearestEvenChunk(worldZ);
+
+    for (let i = 0; i < WILD_CAR_COUNT; i++) {
+      const c = wildCars[i];
+      const roadLine = c.corridorIdx * CHUNK_SIZE;
+      const laneOff = c.dir === 1 ? 2.5 : -2.5;
+
+      // Re-anchor car smoothly to a nearby highway corridor if the player flew far away
+      const curX = c.axis === 'z' ? roadLine : c.pos;
+      const curZ = c.axis === 'z' ? c.pos : roadLine;
+      if (Math.abs(curX - worldX) > 780 || Math.abs(curZ - worldZ) > 780 || !c.visible) {
+        const ringOff = ((i % 3) - 1) * 2;
+        c.corridorIdx = (c.axis === 'z' ? baseCx : baseCz) + ringOff;
+        c.pos = (c.axis === 'z' ? worldZ : worldX) + ((i * 73) % 900) - 450;
+        c.visible = true;
+      }
+
+      const activeRoadLine = c.corridorIdx * CHUNK_SIZE;
+      const chunkAlongIdx = Math.round(c.pos / CHUNK_SIZE);
+      const localAlong = c.pos - chunkAlongIdx * CHUNK_SIZE;
+      const rawX = c.axis === 'z' ? activeRoadLine : c.pos;
+      const rawZ = c.axis === 'z' ? c.pos : activeRoadLine;
+      const biome = sampleInfiniteBiome(rawX, rawZ);
+
+      // Hide inside flat Hero City core (Hero City runs its own dense urban traffic!)
+      const inHeroFlatCore =
+        !isNaturalHub &&
+        activeHubOrigin !== null &&
+        Math.abs(rawX - activeHubOrigin[0]) < 1080 &&
+        Math.abs(rawZ - activeHubOrigin[1]) < 1080;
+
+      const latCenter = getCorridorLateralOffset(localAlong, biome);
+      const wx = c.axis === 'z' ? activeRoadLine + latCenter + laneOff : c.pos;
+      const wz = c.axis === 'z' ? c.pos : activeRoadLine + latCenter + laneOff;
+      const hNow = sampleInfiniteGroundHeight(wx, wz);
+
+      if (inHeroFlatCore || biome === 'ocean' || hNow < 0.35) {
+        // Hide off-road/ocean or inside hero core and gently turn around if hitting shoreline!
+        if (!inHeroFlatCore && hNow < 0.35) {
+          c.dir = c.dir === 1 ? -1 : 1;
+          c.pos += c.dir * 22;
+        }
+        dummy.position.set(0, -100, 0);
+        dummy.scale.setScalar(0.0001);
+        dummy.updateMatrix();
+        wChassisInst.setMatrixAt(i, dummy.matrix);
+        wCabinInst.setMatrixAt(i, dummy.matrix);
+        wHeadInst.setMatrixAt(i, dummy.matrix);
+        wTailInst.setMatrixAt(i, dummy.matrix);
+        for (let k = 0; k < 4; k++) wWheelInst.setMatrixAt(i * 4 + k, dummy.matrix);
+        continue;
+      }
+
+      // Surroundings Awareness: check ahead for water shoreline OR slower wild cars in same lane!
+      let targetSpeed = biome === 'mountains' || biome === 'canyon' ? c.maxSpeed * 0.68 : c.maxSpeed;
+      const lookAlong = c.pos + c.dir * 22;
+      const lookChunkIdx = Math.round(lookAlong / CHUNK_SIZE);
+      const lookLat = getCorridorLateralOffset(lookAlong - lookChunkIdx * CHUNK_SIZE, biome);
+      const lookX = c.axis === 'z' ? activeRoadLine + lookLat + laneOff : lookAlong;
+      const lookZ = c.axis === 'z' ? lookAlong : activeRoadLine + lookLat + laneOff;
+      if (sampleInfiniteGroundHeight(lookX, lookZ) < 0.48) {
+        c.dir = c.dir === 1 ? -1 : 1;
+        c.speed = 3.0;
+      }
+
+      for (let j = 0; j < WILD_CAR_COUNT; j++) {
+        if (j === i) continue;
+        const other = wildCars[j];
+        if (other.axis !== c.axis || other.corridorIdx !== c.corridorIdx || other.dir !== c.dir) continue;
+        const delta = (other.pos - c.pos) * c.dir;
+        if (delta > 0 && delta < 22) {
+          targetSpeed = Math.min(targetSpeed, delta < 9.5 ? 0 : other.speed * 0.85);
+        }
+      }
+
+      c.speed = THREE.MathUtils.damp(c.speed, targetSpeed, 4.5, safeDt);
+      c.pos += c.speed * c.dir * safeDt;
+
+      // Sample exact road curve & terrain slope (front/rear axles) for silky hillside & mountain climbing!
+      const step = 2.4;
+      const aheadAlong = localAlong + c.dir * step;
+      const behindAlong = localAlong - c.dir * step;
+      const latAhead = getCorridorLateralOffset(aheadAlong, biome);
+      const latBehind = getCorridorLateralOffset(behindAlong, biome);
+
+      const ax = c.axis === 'z' ? activeRoadLine + latAhead + laneOff : c.pos + c.dir * step;
+      const az = c.axis === 'z' ? c.pos + c.dir * step : activeRoadLine + latAhead + laneOff;
+      const bx = c.axis === 'z' ? activeRoadLine + latBehind + laneOff : c.pos - c.dir * step;
+      const bz = c.axis === 'z' ? c.pos - c.dir * step : activeRoadLine + latBehind + laneOff;
+
+      const hAhead = sampleInfiniteGroundHeight(ax, az) + 0.24;
+      const hBehind = sampleInfiniteGroundHeight(bx, bz) + 0.24;
+      const cy = Math.max(hNow + 0.24, (hAhead + hBehind) * 0.5);
+
+      const dxf = ax - bx;
+      const dzf = az - bz;
+      const horiz = Math.hypot(dxf, dzf) || 1;
+      const yaw = Math.atan2(dxf, dzf);
+      const pitch = THREE.MathUtils.clamp(-Math.atan2(hAhead - hBehind, horiz), -0.45, 0.45);
+
+      const sinY = Math.sin(yaw);
+      const cosY = Math.cos(yaw);
+      const sinP = Math.sin(pitch);
+      const cosP = Math.cos(pitch);
+      const fwdX = sinY * cosP;
+      const fwdY = -sinP;
+      const fwdZ = cosY * cosP;
+      const upX = sinY * sinP;
+      const upY = cosP;
+      const upZ = cosY * sinP;
+      const rightX = cosY;
+      const rightZ = -sinY;
+
+      const chassisUp = 0.36 + c.height * 0.48;
+      dummy.position.set(wx + upX * chassisUp, cy + upY * chassisUp, wz + upZ * chassisUp);
+      dummy.rotation.set(pitch, yaw, 0, 'YXZ');
+      dummy.scale.set(c.width, c.height, c.length);
+      dummy.updateMatrix();
+      wChassisInst.setMatrixAt(i, dummy.matrix);
+
+      const cabH = c.height * 0.62;
+      const cabUp = 0.36 + c.height * 0.92 + cabH * 0.42;
+      dummy.position.set(wx + upX * cabUp, cy + upY * cabUp, wz + upZ * cabUp);
+      dummy.rotation.set(pitch, yaw, 0, 'YXZ');
+      dummy.scale.set(c.width * 0.86, cabH, c.length * 0.52);
+      dummy.updateMatrix();
+      wCabinInst.setMatrixAt(i, dummy.matrix);
+
+      const halfL = c.length * 0.5 + 0.03;
+      dummy.position.set(wx + upX * 0.68 + fwdX * halfL, cy + upY * 0.68 + fwdY * halfL, wz + upZ * 0.68 + fwdZ * halfL);
+      dummy.rotation.set(pitch, yaw, 0, 'YXZ');
+      dummy.scale.set(c.width, 1, 1);
+      dummy.updateMatrix();
+      wHeadInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(wx + upX * 0.72 - fwdX * halfL, cy + upY * 0.72 - fwdY * halfL, wz + upZ * 0.72 - fwdZ * halfL);
+      dummy.rotation.set(pitch, yaw, 0, 'YXZ');
+      dummy.scale.set(c.width, 1, 1);
+      dummy.updateMatrix();
+      wTailInst.setMatrixAt(i, dummy.matrix);
+
+      const wb = c.length * 0.31;
+      const th = c.width * 0.47;
+      let wi = i * 4;
+      for (const lz of [-wb, wb]) {
+        for (const lx of [-th, th]) {
+          dummy.position.set(
+            wx + rightX * lx + upX * 0.36 + fwdX * lz,
+            cy + upY * 0.36 + fwdY * lz,
+            wz + rightZ * lx + upZ * 0.36 + fwdZ * lz
+          );
+          dummy.rotation.set(pitch, yaw, 0, 'YXZ');
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          wWheelInst.setMatrixAt(wi++, dummy.matrix);
+        }
+      }
+    }
+
+    wChassisInst.instanceMatrix.needsUpdate = true;
+    wCabinInst.instanceMatrix.needsUpdate = true;
+    wHeadInst.instanceMatrix.needsUpdate = true;
+    wTailInst.instanceMatrix.needsUpdate = true;
+    wWheelInst.instanceMatrix.needsUpdate = true;
+  };
+
   const dispose = () => {
     for (const ch of chunks.values()) {
       disposeChunk(ch);
@@ -1146,6 +1622,20 @@ export function createInfiniteWorld(
     unitBox.dispose();
     hayCylGeo.dispose();
     doorGlowMat.dispose();
+    mountainRoadMat.dispose();
+    wildHighwayMat.dispose();
+    guardrailMat.dispose();
+    beachSandMat.dispose();
+    beachUmbMat.dispose();
+    wChassisGeo.dispose();
+    wCabinGeo.dispose();
+    wLampGeo.dispose();
+    wWheelGeo.dispose();
+    wChassisMat.dispose();
+    wCabinMat.dispose();
+    wHeadMat.dispose();
+    wTailMat.dispose();
+    wWheelMat.dispose();
     Object.values(sharedMats).forEach((m) => m.dispose());
     regionBeacons.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -1156,6 +1646,7 @@ export function createInfiniteWorld(
   return {
     group,
     update,
+    updateTraffic,
     getGroundHeightAt: sampleInfiniteGroundHeight,
     getActivePortals,
     dispose,

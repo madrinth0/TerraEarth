@@ -8,6 +8,7 @@ import {
   createLandmarkDoorPortal,
   createStoneArchBridge,
   createStrutBetween,
+  evaluateBridgeElevation,
 } from './architecture';
 import { getGizaDesertHeightAt, getGrandCanyonHeightAt } from './infiniteWorld';
 import type { StreetPortal } from './interiors';
@@ -15,9 +16,16 @@ import {
   clipRoadSpecsOutsideParks,
   createLivingCity,
   type LivingCityHandle,
+  type ObstacleRect,
+  type ParkingSpotSpec,
   type ParkZoneRect,
   type RoadLaneSpec,
 } from './livingCity';
+import {
+  createRealLifeBeach,
+  createRealWorldVenue,
+  type RealWorldVenuePlacement,
+} from './realWorldPlaces';
 import {
   createDetailedWeatheredPyramid,
   createImperfectBuildingArchetypes,
@@ -561,10 +569,45 @@ function addAvenueRoadGrid(
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
+  const planterGrassMat = new THREE.MeshStandardMaterial({
+    map: textures.grass,
+    color: '#5a8f48',
+    roughness: 0.9,
+  });
 
-  // 1. Collect all perpendicular ground-road intersections so sidewalks never cross asphalt!
-  const xRoads = groundRoads.filter((r) => r.axis === 'x');
-  const zRoads = groundRoads.filter((r) => r.axis === 'z');
+  // Expand any bridge road into its pure ground segments [min .. rampStartMin] & [rampEndMax .. max]
+  // so ground asphalt NEVER runs underneath a bridge ramp or solid bridge piers!
+  const groundSegments: Array<{ axis: 'x' | 'z'; center: number; min: number; max: number; isBridgeEndMin?: boolean; isBridgeEndMax?: boolean }> = [];
+  for (const road of groundRoads) {
+    if (road.bridgeProfile) {
+      const rampStartMin = road.bridgeProfile.spanMin - road.bridgeProfile.rampLen;
+      const rampEndMax = road.bridgeProfile.spanMax + road.bridgeProfile.rampLen;
+      if (rampStartMin > road.min + 8) {
+        groundSegments.push({
+          axis: road.axis,
+          center: road.center,
+          min: road.min,
+          max: rampStartMin + 0.8,
+          isBridgeEndMax: true,
+        });
+      }
+      if (road.max > rampEndMax + 8) {
+        groundSegments.push({
+          axis: road.axis,
+          center: road.center,
+          min: rampEndMax - 0.8,
+          max: road.max,
+          isBridgeEndMin: true,
+        });
+      }
+    } else {
+      groundSegments.push({ axis: road.axis, center: road.center, min: road.min, max: road.max });
+    }
+  }
+
+  // 1. Collect all perpendicular ground-road intersections (strictly off bridges!)
+  const xRoads = groundSegments.filter((r) => r.axis === 'x');
+  const zRoads = groundSegments.filter((r) => r.axis === 'z');
   const intersections: Array<{ x: number; z: number }> = [];
   for (const xr of xRoads) {
     for (const zr of zRoads) {
@@ -579,14 +622,17 @@ function addAvenueRoadGrid(
     }
   }
 
-  for (const road of groundRoads) {
+  // Track open terminuses for clean circular cul-de-sac turnaround bulbs (ZERO raw box cutoffs!)
+  const deadEnds: Array<{ x: number; z: number }> = [];
+
+  for (const road of groundSegments) {
     const length = road.max - road.min;
+    if (length < 4) continue;
     const mid = (road.max + road.min) * 0.5;
     const roadTex = textures.asphalt.clone();
     roadTex.needsUpdate = true;
-    roadTex.repeat.set(1, Math.max(8, Math.round(length / 26)));
+    roadTex.repeat.set(1, Math.max(4, Math.round(length / 26)));
 
-    // Flush non-Z-fighting asphalt road strips (no thick floating slab edges!)
     const roadY = baseY + (road.axis === 'z' ? 0.045 : 0.035);
     const roadMesh = new THREE.Mesh(
       road.axis === 'z'
@@ -606,9 +652,31 @@ function addAvenueRoadGrid(
     roadMesh.receiveShadow = true;
     parent.add(roadMesh);
 
+    // Check if road endpoints connect to a cross-street or bridge ramp; if not, add a neat cul-de-sac bulb!
+    const crossList = road.axis === 'z' ? xRoads : zRoads;
+    const endChecks: Array<{ val: number; isBridge: boolean }> = [
+      { val: road.min, isBridge: Boolean(road.isBridgeEndMin) },
+      { val: road.max, isBridge: Boolean(road.isBridgeEndMax) },
+    ];
+    for (const ec of endChecks) {
+      if (ec.isBridge) continue;
+      let hasCross = false;
+      for (const cr of crossList) {
+        if (Math.abs(cr.center - ec.val) < 22 && road.center >= cr.min - 18 && road.center <= cr.max + 18) {
+          hasCross = true;
+          break;
+        }
+      }
+      if (!hasCross) {
+        deadEnds.push({
+          x: road.axis === 'z' ? road.center : ec.val,
+          z: road.axis === 'z' ? ec.val : road.center,
+        });
+      }
+    }
+
     // Clip sidewalk segments around every perpendicular intersection so curbs NEVER block roads!
     let swSegments: Array<{ min: number; max: number }> = [{ min: road.min, max: road.max }];
-    const crossList = road.axis === 'z' ? xRoads : zRoads;
     for (const cr of crossList) {
       if (road.center < cr.min - 12 || road.center > cr.max + 12) continue;
       const gapMin = cr.center - 11.4;
@@ -627,8 +695,8 @@ function addAvenueRoadGrid(
 
     for (const seg of swSegments) {
       const segLen = seg.max - seg.min;
+      if (segLen < 2) continue;
       const segMid = (seg.max + seg.min) * 0.5;
-      // Scale sidewalk UVs proportionally to segment length so paving stones NEVER stretch!
       const swGeo =
         road.axis === 'z'
           ? new THREE.BoxGeometry(4.6, 0.14, segLen)
@@ -655,7 +723,23 @@ function addAvenueRoadGrid(
     }
   }
 
-  // 2. Clean Flush Asphalt Intersection Caps + 4-Way Zebra Crosswalks!
+  // 2. Render Clean Circular Turnaround Cul-De-Sac Bulbs at any open street terminuses!
+  if (deadEnds.length > 0) {
+    const bulbGeo = new THREE.CylinderGeometry(12.8, 13.0, 0.09, 20);
+    const curbRingGeo = new THREE.CylinderGeometry(15.2, 15.4, 0.06, 20);
+    const islandGeo = new THREE.CylinderGeometry(4.4, 4.6, 0.36, 16);
+    for (const de of deadEnds) {
+      const curb = new THREE.Mesh(curbRingGeo, sidewalkMat);
+      curb.position.set(de.x, baseY + 0.03, de.z);
+      const pad = new THREE.Mesh(bulbGeo, ixCapMat);
+      pad.position.set(de.x, baseY + 0.05, de.z);
+      const island = new THREE.Mesh(islandGeo, planterGrassMat);
+      island.position.set(de.x, baseY + 0.2, de.z);
+      parent.add(curb, pad, island);
+    }
+  }
+
+  // 3. Clean Flush Asphalt Intersection Caps + 4-Way Zebra Crosswalks!
   if (intersections.length > 0) {
     const capGeo = new THREE.BoxGeometry(14.4, 0.09, 14.4);
     const capInst = new THREE.InstancedMesh(capGeo, ixCapMat, intersections.length);
@@ -1222,29 +1306,84 @@ function createTowerBridge(uniforms: UrbanShaderUniforms, textures: ProceduralTe
   const slateMat = makeMetalMat(textures, '#395570', 0.42, 0.45);
   const steelBlue = makeMetalMat(textures, '#5294cf', 0.34, 0.7);
 
+  const spanLength = 210;
+  const halfSpan = spanLength * 0.5;
+  const deckY = 16;
+  const deckThick = 2.8;
+  const deckTopY = deckY + deckThick * 0.5; // 17.4
+
   const deckTex = textures.asphalt.clone();
   deckTex.needsUpdate = true;
-  deckTex.repeat.set(1, 16);
-  const deck = new THREE.Mesh(
-    new THREE.BoxGeometry(17, 2.8, 320),
-    new THREE.MeshStandardMaterial({ map: deckTex, roughness: 0.78 })
-  );
-  deck.position.y = 16;
+  deckTex.repeat.set(1, 12);
+  const roadMat = new THREE.MeshStandardMaterial({ map: deckTex, roughness: 0.78 });
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(17, deckThick, spanLength), roadMat);
+  deck.position.y = deckY;
+  deck.receiveShadow = true;
   g.add(deck);
 
+  for (const sx of [-8.2, 8.2]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.3, spanLength), steelBlue);
+    rail.position.set(sx, deckTopY + 0.65, 0);
+    g.add(rail);
+  }
+
+  // Smoothly graded 58m approach ramps on North & South ends touching down flush at y = 0.08
+  const rampLen = 58;
+  const dy = deckTopY - 0.08;
+  const hyp = Math.hypot(rampLen, dy);
+  const slopeAngle = Math.atan2(dy, rampLen);
+  const rampThick = 1.4;
+  for (const endDir of [-1, 1]) {
+    const zMid = endDir * (halfSpan + rampLen * 0.5);
+    const yMid = (deckTopY + 0.08) * 0.5;
+    const ramp = new THREE.Mesh(new THREE.BoxGeometry(16.4, rampThick, hyp + 0.5), roadMat);
+    ramp.position.set(
+      0,
+      yMid - rampThick * 0.5 * Math.cos(slopeAngle),
+      zMid - endDir * rampThick * 0.5 * Math.sin(slopeAngle)
+    );
+    ramp.rotation.x = endDir * slopeAngle;
+    ramp.receiveShadow = true;
+    g.add(ramp);
+
+    for (const sx of [-7.9, 7.9]) {
+      const rRail = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.2, hyp + 0.4), steelBlue);
+      rRail.position.set(sx, yMid + 0.6 * Math.cos(slopeAngle), zMid + endDir * 0.6 * Math.sin(slopeAngle));
+      rRail.rotation.x = endDir * slopeAngle;
+      g.add(rRail);
+    }
+
+    for (const rFrac of [0.28, 0.62]) {
+      const rz = endDir * (halfSpan + rampLen * rFrac);
+      const surfY = THREE.MathUtils.lerp(deckTopY, 0.08, rFrac);
+      const underTopY = surfY - rampThick / Math.cos(slopeAngle) - 0.55;
+      if (underTopY > 2.0) {
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(15.2, 1.3, 2.6), stoneMat);
+        cap.position.set(0, underTopY - 0.65, rz);
+        g.add(cap);
+        const colH = underTopY - 1.3 + 2.0;
+        for (const px of [-5.8, 5.8]) {
+          const col = new THREE.Mesh(new THREE.BoxGeometry(2.2, colH, 2.4), stoneMat);
+          col.position.set(px, -2.0 + colH * 0.5, rz);
+          g.add(col);
+        }
+      }
+    }
+  }
+
   for (const zPos of [-62, 62]) {
-    // Deep riverbed masonry pier + open portal arch towers (traffic drives cleanly through!)
-    const pier = new THREE.Mesh(new THREE.BoxGeometry(26, 26, 28), stoneMat);
-    pier.position.set(0, 2, zPos);
+    // Deep riverbed masonry pier (strictly below deck!) + open portal arch towers (traffic drives cleanly through!)
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(26, 22, 24), stoneMat);
+    pier.position.set(0, 3.4, zPos);
     g.add(pier);
 
-    for (const xCol of [-9.5, 9.5]) {
-      const col = new THREE.Mesh(new THREE.BoxGeometry(5.5, 68, 17), stoneMat);
+    for (const xCol of [-10.2, 10.2]) {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(5.2, 68, 17), stoneMat);
       col.position.set(xCol, 48, zPos);
       col.castShadow = true;
       g.add(col);
     }
-    const upperTower = new THREE.Mesh(new THREE.BoxGeometry(24, 34, 17), stoneMat);
+    const upperTower = new THREE.Mesh(new THREE.BoxGeometry(25, 34, 17), stoneMat);
     upperTower.position.set(0, 65, zPos);
     g.add(upperTower);
 
@@ -1260,12 +1399,12 @@ function createTowerBridge(uniforms: UrbanShaderUniforms, textures: ProceduralTe
     g.add(walkway);
   }
 
-  for (const xSide of [-8.8, 8.8]) {
+  for (const xSide of [-9.4, 9.4]) {
     for (const dir of [-1, 1]) {
       const curve = new THREE.CatmullRomCurve3([
         new THREE.Vector3(xSide, 68, dir * 62),
-        new THREE.Vector3(xSide, 36, dir * 108),
-        new THREE.Vector3(xSide, 18, dir * 158),
+        new THREE.Vector3(xSide, 34, dir * 86),
+        new THREE.Vector3(xSide, 18.5, dir * 104),
       ]);
       g.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 18, 0.9, 6, false), steelBlue));
     }
@@ -2008,6 +2147,36 @@ export function buildHeroCity(
   let finalRoads: RoadLaneSpec[] = [];
   let activeParks: ParkZoneRect[] = [];
   const portals: StreetPortal[] = [];
+  const cityObstacles: ObstacleRect[] = [];
+  const cityParkingSpots: ParkingSpotSpec[] = [];
+  const cityBeachZones: Array<{ x: number; z: number; w: number; d: number }> = [];
+
+  // Mount recognizable real-world places (IKEA, Tesco, Costco, Starbucks, Malls, Gyms, Parking Garages, etc.)
+  const placeVenues = (
+    venues: RealWorldVenuePlacement[],
+    clearCenters: Array<{ x: number; z: number; r: number }>
+  ) => {
+    for (const spec of venues) {
+      const built = createRealWorldVenue(spec, textures, uniforms);
+      group.add(built.group);
+      clearCenters.push(built.clearCenter);
+      for (const p of built.portals) portals.push(p);
+      for (const sp of built.parkingSpots) cityParkingSpots.push(sp);
+      for (const ob of built.obstacles) cityObstacles.push(ob);
+    }
+  };
+
+  // Helper to mount a real-life sandy beach & boardwalk along a waterfront bank
+  const placeBeach = (
+    opts: Parameters<typeof createRealLifeBeach>[1],
+    clearCenters: Array<{ x: number; z: number; r: number }>
+  ) => {
+    const b = createRealLifeBeach(textures, opts);
+    group.add(b.group);
+    cityBeachZones.push(b.beachZone);
+    for (const ob of b.obstacles) cityObstacles.push(ob);
+    clearCenters.push({ x: opts.x, z: opts.z, r: Math.max(opts.length, opts.depth) * 0.45 });
+  };
 
   if (destinationId === 'new-york') {
     const empire = createEmpireStateBuilding(uniforms, textures);
@@ -2019,11 +2188,12 @@ export function buildHeroCity(
     liberty.position.set(-345, -2, 415);
     liberty.rotation.y = 0.65;
 
-    // Structurally Engineered Brooklyn Bridge with deep caissons, hanger cables & open portals!
+    // Structurally Engineered Brooklyn Bridge: main deck x=245..535, smooth 76m ramps x=169..245 & 535..611!
     const bridge = createEngineeredSuspensionBridge({
-      spanLength: 780,
+      spanLength: 290,
       towerHeight: 112,
-      deckHeight: 28,
+      deckHeight: 24,
+      rampLength: 76,
       towerColor: '#c4b8a8',
       cableColor: '#94a3b8',
       deckColor: '#475569',
@@ -2035,25 +2205,67 @@ export function buildHeroCity(
     bridge.rotation.y = Math.PI / 2;
     group.add(empire, owtc, chrysler, liberty, bridge);
 
-    // Central Park & Bryant Park — roads explicitly route AROUND Central Park (NEVER through it!)
+    // Register Brooklyn Bridge flanking anchorage piers as pedestrian obstacles so ZERO walkers clip them!
+    cityObstacles.push(
+      { minX: 236, maxX: 262, minZ: 52, maxZ: 61 },
+      { minX: 236, maxX: 262, minZ: 79, maxZ: 88 },
+      { minX: 518, maxX: 544, minZ: 52, maxZ: 61 },
+      { minX: 518, maxX: 544, minZ: 79, maxZ: 88 }
+    );
+
     activeParks = [
-      { x: -8, z: -470, w: 280, d: 420 }, // Central Park (X: -148..132, Z: -680..-260)
+      { x: -8, z: -470, w: 280, d: 420 }, // Central Park
       { x: -245, z: 18, w: 95, d: 115 },
     ];
 
+    // Complete connected road grid + ONE continuous Brooklyn Bridge Expressway (cars drive UP the ramp and cross!)
     const rawRoads: RoadLaneSpec[] = [
-      // Perimeter Avenues flanking Central Park (5th Ave East at x=156, Central Park West at x=-172)
-      { axis: 'z', center: 156, min: -920, max: 760 },
-      { axis: 'z', center: -172, min: -920, max: 760 },
-      // Midtown inner avenues cleanly stop south of Central Park (clipRoadSpecsOutsideParks enforces too!)
-      { axis: 'z', center: 72, min: -245, max: 760 },
-      { axis: 'z', center: -92, min: -245, max: 760 },
-      { axis: 'x', center: 70, min: -680, max: 255 },
-      { axis: 'x', center: -235, min: -680, max: 255 }, // Central Park South (59th St)
-      { axis: 'x', center: -705, min: -680, max: 255 }, // Central Park North (110th St)
-      { axis: 'x', center: 265, min: -680, max: 255 },
-      { axis: 'x', center: 70, min: 30, max: 740, y: 29.8 }, // Brooklyn Bridge traffic
+      { axis: 'z', center: 156, min: -705, max: 660 }, // 5th Ave
+      { axis: 'z', center: -172, min: -705, max: 660 }, // Central Park West
+      { axis: 'z', center: 72, min: -235, max: 660 },
+      { axis: 'z', center: -92, min: -235, max: 660 },
+      { axis: 'z', center: -660, min: -705, max: 660 }, // West Side Highway closing loop
+      { axis: 'z', center: 660, min: -680, max: 660 }, // Brooklyn Boulevard connecting east ramp!
+      {
+        axis: 'x',
+        center: 70,
+        min: -660,
+        max: 840,
+        bridgeProfile: { deckY: 25.1, spanMin: 245, spanMax: 535, rampLen: 76 },
+      },
+      { axis: 'x', center: -235, min: -660, max: 156 }, // Central Park South (59th St)
+      { axis: 'x', center: -705, min: -660, max: 156 }, // Central Park North (110th St)
+      { axis: 'x', center: 265, min: -660, max: 156 }, // Downtown Cross Street
+      { axis: 'x', center: 660, min: -660, max: 156 }, // Battery Park Perimeter Loop
     ];
+
+    const nycClear: Array<{ x: number; z: number; r: number }> = [
+      { x: 0, z: 0, r: 64 },
+      { x: -185, z: 165, r: 58 },
+      { x: 150, z: -130, r: 48 },
+      { x: -345, z: 415, r: 95 },
+      { x: 62, z: 48, r: 24 },
+      { x: -42, z: 48, r: 26 },
+    ];
+
+    placeVenues(
+      [
+        { kind: 'starbucks', x: 118, z: 42, rotY: 0, roadAxis: 'x', roadCoord: 70, seed: 9101, cityTag: 'Midtown' },
+        { kind: 'parking-garage', x: -128, z: 116, rotY: Math.PI, roadAxis: 'x', roadCoord: 70, seed: 9102, cityTag: 'Midtown' },
+        { kind: 'gym', x: -34, z: 224, rotY: 0, roadAxis: 'x', roadCoord: 265, seed: 9103, cityTag: 'SoHo' },
+        { kind: 'shopping-centre', x: -310, z: 120, rotY: Math.PI, roadAxis: 'x', roadCoord: 70, seed: 9104, cityTag: 'Manhattan' },
+        { kind: 'cinema', x: -310, z: -195, rotY: Math.PI, roadAxis: 'x', roadCoord: -235, seed: 9105, cityTag: 'Times Sq' },
+        { kind: 'hospital', x: -460, z: -188, rotY: Math.PI, roadAxis: 'x', roadCoord: -235, seed: 9106, cityTag: 'NYC' },
+        { kind: 'ikea', x: 705, z: 240, rotY: -Math.PI / 2, roadAxis: 'z', roadCoord: 660, seed: 9107, cityTag: 'Brooklyn' },
+        { kind: 'costco', x: 705, z: -180, rotY: -Math.PI / 2, roadAxis: 'z', roadCoord: 660, seed: 9108, cityTag: 'Brooklyn' },
+        { kind: 'petrol-station', x: 618, z: -340, rotY: Math.PI / 2, roadAxis: 'z', roadCoord: 660, seed: 9109, cityTag: 'Brooklyn' },
+        { kind: 'diner', x: -520, z: 112, rotY: Math.PI, roadAxis: 'x', roadCoord: 70, seed: 9110, cityTag: 'Chelsea' },
+      ],
+      nycClear
+    );
+
+    // Brooklyn East River Sandy Beach & Boardwalk
+    placeBeach({ x: 525, z: 340, length: 185, depth: 36, rotY: -Math.PI / 2, tropical: false, seed: 9190 }, nycClear);
 
     finalRoads = populateExpandedUrbanDistrict(group, uniforms, textures, {
       seed: 101,
@@ -2061,18 +2273,10 @@ export function buildHeroCity(
       buildingCount: 640,
       maxHeight: 205,
       spreadRadius: 1160,
-      clearCenters: [
-        { x: 0, z: 0, r: 64 },
-        { x: -185, z: 165, r: 58 },
-        { x: 150, z: -130, r: 48 },
-        { x: -345, z: 415, r: 95 },
-        { x: 62, z: 48, r: 24 },
-        { x: -42, z: 48, r: 26 },
-      ],
-      // Strictly keep Brooklyn Bridge span + both ramps 100% clear of buildings!
-      clearCorridors: [{ xMin: -68, xMax: 855, zMin: 36, zMax: 104 }],
+      clearCenters: nycClear,
+      clearCorridors: [{ xMin: 162, xMax: 618, zMin: 46, zMax: 94 }],
       parkZones: activeParks,
-      farmPos: { x: 840, z: -560 }, // Hudson Valley outskirt farm with hay bales & dirt!
+      farmPos: { x: 840, z: -560 },
       riverChannel: { axis: 'z', center: 390, halfWidth: 120 },
       roads: rawRoads,
       baseColor: '#a8b0ba',
@@ -2107,13 +2311,43 @@ export function buildHeroCity(
       { x: -460, z: -280, w: 320, d: 280 },
       { x: 245, z: 265, w: 220, d: 180 },
     ];
+    // Continuous Tower Bridge Highway (span z=-67..143, smooth 58m ramps touch down at z=-125 & z=201!)
     const rawRoads: RoadLaneSpec[] = [
-      { axis: 'x', center: -102, min: -880, max: 880 },
-      { axis: 'x', center: 165, min: -880, max: 880 },
-      { axis: 'z', center: -145, min: -820, max: -90 },
-      { axis: 'z', center: 185, min: -820, max: -90 },
-      { axis: 'z', center: -10, min: -110, max: 185, y: 17.6 },
+      { axis: 'x', center: -150, min: -760, max: 760 },
+      { axis: 'x', center: 225, min: -760, max: 760 },
+      { axis: 'z', center: -145, min: -760, max: -150 },
+      { axis: 'z', center: 185, min: -760, max: -150 },
+      {
+        axis: 'z',
+        center: -10,
+        min: -760,
+        max: 740,
+        bridgeProfile: { deckY: 17.4, spanMin: -67, spanMax: 143, rampLen: 58 },
+      },
     ];
+
+    const londonClear: Array<{ x: number; z: number; r: number }> = [
+      { x: 115, z: -68, r: 54 },
+      { x: 20, z: -210, r: 46 },
+      { x: -265, z: -135, r: 84 },
+      { x: -225, z: 92, r: 72 },
+      { x: 48, z: 152, r: 24 },
+      { x: 75, z: -112, r: 26 },
+    ];
+
+    placeVenues(
+      [
+        { kind: 'tesco', x: -85, z: 268, rotY: Math.PI, roadAxis: 'x', roadCoord: 225, seed: 9201, cityTag: 'Southwark' },
+        { kind: 'starbucks', x: 78, z: 260, rotY: Math.PI, roadAxis: 'x', roadCoord: 225, seed: 9202, cityTag: 'Thames' },
+        { kind: 'parking-garage', x: -185, z: 268, rotY: Math.PI, roadAxis: 'x', roadCoord: 225, seed: 9203, cityTag: 'London' },
+        { kind: 'ikea', x: 340, z: -195, rotY: 0, roadAxis: 'x', roadCoord: -150, seed: 9204, cityTag: 'Greenwich' },
+        { kind: 'shopping-centre', x: -340, z: 274, rotY: Math.PI, roadAxis: 'x', roadCoord: 225, seed: 9205, cityTag: 'Westfield' },
+        { kind: 'gym', x: 245, z: -190, rotY: 0, roadAxis: 'x', roadCoord: -150, seed: 9206, cityTag: 'Canary' },
+        { kind: 'hospital', x: -490, z: 272, rotY: Math.PI, roadAxis: 'x', roadCoord: 225, seed: 9207, cityTag: 'St Thomas' },
+        { kind: 'petrol-station', x: 440, z: 262, rotY: Math.PI, roadAxis: 'x', roadCoord: 225, seed: 9208, cityTag: 'London' },
+      ],
+      londonClear
+    );
 
     finalRoads = populateExpandedUrbanDistrict(group, uniforms, textures, {
       seed: 202,
@@ -2121,15 +2355,8 @@ export function buildHeroCity(
       buildingCount: 580,
       maxHeight: 155,
       spreadRadius: 1140,
-      clearCenters: [
-        { x: 115, z: -68, r: 54 },
-        { x: 20, z: -210, r: 46 },
-        { x: -265, z: -135, r: 84 },
-        { x: -225, z: 92, r: 72 },
-        { x: 48, z: 152, r: 24 },
-        { x: 75, z: -112, r: 26 },
-      ],
-      clearCorridors: [{ xMin: -42, xMax: 22, zMin: -145, zMax: 220 }],
+      clearCenters: londonClear,
+      clearCorridors: [{ xMin: -36, xMax: 16, zMin: -135, zMax: 212 }],
       parkZones: activeParks,
       farmPos: { x: -780, z: 540 },
       riverChannel: { axis: 'x', center: 38, halfWidth: 82 },
@@ -2164,7 +2391,6 @@ export function buildHeroCity(
     const skytree = createLatticeTower('skytree', textures);
     skytree.position.set(-250, 0, -320);
 
-    // Sculpted Realistic Stratovolcano Mt. Fuji with volcanic ridges, organic snowline gullies & summit crater!
     const fujiGroup = new THREE.Group();
     const fujiGeo = new THREE.CylinderGeometry(42, 540, 395, 36, 16);
     const fPos = fujiGeo.attributes.position as THREE.BufferAttribute;
@@ -2172,11 +2398,10 @@ export function buildHeroCity(
     const fCol = new THREE.Color();
     for (let i = 0; i < fPos.count; i++) {
       const fx = fPos.getX(i);
-      const fy = fPos.getY(i) + 197.5; // 0..395
+      const fy = fPos.getY(i) + 197.5;
       const fz = fPos.getZ(i);
       const ang = Math.atan2(fz, fx);
       const t = fy / 395;
-      // Graceful concave stratovolcano curve + radial erosion gullies
       const concaveScale = Math.pow(1 - t * 0.78, 0.36);
       const gully = Math.sin(ang * 14 + t * 2.2) * 14 * (1 - t) + Math.cos(ang * 23) * 7 * (1 - t * 0.5);
       const rOrig = Math.hypot(fx, fz);
@@ -2185,7 +2410,6 @@ export function buildHeroCity(
         fPos.setX(i, (fx / rOrig) * newR);
         fPos.setZ(i, (fz / rOrig) * newR);
       }
-      // Subtle crater indentation at summit rim
       if (t > 0.97 && rOrig < 35) {
         fPos.setY(i, fPos.getY(i) - 16);
       }
@@ -2216,11 +2440,32 @@ export function buildHeroCity(
 
     activeParks = [{ x: 185, z: -310, w: 190, d: 240 }];
     const rawRoads: RoadLaneSpec[] = [
-      { axis: 'z', center: 85, min: -920, max: 820 },
-      { axis: 'z', center: -135, min: -920, max: 820 },
-      { axis: 'x', center: 95, min: -860, max: 280 },
-      { axis: 'x', center: -155, min: -860, max: 280 },
+      { axis: 'z', center: 85, min: -760, max: 760 },
+      { axis: 'z', center: -135, min: -760, max: 760 },
+      { axis: 'x', center: 95, min: -760, max: 260 },
+      { axis: 'x', center: -155, min: -760, max: 260 },
     ];
+
+    const tokyoClear: Array<{ x: number; z: number; r: number }> = [
+      { x: 0, z: 0, r: 66 },
+      { x: -250, z: -320, r: 66 },
+      { x: -980, z: -920, r: 590 },
+      { x: 74, z: 82, r: 24 },
+      { x: -120, z: 82, r: 26 },
+    ];
+
+    placeVenues(
+      [
+        { kind: 'starbucks', x: 45, z: 130, rotY: Math.PI, roadAxis: 'x', roadCoord: 95, seed: 9301, cityTag: 'Shibuya' },
+        { kind: 'shopping-centre', x: -30, z: 146, rotY: Math.PI, roadAxis: 'x', roadCoord: 95, seed: 9302, cityTag: 'Ginza' },
+        { kind: 'parking-garage', x: 132, z: 165, rotY: -Math.PI / 2, roadAxis: 'z', roadCoord: 85, seed: 9303, cityTag: 'Minato' },
+        { kind: 'ikea', x: -245, z: 146, rotY: Math.PI, roadAxis: 'x', roadCoord: 95, seed: 9304, cityTag: 'Harajuku' },
+        { kind: 'costco', x: -380, z: 146, rotY: Math.PI, roadAxis: 'x', roadCoord: 95, seed: 9305, cityTag: 'Tokyo' },
+        { kind: 'cinema', x: 130, z: -45, rotY: -Math.PI / 2, roadAxis: 'z', roadCoord: 85, seed: 9306, cityTag: 'Shinjuku' },
+        { kind: 'gym', x: -182, z: 220, rotY: Math.PI / 2, roadAxis: 'z', roadCoord: -135, seed: 9307, cityTag: 'Roppongi' },
+      ],
+      tokyoClear
+    );
 
     finalRoads = populateExpandedUrbanDistrict(group, uniforms, textures, {
       seed: 303,
@@ -2228,13 +2473,7 @@ export function buildHeroCity(
       buildingCount: 640,
       maxHeight: 185,
       spreadRadius: 1160,
-      clearCenters: [
-        { x: 0, z: 0, r: 66 },
-        { x: -250, z: -320, r: 66 },
-        { x: -980, z: -920, r: 590 },
-        { x: 74, z: 82, r: 24 },
-        { x: -120, z: 82, r: 26 },
-      ],
+      clearCenters: tokyoClear,
       parkZones: activeParks,
       farmPos: { x: 820, z: 540 },
       riverChannel: { axis: 'z', center: 420, halfWidth: 130 },
@@ -2266,6 +2505,7 @@ export function buildHeroCity(
         spanLength: 120,
         width: 19,
         deckY: 5.5,
+        rampLength: 28,
         archCount: 4,
         textures,
       });
@@ -2275,16 +2515,45 @@ export function buildHeroCity(
     group.add(eiffel, arc, louvre);
 
     activeParks = [{ x: 0, z: -245, w: 170, d: 340 }];
+    // Two seamless Seine bridge avenues with smooth approach ramps (span z=52..172, ramps z=24..52 & 172..200)
     const rawRoads: RoadLaneSpec[] = [
-      { axis: 'x', center: 185, min: -860, max: 860 },
-      { axis: 'x', center: -145, min: -860, max: 860 },
-      { axis: 'z', center: 145, min: -820, max: 52 },
-      { axis: 'z', center: 145, min: 172, max: 780 },
-      { axis: 'z', center: -175, min: -820, max: 52 },
-      { axis: 'z', center: -175, min: 172, max: 780 },
-      { axis: 'z', center: 145, min: 52, max: 172, y: 5.8 },
-      { axis: 'z', center: -175, min: 52, max: 172, y: 5.8 },
+      { axis: 'x', center: 220, min: -820, max: 820 },
+      { axis: 'x', center: -145, min: -820, max: 820 },
+      {
+        axis: 'z',
+        center: 145,
+        min: -800,
+        max: 760,
+        bridgeProfile: { deckY: 5.8, spanMin: 52, spanMax: 172, rampLen: 28 },
+      },
+      {
+        axis: 'z',
+        center: -175,
+        min: -800,
+        max: 760,
+        bridgeProfile: { deckY: 5.8, spanMin: 52, spanMax: 172, rampLen: 28 },
+      },
     ];
+
+    const parisClear: Array<{ x: number; z: number; r: number }> = [
+      { x: 0, z: 0, r: 72 },
+      { x: 245, z: -215, r: 58 },
+      { x: -215, z: -275, r: 58 },
+      { x: 132, z: 205, r: 24 },
+      { x: -162, z: -132, r: 26 },
+    ];
+
+    placeVenues(
+      [
+        { kind: 'starbucks', x: 65, z: 256, rotY: Math.PI, roadAxis: 'x', roadCoord: 220, seed: 9401, cityTag: 'Seine' },
+        { kind: 'shopping-centre', x: -45, z: 270, rotY: Math.PI, roadAxis: 'x', roadCoord: 220, seed: 9402, cityTag: 'Galeries' },
+        { kind: 'parking-garage', x: 265, z: 265, rotY: Math.PI, roadAxis: 'x', roadCoord: 220, seed: 9403, cityTag: 'Paris' },
+        { kind: 'ikea', x: -340, z: 270, rotY: Math.PI, roadAxis: 'x', roadCoord: 220, seed: 9404, cityTag: 'Paris' },
+        { kind: 'gym', x: -265, z: -185, rotY: 0, roadAxis: 'x', roadCoord: -145, seed: 9405, cityTag: 'Élysées' },
+        { kind: 'cinema', x: 355, z: -186, rotY: 0, roadAxis: 'x', roadCoord: -145, seed: 9406, cityTag: 'Louvre' },
+      ],
+      parisClear
+    );
 
     finalRoads = populateExpandedUrbanDistrict(group, uniforms, textures, {
       seed: 404,
@@ -2293,12 +2562,10 @@ export function buildHeroCity(
       maxHeight: 34,
       haussmannMode: true,
       spreadRadius: 1140,
-      clearCenters: [
-        { x: 0, z: 0, r: 72 },
-        { x: 245, z: -215, r: 58 },
-        { x: -215, z: -275, r: 58 },
-        { x: 132, z: 172, r: 24 },
-        { x: -162, z: -132, r: 26 },
+      clearCenters: parisClear,
+      clearCorridors: [
+        { xMin: 124, xMax: 166, zMin: 20, zMax: 204 },
+        { xMin: -196, xMax: -154, zMin: 20, zMax: 204 },
       ],
       parkZones: activeParks,
       farmPos: { x: 760, z: -580 },
@@ -2310,17 +2577,18 @@ export function buildHeroCity(
     });
 
     portals.push(
-      createGroundedPortalBuilding('cafe', 'Boulangerie & Café de Seine', 132, 0, 172, textures, uniforms, 4041),
+      createGroundedPortalBuilding('cafe', 'Boulangerie & Café de Seine', 132, 0, 205, textures, uniforms, 4041),
       createGroundedPortalBuilding('office', 'Champs-Élysées Studio (3 Floors)', -162, 0, -132, textures, uniforms, 4042),
       createLandmarkDoorPortal('museum', 'Musée du Louvre — Grand Pyramid', 245, 0, -184, 4043, 0),
-      // Tucked cleanly into Eiffel Tower's North-East concrete footing pier (NEVER floating in open air!)
       createLandmarkDoorPortal('observatory', 'Eiffel Tower Pier Elevator & Summit', 31, 0, 31, 4044, Math.PI / 4)
     );
   } else if (destinationId === 'san-francisco') {
+    // Golden Gate Bridge: main deck z=-195..225, smooth 104m ramps touch down flush at z=-299 & z=+329!
     const goldenGate = createEngineeredSuspensionBridge({
-      spanLength: 920,
+      spanLength: 420,
       towerHeight: 158,
-      deckHeight: 42,
+      deckHeight: 36,
+      rampLength: 104,
       towerColor: '#c8452c',
       cableColor: '#b53a24',
       deckColor: '#48505a',
@@ -2358,12 +2626,42 @@ export function buildHeroCity(
     alcatraz.position.set(345, -2, -25);
     group.add(goldenGate, transamerica, alcatraz);
 
-    activeParks = [{ x: -245, z: -380, w: 340, d: 210 }];
+    activeParks = [{ x: -245, z: -510, w: 320, d: 210 }];
     const rawRoads: RoadLaneSpec[] = [
-      { axis: 'x', center: -215, min: -840, max: 840 },
-      { axis: 'z', center: 110, min: -880, max: -195 },
-      { axis: 'z', center: 0, min: -420, max: 450, y: 43.8 },
+      { axis: 'x', center: -330, min: -800, max: 800 }, // SF Presidio / Marina Blvd
+      { axis: 'x', center: 365, min: -800, max: 800 }, // Marin Headlands Connecting Hwy
+      { axis: 'z', center: 110, min: -820, max: -330 },
+      {
+        axis: 'z',
+        center: 0,
+        min: -820,
+        max: 780,
+        bridgeProfile: { deckY: 37.1, spanMin: -195, spanMax: 225, rampLen: 104 },
+      },
     ];
+
+    const sfClear: Array<{ x: number; z: number; r: number }> = [
+      { x: 185, z: -265, r: 54 },
+      { x: 345, z: -25, r: 85 },
+      { x: 98, z: -362, r: 24 },
+      { x: 142, z: -362, r: 26 },
+    ];
+
+    placeVenues(
+      [
+        { kind: 'costco', x: 260, z: -378, rotY: 0, roadAxis: 'x', roadCoord: -330, seed: 9501, cityTag: 'SoMa' },
+        { kind: 'starbucks', x: -85, z: -368, rotY: 0, roadAxis: 'x', roadCoord: -330, seed: 9502, cityTag: 'Marina' },
+        { kind: 'parking-garage', x: 360, z: -375, rotY: 0, roadAxis: 'x', roadCoord: -330, seed: 9503, cityTag: 'SF' },
+        { kind: 'gym', x: -165, z: -372, rotY: 0, roadAxis: 'x', roadCoord: -330, seed: 9504, cityTag: 'Bay' },
+        { kind: 'diner', x: -255, z: -368, rotY: 0, roadAxis: 'x', roadCoord: -330, seed: 9505, cityTag: 'SF' },
+        { kind: 'ikea', x: 220, z: 415, rotY: Math.PI, roadAxis: 'x', roadCoord: 365, seed: 9506, cityTag: 'Marin' },
+        { kind: 'petrol-station', x: -140, z: 405, rotY: Math.PI, roadAxis: 'x', roadCoord: 365, seed: 9507, cityTag: 'Marin' },
+      ],
+      sfClear
+    );
+
+    // Baker Beach overlooking the Golden Gate Bridge!
+    placeBeach({ x: -245, z: -170, length: 220, depth: 38, rotY: 0, tropical: false, seed: 9590 }, sfClear);
 
     finalRoads = populateExpandedUrbanDistrict(group, uniforms, textures, {
       seed: 505,
@@ -2371,13 +2669,8 @@ export function buildHeroCity(
       buildingCount: 520,
       maxHeight: 165,
       spreadRadius: 1140,
-      clearCenters: [
-        { x: 185, z: -265, r: 54 },
-        { x: 345, z: -25, r: 85 },
-        { x: 98, z: -225, r: 24 },
-        { x: 142, z: -225, r: 26 },
-      ],
-      clearCorridors: [{ xMin: -38, xMax: 38, zMin: -515, zMax: 545 }],
+      clearCenters: sfClear,
+      clearCorridors: [{ xMin: -36, xMax: 36, zMin: -315, zMax: 345 }],
       parkZones: activeParks,
       farmPos: { x: -640, z: 540 },
       riverChannel: { axis: 'x', center: 15, halfWidth: 165 },
@@ -2388,33 +2681,44 @@ export function buildHeroCity(
     });
 
     portals.push(
-      createGroundedPortalBuilding('cafe', 'Embarcadero Coffee & Market', 98, 0, -225, textures, uniforms, 5051),
-      createGroundedPortalBuilding('office', 'Bayfront Tech HQ (3 Floors)', 142, 0, -225, textures, uniforms, 5052),
+      createGroundedPortalBuilding('cafe', 'Embarcadero Coffee & Market', 98, 0, -362, textures, uniforms, 5051),
+      createGroundedPortalBuilding('office', 'Bayfront Tech HQ (3 Floors)', 142, 0, -362, textures, uniforms, 5052),
       createLandmarkDoorPortal('penthouse', 'Transamerica Pyramid Sky Lobby', 185, 0, -240, 5053, 0)
     );
   } else if (destinationId === 'grand-canyon') {
-    // Pure natural Grand Canyon gorge — ZERO buildings placed inside the canyon!
     group.add(createGrandCanyonTerrain(uniforms, textures));
   } else if (destinationId === 'rio') {
     group.add(createRioLandmarks(textures));
-    activeParks = [{ x: -160, z: 180, w: 220, d: 240 }];
+    activeParks = [{ x: -160, z: 100, w: 200, d: 180 }];
+    const rioClear: Array<{ x: number; z: number; r: number }> = [
+      { x: -90, z: -85, r: 215 },
+      { x: 220, z: -120, r: 155 },
+      { x: 65, z: 165, r: 24 },
+      { x: -45, z: 165, r: 26 },
+    ];
+    // Iconic Copacabana Sandy Beach & Boardwalk right along Rio's Atlantic shore!
+    placeBeach({ x: 40, z: 145, length: 340, depth: 44, rotY: 0, tropical: true, seed: 9690 }, rioClear);
+    placeVenues(
+      [
+        { kind: 'starbucks', x: -120, z: 85, rotY: 0, roadAxis: 'x', roadCoord: 120, seed: 9601, cityTag: 'Copacabana' },
+        { kind: 'shopping-centre', x: 220, z: 75, rotY: 0, roadAxis: 'x', roadCoord: 120, seed: 9602, cityTag: 'Rio' },
+        { kind: 'gym', x: -245, z: 82, rotY: 0, roadAxis: 'x', roadCoord: 120, seed: 9603, cityTag: 'Ipanema' },
+        { kind: 'parking-garage', x: 350, z: 78, rotY: 0, roadAxis: 'x', roadCoord: 120, seed: 9604, cityTag: 'Rio' },
+      ],
+      rioClear
+    );
     finalRoads = populateExpandedUrbanDistrict(group, uniforms, textures, {
       seed: 811,
       cityLabel: 'Rio',
       buildingCount: 440,
       maxHeight: 92,
       spreadRadius: 1080,
-      clearCenters: [
-        { x: -90, z: -85, r: 215 },
-        { x: 220, z: -120, r: 155 },
-        { x: 65, z: 165, r: 24 },
-        { x: -45, z: 165, r: 26 },
-      ],
+      clearCenters: rioClear,
       parkZones: activeParks,
       riverChannel: { axis: 'x', center: 270, halfWidth: 110 },
       roads: [
-        { axis: 'x', center: 155, min: -680, max: 680 },
-        { axis: 'z', center: 115, min: -560, max: 160 },
+        { axis: 'x', center: 120, min: -680, max: 680 },
+        { axis: 'z', center: 115, min: -560, max: 120 },
       ],
       baseColor: '#d9ccb8',
       palette: ['#e2d5c1', '#c7b8a3', '#d49b76', '#9db5c4', '#c9d1d6'],
@@ -2428,6 +2732,21 @@ export function buildHeroCity(
   } else if (destinationId === 'rome') {
     group.add(createRomeLandmarks(textures));
     activeParks = [{ x: 230, z: 210, w: 210, d: 190 }];
+    const romeClear: Array<{ x: number; z: number; r: number }> = [
+      { x: 0, z: 0, r: 96 },
+      { x: -210, z: -145, r: 68 },
+      { x: 110, z: 80, r: 24 },
+      { x: -110, z: 80, r: 26 },
+    ];
+    placeVenues(
+      [
+        { kind: 'starbucks', x: 220, z: 68, rotY: 0, roadAxis: 'x', roadCoord: 105, seed: 9701, cityTag: 'Roma' },
+        { kind: 'shopping-centre', x: 350, z: 58, rotY: 0, roadAxis: 'x', roadCoord: 105, seed: 9702, cityTag: 'Roma' },
+        { kind: 'parking-garage', x: 170, z: -240, rotY: -Math.PI / 2, roadAxis: 'z', roadCoord: 125, seed: 9703, cityTag: 'Roma' },
+        { kind: 'gym', x: 240, z: -158, rotY: 0, roadAxis: 'x', roadCoord: -120, seed: 9704, cityTag: 'Roma' },
+      ],
+      romeClear
+    );
     finalRoads = populateExpandedUrbanDistrict(group, uniforms, textures, {
       seed: 822,
       cityLabel: 'Rome',
@@ -2435,12 +2754,7 @@ export function buildHeroCity(
       maxHeight: 34,
       haussmannMode: true,
       spreadRadius: 1100,
-      clearCenters: [
-        { x: 0, z: 0, r: 96 },
-        { x: -210, z: -145, r: 68 },
-        { x: 110, z: 80, r: 24 },
-        { x: -110, z: 80, r: 26 },
-      ],
+      clearCenters: romeClear,
       parkZones: activeParks,
       farmPos: { x: 680, z: -540 },
       riverChannel: { axis: 'z', center: -360, halfWidth: 58 },
@@ -2462,6 +2776,19 @@ export function buildHeroCity(
   } else if (destinationId === 'athens') {
     group.add(createAthensLandmarks(textures));
     activeParks = [{ x: 250, z: 185, w: 190, d: 170 }];
+    const athensClear: Array<{ x: number; z: number; r: number }> = [
+      { x: 0, z: -15, r: 210 },
+      { x: 195, z: 145, r: 24 },
+      { x: -195, z: 145, r: 26 },
+    ];
+    placeVenues(
+      [
+        { kind: 'starbucks', x: 80, z: 248, rotY: Math.PI, roadAxis: 'x', roadCoord: 210, seed: 9751, cityTag: 'Athens' },
+        { kind: 'ikea', x: -340, z: 260, rotY: Math.PI, roadAxis: 'x', roadCoord: 210, seed: 9752, cityTag: 'Athens' },
+        { kind: 'parking-garage', x: 340, z: 256, rotY: Math.PI, roadAxis: 'x', roadCoord: 210, seed: 9753, cityTag: 'Athens' },
+      ],
+      athensClear
+    );
     finalRoads = populateExpandedUrbanDistrict(group, uniforms, textures, {
       seed: 833,
       cityLabel: 'Athens',
@@ -2469,11 +2796,7 @@ export function buildHeroCity(
       maxHeight: 28,
       haussmannMode: true,
       spreadRadius: 1080,
-      clearCenters: [
-        { x: 0, z: -15, r: 210 },
-        { x: 195, z: 145, r: 24 },
-        { x: -195, z: 145, r: 26 },
-      ],
+      clearCenters: athensClear,
       parkZones: activeParks,
       roads: [
         { axis: 'x', center: 210, min: -740, max: 740 },
@@ -2490,7 +2813,6 @@ export function buildHeroCity(
     );
   } else if (destinationId === 'swiss-alps') {
     group.add(createSwissAlpsTerrainAndLandmarks(textures));
-    // Enterable Zermatt Alpine Chalets!
     portals.push(
       createLandmarkDoorPortal('chalet', 'Matterhorn Alpine Chalet Lodge', 115, 6.2, 165, 8441, 0),
       createLandmarkDoorPortal('cafe', 'Zermatt Mountain Fondue & Cocoa House', 48, 6.2, 130, 8442, 0.4),
@@ -2499,25 +2821,38 @@ export function buildHeroCity(
   } else if (destinationId === 'dubai') {
     group.add(createDubaiLandmarks(uniforms, textures));
     activeParks = [{ x: -245, z: 195, w: 180, d: 200 }];
+    const dubaiClear: Array<{ x: number; z: number; r: number }> = [
+      { x: 0, z: 0, r: 78 },
+      { x: 320, z: 210, r: 115 },
+      { x: 95, z: 120, r: 24 },
+      { x: -95, z: 120, r: 26 },
+    ];
+    // Jumeirah Beach & Boardwalk overlooking the Persian Gulf!
+    placeBeach({ x: 226, z: -180, length: 240, depth: 42, rotY: Math.PI / 2, tropical: true, seed: 9890 }, dubaiClear);
+    placeVenues(
+      [
+        { kind: 'shopping-centre', x: -245, z: -190, rotY: 0, roadAxis: 'x', roadCoord: -140, seed: 9801, cityTag: 'Dubai Mall' },
+        { kind: 'ikea', x: -420, z: 165, rotY: Math.PI, roadAxis: 'x', roadCoord: 115, seed: 9802, cityTag: 'Dubai' },
+        { kind: 'starbucks', x: 148, z: 220, rotY: -Math.PI / 2, roadAxis: 'z', roadCoord: 110, seed: 9803, cityTag: 'Marina' },
+        { kind: 'parking-garage', x: -165, z: -260, rotY: Math.PI / 2, roadAxis: 'z', roadCoord: -120, seed: 9804, cityTag: 'Downtown' },
+        { kind: 'gym', x: -160, z: 320, rotY: Math.PI / 2, roadAxis: 'z', roadCoord: -120, seed: 9805, cityTag: 'Dubai' },
+      ],
+      dubaiClear
+    );
     finalRoads = populateExpandedUrbanDistrict(group, uniforms, textures, {
       seed: 855,
       cityLabel: 'Dubai',
       buildingCount: 540,
       maxHeight: 235,
       spreadRadius: 1120,
-      clearCenters: [
-        { x: 0, z: 0, r: 78 },
-        { x: 320, z: 210, r: 115 },
-        { x: 95, z: 120, r: 24 },
-        { x: -95, z: 120, r: 26 },
-      ],
+      clearCenters: dubaiClear,
       parkZones: activeParks,
       riverChannel: { axis: 'z', center: 390, halfWidth: 145 },
       roads: [
         { axis: 'z', center: 110, min: -780, max: 780 },
         { axis: 'z', center: -120, min: -780, max: 780 },
-        { axis: 'x', center: 115, min: -740, max: 230 },
-        { axis: 'x', center: -140, min: -740, max: 230 },
+        { axis: 'x', center: 115, min: -740, max: 205 },
+        { axis: 'x', center: -140, min: -740, max: 205 },
       ],
       baseColor: '#b7c7d8',
       palette: ['#c2d3e3', '#a6b9cc', '#dfd3be', '#92adc4', '#cfd7e0'],
@@ -2569,34 +2904,56 @@ export function buildHeroCity(
     group.add(createGreatWallTerrainAndLandmarks(textures));
   } else if (destinationId === 'sydney') {
     group.add(createSydneyLandmarks(textures));
-    activeParks = [{ x: 255, z: 245, w: 220, d: 210 }];
+    activeParks = [{ x: 255, z: 345, w: 220, d: 210 }];
+    const sydneyClear: Array<{ x: number; z: number; r: number }> = [
+      { x: 115, z: 45, r: 92 },
+      { x: -75, z: -25, r: 85 },
+      { x: 85, z: 292, r: 24 },
+      { x: -15, z: 292, r: 26 },
+    ];
+    // Iconic Sydney Harbour Sandy Beach & Boardwalk!
+    placeBeach({ x: -340, z: 138, length: 240, depth: 40, rotY: Math.PI, tropical: true, seed: 9990 }, sydneyClear);
+    placeVenues(
+      [
+        { kind: 'ikea', x: -240, z: 315, rotY: Math.PI, roadAxis: 'x', roadCoord: 265, seed: 9901, cityTag: 'Tempe' },
+        { kind: 'costco', x: -395, z: 315, rotY: Math.PI, roadAxis: 'x', roadCoord: 265, seed: 9902, cityTag: 'Sydney' },
+        { kind: 'starbucks', x: 180, z: 302, rotY: Math.PI, roadAxis: 'x', roadCoord: 265, seed: 9903, cityTag: 'Quay' },
+        { kind: 'parking-garage', x: -165, z: -360, rotY: 0, roadAxis: 'x', roadCoord: -315, seed: 9904, cityTag: 'North Sydney' },
+        { kind: 'shopping-centre', x: 195, z: -365, rotY: 0, roadAxis: 'x', roadCoord: -315, seed: 9905, cityTag: 'Harbour' },
+        { kind: 'gym', x: 35, z: -356, rotY: 0, roadAxis: 'x', roadCoord: -315, seed: 9906, cityTag: 'Sydney' },
+      ],
+      sydneyClear
+    );
+    // Continuous Sydney Harbour Bridge Expressway (main deck z=-195..145, smooth 96m ramps touch down at -291 & +241!)
     finalRoads = populateExpandedUrbanDistrict(group, uniforms, textures, {
       seed: 877,
       cityLabel: 'Sydney',
       buildingCount: 490,
       maxHeight: 165,
       spreadRadius: 1100,
-      clearCenters: [
-        { x: 115, z: 45, r: 92 },
-        { x: -75, z: -25, r: 85 },
-        { x: 85, z: 210, r: 24 },
-        { x: -15, z: 210, r: 26 },
-      ],
-      clearCorridors: [{ xMin: -112, xMax: -38, zMin: -265, zMax: 210 }],
+      clearCenters: sydneyClear,
+      clearCorridors: [{ xMin: -110, xMax: -40, zMin: -305, zMax: 255 }],
       parkZones: activeParks,
       riverChannel: { axis: 'x', center: -25, halfWidth: 145 },
       roads: [
-        { axis: 'x', center: 185, min: -740, max: 740 },
-        { axis: 'z', center: 115, min: 145, max: 760 },
-        { axis: 'z', center: -75, min: -230, max: 195, y: 34.0 },
+        { axis: 'x', center: 265, min: -740, max: 740 },
+        { axis: 'x', center: -315, min: -740, max: 740 },
+        { axis: 'z', center: 115, min: 265, max: 760 },
+        {
+          axis: 'z',
+          center: -75,
+          min: -740,
+          max: 760,
+          bridgeProfile: { deckY: 34.0, spanMin: -195, spanMax: 145, rampLen: 96 },
+        },
       ],
       baseColor: '#b9c4cf',
       palette: ['#c6cfd9', '#a6b5c4', '#d9ceb8', '#8fa5b8', '#c9c4ba'],
       outPortals: portals,
     });
     portals.push(
-      createGroundedPortalBuilding('cafe', 'Circular Quay Espresso & Market', 85, 0, 210, textures, uniforms, 8771),
-      createGroundedPortalBuilding('office', 'Harbourfront Tower (3 Floors)', -15, 0, 210, textures, uniforms, 8772),
+      createGroundedPortalBuilding('cafe', 'Circular Quay Espresso & Market', 85, 0, 292, textures, uniforms, 8771),
+      createGroundedPortalBuilding('office', 'Harbourfront Tower (3 Floors)', -15, 0, 292, textures, uniforms, 8772),
       createLandmarkDoorPortal('museum', 'Sydney Opera House Concert Hall', 115, 9.5, 80, 8773, 0)
     );
   } else if (destinationId === 'reykjavik') {
@@ -2633,17 +2990,28 @@ export function buildHeroCity(
     );
   } else {
     activeParks = [{ x: -160, z: -160, w: 180, d: 180 }];
+    const customClear: Array<{ x: number; z: number; r: number }> = [
+      { x: 0, z: 0, r: 52 },
+      { x: 48, z: 48, r: 24 },
+      { x: -48, z: 48, r: 26 },
+    ];
+    placeVenues(
+      [
+        { kind: 'ikea', x: 240, z: 108, rotY: Math.PI, roadAxis: 'x', roadCoord: 60, seed: 7081, cityTag: 'Metro' },
+        { kind: 'tesco', x: -240, z: 105, rotY: Math.PI, roadAxis: 'x', roadCoord: 60, seed: 7082, cityTag: 'Metro' },
+        { kind: 'starbucks', x: 140, z: 98, rotY: Math.PI, roadAxis: 'x', roadCoord: 60, seed: 7083, cityTag: 'Metro' },
+        { kind: 'parking-garage', x: 105, z: -220, rotY: -Math.PI / 2, roadAxis: 'z', roadCoord: 60, seed: 7084, cityTag: 'Metro' },
+        { kind: 'gym', x: -120, z: 100, rotY: Math.PI, roadAxis: 'x', roadCoord: 60, seed: 7085, cityTag: 'Metro' },
+      ],
+      customClear
+    );
     finalRoads = populateExpandedUrbanDistrict(group, uniforms, textures, {
       seed: 707,
       cityLabel: 'Metro',
       buildingCount: 480,
       maxHeight: 125,
       spreadRadius: 1080,
-      clearCenters: [
-        { x: 0, z: 0, r: 52 },
-        { x: 48, z: 48, r: 24 },
-        { x: -48, z: 48, r: 26 },
-      ],
+      clearCenters: customClear,
       parkZones: activeParks,
       farmPos: { x: 540, z: -520 },
       roads: [
@@ -2664,7 +3032,6 @@ export function buildHeroCity(
     group.add(p.mesh);
   }
 
-  // Upgrade every road, plaza, sidewalk, monument stone & ground mesh with wet reflections, puddles, snow & aerial scattering!
   group.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
@@ -2686,7 +3053,27 @@ export function buildHeroCity(
     }
   });
 
-  livingCity = createLivingCity(destinationId, finalRoads, activeParks);
+  // Also register bridge ramp underside piers & tower footings as pedestrian obstacles automatically
+  for (const r of finalRoads) {
+    if (!r.bridgeProfile) continue;
+    const bp = r.bridgeProfile;
+    const rampMin = bp.spanMin - bp.rampLen;
+    const rampMax = bp.spanMax + bp.rampLen;
+    if (r.axis === 'x') {
+      cityObstacles.push({ minX: rampMin, maxX: rampMax, minZ: r.center - 11.5, maxZ: r.center + 11.5 });
+    } else {
+      cityObstacles.push({ minX: r.center - 11.5, maxX: r.center + 11.5, minZ: rampMin, maxZ: rampMax });
+    }
+  }
+
+  // Silence unused import warning if any helper is only referenced indirectly
+  void evaluateBridgeElevation;
+
+  livingCity = createLivingCity(destinationId, finalRoads, activeParks, {
+    obstacles: cityObstacles,
+    parkingSpots: cityParkingSpots,
+    beachZones: cityBeachZones,
+  });
   if (destinationId === 'giza') {
     livingCity.group.position.y = getGizaDesertHeightAt(245, 0);
   }

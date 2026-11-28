@@ -169,18 +169,57 @@ function addBridgeBeacon(parent: THREE.Object3D, x: number, y: number, z: number
   parent.add(beacon);
 }
 
+export interface BridgeElevationProfile {
+  /** Top road surface Y on the flat main span */
+  deckY: number;
+  /** Along-axis start of the flat main bridge deck */
+  spanMin: number;
+  /** Along-axis end of the flat main bridge deck */
+  spanMax: number;
+  /** Horizontal length of each smooth drivable approach ramp connecting ground (0.08) to deckY */
+  rampLen: number;
+}
+
+/**
+ * Exact elevation (m) and longitudinal slope (dY/dAlong) along any roadway with a bridge profile.
+ * Shared by bridge geometry, road splitting, and AI vehicle climbing kinematics so tires stay flush.
+ */
+export function evaluateBridgeElevation(
+  along: number,
+  profile: BridgeElevationProfile,
+  groundY = 0.08
+): { y: number; slope: number; onBridge: boolean } {
+  const rampStartMin = profile.spanMin - profile.rampLen;
+  const rampEndMax = profile.spanMax + profile.rampLen;
+
+  if (along <= rampStartMin || along >= rampEndMax) {
+    return { y: groundY, slope: 0, onBridge: false };
+  }
+  if (along >= profile.spanMin && along <= profile.spanMax) {
+    return { y: profile.deckY, slope: 0, onBridge: true };
+  }
+  if (along < profile.spanMin) {
+    const t = THREE.MathUtils.clamp((along - rampStartMin) / Math.max(1, profile.rampLen), 0, 1);
+    const slope = (profile.deckY - groundY) / Math.max(1, profile.rampLen);
+    return { y: THREE.MathUtils.lerp(groundY, profile.deckY, t), slope, onBridge: true };
+  }
+  const t = THREE.MathUtils.clamp((rampEndMax - along) / Math.max(1, profile.rampLen), 0, 1);
+  const slope = -(profile.deckY - groundY) / Math.max(1, profile.rampLen);
+  return { y: THREE.MathUtils.lerp(groundY, profile.deckY, t), slope, onBridge: true };
+}
+
 /**
  * Structurally Realistic Suspension Bridge (Golden Gate / Brooklyn Bridge):
- * - Deep concrete caisson foundations extending below riverbed
  * - Open-portal twin towers with cross-braced struts (traffic drives cleanly THROUGH the portal)
- * - Parabolic main suspension cables anchored into massive shoreline concrete anchor blocks
+ * - Flanking shoreline cable anchorages positioned cleanly OUTSIDE the roadway (zero road-blocking walls!)
  * - Full vertical suspender hanger cables (InstancedMesh) carrying deck gravity load up to main cables
- * - Under-deck steel stiffening truss girder + concrete approach viaduct piers
+ * - Smooth drivable approach ramps touching down flush at ground y = 0.08 with strictly under-deck piers
  */
 export function createEngineeredSuspensionBridge(opts: {
   spanLength: number;
   towerHeight: number;
   deckHeight: number;
+  rampLength?: number;
   towerColor: string;
   cableColor: string;
   deckColor: string;
@@ -218,40 +257,40 @@ export function createEngineeredSuspensionBridge(opts: {
 
   const halfSpan = opts.spanLength * 0.5;
   const towerOffset = opts.spanLength * 0.24;
+  const deckThick = 2.2;
+  const deckTopY = opts.deckHeight + deckThick * 0.5;
+  const rampLen = opts.rampLength ?? Math.max(76, Math.round(opts.deckHeight * 2.9));
 
   // 1. Roadway Deck + Under-Deck Steel Stiffening Truss Box Girder + Guardrails
-  const deck = new THREE.Mesh(new THREE.BoxGeometry(17.5, 2.2, opts.spanLength), deckMat);
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(17.5, deckThick, opts.spanLength), deckMat);
   deck.position.y = opts.deckHeight;
   deck.castShadow = true;
   deck.receiveShadow = true;
   g.add(deck);
 
-  // Under-deck stiffening girder (prevents aeroelastic flutter & distributes live traffic loads)
-  const stiffeningGirder = new THREE.Mesh(new THREE.BoxGeometry(15.6, 3.6, opts.spanLength - 8), trussMat);
-  stiffeningGirder.position.y = opts.deckHeight - 2.9;
+  // Under-deck stiffening girder (strictly beneath deck bottom)
+  const stiffeningGirder = new THREE.Mesh(new THREE.BoxGeometry(15.6, 3.2, opts.spanLength - 6), trussMat);
+  stiffeningGirder.position.y = opts.deckHeight - deckThick * 0.5 - 1.6;
   g.add(stiffeningGirder);
 
   // Side parapet barriers
   for (const sx of [-8.4, 8.4]) {
     const barrier = new THREE.Mesh(new THREE.BoxGeometry(0.65, 1.35, opts.spanLength), trussMat);
-    barrier.position.set(sx, opts.deckHeight + 1.5, 0);
+    barrier.position.set(sx, deckTopY + 0.65, 0);
     g.add(barrier);
   }
 
   // 2. Twin Main Towers + Submerged Concrete Caisson Foundations + High Cross-Braces (clear road portal!)
   for (const zPos of [-towerOffset, towerOffset]) {
-    // Deep riverbed concrete caisson pier
     const caisson = new THREE.Mesh(new THREE.BoxGeometry(28, 22, 16), concreteMat);
     caisson.position.set(0, -5, zPos);
     caisson.receiveShadow = true;
     g.add(caisson);
 
-    // Pedestal footing above waterline
     const footing = new THREE.Mesh(new THREE.BoxGeometry(25, 6, 13), concreteMat);
     footing.position.set(0, 8, zPos);
     g.add(footing);
 
-    // Left & right tower columns (spaced cleanly outside the 17.5m deck)
     for (const xLeg of [-10.4, 10.4]) {
       const lowerLeg = new THREE.Mesh(new THREE.BoxGeometry(4.8, opts.towerHeight * 0.55, 6.8), towerMat);
       lowerLeg.position.set(xLeg, opts.towerHeight * 0.275 + 4, zPos);
@@ -264,13 +303,13 @@ export function createEngineeredSuspensionBridge(opts: {
       g.add(upperLeg);
     }
 
-    // Under-deck structural cross-beam (supports road deck load directly onto tower piers!)
-    const deckSupportBeam = new THREE.Mesh(new THREE.BoxGeometry(24, 4.4, 6.2), towerMat);
-    deckSupportBeam.position.set(0, opts.deckHeight - 4.8, zPos);
+    // Under-deck structural cross-beam strictly below girder
+    const deckSupportBeam = new THREE.Mesh(new THREE.BoxGeometry(24, 3.8, 6.2), towerMat);
+    deckSupportBeam.position.set(0, opts.deckHeight - 5.2, zPos);
     g.add(deckSupportBeam);
 
-    // Overhead portal struts (well above road clearance: deckHeight + 18m minimum!)
-    const portalClearY = opts.deckHeight + 18;
+    // Overhead portal struts (well above road clearance)
+    const portalClearY = deckTopY + 17;
     const braceHeights = [
       portalClearY,
       THREE.MathUtils.lerp(portalClearY, opts.towerHeight, 0.38),
@@ -285,42 +324,101 @@ export function createEngineeredSuspensionBridge(opts: {
     addBridgeBeacon(g, 0, opts.towerHeight + 5, zPos);
   }
 
-  // 3. Massive Concrete Cable Anchorages & Approach Viaduct Support Piers at both ends
-  for (const endDir of [-1, 1]) {
-    const anchorZ = endDir * (halfSpan - 8);
-    const anchorage = new THREE.Mesh(new THREE.BoxGeometry(26, opts.deckHeight + 12, 24), concreteMat);
-    anchorage.position.set(0, (opts.deckHeight - 4) * 0.5, anchorZ);
-    anchorage.castShadow = true;
-    anchorage.receiveShadow = true;
-    g.add(anchorage);
+  // 3. Open-Portal Flanking Cable Anchorages & Smooth Drivable Approach Ramps (ZERO road obstructions!)
+  const rampTex = opts.textures.asphalt.clone();
+  rampTex.needsUpdate = true;
+  rampTex.repeat.set(1, Math.max(4, Math.round(rampLen / 18)));
+  const rampMat = new THREE.MeshStandardMaterial({
+    map: rampTex,
+    color: opts.deckColor,
+    roughness: 0.76,
+  });
 
-    // Approach ramp abutment sloping down to grade beyond the main anchorage with grounded concrete support piers!
-    const rampLen = 48;
-    const ramp = new THREE.Mesh(new THREE.BoxGeometry(17.2, 2.2, rampLen), deckMat);
-    ramp.position.set(0, opts.deckHeight * 0.5, endDir * (halfSpan + rampLen * 0.46));
-    ramp.rotation.x = endDir * Math.atan2(opts.deckHeight, rampLen);
+  const groundJoinY = 0.08;
+  const dy = deckTopY - groundJoinY;
+  const hyp = Math.hypot(rampLen, dy);
+  const slopeAngle = Math.atan2(dy, rampLen);
+  const rampThick = 1.5;
+
+  for (const endDir of [-1, 1]) {
+    const anchorZ = endDir * (halfSpan - 6);
+
+    // Twin flanking cable anchorage towers strictly OUTSIDE the 17.5m deck so traffic drives straight through!
+    for (const ax of [-12.2, 12.2]) {
+      const anchorH = deckTopY + 6.5;
+      const anchorBlock = new THREE.Mesh(new THREE.BoxGeometry(5.2, anchorH, 16), concreteMat);
+      anchorBlock.position.set(ax, anchorH * 0.5 - 2.0, anchorZ);
+      anchorBlock.castShadow = true;
+      anchorBlock.receiveShadow = true;
+      g.add(anchorBlock);
+    }
+    // Under-deck abutment beam strictly below the roadway deck (NEVER protruding above!)
+    const underAbutH = Math.max(2, opts.deckHeight - 2.4);
+    const underAbut = new THREE.Mesh(new THREE.BoxGeometry(19.2, underAbutH, 10), concreteMat);
+    underAbut.position.set(0, underAbutH * 0.5 - 2.0, anchorZ);
+    g.add(underAbut);
+
+    // Smoothly graded asphalt approach ramp whose TOP surface runs from (halfSpan, deckTopY) -> (halfSpan + rampLen, 0.08)
+    const zMid = endDir * (halfSpan + rampLen * 0.5);
+    const yMid = (deckTopY + groundJoinY) * 0.5;
+    const ramp = new THREE.Mesh(new THREE.BoxGeometry(16.6, rampThick, hyp + 0.6), rampMat);
+    ramp.position.set(
+      0,
+      yMid - rampThick * 0.5 * Math.cos(slopeAngle),
+      zMid - endDir * rampThick * 0.5 * Math.sin(slopeAngle)
+    );
+    ramp.rotation.x = endDir * slopeAngle;
+    ramp.castShadow = true;
+    ramp.receiveShadow = true;
     g.add(ramp);
 
-    // Grounded concrete embankment piers under the approach ramp so it never appears floating!
-    for (const rFrac of [0.28, 0.62, 0.90]) {
-      const rz = endDir * (halfSpan + rampLen * rFrac);
-      const rh = Math.max(2.5, opts.deckHeight * (1 - rFrac) + 2.0);
-      const rPier = new THREE.Mesh(new THREE.BoxGeometry(15.6, rh, 4.2), concreteMat);
-      rPier.position.set(0, rh * 0.5 - 2.0, rz);
-      g.add(rPier);
+    // Sloped side guardrails flanking the approach ramp
+    for (const sx of [-8.0, 8.0]) {
+      const rBarrier = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.25, hyp + 0.4), trussMat);
+      rBarrier.position.set(
+        sx,
+        yMid + 0.62 * Math.cos(slopeAngle),
+        zMid + endDir * 0.62 * Math.sin(slopeAngle)
+      );
+      rBarrier.rotation.x = endDir * slopeAngle;
+      g.add(rBarrier);
     }
 
-    // Approach viaduct piers supporting the side span & ramp
+    // Strictly under-ramp twin concrete columns + cap beam (top capped well BELOW ramp underside!)
+    for (const rFrac of [0.22, 0.48, 0.72]) {
+      const rz = endDir * (halfSpan + rampLen * rFrac);
+      const surfY = THREE.MathUtils.lerp(deckTopY, groundJoinY, rFrac);
+      const underTopY = surfY - rampThick / Math.cos(slopeAngle) - 0.65;
+      if (underTopY > 2.2) {
+        const capH = 1.4;
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(15.2, capH, 2.8), concreteMat);
+        cap.position.set(0, underTopY - capH * 0.5, rz);
+        g.add(cap);
+
+        const colH = underTopY - capH + 2.5;
+        for (const px of [-5.8, 5.8]) {
+          const col = new THREE.Mesh(new THREE.BoxGeometry(2.2, colH, 2.4), concreteMat);
+          col.position.set(px, -2.5 + colH * 0.5, rz);
+          g.add(col);
+        }
+      }
+    }
+
+    // Side-span viaduct piers strictly beneath the elevated main deck
     for (const frac of [0.64, 0.82]) {
       const pz = endDir * halfSpan * frac;
-      for (const px of [-6.2, 6.2]) {
-        const pier = new THREE.Mesh(new THREE.BoxGeometry(2.8, opts.deckHeight + 6, 3.2), concreteMat);
-        pier.position.set(px, (opts.deckHeight - 6) * 0.5, pz);
-        g.add(pier);
+      const capTopY = opts.deckHeight - deckThick * 0.5 - 3.1;
+      if (capTopY > 2.0) {
+        const capBeam = new THREE.Mesh(new THREE.BoxGeometry(16.5, 2.2, 3.2), concreteMat);
+        capBeam.position.set(0, capTopY - 1.1, pz);
+        g.add(capBeam);
+        const pierH = capTopY - 2.2 + 4.0;
+        for (const px of [-6.2, 6.2]) {
+          const pier = new THREE.Mesh(new THREE.BoxGeometry(2.6, pierH, 2.8), concreteMat);
+          pier.position.set(px, -4.0 + pierH * 0.5, pz);
+          g.add(pier);
+        }
       }
-      const capBeam = new THREE.Mesh(new THREE.BoxGeometry(16.5, 2.6, 3.6), concreteMat);
-      capBeam.position.set(0, opts.deckHeight - 4.4, pz);
-      g.add(capBeam);
     }
   }
 
@@ -329,17 +427,17 @@ export function createEngineeredSuspensionBridge(opts: {
     const absZ = Math.abs(z);
     if (absZ <= towerOffset) {
       const u = z / towerOffset;
-      return opts.deckHeight + 5.5 + (opts.towerHeight - opts.deckHeight - 5.5) * (u * u);
+      return deckTopY + 4.5 + (opts.towerHeight - deckTopY - 4.5) * (u * u);
     }
-    const u = Math.min(1, (absZ - towerOffset) / Math.max(1, halfSpan - 8 - towerOffset));
-    return THREE.MathUtils.lerp(opts.towerHeight, opts.deckHeight + 4.5, Math.pow(u, 0.92));
+    const u = Math.min(1, (absZ - towerOffset) / Math.max(1, halfSpan - 6 - towerOffset));
+    return THREE.MathUtils.lerp(opts.towerHeight, deckTopY + 4.2, Math.pow(u, 0.92));
   };
 
   for (const xSide of [-10.4, 10.4]) {
     const pts: THREE.Vector3[] = [];
     const steps = 48;
     for (let i = 0; i <= steps; i++) {
-      const z = THREE.MathUtils.lerp(-halfSpan + 8, halfSpan - 8, i / steps);
+      const z = THREE.MathUtils.lerp(-halfSpan + 6, halfSpan - 6, i / steps);
       pts.push(new THREE.Vector3(xSide, cableHeightAtZ(z), z));
     }
     const curve = new THREE.CatmullRomCurve3(pts);
@@ -347,13 +445,12 @@ export function createEngineeredSuspensionBridge(opts: {
     g.add(cable);
   }
 
-  // Vertical Suspender Hangers connecting main cables directly to the deck edge truss
   const hangerSpacing = 14;
   const hangerPositions: Array<{ x: number; z: number; h: number }> = [];
-  for (let z = -halfSpan + 22; z <= halfSpan - 22; z += hangerSpacing) {
-    if (Math.abs(Math.abs(z) - towerOffset) < 9) continue; // skip inside towers
+  for (let z = -halfSpan + 20; z <= halfSpan - 20; z += hangerSpacing) {
+    if (Math.abs(Math.abs(z) - towerOffset) < 9) continue;
     const topY = cableHeightAtZ(z);
-    const h = Math.max(1.2, topY - (opts.deckHeight + 0.5));
+    const h = Math.max(1.2, topY - deckTopY);
     hangerPositions.push({ x: -10.0, z, h }, { x: 10.0, z, h });
   }
 
@@ -361,7 +458,7 @@ export function createEngineeredSuspensionBridge(opts: {
   const hangers = new THREE.InstancedMesh(hangerGeo, cableMat, hangerPositions.length);
   const dummy = new THREE.Object3D();
   hangerPositions.forEach((hp, i) => {
-    dummy.position.set(hp.x, opts.deckHeight + 0.5 + hp.h * 0.5, hp.z);
+    dummy.position.set(hp.x, deckTopY + hp.h * 0.5, hp.z);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(1, hp.h, 1);
     dummy.updateMatrix();
@@ -376,12 +473,13 @@ export function createEngineeredSuspensionBridge(opts: {
 
 /**
  * Structurally Realistic Multi-Arch Masonry Stone Bridge (e.g., Parisian Seine Bridges)
- * so avenues crossing a river rest on genuine stone cutwater piers & compression arches.
+ * with smooth built-in stone approach ramps so traffic drives flush up and over the river!
  */
 export function createStoneArchBridge(opts: {
   spanLength: number;
   width: number;
   deckY: number;
+  rampLength?: number;
   archCount: number;
   textures: ProceduralTextureBundle;
 }): THREE.Group {
@@ -402,11 +500,10 @@ export function createStoneArchBridge(opts: {
     emissiveIntensity: 1.8,
   });
 
-  // Extruded masonry arch spandrel profile along X, spanning Z
   const halfLen = opts.spanLength * 0.5;
   const archSpan = opts.spanLength / opts.archCount;
   const archRadius = archSpan * 0.39;
-  const pierDepth = 10; // extends below waterline
+  const pierDepth = 10;
 
   const shape = new THREE.Shape();
   shape.moveTo(-halfLen, opts.deckY);
@@ -431,28 +528,27 @@ export function createStoneArchBridge(opts: {
     curveSegments: 14,
   });
   extrudeGeo.translate(0, 0, -opts.width * 0.5);
-  extrudeGeo.rotateY(Math.PI / 2); // Align span along Z axis
+  extrudeGeo.rotateY(Math.PI / 2);
   const masonry = new THREE.Mesh(extrudeGeo, stoneMat);
   masonry.castShadow = true;
   masonry.receiveShadow = true;
   g.add(masonry);
 
-  // Cutwater stone pier noses between arches
   for (let i = 1; i < opts.archCount; i++) {
     const pz = -halfLen + i * archSpan;
     const cutwater = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.2, opts.deckY + 7, 6), stoneMat);
     cutwater.position.set(0, (opts.deckY - 7) * 0.5, pz);
-    cutwater.scale.set(opts.width * 0.56 / 2.6, 1, 1.1);
+    cutwater.scale.set((opts.width * 0.56) / 2.6, 1, 1.1);
     g.add(cutwater);
   }
 
-  // Roadway asphalt surface + concrete sidewalks + stone parapet railings + Parisian lamps
-  const deck = new THREE.Mesh(new THREE.BoxGeometry(opts.width - 3.6, 0.3, opts.spanLength + 4), roadMat);
+  const deckTopY = opts.deckY + 0.3;
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(opts.width - 3.6, 0.3, opts.spanLength + 1.0), roadMat);
   deck.position.y = opts.deckY + 0.15;
   g.add(deck);
 
   for (const sx of [-opts.width * 0.5 + 0.65, opts.width * 0.5 - 0.65]) {
-    const parapet = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.45, opts.spanLength + 4), stoneMat);
+    const parapet = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.45, opts.spanLength + 1.0), stoneMat);
     parapet.position.set(sx, opts.deckY + 0.72, 0);
     g.add(parapet);
 
@@ -465,6 +561,44 @@ export function createStoneArchBridge(opts: {
       const globe = new THREE.Mesh(new THREE.SphereGeometry(0.45, 8, 8), lampMat);
       globe.position.set(sx, opts.deckY + 5.5, lz);
       g.add(post, globe);
+    }
+  }
+
+  // Smoothly graded stone & asphalt approach ramps on both banks connecting ground y = 0.08 to deckTopY
+  const rampLen = opts.rampLength ?? 28;
+  const groundJoinY = 0.08;
+  const dy = deckTopY - groundJoinY;
+  const hyp = Math.hypot(rampLen, dy);
+  const slopeAngle = Math.atan2(dy, rampLen);
+  const rampThick = 0.7;
+
+  for (const endDir of [-1, 1]) {
+    const zMid = endDir * (halfLen + rampLen * 0.5);
+    const yMid = (deckTopY + groundJoinY) * 0.5;
+    const ramp = new THREE.Mesh(new THREE.BoxGeometry(opts.width - 3.6, rampThick, hyp + 0.4), roadMat);
+    ramp.position.set(
+      0,
+      yMid - rampThick * 0.5 * Math.cos(slopeAngle),
+      zMid - endDir * rampThick * 0.5 * Math.sin(slopeAngle)
+    );
+    ramp.rotation.x = endDir * slopeAngle;
+    ramp.receiveShadow = true;
+    g.add(ramp);
+
+    // Tapered stone embankment walls on left & right of ramp (flush with parapet, strictly outside road!)
+    const wedgeShape = new THREE.Shape();
+    wedgeShape.moveTo(0, -1.5);
+    wedgeShape.lineTo(rampLen, -1.5);
+    wedgeShape.lineTo(rampLen, groundJoinY + 0.9);
+    wedgeShape.lineTo(0, deckTopY + 1.15);
+    wedgeShape.closePath();
+    const wallGeo = new THREE.ExtrudeGeometry(wedgeShape, { depth: 1.4, bevelEnabled: false });
+    wallGeo.translate(0, 0, -0.7);
+    wallGeo.rotateY(endDir === 1 ? -Math.PI / 2 : Math.PI / 2);
+    for (const sx of [-opts.width * 0.5 + 0.7, opts.width * 0.5 - 0.7]) {
+      const wall = new THREE.Mesh(wallGeo, stoneMat);
+      wall.position.set(sx, 0, endDir * halfLen);
+      g.add(wall);
     }
   }
 

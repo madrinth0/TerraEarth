@@ -857,14 +857,72 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
   opera.position.set(115, 0, 45);
   g.add(opera);
 
-  // SYDNEY HARBOUR BRIDGE ("The Coathanger" Steel Through-Arch + Twin Granite Pylons!)
+  // SYDNEY HARBOUR BRIDGE ("The Coathanger" Steel Through-Arch + Twin Granite Pylons + Drivable Approach Ramps!)
   const bridge = new THREE.Group();
-  const deck = new THREE.Mesh(
-    new THREE.BoxGeometry(24, 4, 420),
-    new THREE.MeshStandardMaterial({ map: textures.asphalt, roughness: 0.8 })
-  );
-  deck.position.y = 32;
+  const sBridgeSpan = 340;
+  const sHalfSpan = sBridgeSpan * 0.5;
+  const sDeckY = 32;
+  const sDeckThick = 4;
+  const sDeckTopY = sDeckY + sDeckThick * 0.5; // 34.0
+  const sRoadTex = textures.asphalt.clone();
+  sRoadTex.needsUpdate = true;
+  sRoadTex.repeat.set(1, 14);
+  const sRoadMat = new THREE.MeshStandardMaterial({ map: sRoadTex, roughness: 0.8 });
+
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(22, sDeckThick, sBridgeSpan), sRoadMat);
+  deck.position.y = sDeckY;
+  deck.receiveShadow = true;
   bridge.add(deck);
+
+  for (const sx of [-10.7, 10.7]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.35, sBridgeSpan), steelArchMat);
+    rail.position.set(sx, sDeckTopY + 0.65, 0);
+    bridge.add(rail);
+  }
+
+  // Smoothly graded 96m approach ramps on North & South ends touching down at y = 0.08
+  const sRampLen = 96;
+  const sDy = sDeckTopY - 0.08;
+  const sHyp = Math.hypot(sRampLen, sDy);
+  const sSlope = Math.atan2(sDy, sRampLen);
+  const sRampThick = 1.6;
+  for (const endDir of [-1, 1]) {
+    const zMid = endDir * (sHalfSpan + sRampLen * 0.5);
+    const yMid = (sDeckTopY + 0.08) * 0.5;
+    const ramp = new THREE.Mesh(new THREE.BoxGeometry(19.5, sRampThick, sHyp + 0.6), sRoadMat);
+    ramp.position.set(
+      0,
+      yMid - sRampThick * 0.5 * Math.cos(sSlope),
+      zMid - endDir * sRampThick * 0.5 * Math.sin(sSlope)
+    );
+    ramp.rotation.x = endDir * sSlope;
+    ramp.receiveShadow = true;
+    bridge.add(ramp);
+
+    for (const sx of [-9.4, 9.4]) {
+      const rBarrier = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.25, sHyp + 0.4), steelArchMat);
+      rBarrier.position.set(sx, yMid + 0.62 * Math.cos(sSlope), zMid + endDir * 0.62 * Math.sin(sSlope));
+      rBarrier.rotation.x = endDir * sSlope;
+      bridge.add(rBarrier);
+    }
+
+    for (const rFrac of [0.25, 0.55, 0.8]) {
+      const rz = endDir * (sHalfSpan + sRampLen * rFrac);
+      const surfY = THREE.MathUtils.lerp(sDeckTopY, 0.08, rFrac);
+      const underTopY = surfY - sRampThick / Math.cos(sSlope) - 0.65;
+      if (underTopY > 2.2) {
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(17.5, 1.5, 3.0), pylonStone);
+        cap.position.set(0, underTopY - 0.75, rz);
+        bridge.add(cap);
+        const colH = underTopY - 1.5 + 2.0;
+        for (const px of [-6.8, 6.8]) {
+          const col = new THREE.Mesh(new THREE.BoxGeometry(2.5, colH, 2.6), pylonStone);
+          col.position.set(px, -2.0 + colH * 0.5, rz);
+          bridge.add(col);
+        }
+      }
+    }
+  }
 
   for (const zP of [-148, 148]) {
     for (const xP of [-15, 15]) {

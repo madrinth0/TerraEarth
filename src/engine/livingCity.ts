@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { CrowdMoodCounts, DestinationId } from '../types';
+import { type BridgeElevationProfile, evaluateBridgeElevation } from './architecture';
 import { safeMergeGeometries } from './organicGeometry';
 
 export interface LivingCityHandle {
@@ -17,6 +18,8 @@ export interface RoadLaneSpec {
   min: number;
   max: number;
   y?: number;
+  /** Continuous bridge deck + approach ramp profile so traffic drives seamlessly UP & OVER bridges! */
+  bridgeProfile?: BridgeElevationProfile;
 }
 
 export interface ParkZoneRect {
@@ -26,11 +29,44 @@ export interface ParkZoneRect {
   d: number;
 }
 
+export interface ObstacleRect {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export interface ParkingSpotSpec {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  roadAxis: 'x' | 'z';
+  roadCoord: number;
+  entryX: number;
+  entryZ: number;
+  rampX?: number;
+  rampY?: number;
+  rampZ?: number;
+  isGarage?: boolean;
+  venue?: string;
+}
+
+export interface LivingCityExtras {
+  obstacles?: ObstacleRect[];
+  parkingSpots?: ParkingSpotSpec[];
+  beachZones?: Array<{ x: number; z: number; w: number; d: number }>;
+}
+
 type PedMood = 'calm' | 'chatting' | 'nervous' | 'angry' | 'interacting';
 type PedArchetype = 'business' | 'leisure';
+type PedMode = 'walk' | 'stationary' | 'angry-bump' | 'walking-to-car' | 'in-car';
+type VehicleState = 'driving' | 'turning-in' | 'parked' | 'pulling-out';
 
 interface VehicleAgent {
+  state: VehicleState;
   axis: 'x' | 'z';
+  roadCenter: number;
   laneKey: string;
   laneCoord: number;
   pos: number;
@@ -39,15 +75,35 @@ interface VehicleAgent {
   maxSpeed: number;
   currentSpeed: number;
   dir: 1 | -1;
+  baseY: number;
   yHeight: number;
+  pitch: number;
+  yaw: number;
+  worldX: number;
+  worldZ: number;
+  bridgeProfile?: BridgeElevationProfile;
   length: number;
   width: number;
   height: number;
   kind: 'sedan' | 'suv' | 'bus' | 'truck';
+  // Parking & Driver lifecycle
+  parkSpotIdx: number;
+  parkTimer: number;
+  parkCooldown: number;
+  maneuverT: number;
+  maneuverDur: number;
+  startX: number;
+  startY: number;
+  startZ: number;
+  startYaw: number;
+  driverPedIdx: number;
+  waitingPedIdx: number;
+  braking: boolean;
 }
 
 interface PedestrianAgent {
-  mode: 'walk' | 'stationary';
+  mode: PedMode;
+  baseMood: PedMood;
   archetype: PedArchetype;
   mood: PedMood;
   axis: 'x' | 'z';
@@ -55,10 +111,12 @@ interface PedestrianAgent {
   lateralOffset: number;
   pos: number;
   x: number;
+  y: number;
   z: number;
   fixedX: number;
   fixedZ: number;
   fixedYaw: number;
+  yaw: number;
   minBound: number;
   maxBound: number;
   speed: number;
@@ -66,6 +124,12 @@ interface PedestrianAgent {
   phase: number;
   scale: number;
   landmarkLookPhase: number;
+  // Social bumping & car boarding
+  bumpTimer: number;
+  bumpCooldown: number;
+  bumpPartnerIdx: number;
+  targetCarIdx: number;
+  isBeachgoer?: boolean;
 }
 
 function seededRand(seed: number): () => number {
@@ -79,6 +143,13 @@ function seededRand(seed: number): () => number {
   };
 }
 
+function lerpAngle(a: number, b: number, t: number): number {
+  let diff = b - a;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return a + diff * t;
+}
+
 /**
  * Splits any ground-level road lane cleanly around park rectangles so NO asphalt
  * or car EVER drives through Central Park, Hyde Park, or any green park meadow.
@@ -90,7 +161,7 @@ export function clipRoadSpecsOutsideParks(
   const result: RoadLaneSpec[] = [];
 
   for (const road of roads) {
-    if ((road.y ?? 0) > 2 || parks.length === 0) {
+    if ((road.y ?? 0) > 2 || road.bridgeProfile || parks.length === 0) {
       result.push(road);
       continue;
     }
@@ -124,8 +195,14 @@ export function clipRoadSpecsOutsideParks(
     }
 
     for (const seg of segments) {
-      if (seg.max - seg.min >= 40) {
-        result.push({ ...road, min: seg.min, max: seg.max });
+      if (seg.max - seg.min >= 34) {
+        result.push({
+          axis: road.axis,
+          center: road.center,
+          min: seg.min,
+          max: seg.max,
+          y: road.y,
+        });
       }
     }
   }
@@ -133,129 +210,122 @@ export function clipRoadSpecsOutsideParks(
   return result;
 }
 
-/** Sculpted unit-normalized car chassis (width=1, height=1, length=1) with sloped hood, bumpers, fenders & mirrors */
-function buildSculptedChassisGeo(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  // Main lower body belt
-  const body = new THREE.BoxGeometry(0.96, 0.72, 0.92);
-  body.translate(0, -0.02, 0);
-  // Sloped front hood
-  const hood = new THREE.BoxGeometry(0.92, 0.36, 0.34);
-  hood.rotateX(0.11);
-  hood.translate(0, 0.24, 0.3);
-  // Rear trunk deck
-  const trunk = new THREE.BoxGeometry(0.92, 0.34, 0.26);
-  trunk.translate(0, 0.24, -0.34);
-  // Front & rear sculpted bumpers
-  const frontBumper = new THREE.BoxGeometry(0.98, 0.28, 0.1);
-  frontBumper.translate(0, -0.22, 0.46);
-  const rearBumper = new THREE.BoxGeometry(0.98, 0.28, 0.1);
-  rearBumper.translate(0, -0.22, -0.46);
-  // Side mirrors
-  const mirL = new THREE.BoxGeometry(0.12, 0.1, 0.08);
-  mirL.translate(-0.52, 0.36, 0.12);
-  const mirR = new THREE.BoxGeometry(0.12, 0.1, 0.08);
-  mirR.translate(0.52, 0.36, 0.12);
-  parts.push(body, hood, trunk, frontBumper, rearBumper, mirL, mirR);
-  const merged = safeMergeGeometries(parts);
-  parts.forEach((p) => p.dispose());
+/**
+ * Builds sculpted multi-part vehicle chassis geometry (bumper + aerodynamic hood + fender body + trunk)
+ * normalized to unit [-0.5..0.5] dimensions so per-instance scale produces distinct sedans, SUVs, trucks, & buses.
+ */
+export function buildSculptedChassisGeo(): THREE.BufferGeometry {
+  const lower = new THREE.BoxGeometry(0.96, 0.44, 0.98);
+  lower.translate(0, -0.26, 0);
+
+  const hood = new THREE.BoxGeometry(0.92, 0.34, 0.36);
+  hood.translate(0, 0.04, 0.28);
+
+  const mid = new THREE.BoxGeometry(0.98, 0.46, 0.52);
+  mid.translate(0, 0.14, -0.04);
+
+  const trunk = new THREE.BoxGeometry(0.92, 0.38, 0.22);
+  trunk.translate(0, 0.08, -0.37);
+
+  const frontBumper = new THREE.BoxGeometry(1.0, 0.22, 0.08);
+  frontBumper.translate(0, -0.36, 0.49);
+
+  const rearBumper = new THREE.BoxGeometry(1.0, 0.24, 0.08);
+  rearBumper.translate(0, -0.35, -0.49);
+
+  const merged = safeMergeGeometries([lower, hood, mid, trunk, frontBumper, rearBumper]);
+  [lower, hood, mid, trunk, frontBumper, rearBumper].forEach((p) => p.dispose());
   return merged;
 }
 
-/** Sculpted aerodynamic greenhouse/cabin with sloped windshield and rear window */
-function buildSculptedCabinGeo(): THREE.BufferGeometry {
-  const shape = new THREE.Shape();
-  shape.moveTo(-0.5, -0.5);
-  shape.lineTo(0.5, -0.5);
-  shape.lineTo(0.32, 0.5);
-  shape.lineTo(-0.36, 0.5);
-  shape.closePath();
+/**
+ * Builds sloped windshield + tinted greenhouse cabin geometry (normalized [-0.5..0.5]).
+ */
+export function buildSculptedCabinGeo(): THREE.BufferGeometry {
+  const core = new THREE.BoxGeometry(0.92, 0.86, 0.72);
+  core.translate(0, 0, -0.04);
 
-  const extrude = new THREE.ExtrudeGeometry(shape, {
-    depth: 0.94,
-    bevelEnabled: true,
-    bevelThickness: 0.03,
-    bevelSize: 0.03,
-    bevelSegments: 2,
-  });
-  extrude.translate(0, 0, -0.47);
-  // Rotate so X-width is across vehicle and Z-length is along vehicle
-  extrude.rotateY(Math.PI / 2);
-  return extrude;
-}
+  const windshield = new THREE.BoxGeometry(0.88, 0.74, 0.26);
+  windshield.rotateX(-0.34);
+  windshield.translate(0, -0.04, 0.33);
 
-/** Dual left + right lamp cluster (normalized across vehicle width = 1) */
-function buildDualLampGeo(): THREE.BufferGeometry {
-  const l = new THREE.BoxGeometry(0.22, 0.2, 0.12);
-  l.translate(-0.32, 0, 0);
-  const r = new THREE.BoxGeometry(0.22, 0.2, 0.12);
-  r.translate(0.32, 0, 0);
-  const merged = safeMergeGeometries([l, r]);
-  l.dispose();
-  r.dispose();
+  const rearGlass = new THREE.BoxGeometry(0.88, 0.72, 0.22);
+  rearGlass.rotateX(0.32);
+  rearGlass.translate(0, -0.04, -0.39);
+
+  const merged = safeMergeGeometries([core, windshield, rearGlass]);
+  [core, windshield, rearGlass].forEach((p) => p.dispose());
   return merged;
 }
 
-/** Sculpted articulated pedestrian geometry parts (anatomical shoulders, coat, collar, neck, hair, sleeves, shoes) */
-function buildPedestrianGeometries(): {
-  torso: THREE.BufferGeometry;
-  head: THREE.BufferGeometry;
-  hair: THREE.BufferGeometry;
-  arm: THREE.BufferGeometry;
-  leg: THREE.BufferGeometry;
-} {
-  // 1. Torso: tapered chest/coat + sculpted shoulders + collar + pelvis
-  const chest = new THREE.CylinderGeometry(0.21, 0.175, 0.44, 10);
-  chest.scale(1.16, 1.0, 0.68);
-  chest.translate(0, 0.1, 0);
-  const waistCoat = new THREE.CylinderGeometry(0.175, 0.2, 0.24, 10);
-  waistCoat.scale(1.12, 1.0, 0.68);
-  waistCoat.translate(0, -0.22, 0);
-  const shoulderL = new THREE.SphereGeometry(0.105, 8, 6);
-  shoulderL.translate(-0.22, 0.24, 0);
-  const shoulderR = new THREE.SphereGeometry(0.105, 8, 6);
-  shoulderR.translate(0.22, 0.24, 0);
-  const collar = new THREE.CylinderGeometry(0.085, 0.115, 0.1, 8);
-  collar.translate(0, 0.34, 0);
-  const torso = safeMergeGeometries([chest, waistCoat, shoulderL, shoulderR, collar]);
-  [chest, waistCoat, shoulderL, shoulderR, collar].forEach((p) => p.dispose());
+/**
+ * Dual lamp pair geometry (left + right headlight or taillight in 1 draw call per car!).
+ */
+export function buildDualLampGeo(): THREE.BufferGeometry {
+  const left = new THREE.BoxGeometry(0.18, 0.14, 0.08);
+  left.translate(-0.33, 0, 0);
+  const right = new THREE.BoxGeometry(0.18, 0.14, 0.08);
+  right.translate(0.33, 0, 0);
+  const merged = safeMergeGeometries([left, right]);
+  left.dispose();
+  right.dispose();
+  return merged;
+}
 
-  // 2. Sculpted head + neck + subtle nose bridge
-  const skull = new THREE.SphereGeometry(0.148, 12, 10);
-  skull.scale(0.92, 1.08, 0.98);
-  const neck = new THREE.CylinderGeometry(0.058, 0.072, 0.12, 8);
-  neck.translate(0, -0.14, 0);
-  const nose = new THREE.ConeGeometry(0.025, 0.055, 5);
-  nose.rotateX(Math.PI / 2);
-  nose.translate(0, -0.01, 0.145);
-  const head = safeMergeGeometries([skull, neck, nose]);
-  [skull, neck, nose].forEach((p) => p.dispose());
+/**
+ * Builds articulated high-detail human parts (sculpted torso with coat collar + neck + waist,
+ * detailed head with nose/jaw, hair cap, shoulder-to-hand tapered arm, hip-to-shoe leg).
+ */
+function buildPedestrianGeometries() {
+  const chest = new THREE.CylinderGeometry(0.195, 0.16, 0.42, 10);
+  chest.scale(1.18, 1, 0.74);
+  chest.translate(0, 0.08, 0);
+  const waist = new THREE.CylinderGeometry(0.16, 0.175, 0.22, 10);
+  waist.scale(1.12, 1, 0.74);
+  waist.translate(0, -0.22, 0);
+  const shoulders = new THREE.SphereGeometry(0.18, 10, 7);
+  shoulders.scale(1.42, 0.52, 0.8);
+  shoulders.translate(0, 0.25, 0);
+  const collar = new THREE.CylinderGeometry(0.085, 0.115, 0.09, 8);
+  collar.translate(0, 0.32, 0);
+  const neck = new THREE.CylinderGeometry(0.056, 0.064, 0.1, 8);
+  neck.translate(0, 0.39, 0);
+  const torso = safeMergeGeometries([chest, waist, shoulders, collar, neck]);
+  [chest, waist, shoulders, collar, neck].forEach((p) => p.dispose());
 
-  // 3. Sculpted hair cap / crown (rendered with realistic hair tones)
-  const cap = new THREE.SphereGeometry(0.156, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.62);
-  cap.scale(0.95, 1.06, 1.02);
-  cap.translate(0, 0.02, -0.01);
-  const backHair = new THREE.BoxGeometry(0.22, 0.14, 0.1);
-  backHair.translate(0, -0.02, -0.11);
-  const hair = safeMergeGeometries([cap, backHair]);
-  cap.dispose();
-  backHair.dispose();
+  const cranium = new THREE.SphereGeometry(0.128, 12, 10);
+  cranium.scale(0.92, 1.08, 0.98);
+  const jaw = new THREE.SphereGeometry(0.092, 8, 6);
+  jaw.scale(0.9, 0.78, 0.92);
+  jaw.translate(0, -0.06, 0.025);
+  const nose = new THREE.ConeGeometry(0.022, 0.048, 5);
+  nose.rotateX(Math.PI * 0.45);
+  nose.translate(0, -0.01, 0.13);
+  const head = safeMergeGeometries([cranium, jaw, nose]);
+  [cranium, jaw, nose].forEach((p) => p.dispose());
 
-  // 4. Articulated arm: upper sleeve + forearm + rounded hand (pivoted at shoulder y=0)
-  const upperArm = new THREE.CylinderGeometry(0.064, 0.056, 0.28, 8);
-  upperArm.translate(0, -0.14, 0);
-  const forearm = new THREE.CylinderGeometry(0.054, 0.044, 0.25, 8);
-  forearm.translate(0, -0.39, 0.015);
-  const hand = new THREE.SphereGeometry(0.048, 7, 6);
-  hand.scale(0.85, 1.15, 0.72);
-  hand.translate(0, -0.53, 0.025);
-  const arm = safeMergeGeometries([upperArm, forearm, hand]);
-  [upperArm, forearm, hand].forEach((p) => p.dispose());
+  const hairCrown = new THREE.SphereGeometry(0.136, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.62);
+  hairCrown.scale(0.95, 1.04, 1.03);
+  hairCrown.translate(0, 0.018, -0.012);
+  const hairBack = new THREE.SphereGeometry(0.11, 8, 6);
+  hairBack.scale(0.98, 0.88, 0.72);
+  hairBack.translate(0, -0.02, -0.075);
+  const hair = safeMergeGeometries([hairCrown, hairBack]);
+  hairCrown.dispose();
+  hairBack.dispose();
 
-  // 5. Articulated leg: thigh + shin + sculpted shoe protruding forward (pivoted at hip y=0)
-  const thigh = new THREE.CylinderGeometry(0.088, 0.074, 0.36, 8);
-  thigh.translate(0, -0.18, 0);
-  const shin = new THREE.CylinderGeometry(0.07, 0.058, 0.32, 8);
+  const upperArm = new THREE.CylinderGeometry(0.056, 0.046, 0.29, 8);
+  upperArm.translate(0, -0.145, 0);
+  const foreArm = new THREE.CylinderGeometry(0.046, 0.036, 0.26, 8);
+  foreArm.translate(0, -0.4, 0.018);
+  const hand = new THREE.SphereGeometry(0.04, 6, 6);
+  hand.translate(0, -0.55, 0.026);
+  const arm = safeMergeGeometries([upperArm, foreArm, hand]);
+  [upperArm, foreArm, hand].forEach((p) => p.dispose());
+
+  const thigh = new THREE.CylinderGeometry(0.078, 0.062, 0.34, 8);
+  thigh.translate(0, -0.17, 0);
+  const shin = new THREE.CylinderGeometry(0.06, 0.046, 0.34, 8);
   shin.translate(0, -0.5, 0);
   const shoe = new THREE.BoxGeometry(0.115, 0.085, 0.24);
   shoe.translate(0, -0.68, 0.055);
@@ -266,22 +336,27 @@ function buildPedestrianGeometries(): {
 }
 
 /**
- * Collision-Free Animated Traffic & Expressive Crowd Simulation:
- * - Zero cars ever crossing Central Park or green parks
- * - Safe bumper-to-bumper following headway + traffic-signal intersection yielding
- * - Sculpted multi-part vehicles (aerodynamic hoods, windshields, dual headlights/taillights, wheels)
- * - Articulated high-detail pedestrians (hair, neck, shoulders, coats, hands, shoes) grounded cleanly at sidewalk/park elevation
- * - Distinct Business vs. Leisure pathfinding + player-proximity waving, chatting, and landmark-gazing reactions
+ * Collision-Free, Bridge-Climbing, Surroundings-Aware Living City Simulation:
+ * - Vehicles smoothly drive UP bridge approach ramps, cross spans, and descend cleanly with true slope pitch!
+ * - Cars brake for traffic ahead, red lights, parking vehicles, AND crossing pedestrians
+ * - Cars actively pull into real surface parking lots & multi-level parking garages, park, and pull back out!
+ * - Pedestrians actively steer around buildings, bridge piers, pillars, and parked cars (ZERO wall clipping!)
+ * - Pedestrians occasionally bump into each other, recoil, face off angrily, wave arms, and storm off
+ * - Pedestrians walk to parked cars, open the door, get in, start up the car, and drive away (and exit when parking!)
  */
 export function createLivingCity(
   destinationId: DestinationId,
   rawRoadSpecs: RoadLaneSpec[],
-  parkZones: ParkZoneRect[] = []
+  parkZones: ParkZoneRect[] = [],
+  extras: LivingCityExtras = {}
 ): LivingCityHandle {
   const group = new THREE.Group();
   group.name = 'LivingCityTrafficAndCrowd';
 
   const roadSpecs = clipRoadSpecsOutsideParks(rawRoadSpecs, parkZones);
+  const obstacles: ObstacleRect[] = [...(extras.obstacles ?? [])];
+  const parkingSpots: ParkingSpotSpec[] = extras.parkingSpots ?? [];
+  const beachZones = extras.beachZones ?? [];
 
   const emptyMoods: CrowdMoodCounts = {
     calm: 0,
@@ -306,6 +381,7 @@ export function createLivingCity(
   const vehicles: VehicleAgent[] = [];
   const pedestrians: PedestrianAgent[] = [];
   const moodCounts: CrowdMoodCounts = { ...emptyMoods };
+  const spotOccupant: number[] = new Array(parkingSpots.length).fill(-1);
 
   const groundRoads = roadSpecs.filter((r) => (r.y ?? 0) < 2);
   const xRoads = groundRoads.filter((r) => r.axis === 'x');
@@ -319,7 +395,16 @@ export function createLivingCity(
         xr.center >= zr.min - 8 &&
         xr.center <= zr.max + 8
       ) {
-        intersections.push({ x: zr.center, z: xr.center });
+        // Never place a ground traffic signal on an elevated bridge span/ramp!
+        const xOnBridge = xr.bridgeProfile
+          ? evaluateBridgeElevation(zr.center, xr.bridgeProfile).onBridge
+          : false;
+        const zOnBridge = zr.bridgeProfile
+          ? evaluateBridgeElevation(xr.center, zr.bridgeProfile).onBridge
+          : false;
+        if (!xOnBridge && !zOnBridge) {
+          intersections.push({ x: zr.center, z: xr.center });
+        }
       }
     }
   }
@@ -334,15 +419,33 @@ export function createLivingCity(
     dubai: ['#f8fafc', '#e2e8f0', '#0f172a', '#d4af37', '#dc2626', '#2563eb', '#94a3b8'],
     custom: ['#e2e8f0', '#3b82f6', '#f59e0b', '#1e293b', '#dc2626', '#64748b'],
   };
-  const carPalette = (paletteByCity[destinationId] ?? paletteByCity.custom).map(
-    (c) => new THREE.Color(c)
-  );
+  const carPalette = (paletteByCity[destinationId] ?? paletteByCity.custom).map((c) => new THREE.Color(c));
 
-  // 1. Spawn Cars evenly spaced per lane
-  const targetCars = destinationId === 'giza' ? 42 : 112;
   const laneBuckets = new Map<string, VehicleAgent[]>();
 
-  for (let i = 0; i < targetCars; i++) {
+  // Helper to attach a vehicle to a matching road lane bucket
+  const attachVehicleToRoad = (road: RoadLaneSpec, dir: 1 | -1, v: VehicleAgent) => {
+    const laneOffset = dir === 1 ? 3.2 : -3.2;
+    v.axis = road.axis;
+    v.roadCenter = road.center;
+    v.laneCoord = road.center + laneOffset;
+    v.dir = dir;
+    v.minBound = road.min + 4;
+    v.maxBound = road.max - 4;
+    v.baseY = (road.y ?? 0) + 0.08;
+    v.bridgeProfile = road.bridgeProfile;
+    v.laneKey = `${road.axis}_${Math.round(v.laneCoord)}_${dir}_${Math.round(road.y ?? 0)}`;
+    let bucket = laneBuckets.get(v.laneKey);
+    if (!bucket) {
+      bucket = [];
+      laneBuckets.set(v.laneKey, bucket);
+    }
+    if (!bucket.includes(v)) bucket.push(v);
+  };
+
+  // 1A. Spawn Active Road Traffic (including dedicated bridge-climbing traffic!)
+  const targetRoadCars = destinationId === 'giza' ? 42 : 112;
+  for (let i = 0; i < targetRoadCars; i++) {
     const road = roadSpecs[i % roadSpecs.length];
     const dir: 1 | -1 = Math.floor(i / roadSpecs.length) % 2 === 0 ? 1 : -1;
     const laneOffset = dir === 1 ? 3.2 : -3.2;
@@ -354,18 +457,18 @@ export function createLivingCity(
     let kind: VehicleAgent['kind'] = 'sedan';
     if (destinationId === 'london' && roll < 0.22) kind = 'bus';
     else if (destinationId !== 'giza' && roll < 0.08) kind = 'bus';
-    else if (roll < 0.22) kind = 'truck';
+    else if (roll < 0.2) kind = 'truck';
     else if (roll < 0.48) kind = 'suv';
 
     const length = kind === 'bus' ? 10.4 : kind === 'truck' ? 7.6 : kind === 'suv' ? 5.0 : 4.45 + rand() * 0.45;
-    const maxSpeed = kind === 'bus' ? 9.5 : kind === 'truck' ? 11.2 : 14.0 + rand() * 11.5;
+    const maxSpeed = kind === 'bus' ? 9.5 : kind === 'truck' ? 11.2 : 14.0 + rand() * 10.5;
 
     let spawnPos = THREE.MathUtils.lerp(road.min + 14, road.max - 14, rand());
     for (let attempt = 0; attempt < 10; attempt++) {
       const candidate = THREE.MathUtils.lerp(road.min + 14, road.max - 14, rand());
       let clear = true;
       for (const other of existing) {
-        if (Math.abs(other.pos - candidate) < (other.length + length) * 0.5 + 10) {
+        if (Math.abs(other.pos - candidate) < (other.length + length) * 0.5 + 11) {
           clear = false;
           break;
         }
@@ -376,8 +479,22 @@ export function createLivingCity(
       }
     }
 
+    const elev = road.bridgeProfile
+      ? evaluateBridgeElevation(spawnPos, road.bridgeProfile, (road.y ?? 0) + 0.08)
+      : { y: (road.y ?? 0) + 0.08, slope: 0, onBridge: (road.y ?? 0) > 2 };
+    const initYaw =
+      road.axis === 'z'
+        ? dir === 1
+          ? 0
+          : Math.PI
+        : dir === 1
+          ? Math.PI / 2
+          : -Math.PI / 2;
+
     const agent: VehicleAgent = {
+      state: 'driving',
       axis: road.axis,
+      roadCenter: road.center,
       laneKey,
       laneCoord,
       pos: spawnPos,
@@ -386,7 +503,13 @@ export function createLivingCity(
       maxSpeed,
       currentSpeed: maxSpeed,
       dir,
-      yHeight: (road.y ?? 0) + 0.08,
+      baseY: (road.y ?? 0) + 0.08,
+      yHeight: elev.y,
+      pitch: -Math.atan(elev.slope * dir),
+      yaw: initYaw,
+      worldX: road.axis === 'x' ? spawnPos : laneCoord,
+      worldZ: road.axis === 'z' ? spawnPos : laneCoord,
+      bridgeProfile: road.bridgeProfile,
       length,
       width: kind === 'bus' ? 2.55 : kind === 'truck' ? 2.4 : 1.88 + rand() * 0.18,
       height:
@@ -400,6 +523,18 @@ export function createLivingCity(
               ? 1.38
               : 1.02 + rand() * 0.22,
       kind,
+      parkSpotIdx: -1,
+      parkTimer: 0,
+      parkCooldown: 6 + rand() * 14,
+      maneuverT: 0,
+      maneuverDur: 3.2,
+      startX: 0,
+      startY: 0,
+      startZ: 0,
+      startYaw: 0,
+      driverPedIdx: -1,
+      waitingPedIdx: -1,
+      braking: false,
     };
 
     vehicles.push(agent);
@@ -407,77 +542,192 @@ export function createLivingCity(
     laneBuckets.set(laneKey, existing);
   }
 
-  // 2. Spawn Expressive Pedestrians (Business commuters + Leisure strollers + Park/Plaza social clusters)
-  const walkingTarget = destinationId === 'giza' ? 60 : 114;
+  // 1B. Spawn Pre-Parked Cars in ~52% of Surface Parking Lots & Multi-Level Parking Garages!
+  // They will later be boarded by pedestrians who walk up, get in, start them up, and drive onto the road!
+  for (let sIdx = 0; sIdx < parkingSpots.length; sIdx++) {
+    if (rand() > 0.54) continue;
+    const spot = parkingSpots[sIdx];
+    const matchingRoad =
+      groundRoads.find((r) => r.axis === spot.roadAxis && Math.abs(r.center - spot.roadCoord) < 18) ??
+      groundRoads[0];
+    if (!matchingRoad) continue;
+
+    const dir: 1 | -1 = rand() > 0.5 ? 1 : -1;
+    const kind: VehicleAgent['kind'] = rand() < 0.42 ? 'suv' : 'sedan';
+    const length = kind === 'suv' ? 4.95 : 4.45 + rand() * 0.35;
+    const carIdx = vehicles.length;
+    spotOccupant[sIdx] = carIdx;
+
+    const agent: VehicleAgent = {
+      state: 'parked',
+      axis: matchingRoad.axis,
+      roadCenter: matchingRoad.center,
+      laneKey: '',
+      laneCoord: matchingRoad.center + (dir === 1 ? 3.2 : -3.2),
+      pos: matchingRoad.axis === 'x' ? spot.entryX : spot.entryZ,
+      minBound: matchingRoad.min + 4,
+      maxBound: matchingRoad.max - 4,
+      maxSpeed: 14.5 + rand() * 8.5,
+      currentSpeed: 0,
+      dir,
+      baseY: (matchingRoad.y ?? 0) + 0.08,
+      yHeight: spot.y,
+      pitch: 0,
+      yaw: spot.yaw,
+      worldX: spot.x,
+      worldZ: spot.z,
+      bridgeProfile: matchingRoad.bridgeProfile,
+      length,
+      width: 1.9 + rand() * 0.16,
+      height: kind === 'suv' ? 1.38 : 1.05 + rand() * 0.18,
+      kind,
+      parkSpotIdx: sIdx,
+      parkTimer: 5 + rand() * 24,
+      parkCooldown: 18,
+      maneuverT: 0,
+      maneuverDur: spot.isGarage ? 4.4 : 3.2,
+      startX: spot.x,
+      startY: spot.y,
+      startZ: spot.z,
+      startYaw: spot.yaw,
+      driverPedIdx: -1,
+      waitingPedIdx: -1,
+      braking: false,
+    };
+    attachVehicleToRoad(matchingRoad, dir, agent);
+    vehicles.push(agent);
+  }
+
+  // Helper: test if a point (x, z) is inside any ObstacleRect
+  const isBlockedByObstacle = (x: number, z: number, margin = 0.8): boolean => {
+    for (let k = 0; k < obstacles.length; k++) {
+      const o = obstacles[k];
+      if (x >= o.minX - margin && x <= o.maxX + margin && z >= o.minZ - margin && z <= o.maxZ + margin) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // 2. Spawn Environment-Aware Pedestrians (Sidewalk commuters, Leisure strollers, Park & Beach clusters)
+  const walkingTarget = destinationId === 'giza' ? 60 : 122;
   for (let i = 0; i < walkingTarget && groundRoads.length > 0; i++) {
     const road = groundRoads[i % groundRoads.length];
     const side = rand() > 0.5 ? 1 : -1;
     const dir: 1 | -1 = rand() > 0.5 ? 1 : -1;
-    const archetype: PedArchetype = rand() < 0.52 ? 'business' : 'leisure';
-    // Business walkers use brisk inner sidewalk lane; leisure strollers stroll closer to storefronts/parks
+    const archetype: PedArchetype = rand() < 0.5 ? 'business' : 'leisure';
     const laneBase = archetype === 'business' ? 8.3 : 9.6;
     const sidewalkOffset = side * (laneBase + (dir === 1 ? 0.95 : 0.2) + (rand() - 0.5) * 0.35);
 
     const rMood = rand();
     let mood: PedMood = 'calm';
-    let speed = archetype === 'business' ? 1.85 + rand() * 0.72 : 1.05 + rand() * 0.52;
-    if (rMood < 0.17) {
+    let speed = archetype === 'business' ? 1.85 + rand() * 0.72 : 1.08 + rand() * 0.52;
+    if (rMood < 0.14) {
       mood = 'nervous';
-      speed = 2.3 + rand() * 0.75;
-    } else if (rMood < 0.3) {
+      speed = 2.25 + rand() * 0.7;
+    } else if (rMood < 0.23) {
       mood = 'angry';
-      speed = 2.0 + rand() * 0.65;
-    } else if (rMood < 0.48) {
+      speed = 2.0 + rand() * 0.6;
+    } else if (rMood < 0.42) {
       mood = 'interacting';
-      speed = archetype === 'leisure' ? 0.75 + rand() * 0.45 : 1.25 + rand() * 0.4;
+      speed = archetype === 'leisure' ? 0.8 + rand() * 0.45 : 1.25 + rand() * 0.4;
     }
     moodCounts[mood]++;
 
-    const pos = THREE.MathUtils.lerp(road.min * 0.78, road.max * 0.78, rand());
+    // Keep pedestrians off elevated bridge ramps — spawn cleanly on ground sidewalk segments!
+    let segMin = road.min * 0.84;
+    let segMax = road.max * 0.84;
+    if (road.bridgeProfile) {
+      const rStart = road.bridgeProfile.spanMin - road.bridgeProfile.rampLen - 12;
+      const rEnd = road.bridgeProfile.spanMax + road.bridgeProfile.rampLen + 12;
+      if (i % 2 === 0 && rStart > road.min + 35) {
+        segMin = road.min + 12;
+        segMax = rStart;
+      } else if (rEnd < road.max - 35) {
+        segMin = rEnd;
+        segMax = road.max - 12;
+      }
+    }
+
+    let pos = THREE.MathUtils.lerp(segMin, segMax, rand());
     const coord = road.center + sidewalkOffset;
+    for (let tries = 0; tries < 6; tries++) {
+      const tx = road.axis === 'x' ? pos : coord;
+      const tz = road.axis === 'z' ? pos : coord;
+      if (!isBlockedByObstacle(tx, tz, 1.2)) break;
+      pos = THREE.MathUtils.lerp(segMin, segMax, rand());
+    }
+
+    const px = road.axis === 'x' ? pos : coord;
+    const pz = road.axis === 'z' ? pos : coord;
+    const initYaw =
+      road.axis === 'z'
+        ? dir === 1
+          ? 0
+          : Math.PI
+        : dir === 1
+          ? Math.PI / 2
+          : -Math.PI / 2;
+
     pedestrians.push({
       mode: 'walk',
+      baseMood: mood,
       archetype,
       mood,
       axis: road.axis,
       sidewalkCoord: coord,
       lateralOffset: 0,
       pos,
-      x: road.axis === 'x' ? pos : coord,
-      z: road.axis === 'z' ? pos : coord,
+      x: px,
+      y: 0.14,
+      z: pz,
       fixedX: 0,
       fixedZ: 0,
-      fixedYaw: 0,
-      minBound: road.min * 0.82,
-      maxBound: road.max * 0.82,
+      fixedYaw: initYaw,
+      yaw: initYaw,
+      minBound: segMin,
+      maxBound: segMax,
       speed,
       dir,
       phase: rand() * Math.PI * 2,
       scale: 0.92 + rand() * 0.2,
       landmarkLookPhase: rand() * Math.PI * 2,
+      bumpTimer: 0,
+      bumpCooldown: 2 + rand() * 6,
+      bumpPartnerIdx: -1,
+      targetCarIdx: -1,
     });
   }
 
-  // Paired Social & Park/Plaza Clusters (never overlapping, grounded cleanly on top of grass/sidewalks)
-  const clusterCount = destinationId === 'giza' ? 14 : 26;
+  // Paired Social, Park & Beach Clusters (strictly clear of obstacles!)
+  const clusterCount = destinationId === 'giza' ? 14 : 26 + beachZones.length * 6;
   for (let c = 0; c < clusterCount && groundRoads.length > 0; c++) {
-    const inPark = parkZones.length > 0 && c % 3 === 0;
+    const onBeach = beachZones.length > 0 && c >= 24;
+    const inPark = !onBeach && parkZones.length > 0 && c % 3 === 0;
     let cx = 0;
     let cz = 0;
-    if (inPark) {
+    if (onBeach) {
+      const bz = beachZones[(c - 24) % beachZones.length];
+      cx = bz.x + (rand() - 0.5) * bz.w * 0.72;
+      cz = bz.z + (rand() - 0.5) * bz.d * 0.55;
+    } else if (inPark) {
       const pk = parkZones[c % parkZones.length];
       cx = pk.x + (rand() - 0.5) * (pk.w * 0.68);
       cz = pk.z + (rand() - 0.5) * (pk.d * 0.68);
     } else {
       const road = groundRoads[(c * 3) % groundRoads.length];
       const side = rand() > 0.5 ? 1 : -1;
-      const along = THREE.MathUtils.lerp(road.min * 0.6, road.max * 0.6, rand());
+      let along = THREE.MathUtils.lerp(road.min * 0.6, road.max * 0.6, rand());
+      if (road.bridgeProfile && evaluateBridgeElevation(along, road.bridgeProfile).onBridge) {
+        along = road.min + 30 + rand() * Math.max(20, road.bridgeProfile.spanMin - road.bridgeProfile.rampLen - road.min - 45);
+      }
       cx = road.axis === 'x' ? along : road.center + side * 10.1;
       cz = road.axis === 'z' ? along : road.center + side * 10.1;
     }
+    if (isBlockedByObstacle(cx, cz, 1.8)) continue;
 
     const roll = rand();
-    const pairMood: PedMood = roll < 0.52 ? 'chatting' : roll < 0.78 ? 'angry' : 'interacting';
+    const pairMood: PedMood = roll < 0.55 ? 'chatting' : roll < 0.78 ? 'angry' : 'interacting';
     const baseAngle = rand() * Math.PI * 2;
     const sep = 0.84;
 
@@ -492,17 +742,20 @@ export function createLivingCity(
 
       pedestrians.push({
         mode: 'stationary',
-        archetype: inPark ? 'leisure' : member === 0 ? 'business' : 'leisure',
+        baseMood: assignedMood,
+        archetype: inPark || onBeach ? 'leisure' : member === 0 ? 'business' : 'leisure',
         mood: assignedMood,
         axis: 'z',
         sidewalkCoord: 0,
         lateralOffset: 0,
         pos: 0,
         x: mx,
+        y: onBeach ? 0.32 : 0.14,
         z: mz,
         fixedX: mx,
         fixedZ: mz,
         fixedYaw: faceYaw,
+        yaw: faceYaw,
         minBound: 0,
         maxBound: 0,
         speed: 0,
@@ -510,6 +763,11 @@ export function createLivingCity(
         phase: rand() * Math.PI * 2 + member * 1.4,
         scale: 0.93 + rand() * 0.17,
         landmarkLookPhase: rand() * Math.PI * 2,
+        bumpTimer: 0,
+        bumpCooldown: 99,
+        bumpPartnerIdx: -1,
+        targetCarIdx: -1,
+        isBeachgoer: onBeach,
       });
     }
   }
@@ -518,12 +776,12 @@ export function createLivingCity(
   const carN = vehicles.length;
   const chassisGeo = buildSculptedChassisGeo();
   const chassisMat = new THREE.MeshStandardMaterial({ roughness: 0.24, metalness: 0.65 });
-  const chassisInst = new THREE.InstancedMesh(chassisGeo, chassisMat, carN);
+  const chassisInst = new THREE.InstancedMesh(chassisGeo, chassisMat, Math.max(1, carN));
   chassisInst.frustumCulled = false;
 
   const cabinGeo = buildSculptedCabinGeo();
   const cabinMat = new THREE.MeshStandardMaterial({ color: '#172538', roughness: 0.1, metalness: 0.86 });
-  const cabinInst = new THREE.InstancedMesh(cabinGeo, cabinMat, carN);
+  const cabinInst = new THREE.InstancedMesh(cabinGeo, cabinMat, Math.max(1, carN));
   cabinInst.frustumCulled = false;
 
   const headlightGeo = buildDualLampGeo();
@@ -532,7 +790,7 @@ export function createLivingCity(
     emissive: '#fef3c7',
     emissiveIntensity: 2.3,
   });
-  const headlightInst = new THREE.InstancedMesh(headlightGeo, headlightMat, carN);
+  const headlightInst = new THREE.InstancedMesh(headlightGeo, headlightMat, Math.max(1, carN));
   headlightInst.frustumCulled = false;
 
   const taillightGeo = buildDualLampGeo();
@@ -541,13 +799,13 @@ export function createLivingCity(
     emissive: '#ef4444',
     emissiveIntensity: 2.1,
   });
-  const taillightInst = new THREE.InstancedMesh(taillightGeo, taillightMat, carN);
+  const taillightInst = new THREE.InstancedMesh(taillightGeo, taillightMat, Math.max(1, carN));
   taillightInst.frustumCulled = false;
 
   const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.28, 12);
   wheelGeo.rotateZ(Math.PI / 2);
   const wheelMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.82, metalness: 0.22 });
-  const wheelInst = new THREE.InstancedMesh(wheelGeo, wheelMat, carN * 4);
+  const wheelInst = new THREE.InstancedMesh(wheelGeo, wheelMat, Math.max(1, carN * 4));
   wheelInst.frustumCulled = false;
 
   const tmpCol = new THREE.Color();
@@ -566,7 +824,7 @@ export function createLivingCity(
 
   group.add(chassisInst, cabinInst, headlightInst, taillightInst, wheelInst);
 
-  // --- Sculpted Articulated Multi-part Expressive Citizens ---
+  // --- Sculpted Articulated Multi-Part Expressive Citizens ---
   const pedN = pedestrians.length;
   const pedGeos = buildPedestrianGeometries();
   const torsoMat = new THREE.MeshStandardMaterial({ roughness: 0.76, metalness: 0.06 });
@@ -593,20 +851,30 @@ export function createLivingCity(
   legLInst.frustumCulled = false;
   legRInst.frustumCulled = false;
 
-  const moodGeo = new THREE.OctahedronGeometry(0.11, 0);
-  const moodMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.82 });
+  const moodGeo = new THREE.OctahedronGeometry(0.115, 0);
+  const moodMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.86 });
   const moodInst = new THREE.InstancedMesh(moodGeo, moodMat, Math.max(1, pedN));
   moodInst.frustumCulled = false;
 
   const businessCoats = ['#1e293b', '#334155', '#1e3a5f', '#3f3f46', '#475569', '#27272a', '#2c3e50'];
   const leisureJackets = ['#2563eb', '#dc2626', '#0f766e', '#d97706', '#e2e8f0', '#7c3aed', '#be123c', '#0284c7', '#16a34a'];
+  const beachColors = ['#f43f5e', '#06b6d4', '#facc15', '#fb923c', '#38bdf8', '#a855f7'];
   const trouserColors = ['#1e293b', '#27272a', '#334155', '#1d3557', '#3b2f2f', '#475569'];
   const skinColors = ['#f5cba7', '#f1c27d', '#e0ac69', '#c68642', '#8d5524', '#6b4226'];
   const hairColors = ['#1c1917', '#3b271c', '#5c3c24', '#b4833e', '#d6b478', '#78350f', '#9ca3af'];
 
+  const setPedMoodColor = (idx: number, m: PedMood) => {
+    if (m === 'angry') tmpCol.set('#ef4444');
+    else if (m === 'nervous') tmpCol.set('#facc15');
+    else if (m === 'chatting') tmpCol.set('#38bdf8');
+    else if (m === 'interacting') tmpCol.set('#34d399');
+    else tmpCol.set('#94a3b8');
+    moodInst.setColorAt(idx, tmpCol);
+  };
+
   for (let i = 0; i < pedN; i++) {
     const p = pedestrians[i];
-    const coatList = p.archetype === 'business' ? businessCoats : leisureJackets;
+    const coatList = p.isBeachgoer ? beachColors : p.archetype === 'business' ? businessCoats : leisureJackets;
     const jacket = coatList[Math.floor(rand() * coatList.length)];
     tmpCol.set(jacket);
     torsoInst.setColorAt(i, tmpCol);
@@ -623,12 +891,7 @@ export function createLivingCity(
     tmpCol.set(hairColors[Math.floor(rand() * hairColors.length)]);
     hairInst.setColorAt(i, tmpCol);
 
-    if (p.mood === 'angry') tmpCol.set('#ef4444');
-    else if (p.mood === 'nervous') tmpCol.set('#facc15');
-    else if (p.mood === 'chatting') tmpCol.set('#38bdf8');
-    else if (p.mood === 'interacting') tmpCol.set('#34d399');
-    else tmpCol.set('#94a3b8');
-    moodInst.setColorAt(i, tmpCol);
+    setPedMoodColor(i, p.mood);
   }
   [torsoInst, armLInst, armRInst, legLInst, legRInst, headInst, hairInst, moodInst].forEach((inst) => {
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
@@ -641,33 +904,204 @@ export function createLivingCity(
 
   const dummy = new THREE.Object3D();
   const spatialGrid = new Map<number, number[]>();
-  // Flush ground base matching sidewalk & grass park top (y = 0.14) so shoes NEVER sink into turf!
   const PED_GROUND_Y = 0.14;
 
+  // Evaluate smooth multi-waypoint parking curve (handles flat surface lots AND upper-deck parking garage ramps!)
+  const sampleParkingManeuver = (
+    v: VehicleAgent,
+    spot: ParkingSpotSpec,
+    tRaw: number,
+    reversingOut: boolean
+  ) => {
+    const t = THREE.MathUtils.clamp(tRaw, 0, 1);
+    const s = t * t * (3 - 2 * t); // smoothstep
+    const u = reversingOut ? 1 - s : s;
+
+    const p0x = v.startX;
+    const p0y = v.startY;
+    const p0z = v.startZ;
+    const p1x = spot.entryX;
+    const p1y = 0.08;
+    const p1z = spot.entryZ;
+    const p3x = spot.x;
+    const p3y = spot.y;
+    const p3z = spot.z;
+
+    let x: number;
+    let y: number;
+    let z: number;
+
+    if (spot.rampX !== undefined && spot.rampZ !== undefined && spot.rampY !== undefined) {
+      // 3-segment piecewise path: Road -> Garage Entry -> Upper Deck Ramp -> Stall
+      if (u < 0.35) {
+        const k = u / 0.35;
+        x = THREE.MathUtils.lerp(p0x, p1x, k);
+        y = THREE.MathUtils.lerp(p0y, p1y, k);
+        z = THREE.MathUtils.lerp(p0z, p1z, k);
+      } else if (u < 0.72) {
+        const k = (u - 0.35) / 0.37;
+        x = THREE.MathUtils.lerp(p1x, spot.rampX, k);
+        y = THREE.MathUtils.lerp(p1y, spot.rampY, k);
+        z = THREE.MathUtils.lerp(p1z, spot.rampZ, k);
+      } else {
+        const k = (u - 0.72) / 0.28;
+        x = THREE.MathUtils.lerp(spot.rampX, p3x, k);
+        y = THREE.MathUtils.lerp(spot.rampY, p3y, k);
+        z = THREE.MathUtils.lerp(spot.rampZ, p3z, k);
+      }
+    } else {
+      // Quadratic Bezier: Road -> Driveway Entry -> Parking Bay
+      const inv = 1 - u;
+      x = inv * inv * p0x + 2 * inv * u * p1x + u * u * p3x;
+      y = inv * inv * p0y + 2 * inv * u * p1y + u * u * p3y;
+      z = inv * inv * p0z + 2 * inv * u * p1z + u * u * p3z;
+    }
+
+    const dx = x - v.worldX;
+    const dy = y - v.yHeight;
+    const dz = z - v.worldZ;
+    const horiz = Math.hypot(dx, dz);
+    let yaw = lerpAngle(v.startYaw, spot.yaw, u);
+    let pitch = 0;
+    if (horiz > 0.04) {
+      const moveYaw = Math.atan2(dx, dz);
+      yaw = reversingOut && u > 0.72 ? lerpAngle(spot.yaw, moveYaw, 0.25) : lerpAngle(v.yaw, moveYaw, 0.32);
+      pitch = THREE.MathUtils.clamp(-Math.atan2(dy, horiz), -0.26, 0.26);
+    }
+    if (u > 0.96 && !reversingOut) {
+      yaw = spot.yaw;
+      pitch = 0;
+    }
+    return { x, y, z, yaw, pitch };
+  };
+
+  // Smoothly push a pedestrian cleanly outside every ObstacleRect & parked car AABB
+  const steerAroundObstacles = (p: PedestrianAgent, dt: number) => {
+    const margin = 0.75;
+    for (let k = 0; k < obstacles.length; k++) {
+      const o = obstacles[k];
+      if (p.x > o.minX - margin && p.x < o.maxX + margin && p.z > o.minZ - margin && p.z < o.maxZ + margin) {
+        const dLeft = Math.abs(p.x - (o.minX - margin));
+        const dRight = Math.abs(o.maxX + margin - p.x);
+        const dTop = Math.abs(p.z - (o.minZ - margin));
+        const dBot = Math.abs(o.maxZ + margin - p.z);
+        const minD = Math.min(dLeft, dRight, dTop, dBot);
+        if (minD === dLeft) p.x = o.minX - margin - 0.08;
+        else if (minD === dRight) p.x = o.maxX + margin + 0.08;
+        else if (minD === dTop) p.z = o.minZ - margin - 0.08;
+        else p.z = o.maxZ + margin + 0.08;
+
+        if (p.mode === 'walk') {
+          if (p.axis === 'x') {
+            p.lateralOffset = THREE.MathUtils.clamp(p.z - p.sidewalkCoord, -3.5, 3.5);
+            p.pos = p.x;
+          } else {
+            p.lateralOffset = THREE.MathUtils.clamp(p.x - p.sidewalkCoord, -3.5, 3.5);
+            p.pos = p.z;
+          }
+        }
+      } else if (p.mode === 'walk') {
+        // Predictive look-ahead steering so pedestrians curve smoothly AROUND obstacles ahead instead of bumping walls!
+        const lookX = p.x + Math.sin(p.yaw) * 2.2;
+        const lookZ = p.z + Math.cos(p.yaw) * 2.2;
+        if (lookX > o.minX - 0.9 && lookX < o.maxX + 0.9 && lookZ > o.minZ - 0.9 && lookZ < o.maxZ + 0.9) {
+          const obsCenter = p.axis === 'z' ? (o.minX + o.maxX) * 0.5 : (o.minZ + o.maxZ) * 0.5;
+          const myCoord = p.axis === 'z' ? p.x : p.z;
+          const steerDir = myCoord >= obsCenter ? 1 : -1;
+          p.lateralOffset = THREE.MathUtils.clamp(p.lateralOffset + steerDir * 2.4 * dt, -3.2, 3.2);
+        }
+      }
+    }
+
+    // Also steer cleanly around parked cars (except the specific car a pedestrian is walking to board!)
+    for (let c = 0; c < carN; c++) {
+      if (p.mode === 'walking-to-car' && p.targetCarIdx === c) continue;
+      const v = vehicles[c];
+      if (v.state !== 'parked' || v.yHeight > 1.8) continue;
+      const dx = p.x - v.worldX;
+      const dz = p.z - v.worldZ;
+      const rad = v.length * 0.45 + 0.65;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < rad * rad && dSq > 0.001) {
+        const d = Math.sqrt(dSq);
+        p.x = v.worldX + (dx / d) * (rad + 0.05);
+        p.z = v.worldZ + (dz / d) * (rad + 0.05);
+      }
+    }
+  };
+
+  let moodColorDirty = false;
+
   const update = (elapsed: number, dt: number, playerLocalPos?: THREE.Vector3) => {
+    const safeDt = Math.min(dt, 0.05);
     const zAxisGreen = Math.floor(elapsed / 9.0) % 2 === 0;
+    moodColorDirty = false;
 
-    // 1. Collision-Free Vehicle Kinematics
-    for (const laneList of laneBuckets.values()) {
-      for (let idx = 0; idx < laneList.length; idx++) {
-        const v = laneList[idx];
+    // 1. Surroundings-Aware, Bridge-Climbing & Parking Vehicle Kinematics
+    for (let i = 0; i < carN; i++) {
+      const v = vehicles[i];
+      v.braking = false;
+      if (v.parkCooldown > 0) v.parkCooldown -= safeDt;
+
+      if (v.state === 'driving') {
         let targetSpeed = v.maxSpeed;
+        const laneList = laneBuckets.get(v.laneKey);
 
-        for (let j = 0; j < laneList.length; j++) {
-          if (idx === j) continue;
-          const other = laneList[j];
-          const deltaAhead = (other.pos - v.pos) * v.dir;
-          if (deltaAhead > 0) {
-            const minGap = (v.length + other.length) * 0.5 + 4.8;
-            if (deltaAhead < minGap + 14) {
-              const t = THREE.MathUtils.clamp((deltaAhead - minGap) / 14, 0, 1);
-              targetSpeed = Math.min(targetSpeed, other.currentSpeed * (1 - t) + v.maxSpeed * t);
-              if (deltaAhead <= minGap + 0.5) targetSpeed = 0;
+        // A) Safe headway behind other cars in the same lane
+        if (laneList) {
+          for (let j = 0; j < laneList.length; j++) {
+            const other = laneList[j];
+            if (other === v || other.state === 'parked') continue;
+            const deltaAhead = (other.pos - v.pos) * v.dir;
+            if (deltaAhead > 0) {
+              const minGap = (v.length + other.length) * 0.5 + 4.8;
+              if (deltaAhead < minGap + 15) {
+                const t = THREE.MathUtils.clamp((deltaAhead - minGap) / 15, 0, 1);
+                targetSpeed = Math.min(targetSpeed, other.currentSpeed * (1 - t) + v.maxSpeed * t);
+                if (deltaAhead <= minGap + 0.6) targetSpeed = 0;
+              }
             }
           }
         }
 
-        if (v.yHeight < 2) {
+        // B) Yield for any car currently turning into or pulling out of a parking spot ahead!
+        const sinY = Math.sin(v.yaw);
+        const cosY = Math.cos(v.yaw);
+        for (let j = 0; j < carN; j++) {
+          if (j === i) continue;
+          const o = vehicles[j];
+          if (o.state !== 'turning-in' && o.state !== 'pulling-out') continue;
+          if (Math.abs(o.yHeight - v.yHeight) > 2.2) continue;
+          const rx = o.worldX - v.worldX;
+          const rz = o.worldZ - v.worldZ;
+          const fwdDist = rx * sinY + rz * cosY;
+          const latDist = Math.abs(rx * cosY - rz * sinY);
+          if (fwdDist > 0 && fwdDist < 18 && latDist < 4.2) {
+            targetSpeed = Math.min(targetSpeed, THREE.MathUtils.clamp((fwdDist - 6.5) / 11.5, 0, 1) * v.maxSpeed * 0.45);
+            if (fwdDist < 7.0) targetSpeed = 0;
+          }
+        }
+
+        // C) Yield for pedestrians stepping near the car's forward lane!
+        if (v.yHeight < 2.0) {
+          for (let pi = 0; pi < pedN; pi++) {
+            const ped = pedestrians[pi];
+            if (ped.mode === 'in-car' || ped.mode === 'stationary') continue;
+            const rx = ped.x - v.worldX;
+            const rz = ped.z - v.worldZ;
+            const fwdDist = rx * sinY + rz * cosY;
+            if (fwdDist > 0.5 && fwdDist < 12.5) {
+              const latDist = Math.abs(rx * cosY - rz * sinY);
+              if (latDist < v.width * 0.5 + 1.35) {
+                targetSpeed = 0;
+                break;
+              }
+            }
+          }
+        }
+
+        // D) Traffic signals at ground intersections (never stop on elevated bridge ramps!)
+        if (v.yHeight < 1.8) {
           const isGreen = v.axis === 'z' ? zAxisGreen : !zAxisGreen;
           if (!isGreen) {
             for (const ix of intersections) {
@@ -685,29 +1119,205 @@ export function createLivingCity(
           }
         }
 
-        v.currentSpeed = THREE.MathUtils.damp(v.currentSpeed, targetSpeed, 5.5, dt);
-        v.pos += v.currentSpeed * v.dir * dt;
+        // E) Look for an open nearby Parking Spot or Parking Garage bay to pull into!
+        if (
+          (v.kind === 'sedan' || v.kind === 'suv') &&
+          v.parkCooldown <= 0 &&
+          v.yHeight < 1.5 &&
+          parkingSpots.length > 0
+        ) {
+          for (let sIdx = 0; sIdx < parkingSpots.length; sIdx++) {
+            if (spotOccupant[sIdx] !== -1) continue;
+            const sp = parkingSpots[sIdx];
+            if (sp.roadAxis !== v.axis || Math.abs(sp.roadCoord - v.roadCenter) > 14) continue;
+            const entryAlong = v.axis === 'x' ? sp.entryX : sp.entryZ;
+            const ahead = (entryAlong - v.pos) * v.dir;
+            if (ahead > 4 && ahead < 20) {
+              spotOccupant[sIdx] = i;
+              v.parkSpotIdx = sIdx;
+              v.state = 'turning-in';
+              v.maneuverT = 0;
+              v.maneuverDur = sp.isGarage ? 4.8 : 3.4;
+              v.startX = v.worldX;
+              v.startY = v.yHeight;
+              v.startZ = v.worldZ;
+              v.startYaw = v.yaw;
+              break;
+            }
+          }
+        }
+
+        v.braking = targetSpeed < v.currentSpeed - 1.5 || targetSpeed < 0.5;
+        v.currentSpeed = THREE.MathUtils.damp(v.currentSpeed, targetSpeed, 5.5, safeDt);
+        v.pos += v.currentSpeed * v.dir * safeDt;
         if (v.dir === 1 && v.pos > v.maxBound) v.pos = v.minBound;
         if (v.dir === -1 && v.pos < v.minBound) v.pos = v.maxBound;
+
+        v.worldX = v.axis === 'x' ? v.pos : v.laneCoord;
+        v.worldZ = v.axis === 'z' ? v.pos : v.laneCoord;
+        v.yaw =
+          v.axis === 'z'
+            ? v.dir === 1
+              ? 0
+              : Math.PI
+            : v.dir === 1
+              ? Math.PI / 2
+              : -Math.PI / 2;
+
+        if (v.bridgeProfile) {
+          const elev = evaluateBridgeElevation(v.pos, v.bridgeProfile, v.baseY);
+          v.yHeight = elev.y;
+          const targetPitch = -Math.atan(elev.slope * v.dir);
+          v.pitch = THREE.MathUtils.damp(v.pitch, targetPitch, 11.0, safeDt);
+        } else {
+          v.yHeight = v.baseY;
+          v.pitch = 0;
+        }
+      } else if (v.state === 'turning-in') {
+        const sp = parkingSpots[v.parkSpotIdx];
+        v.maneuverT += safeDt / v.maneuverDur;
+        const sample = sampleParkingManeuver(v, sp, v.maneuverT, false);
+        v.worldX = sample.x;
+        v.yHeight = sample.y;
+        v.worldZ = sample.z;
+        v.yaw = sample.yaw;
+        v.pitch = sample.pitch;
+        v.currentSpeed = 4.2;
+        v.braking = v.maneuverT > 0.72;
+
+        if (v.maneuverT >= 1) {
+          v.state = 'parked';
+          v.currentSpeed = 0;
+          v.worldX = sp.x;
+          v.yHeight = sp.y;
+          v.worldZ = sp.z;
+          v.yaw = sp.yaw;
+          v.pitch = 0;
+          v.parkTimer = 10 + rand() * 18;
+
+          // If a pedestrian was driving this car, let them step out next to the driver's door and walk!
+          if (v.driverPedIdx !== -1 && v.driverPedIdx < pedN) {
+            const drv = pedestrians[v.driverPedIdx];
+            const cosY = Math.cos(sp.yaw);
+            const sinY = Math.sin(sp.yaw);
+            drv.x = sp.x - cosY * (v.width * 0.5 + 0.85);
+            drv.z = sp.z + sinY * (v.width * 0.5 + 0.85);
+            drv.y = Math.max(PED_GROUND_Y, sp.y + 0.06);
+            drv.mode = 'walk';
+            drv.targetCarIdx = -1;
+            drv.pos = drv.axis === 'x' ? drv.x : drv.z;
+            drv.sidewalkCoord = drv.axis === 'x' ? drv.z : drv.x;
+            drv.lateralOffset = 0;
+            v.driverPedIdx = -1;
+          }
+        }
+      } else if (v.state === 'parked') {
+        v.currentSpeed = 0;
+        v.pitch = 0;
+        v.parkTimer -= safeDt;
+
+        // When ready to leave, summon a nearby ground pedestrian to walk over, get into the car, and drive away!
+        const sp = parkingSpots[v.parkSpotIdx];
+        if (v.parkTimer <= 0 && v.waitingPedIdx === -1) {
+          let bestPed = -1;
+          let bestDistSq = 46 * 46;
+          if (sp && sp.y < 1.2) {
+            for (let pi = 0; pi < pedN; pi++) {
+              const ped = pedestrians[pi];
+              if (ped.mode !== 'walk' || ped.targetCarIdx !== -1 || ped.bumpTimer > 0) continue;
+              const dx = ped.x - v.worldX;
+              const dz = ped.z - v.worldZ;
+              const dSq = dx * dx + dz * dz;
+              if (dSq < bestDistSq) {
+                bestDistSq = dSq;
+                bestPed = pi;
+              }
+            }
+          }
+          if (bestPed !== -1) {
+            v.waitingPedIdx = bestPed;
+            pedestrians[bestPed].mode = 'walking-to-car';
+            pedestrians[bestPed].targetCarIdx = i;
+          } else {
+            // Upper-deck garage car or no pedestrian close enough -> pull out directly once road lane is clear!
+            const laneList = laneBuckets.get(v.laneKey);
+            const entryAlong = v.axis === 'x' ? sp.entryX : sp.entryZ;
+            let laneClear = true;
+            if (laneList) {
+              for (const other of laneList) {
+                if (other === v || other.state === 'parked') continue;
+                if (Math.abs(other.pos - entryAlong) < 16) {
+                  laneClear = false;
+                  break;
+                }
+              }
+            }
+            if (laneClear) {
+              v.state = 'pulling-out';
+              v.maneuverT = 0;
+              v.maneuverDur = sp.isGarage ? 4.8 : 3.4;
+              v.startX = v.axis === 'x' ? entryAlong + v.dir * 6 : v.laneCoord;
+              v.startY = v.baseY;
+              v.startZ = v.axis === 'z' ? entryAlong + v.dir * 6 : v.laneCoord;
+              v.startYaw =
+                v.axis === 'z'
+                  ? v.dir === 1
+                    ? 0
+                    : Math.PI
+                  : v.dir === 1
+                    ? Math.PI / 2
+                    : -Math.PI / 2;
+            }
+          }
+        }
+      } else if (v.state === 'pulling-out') {
+        const sp = parkingSpots[v.parkSpotIdx];
+        v.maneuverT += safeDt / v.maneuverDur;
+        const sample = sampleParkingManeuver(v, sp, v.maneuverT, true);
+        v.worldX = sample.x;
+        v.yHeight = sample.y;
+        v.worldZ = sample.z;
+        v.yaw = sample.yaw;
+        v.pitch = sample.pitch;
+        v.currentSpeed = 4.6;
+
+        if (v.maneuverT >= 1) {
+          if (v.parkSpotIdx >= 0 && v.parkSpotIdx < spotOccupant.length) {
+            spotOccupant[v.parkSpotIdx] = -1;
+          }
+          v.parkSpotIdx = -1;
+          v.state = 'driving';
+          v.pos = v.axis === 'x' ? v.worldX : v.worldZ;
+          v.parkCooldown = 24 + rand() * 20;
+          v.pitch = 0;
+        }
       }
     }
 
+    // Write Multi-Part Vehicle Instance Matrices (Full Pitch & Yaw Alignment for Bridge Ramps & Garages!)
     for (let i = 0; i < carN; i++) {
       const v = vehicles[i];
-      const x = v.axis === 'x' ? v.pos : v.laneCoord;
-      const z = v.axis === 'z' ? v.pos : v.laneCoord;
-      const yaw =
-        v.axis === 'z'
-          ? v.dir === 1
-            ? 0
-            : Math.PI
-          : v.dir === 1
-            ? Math.PI / 2
-            : -Math.PI / 2;
+      const cx = v.worldX;
+      const cy = v.yHeight;
+      const cz = v.worldZ;
+      const sinY = Math.sin(v.yaw);
+      const cosY = Math.cos(v.yaw);
+      const sinP = Math.sin(v.pitch);
+      const cosP = Math.cos(v.pitch);
 
-      const yBase = v.yHeight;
-      dummy.position.set(x, yBase + 0.36 + v.height * 0.48, z);
-      dummy.rotation.set(0, yaw, 0);
+      // Local basis vectors matching THREE.Euler(v.pitch, v.yaw, 0, 'YXZ')
+      const fwdX = sinY * cosP;
+      const fwdY = -sinP;
+      const fwdZ = cosY * cosP;
+      const upX = sinY * sinP;
+      const upY = cosP;
+      const upZ = cosY * sinP;
+      const rightX = cosY;
+      const rightZ = -sinY;
+
+      const chassisUp = 0.36 + v.height * 0.48;
+      dummy.position.set(cx + upX * chassisUp, cy + upY * chassisUp, cz + upZ * chassisUp);
+      dummy.rotation.set(v.pitch, v.yaw, 0, 'YXZ');
       dummy.scale.set(v.width, v.height, v.length);
       dummy.updateMatrix();
       chassisInst.setMatrixAt(i, dummy.matrix);
@@ -715,27 +1325,39 @@ export function createLivingCity(
       const isTallCab = v.kind === 'bus' || v.kind === 'truck';
       const cabH = isTallCab ? v.height * 0.34 : v.height * 0.64;
       const cabL = v.kind === 'bus' ? v.length * 0.92 : v.kind === 'truck' ? v.length * 0.34 : v.length * 0.54;
-      const cabY = yBase + 0.36 + v.height * 0.92 + cabH * 0.42;
-      const sinY = Math.sin(yaw);
-      const cosY = Math.cos(yaw);
-      const cabFwdShift = v.kind === 'truck' ? v.length * 0.28 : -v.length * 0.04;
+      const cabUp = 0.36 + v.height * 0.92 + cabH * 0.42;
+      const cabFwd = v.kind === 'truck' ? v.length * 0.28 : -v.length * 0.04;
 
-      dummy.position.set(x + sinY * cabFwdShift, cabY, z + cosY * cabFwdShift);
-      dummy.rotation.set(0, yaw, 0);
+      dummy.position.set(
+        cx + upX * cabUp + fwdX * cabFwd,
+        cy + upY * cabUp + fwdY * cabFwd,
+        cz + upZ * cabUp + fwdZ * cabFwd
+      );
+      dummy.rotation.set(v.pitch, v.yaw, 0, 'YXZ');
       dummy.scale.set(v.width * 0.88, cabH, cabL);
       dummy.updateMatrix();
       cabinInst.setMatrixAt(i, dummy.matrix);
 
       const halfL = v.length * 0.5 + 0.03;
-      dummy.position.set(x + sinY * halfL, yBase + 0.68, z + cosY * halfL);
-      dummy.rotation.set(0, yaw, 0);
-      dummy.scale.set(v.width, 1, 1);
+      const lampScale = v.state === 'parked' ? 0.001 : 1; // Headlights switch off when parked, turn on when driver starts car!
+      dummy.position.set(
+        cx + upX * 0.68 + fwdX * halfL,
+        cy + upY * 0.68 + fwdY * halfL,
+        cz + upZ * 0.68 + fwdZ * halfL
+      );
+      dummy.rotation.set(v.pitch, v.yaw, 0, 'YXZ');
+      dummy.scale.set(v.width * lampScale, lampScale, lampScale);
       dummy.updateMatrix();
       headlightInst.setMatrixAt(i, dummy.matrix);
 
-      dummy.position.set(x - sinY * halfL, yBase + 0.72, z - cosY * halfL);
-      dummy.rotation.set(0, yaw, 0);
-      dummy.scale.set(v.width, 1, 1);
+      const tailScale = v.state === 'parked' ? 0.35 : v.braking ? 1.25 : 1;
+      dummy.position.set(
+        cx + upX * 0.72 - fwdX * halfL,
+        cy + upY * 0.72 - fwdY * halfL,
+        cz + upZ * 0.72 - fwdZ * halfL
+      );
+      dummy.rotation.set(v.pitch, v.yaw, 0, 'YXZ');
+      dummy.scale.set(v.width, tailScale, 1);
       dummy.updateMatrix();
       taillightInst.setMatrixAt(i, dummy.matrix);
 
@@ -744,23 +1366,26 @@ export function createLivingCity(
       let wi = i * 4;
       for (const lz of [-wheelBase, wheelBase]) {
         for (const lx of [-trackHalf, trackHalf]) {
-          const wx = x + sinY * lz + cosY * lx;
-          const wz = z + cosY * lz - sinY * lx;
-          dummy.position.set(wx, yBase + 0.36, wz);
-          dummy.rotation.set(0, yaw, 0);
+          const wx = cx + rightX * lx + upX * 0.36 + fwdX * lz;
+          const wy = cy + upY * 0.36 + fwdY * lz;
+          const wz = cz + rightZ * lx + upZ * 0.36 + fwdZ * lz;
+          dummy.position.set(wx, wy, wz);
+          dummy.rotation.set(v.pitch, v.yaw, 0, 'YXZ');
           dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
           wheelInst.setMatrixAt(wi++, dummy.matrix);
         }
       }
     }
-    chassisInst.instanceMatrix.needsUpdate = true;
-    cabinInst.instanceMatrix.needsUpdate = true;
-    headlightInst.instanceMatrix.needsUpdate = true;
-    taillightInst.instanceMatrix.needsUpdate = true;
-    wheelInst.instanceMatrix.needsUpdate = true;
+    if (carN > 0) {
+      chassisInst.instanceMatrix.needsUpdate = true;
+      cabinInst.instanceMatrix.needsUpdate = true;
+      headlightInst.instanceMatrix.needsUpdate = true;
+      taillightInst.instanceMatrix.needsUpdate = true;
+      wheelInst.instanceMatrix.needsUpdate = true;
+    }
 
-    // 2. Collision-Free Pedestrian Movement (Business vs Leisure Pathfinding + Spatial Hash)
+    // 2. Environment-Aware Pedestrians: Obstacle Avoidance, Angry Bumping & Boarding Parked Cars
     spatialGrid.clear();
     const CELL = 3.0;
     const hashCell = (cx: number, cz: number) => ((cx + 2048) << 12) ^ (cz + 2048);
@@ -768,35 +1393,107 @@ export function createLivingCity(
 
     for (let i = 0; i < pedN; i++) {
       const p = pedestrians[i];
-      let pausedForInteraction = false;
+      if (p.bumpCooldown > 0) p.bumpCooldown -= safeDt;
 
-      if (playerNearGround && playerLocalPos) {
-        const pdx = playerLocalPos.x - p.x;
-        const pdz = playerLocalPos.z - p.z;
-        const pDistSq = pdx * pdx + pdz * pdz;
-        if (pDistSq < 110 && p.archetype === 'leisure' && p.mood !== 'angry') {
-          // Leisure strollers pause briefly to wave or admire the hovering visitor!
-          pausedForInteraction = pDistSq < 64;
-        }
+      if (p.mode === 'in-car') {
+        continue;
       }
 
-      if (p.mode === 'walk') {
+      if (p.mode === 'angry-bump') {
+        p.bumpTimer -= safeDt;
+        if (p.bumpPartnerIdx >= 0 && p.bumpPartnerIdx < pedN) {
+          const other = pedestrians[p.bumpPartnerIdx];
+          p.yaw = Math.atan2(other.x - p.x, other.z - p.z);
+        }
+        if (p.bumpTimer <= 0) {
+          p.mode = 'walk';
+          p.mood = p.baseMood;
+          p.bumpPartnerIdx = -1;
+          // Sidestep cleanly past the person we bumped into!
+          p.lateralOffset = THREE.MathUtils.clamp(p.lateralOffset + (i % 2 === 0 ? 0.65 : -0.65), -2.4, 2.4);
+          setPedMoodColor(i, p.mood);
+          moodColorDirty = true;
+        }
+      } else if (p.mode === 'walking-to-car') {
+        const car = p.targetCarIdx >= 0 && p.targetCarIdx < carN ? vehicles[p.targetCarIdx] : null;
+        if (!car || car.state !== 'parked') {
+          p.mode = 'walk';
+          p.targetCarIdx = -1;
+        } else {
+          // Walk directly toward the driver's side door!
+          const doorX = car.worldX - Math.cos(car.yaw) * (car.width * 0.5 + 0.65);
+          const doorZ = car.worldZ + Math.sin(car.yaw) * (car.width * 0.5 + 0.65);
+          const dx = doorX - p.x;
+          const dz = doorZ - p.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 1.25) {
+            // Board the car, start the engine, and pull out into traffic!
+            p.mode = 'in-car';
+            car.driverPedIdx = i;
+            car.waitingPedIdx = -1;
+            const sp = parkingSpots[car.parkSpotIdx];
+            if (sp) {
+              const entryAlong = car.axis === 'x' ? sp.entryX : sp.entryZ;
+              car.state = 'pulling-out';
+              car.maneuverT = 0;
+              car.maneuverDur = sp.isGarage ? 4.8 : 3.4;
+              car.startX = car.axis === 'x' ? entryAlong + car.dir * 6 : car.laneCoord;
+              car.startY = car.baseY;
+              car.startZ = car.axis === 'z' ? entryAlong + car.dir * 6 : car.laneCoord;
+              car.startYaw =
+                car.axis === 'z'
+                  ? car.dir === 1
+                    ? 0
+                    : Math.PI
+                  : car.dir === 1
+                    ? Math.PI / 2
+                    : -Math.PI / 2;
+            }
+            continue;
+          } else {
+            const step = Math.min(dist, 2.25 * safeDt);
+            p.x += (dx / dist) * step;
+            p.z += (dz / dist) * step;
+            p.yaw = Math.atan2(dx, dz);
+            steerAroundObstacles(p, safeDt);
+          }
+        }
+      } else if (p.mode === 'walk') {
+        let pausedForInteraction = false;
+        if (playerNearGround && playerLocalPos) {
+          const pdx = playerLocalPos.x - p.x;
+          const pdz = playerLocalPos.z - p.z;
+          const pDistSq = pdx * pdx + pdz * pdz;
+          if (pDistSq < 110 && p.archetype === 'leisure' && p.mood !== 'angry') {
+            pausedForInteraction = pDistSq < 64;
+          }
+        }
+
         const landmarkPause =
           p.archetype === 'leisure' && Math.sin(elapsed * 0.42 + p.landmarkLookPhase) > 0.84;
         const pauseWave = p.mood === 'interacting' ? Math.sin(elapsed * 0.55 + p.phase) : 1;
         if (!pausedForInteraction && !landmarkPause && pauseWave > -0.15) {
-          p.pos += p.speed * p.dir * dt;
+          p.pos += p.speed * p.dir * safeDt;
           if (p.dir === 1 && p.pos > p.maxBound) p.dir = -1;
           if (p.dir === -1 && p.pos < p.minBound) p.dir = 1;
         }
-        // Leisure pedestrians gently meander; business commuters hold straight crisp lines
         const meanderTarget = p.archetype === 'leisure' ? Math.sin(elapsed * 0.6 + p.phase) * 0.45 : 0;
-        p.lateralOffset = THREE.MathUtils.damp(p.lateralOffset, meanderTarget, 2.2, dt);
+        p.lateralOffset = THREE.MathUtils.damp(p.lateralOffset, meanderTarget, 1.8, safeDt);
         p.x = p.axis === 'x' ? p.pos : p.sidewalkCoord + p.lateralOffset;
         p.z = p.axis === 'z' ? p.pos : p.sidewalkCoord + p.lateralOffset;
+        p.yaw =
+          p.axis === 'z'
+            ? p.dir === 1
+              ? 0
+              : Math.PI
+            : p.dir === 1
+              ? Math.PI / 2
+              : -Math.PI / 2;
+        steerAroundObstacles(p, safeDt);
       } else {
         p.x = p.fixedX;
         p.z = p.fixedZ;
+        p.yaw = p.fixedYaw;
       }
 
       const cx = Math.floor(p.x / CELL);
@@ -810,6 +1507,7 @@ export function createLivingCity(
       bucket.push(i);
     }
 
+    // Pedestrian-to-Pedestrian Avoidance + Occasional Angry Bumping!
     const minPedDist = 1.12;
     for (let i = 0; i < pedN; i++) {
       const p = pedestrians[i];
@@ -825,29 +1523,69 @@ export function createLivingCity(
             const j = bucket[b];
             if (j === i) continue;
             const other = pedestrians[j];
+            if (other.mode === 'in-car') continue;
             const dx = p.x - other.x;
             const dz = p.z - other.z;
             const dSq = dx * dx + dz * dz;
             if (dSq < minPedDist * minPedDist) {
               const d = Math.max(0.05, Math.sqrt(dSq));
-              const push = (minPedDist - d) * 0.58;
               const nx = dx / d;
               const nz = dz / d;
+
+              // Trigger an expressive ANGRY BUMP when two walkers brush shoulders closely!
+              if (
+                d < 0.94 &&
+                other.mode === 'walk' &&
+                p.bumpCooldown <= 0 &&
+                other.bumpCooldown <= 0 &&
+                ((i * 31 + j * 17 + Math.floor(elapsed)) % 10) < 3
+              ) {
+                const dur = 3.2 + ((i + j) % 3) * 0.45;
+                p.mode = 'angry-bump';
+                p.mood = 'angry';
+                p.bumpTimer = dur;
+                p.bumpCooldown = 14.0;
+                p.bumpPartnerIdx = j;
+
+                other.mode = 'angry-bump';
+                other.mood = 'angry';
+                other.bumpTimer = dur;
+                other.bumpCooldown = 14.0;
+                other.bumpPartnerIdx = i;
+
+                // Recoil slightly apart to face each other cleanly
+                const recoil = (0.82 - d) * 0.55;
+                p.x += nx * recoil;
+                p.z += nz * recoil;
+                other.x -= nx * recoil;
+                other.z -= nz * recoil;
+                p.yaw = Math.atan2(other.x - p.x, other.z - p.z);
+                other.yaw = Math.atan2(p.x - other.x, p.z - other.z);
+
+                setPedMoodColor(i, 'angry');
+                setPedMoodColor(j, 'angry');
+                moodColorDirty = true;
+                break;
+              }
+
+              const push = (minPedDist - d) * 0.58;
               if (p.axis === 'z') {
-                p.lateralOffset = THREE.MathUtils.clamp(p.lateralOffset + nx * push * 1.4, -1.75, 1.75);
+                p.lateralOffset = THREE.MathUtils.clamp(p.lateralOffset + nx * push * 1.4, -2.1, 2.1);
                 p.pos += nz * push * 0.45;
               } else {
-                p.lateralOffset = THREE.MathUtils.clamp(p.lateralOffset + nz * push * 1.4, -1.75, 1.75);
+                p.lateralOffset = THREE.MathUtils.clamp(p.lateralOffset + nz * push * 1.4, -2.1, 2.1);
                 p.pos += nx * push * 0.45;
               }
               p.x = p.axis === 'x' ? p.pos : p.sidewalkCoord + p.lateralOffset;
               p.z = p.axis === 'z' ? p.pos : p.sidewalkCoord + p.lateralOffset;
             }
           }
+          if (p.mode !== 'walk') break;
         }
+        if (p.mode !== 'walk') break;
       }
 
-      if (playerNearGround && playerLocalPos) {
+      if (p.mode === 'walk' && playerNearGround && playerLocalPos) {
         const dx = p.x - playerLocalPos.x;
         const dz = p.z - playerLocalPos.z;
         const dSq = dx * dx + dz * dz;
@@ -856,10 +1594,10 @@ export function createLivingCity(
           const d = Math.max(0.08, Math.sqrt(dSq));
           const push = (playerClearRadius - d) * 0.85;
           if (p.axis === 'z') {
-            p.lateralOffset = THREE.MathUtils.clamp(p.lateralOffset + (dx / d) * push, -2.1, 2.1);
+            p.lateralOffset = THREE.MathUtils.clamp(p.lateralOffset + (dx / d) * push, -2.2, 2.2);
             p.pos += (dz / d) * push * 0.5;
           } else {
-            p.lateralOffset = THREE.MathUtils.clamp(p.lateralOffset + (dz / d) * push, -2.1, 2.1);
+            p.lateralOffset = THREE.MathUtils.clamp(p.lateralOffset + (dz / d) * push, -2.2, 2.2);
             p.pos += (dx / d) * push * 0.5;
           }
           p.x = p.axis === 'x' ? p.pos : p.sidewalkCoord + p.lateralOffset;
@@ -868,12 +1606,30 @@ export function createLivingCity(
       }
     }
 
-    // 3. Write Articulated High-Detail Citizen Matrices (grounded cleanly at PED_GROUND_Y!)
+    // 3. Write Articulated High-Detail Citizen Matrices
     for (let i = 0; i < pedN; i++) {
       const p = pedestrians[i];
+
+      // Hide pedestrian cleanly while driving inside their car!
+      if (p.mode === 'in-car') {
+        dummy.position.set(0, -40, 0);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.setScalar(0.0001);
+        dummy.updateMatrix();
+        torsoInst.setMatrixAt(i, dummy.matrix);
+        headInst.setMatrixAt(i, dummy.matrix);
+        hairInst.setMatrixAt(i, dummy.matrix);
+        armLInst.setMatrixAt(i, dummy.matrix);
+        armRInst.setMatrixAt(i, dummy.matrix);
+        legLInst.setMatrixAt(i, dummy.matrix);
+        legRInst.setMatrixAt(i, dummy.matrix);
+        moodInst.setMatrixAt(i, dummy.matrix);
+        continue;
+      }
+
       const x = p.x;
       const z = p.z;
-      let yaw = p.fixedYaw;
+      let yaw = p.yaw;
       let stride = 0;
       let isWavingAtPlayer = false;
       let isGazingLandmark = false;
@@ -886,22 +1642,15 @@ export function createLivingCity(
         if (!landmarkPause && pauseWave > -0.15) {
           stride = elapsed * p.speed * 4.5 + p.phase;
         }
-        yaw =
-          p.axis === 'z'
-            ? p.dir === 1
-              ? 0
-              : Math.PI
-            : p.dir === 1
-              ? Math.PI / 2
-              : -Math.PI / 2;
+      } else if (p.mode === 'walking-to-car') {
+        stride = elapsed * 2.25 * 4.6 + p.phase;
       }
 
       const s = p.scale;
       let headYawOff = 0;
       let headPitch = 0;
 
-      // Player proximity trigger: wave, look up, or greet nearby visitor!
-      if (playerNearGround && playerLocalPos) {
+      if (p.mode !== 'angry-bump' && p.mode !== 'walking-to-car' && playerNearGround && playerLocalPos) {
         const pdx = playerLocalPos.x - x;
         const pdz = playerLocalPos.z - z;
         const pDist = Math.hypot(pdx, pdz);
@@ -913,7 +1662,6 @@ export function createLivingCity(
             yaw = toPlayerYaw;
             headPitch = -Math.min(0.45, Math.max(0, (playerLocalPos.y - 1.6) / Math.max(3, pDist)) * 0.65);
           } else {
-            // Business commuters glance toward the player while walking past
             let diff = toPlayerYaw - yaw;
             while (diff > Math.PI) diff -= Math.PI * 2;
             while (diff < -Math.PI) diff += Math.PI * 2;
@@ -924,13 +1672,13 @@ export function createLivingCity(
       }
 
       if (!isWavingAtPlayer && isGazingLandmark) {
-        // Turn and gaze up toward city hero landmark at origin (0, 0)
         yaw = Math.atan2(-x, -z);
         headPitch = -0.34;
       }
 
-      const legSwing = p.mode === 'walk' && stride !== 0 ? Math.sin(stride) * (p.mood === 'angry' ? 0.58 : 0.44) : 0;
-      const bob = p.mode === 'walk' && stride !== 0 ? Math.abs(Math.sin(stride)) * 0.055 * s : 0;
+      const isWalking = (p.mode === 'walk' || p.mode === 'walking-to-car') && stride !== 0;
+      const legSwing = isWalking ? Math.sin(stride) * (p.mood === 'angry' ? 0.58 : 0.44) : 0;
+      const bob = isWalking ? Math.abs(Math.sin(stride)) * 0.055 * s : 0;
 
       let armLPitch = -legSwing * 0.68;
       let armRPitch = legSwing * 0.68;
@@ -938,8 +1686,15 @@ export function createLivingCity(
       let armRRoll = -0.05;
       let torsoLean = 0;
 
-      if (isWavingAtPlayer) {
-        // Enthusiastic friendly wave toward the player!
+      if (p.mode === 'angry-bump') {
+        // Heated shoulder-bump argument: lean forward, shake head rapidly, throw both arms in frustration!
+        torsoLean = 0.16;
+        headYawOff += Math.sin(elapsed * 12.5 + p.phase) * 0.36;
+        armLPitch = -1.75 + Math.sin(elapsed * 11.5 + p.phase) * 0.72;
+        armRPitch = -1.9 + Math.cos(elapsed * 12.2 + p.phase) * 0.75;
+        armLRoll = 0.38;
+        armRRoll = -0.38;
+      } else if (isWavingAtPlayer) {
         armRPitch = -2.65;
         armRRoll = -0.45 + Math.sin(elapsed * 9.5 + p.phase) * 0.34;
         armLPitch = -0.25;
@@ -971,9 +1726,8 @@ export function createLivingCity(
 
       const cosY = Math.cos(yaw);
       const sinY = Math.sin(yaw);
-      const y0 = PED_GROUND_Y + bob;
+      const y0 = (p.y || PED_GROUND_Y) + bob;
 
-      // Hip = 0.72 * s above PED_GROUND_Y (shoe bottom = -0.72 * s -> rests right at PED_GROUND_Y!)
       dummy.position.set(x, y0 + 1.06 * s, z);
       dummy.rotation.set(torsoLean, yaw, 0, 'YXZ');
       dummy.scale.setScalar(s);
@@ -1013,14 +1767,14 @@ export function createLivingCity(
       dummy.updateMatrix();
       legRInst.setMatrixAt(i, dummy.matrix);
 
-      if (p.mood === 'calm' && !isWavingAtPlayer) {
+      if (p.mood === 'calm' && !isWavingAtPlayer && p.mode !== 'angry-bump') {
         dummy.scale.setScalar(0.0001);
         dummy.position.set(x, -10, z);
       } else {
         const hover = Math.sin(elapsed * 4.0 + p.phase) * 0.07;
         dummy.position.set(x, y0 + 2.02 * s + hover, z);
         dummy.rotation.set(0, elapsed * 2.2 + p.phase, 0);
-        dummy.scale.setScalar(s * (p.mood === 'angry' ? 1.15 : 0.85));
+        dummy.scale.setScalar(s * (p.mode === 'angry-bump' ? 1.45 : p.mood === 'angry' ? 1.15 : 0.85));
       }
       dummy.updateMatrix();
       moodInst.setMatrixAt(i, dummy.matrix);
@@ -1035,6 +1789,9 @@ export function createLivingCity(
       legLInst.instanceMatrix.needsUpdate = true;
       legRInst.instanceMatrix.needsUpdate = true;
       moodInst.instanceMatrix.needsUpdate = true;
+      if (moodColorDirty && moodInst.instanceColor) {
+        moodInst.instanceColor.needsUpdate = true;
+      }
     }
   };
 

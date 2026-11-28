@@ -2139,6 +2139,14 @@ export class TerraFlightEngine {
             this.loadedHubId,
             this.loadedHubOrigin
           );
+          this.infiniteWorld.updateTraffic(
+            elapsed,
+            dt,
+            this._worldPos.x,
+            this._worldPos.z,
+            this.loadedHubId,
+            this.loadedHubOrigin
+          );
           const inHeroCore = nearest.distance < 1280;
           this.currentBiomeName = inHeroCore ? nearest.dest.name : chunkInfo.biomeName;
 
