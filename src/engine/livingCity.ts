@@ -320,8 +320,14 @@ export function buildDualLampGeo(): THREE.BufferGeometry {
 }
 
 /**
- * Builds articulated high-detail human parts (sculpted torso with coat collar + neck + waist,
- * detailed head with nose/jaw, hair cap, shoulder-to-hand tapered arm, hip-to-shoe leg).
+ * Builds articulated high-detail human parts:
+ * - Sculpted torso with coat lapels, shirt placket/tie, pocket flaps, waist belt + buckle, collar & neck
+ * - Detailed head with nose, jaw, brow & ears
+ * - Multi-layered 3D sculpted hair with fringe bangs, side waves, back lock & root-to-tip vertex color shading
+ * - Left arm with sleeve cuff & sculpted wristwatch (strap + bezel + dial), right arm with sleeve cuff
+ * - Trouser leg with ankle cuff
+ * - Separate sculpted shoe (sneaker/oxford with outsole, toe box & tongue) for distinct footwear coloring
+ * - Sculpted hat (crown, ribbon band & visor/brim)
  */
 function buildPedestrianGeometries() {
   const chest = new THREE.CylinderGeometry(0.195, 0.16, 0.42, 10);
@@ -333,12 +339,28 @@ function buildPedestrianGeometries() {
   const shoulders = new THREE.SphereGeometry(0.18, 10, 7);
   shoulders.scale(1.42, 0.52, 0.8);
   shoulders.translate(0, 0.25, 0);
-  const collar = new THREE.CylinderGeometry(0.085, 0.115, 0.09, 8);
+  const collar = new THREE.CylinderGeometry(0.088, 0.12, 0.095, 8);
   collar.translate(0, 0.32, 0);
+  // Layered jacket lapels & front placket/tie
+  const lapelL = new THREE.BoxGeometry(0.065, 0.24, 0.035);
+  lapelL.rotateZ(-0.22);
+  lapelL.translate(-0.065, 0.16, 0.135);
+  const lapelR = new THREE.BoxGeometry(0.065, 0.24, 0.035);
+  lapelR.rotateZ(0.22);
+  lapelR.translate(0.065, 0.16, 0.135);
+  const tiePlacket = new THREE.BoxGeometry(0.042, 0.28, 0.028);
+  tiePlacket.translate(0, 0.10, 0.14);
+  // Waist belt & center buckle
+  const belt = new THREE.CylinderGeometry(0.174, 0.176, 0.048, 10);
+  belt.scale(1.13, 1, 0.76);
+  belt.translate(0, -0.14, 0);
+  const buckle = new THREE.BoxGeometry(0.055, 0.056, 0.03);
+  buckle.translate(0, -0.14, 0.135);
   const neck = new THREE.CylinderGeometry(0.056, 0.064, 0.1, 8);
   neck.translate(0, 0.39, 0);
-  const torso = safeMergeGeometries([chest, waist, shoulders, collar, neck]);
-  [chest, waist, shoulders, collar, neck].forEach((p) => p.dispose());
+  const torsoParts = [chest, waist, shoulders, collar, lapelL, lapelR, tiePlacket, belt, buckle, neck];
+  const torso = safeMergeGeometries(torsoParts);
+  torsoParts.forEach((p) => p.dispose());
 
   const cranium = new THREE.SphereGeometry(0.128, 12, 10);
   cranium.scale(0.92, 1.08, 0.98);
@@ -348,38 +370,120 @@ function buildPedestrianGeometries() {
   const nose = new THREE.ConeGeometry(0.022, 0.048, 5);
   nose.rotateX(Math.PI * 0.45);
   nose.translate(0, -0.01, 0.13);
-  const head = safeMergeGeometries([cranium, jaw, nose]);
-  [cranium, jaw, nose].forEach((p) => p.dispose());
+  const earL = new THREE.SphereGeometry(0.026, 6, 5);
+  earL.scale(0.55, 1.1, 0.8);
+  earL.translate(-0.118, -0.01, 0.0);
+  const earR = new THREE.SphereGeometry(0.026, 6, 5);
+  earR.scale(0.55, 1.1, 0.8);
+  earR.translate(0.118, -0.01, 0.0);
+  const headParts = [cranium, jaw, nose, earL, earR];
+  const head = safeMergeGeometries(headParts);
+  headParts.forEach((p) => p.dispose());
 
-  const hairCrown = new THREE.SphereGeometry(0.136, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.62);
-  hairCrown.scale(0.95, 1.04, 1.03);
-  hairCrown.translate(0, 0.018, -0.012);
-  const hairBack = new THREE.SphereGeometry(0.11, 8, 6);
-  hairBack.scale(0.98, 0.88, 0.72);
-  hairBack.translate(0, -0.02, -0.075);
-  const hair = safeMergeGeometries([hairCrown, hairBack]);
-  hairCrown.dispose();
-  hairBack.dispose();
+  // Multi-layered sculpted 3D hair (crown volume, textured side locks, back flow, swept fringe bangs)
+  const hairCrown = new THREE.SphereGeometry(0.138, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.64);
+  hairCrown.scale(0.97, 1.06, 1.04);
+  hairCrown.translate(0, 0.022, -0.01);
+  const hairBack = new THREE.SphereGeometry(0.115, 8, 6);
+  hairBack.scale(1.0, 0.96, 0.78);
+  hairBack.translate(0, -0.025, -0.078);
+  const hairSideL = new THREE.SphereGeometry(0.072, 7, 5);
+  hairSideL.scale(0.58, 1.18, 0.95);
+  hairSideL.translate(-0.105, 0.0, 0.012);
+  const hairSideR = new THREE.SphereGeometry(0.072, 7, 5);
+  hairSideR.scale(0.58, 1.18, 0.95);
+  hairSideR.translate(0.105, 0.0, 0.012);
+  const hairFringe = new THREE.BoxGeometry(0.17, 0.048, 0.065);
+  hairFringe.rotateX(0.28);
+  hairFringe.rotateZ(0.08);
+  hairFringe.translate(0.01, 0.075, 0.102);
+  const hairParts = [hairCrown, hairBack, hairSideL, hairSideR, hairFringe];
+  const hair = safeMergeGeometries(hairParts);
+  hairParts.forEach((p) => p.dispose());
 
-  const upperArm = new THREE.CylinderGeometry(0.056, 0.046, 0.29, 8);
-  upperArm.translate(0, -0.145, 0);
-  const foreArm = new THREE.CylinderGeometry(0.046, 0.036, 0.26, 8);
-  foreArm.translate(0, -0.4, 0.018);
-  const hand = new THREE.SphereGeometry(0.04, 6, 6);
-  hand.translate(0, -0.55, 0.026);
-  const arm = safeMergeGeometries([upperArm, foreArm, hand]);
-  [upperArm, foreArm, hand].forEach((p) => p.dispose());
+  // Bake root-to-tip vertex color highlights into hair so hair colors have multi-tonal depth & sheen
+  const hPos = hair.getAttribute('position') as THREE.BufferAttribute;
+  const hColors = new Float32Array(hPos.count * 3);
+  for (let i = 0; i < hPos.count; i++) {
+    const hy = hPos.getY(i);
+    const hz = hPos.getZ(i);
+    const sheen = THREE.MathUtils.clamp((hy + 0.08) / 0.22 + hz * 0.8, 0.68, 1.18);
+    hColors[i * 3] = sheen;
+    hColors[i * 3 + 1] = sheen * 0.98;
+    hColors[i * 3 + 2] = sheen * 0.95;
+  }
+  hair.setAttribute('color', new THREE.BufferAttribute(hColors, 3));
 
+  // Left arm with sleeve cuff + sculpted wristwatch (strap + chronograph case/bezel)
+  const upperArmL = new THREE.CylinderGeometry(0.056, 0.047, 0.29, 8);
+  upperArmL.translate(0, -0.145, 0);
+  const foreArmL = new THREE.CylinderGeometry(0.047, 0.037, 0.25, 8);
+  foreArmL.translate(0, -0.395, 0.016);
+  const cuffL = new THREE.CylinderGeometry(0.044, 0.044, 0.045, 8);
+  cuffL.translate(0, -0.455, 0.02);
+  const watchBand = new THREE.CylinderGeometry(0.041, 0.041, 0.034, 8);
+  watchBand.translate(0, -0.495, 0.023);
+  const watchDial = new THREE.CylinderGeometry(0.026, 0.026, 0.018, 8);
+  watchDial.rotateZ(Math.PI / 2);
+  watchDial.translate(-0.038, -0.495, 0.024);
+  const handL = new THREE.SphereGeometry(0.04, 6, 6);
+  handL.translate(0, -0.55, 0.026);
+  const armLParts = [upperArmL, foreArmL, cuffL, watchBand, watchDial, handL];
+  const armL = safeMergeGeometries(armLParts);
+  armLParts.forEach((p) => p.dispose());
+
+  // Right arm with sleeve cuff
+  const upperArmR = new THREE.CylinderGeometry(0.056, 0.047, 0.29, 8);
+  upperArmR.translate(0, -0.145, 0);
+  const foreArmR = new THREE.CylinderGeometry(0.047, 0.037, 0.25, 8);
+  foreArmR.translate(0, -0.395, 0.016);
+  const cuffR = new THREE.CylinderGeometry(0.044, 0.044, 0.045, 8);
+  cuffR.translate(0, -0.455, 0.02);
+  const handR = new THREE.SphereGeometry(0.04, 6, 6);
+  handR.translate(0, -0.55, 0.026);
+  const armRParts = [upperArmR, foreArmR, cuffR, handR];
+  const armR = safeMergeGeometries(armRParts);
+  armRParts.forEach((p) => p.dispose());
+
+  // Trouser leg (thigh + shin + hem cuff)
   const thigh = new THREE.CylinderGeometry(0.078, 0.062, 0.34, 8);
   thigh.translate(0, -0.17, 0);
-  const shin = new THREE.CylinderGeometry(0.06, 0.046, 0.34, 8);
-  shin.translate(0, -0.5, 0);
-  const shoe = new THREE.BoxGeometry(0.115, 0.085, 0.24);
-  shoe.translate(0, -0.68, 0.055);
-  const leg = safeMergeGeometries([thigh, shin, shoe]);
-  [thigh, shin, shoe].forEach((p) => p.dispose());
+  const shin = new THREE.CylinderGeometry(0.061, 0.048, 0.32, 8);
+  shin.translate(0, -0.49, 0);
+  const pantHem = new THREE.CylinderGeometry(0.054, 0.055, 0.045, 8);
+  pantHem.translate(0, -0.625, 0);
+  const legParts = [thigh, shin, pantHem];
+  const leg = safeMergeGeometries(legParts);
+  legParts.forEach((p) => p.dispose());
 
-  return { torso, head, hair, arm, leg };
+  // Separate sculpted Shoe (outsole + heel counter + toe box + tongue) pivoted at hip so it shares leg matrix!
+  const shoeSole = new THREE.BoxGeometry(0.122, 0.032, 0.265);
+  shoeSole.translate(0, -0.71, 0.058);
+  const shoeUpper = new THREE.BoxGeometry(0.114, 0.068, 0.16);
+  shoeUpper.translate(0, -0.665, 0.02);
+  const shoeToe = new THREE.CylinderGeometry(0.052, 0.056, 0.12, 8);
+  shoeToe.rotateX(Math.PI / 2);
+  shoeToe.scale(1.05, 0.65, 1.0);
+  shoeToe.translate(0, -0.678, 0.125);
+  const shoeTongue = new THREE.BoxGeometry(0.085, 0.045, 0.05);
+  shoeTongue.rotateX(-0.35);
+  shoeTongue.translate(0, -0.63, 0.075);
+  const shoeParts = [shoeSole, shoeUpper, shoeToe, shoeTongue];
+  const shoe = safeMergeGeometries(shoeParts);
+  shoeParts.forEach((p) => p.dispose());
+
+  // Sculpted Hat (structured crown + hatband + curved brim/visor) pivoted at head center
+  const hatBrim = new THREE.CylinderGeometry(0.195, 0.205, 0.018, 12);
+  hatBrim.scale(0.96, 1, 1.14);
+  hatBrim.translate(0, 0.096, 0.018);
+  const hatCrown = new THREE.CylinderGeometry(0.112, 0.132, 0.095, 10);
+  hatCrown.scale(0.95, 1, 1.04);
+  hatCrown.translate(0, 0.145, -0.005);
+  const hatParts = [hatBrim, hatCrown];
+  const hat = safeMergeGeometries(hatParts);
+  hatParts.forEach((p) => p.dispose());
+
+  return { torso, head, hair, armL, armR, leg, shoe, hat };
 }
 
 /**
@@ -894,7 +998,7 @@ export function createLivingCity(
 
   group.add(chassisInst, cabinInst, headlightInst, taillightInst, wheelInst);
 
-  // --- Sculpted Articulated Multi-Part Expressive Citizens ---
+  // --- Sculpted Articulated Multi-Part Expressive Citizens (with Watches, Hats, Shoes & 16 Hair Colors!) ---
   const pedN = pedestrians.length;
   const pedGeos = buildPedestrianGeometries();
   const torsoMat = new THREE.MeshStandardMaterial({ roughness: 0.76, metalness: 0.06 });
@@ -905,13 +1009,17 @@ export function createLivingCity(
   const headInst = new THREE.InstancedMesh(pedGeos.head, headMat, Math.max(1, pedN));
   headInst.frustumCulled = false;
 
-  const hairMat = new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0.05 });
+  const hairMat = new THREE.MeshStandardMaterial({ roughness: 0.72, metalness: 0.08, vertexColors: true });
   const hairInst = new THREE.InstancedMesh(pedGeos.hair, hairMat, Math.max(1, pedN));
   hairInst.frustumCulled = false;
 
-  const armMat = new THREE.MeshStandardMaterial({ roughness: 0.76, metalness: 0.05 });
-  const armLInst = new THREE.InstancedMesh(pedGeos.arm, armMat, Math.max(1, pedN));
-  const armRInst = new THREE.InstancedMesh(pedGeos.arm, armMat, Math.max(1, pedN));
+  const hatMat = new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0.05 });
+  const hatInst = new THREE.InstancedMesh(pedGeos.hat, hatMat, Math.max(1, pedN));
+  hatInst.frustumCulled = false;
+
+  const armMat = new THREE.MeshStandardMaterial({ roughness: 0.76, metalness: 0.08 });
+  const armLInst = new THREE.InstancedMesh(pedGeos.armL, armMat, Math.max(1, pedN));
+  const armRInst = new THREE.InstancedMesh(pedGeos.armR, armMat, Math.max(1, pedN));
   armLInst.frustumCulled = false;
   armRInst.frustumCulled = false;
 
@@ -921,17 +1029,42 @@ export function createLivingCity(
   legLInst.frustumCulled = false;
   legRInst.frustumCulled = false;
 
+  const shoeMat = new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0.1 });
+  const shoeLInst = new THREE.InstancedMesh(pedGeos.shoe, shoeMat, Math.max(1, pedN));
+  const shoeRInst = new THREE.InstancedMesh(pedGeos.shoe, shoeMat, Math.max(1, pedN));
+  shoeLInst.frustumCulled = false;
+  shoeRInst.frustumCulled = false;
+
   const moodGeo = new THREE.OctahedronGeometry(0.115, 0);
   const moodMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.86 });
   const moodInst = new THREE.InstancedMesh(moodGeo, moodMat, Math.max(1, pedN));
   moodInst.frustumCulled = false;
 
-  const businessCoats = ['#1e293b', '#334155', '#1e3a5f', '#3f3f46', '#475569', '#27272a', '#2c3e50'];
-  const leisureJackets = ['#2563eb', '#dc2626', '#0f766e', '#d97706', '#e2e8f0', '#7c3aed', '#be123c', '#0284c7', '#16a34a'];
+  const businessCoats = ['#1e293b', '#334155', '#1e3a5f', '#3f3f46', '#475569', '#27272a', '#2c3e50', '#4a3525', '#1f2937'];
+  const leisureJackets = ['#2563eb', '#dc2626', '#0f766e', '#d97706', '#e2e8f0', '#7c3aed', '#be123c', '#0284c7', '#16a34a', '#ea580c', '#4f46e5'];
   const beachColors = ['#f43f5e', '#06b6d4', '#facc15', '#fb923c', '#38bdf8', '#a855f7'];
-  const trouserColors = ['#1e293b', '#27272a', '#334155', '#1d3557', '#3b2f2f', '#475569'];
+  const trouserColors = ['#1e293b', '#27272a', '#334155', '#1d3557', '#3b2f2f', '#475569', '#57534e', '#1e3a8a'];
+  const shoeColors = ['#f8fafc', '#111827', '#78350f', '#dc2626', '#1d4ed8', '#d97706', '#475569', '#3f3f46'];
+  const hatColors = ['#1e293b', '#78350f', '#d6c3a5', '#dc2626', '#1d4ed8', '#3f3f46', '#b45309', '#0f766e'];
   const skinColors = ['#f5cba7', '#f1c27d', '#e0ac69', '#c68642', '#8d5524', '#6b4226'];
-  const hairColors = ['#1c1917', '#3b271c', '#5c3c24', '#b4833e', '#d6b478', '#78350f', '#9ca3af'];
+  const hairColors = [
+    '#1c1411', // espresso
+    '#3b2316', // dark chestnut
+    '#5c3820', // warm walnut
+    '#c69244', // honey blonde
+    '#e6d2a8', // platinum blonde
+    '#9a3b20', // copper auburn
+    '#c24d28', // ginger red
+    '#121318', // jet black
+    '#a8b0ba', // silver grey
+    '#d98a82', // rose gold
+    '#1e3a6e', // midnight blue
+    '#581c3c', // burgundy plum
+    '#a87338', // caramel balayage
+    '#bfa36f', // sandy blonde
+    '#471f1a', // dark mahogany
+    '#6e5a4b', // ash brown
+  ];
 
   const setPedMoodColor = (idx: number, m: PedMood) => {
     if (m === 'angry') tmpCol.set('#ef4444');
@@ -948,6 +1081,10 @@ export function createLivingCity(
     const jacket = coatList[Math.floor(rand() * coatList.length)];
     tmpCol.set(jacket);
     torsoInst.setColorAt(i, tmpCol);
+    // Slight sleeve contrast on some leisure outfits (e.g. varsity jacket / rolled sleeves)
+    if (p.archetype === 'leisure' && i % 4 === 0) {
+      tmpCol.offsetHSL(0, -0.1, 0.14);
+    }
     armLInst.setColorAt(i, tmpCol);
     armRInst.setColorAt(i, tmpCol);
 
@@ -955,21 +1092,52 @@ export function createLivingCity(
     legLInst.setColorAt(i, tmpCol);
     legRInst.setColorAt(i, tmpCol);
 
+    tmpCol.set(shoeColors[Math.floor(rand() * shoeColors.length)]);
+    shoeLInst.setColorAt(i, tmpCol);
+    shoeRInst.setColorAt(i, tmpCol);
+
     tmpCol.set(skinColors[Math.floor(rand() * skinColors.length)]);
     headInst.setColorAt(i, tmpCol);
 
     tmpCol.set(hairColors[Math.floor(rand() * hairColors.length)]);
     hairInst.setColorAt(i, tmpCol);
 
+    tmpCol.set(hatColors[Math.floor(rand() * hatColors.length)]);
+    hatInst.setColorAt(i, tmpCol);
+
     setPedMoodColor(i, p.mood);
   }
-  [torsoInst, armLInst, armRInst, legLInst, legRInst, headInst, hairInst, moodInst].forEach((inst) => {
+  [
+    torsoInst,
+    armLInst,
+    armRInst,
+    legLInst,
+    legRInst,
+    shoeLInst,
+    shoeRInst,
+    headInst,
+    hairInst,
+    hatInst,
+    moodInst,
+  ].forEach((inst) => {
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
     inst.count = pedN;
   });
 
   if (pedN > 0) {
-    group.add(torsoInst, headInst, hairInst, armLInst, armRInst, legLInst, legRInst, moodInst);
+    group.add(
+      torsoInst,
+      headInst,
+      hairInst,
+      hatInst,
+      armLInst,
+      armRInst,
+      legLInst,
+      legRInst,
+      shoeLInst,
+      shoeRInst,
+      moodInst
+    );
   }
 
   const dummy = new THREE.Object3D();
@@ -1780,10 +1948,13 @@ export function createLivingCity(
         torsoInst.setMatrixAt(i, dummy.matrix);
         headInst.setMatrixAt(i, dummy.matrix);
         hairInst.setMatrixAt(i, dummy.matrix);
+        hatInst.setMatrixAt(i, dummy.matrix);
         armLInst.setMatrixAt(i, dummy.matrix);
         armRInst.setMatrixAt(i, dummy.matrix);
         legLInst.setMatrixAt(i, dummy.matrix);
         legRInst.setMatrixAt(i, dummy.matrix);
+        shoeLInst.setMatrixAt(i, dummy.matrix);
+        shoeRInst.setMatrixAt(i, dummy.matrix);
         moodInst.setMatrixAt(i, dummy.matrix);
         continue;
       }
@@ -1911,7 +2082,23 @@ export function createLivingCity(
       dummy.scale.setScalar(s);
       dummy.updateMatrix();
       headInst.setMatrixAt(i, dummy.matrix);
+      // Vary hair volume slightly per pedestrian (short crop vs medium wave vs fuller crown)
+      const hairStyleMod = i % 3 === 0 ? 1.08 : i % 3 === 1 ? 0.96 : 1.02;
+      dummy.scale.set(s * hairStyleMod, s * (i % 4 === 0 ? 1.12 : 1.0), s * hairStyleMod);
+      dummy.updateMatrix();
       hairInst.setMatrixAt(i, dummy.matrix);
+
+      // ~42% of pedestrians wear hats (fedoras, sun hats, baseball caps, beanies)
+      if (i % 7 < 3) {
+        const hatStyleZ = i % 2 === 0 ? 1.12 : 0.95; // Baseball cap visor vs fedora/beanie
+        dummy.scale.set(s * 0.98, s * (i % 3 === 0 ? 1.15 : 0.95), s * hatStyleZ);
+        dummy.updateMatrix();
+        hatInst.setMatrixAt(i, dummy.matrix);
+      } else {
+        dummy.scale.setScalar(0.0001);
+        dummy.updateMatrix();
+        hatInst.setMatrixAt(i, dummy.matrix);
+      }
 
       const shoulderOff = 0.24 * s;
       dummy.position.set(x - cosY * shoulderOff, y0 + 1.3 * s, z + sinY * shoulderOff);
@@ -1932,12 +2119,14 @@ export function createLivingCity(
       dummy.scale.setScalar(s);
       dummy.updateMatrix();
       legLInst.setMatrixAt(i, dummy.matrix);
+      shoeLInst.setMatrixAt(i, dummy.matrix);
 
       dummy.position.set(x + cosY * hipOff, y0 + 0.73 * s, z - sinY * hipOff);
       dummy.rotation.set(-legSwing, yaw, 0, 'YXZ');
       dummy.scale.setScalar(s);
       dummy.updateMatrix();
       legRInst.setMatrixAt(i, dummy.matrix);
+      shoeRInst.setMatrixAt(i, dummy.matrix);
 
       // Remove gamey always-on floating diamonds (fixes screenshot 194655!):
       // Only show a compact floating marker during active heated shoulder-bump arguments!
@@ -1974,10 +2163,13 @@ export function createLivingCity(
       torsoInst.instanceMatrix.needsUpdate = true;
       headInst.instanceMatrix.needsUpdate = true;
       hairInst.instanceMatrix.needsUpdate = true;
+      hatInst.instanceMatrix.needsUpdate = true;
       armLInst.instanceMatrix.needsUpdate = true;
       armRInst.instanceMatrix.needsUpdate = true;
       legLInst.instanceMatrix.needsUpdate = true;
       legRInst.instanceMatrix.needsUpdate = true;
+      shoeLInst.instanceMatrix.needsUpdate = true;
+      shoeRInst.instanceMatrix.needsUpdate = true;
       moodInst.instanceMatrix.needsUpdate = true;
       if (moodColorDirty && moodInst.instanceColor) {
         moodInst.instanceColor.needsUpdate = true;
@@ -2051,13 +2243,18 @@ export function createLivingCity(
     pedGeos.torso.dispose();
     pedGeos.head.dispose();
     pedGeos.hair.dispose();
-    pedGeos.arm.dispose();
+    pedGeos.hat.dispose();
+    pedGeos.armL.dispose();
+    pedGeos.armR.dispose();
     pedGeos.leg.dispose();
+    pedGeos.shoe.dispose();
     torsoMat.dispose();
     headMat.dispose();
     hairMat.dispose();
+    hatMat.dispose();
     armMat.dispose();
     legMat.dispose();
+    shoeMat.dispose();
     moodGeo.dispose();
     moodMat.dispose();
     focusRingGeo.dispose();

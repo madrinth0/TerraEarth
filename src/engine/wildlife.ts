@@ -18,7 +18,15 @@ export type LandSpecies =
   | 'horse'
   | 'gorilla'
   | 'crocodile'
-  | 'penguin';
+  | 'penguin'
+  | 'flamingo'
+  | 'kangaroo'
+  | 'panda'
+  | 'moose'
+  | 'fox'
+  | 'tiger'
+  | 'bison'
+  | 'seal';
 
 export type MarineSpecies = 'shark' | 'dolphin' | 'whale' | 'orca' | 'manta' | 'turtle' | 'fish';
 export type WildlifeSpeciesId = LandSpecies | MarineSpecies | 'bird';
@@ -38,6 +46,14 @@ const ALL_LAND_SPECIES: readonly LandSpecies[] = [
   'gorilla',
   'crocodile',
   'penguin',
+  'flamingo',
+  'kangaroo',
+  'panda',
+  'moose',
+  'fox',
+  'tiger',
+  'bison',
+  'seal',
 ];
 
 export interface SpeciesHabitatRule {
@@ -60,7 +76,7 @@ export const WILDLIFE_HABITAT_RULES: Record<WildlifeSpeciesId, SpeciesHabitatRul
   shark: {
     species: 'shark',
     domain: 'marine',
-    allowedBiomes: ['ocean'],
+    allowedBiomes: ['ocean', 'coral-atoll'],
     minWaterDepth: 2.3,
     territoryRadius: 230,
     lookAheadDistance: 20,
@@ -87,7 +103,7 @@ export const WILDLIFE_HABITAT_RULES: Record<WildlifeSpeciesId, SpeciesHabitatRul
   dolphin: {
     species: 'dolphin',
     domain: 'marine',
-    allowedBiomes: ['ocean', 'rainforest', 'forest', 'tundra', 'farmland', 'suburbs'],
+    allowedBiomes: ['ocean', 'coral-atoll', 'mediterranean', 'rainforest', 'forest', 'tundra', 'farmland', 'suburbs'],
     minWaterDepth: 1.25,
     territoryRadius: 195,
     lookAheadDistance: 16,
@@ -96,7 +112,7 @@ export const WILDLIFE_HABITAT_RULES: Record<WildlifeSpeciesId, SpeciesHabitatRul
   manta: {
     species: 'manta',
     domain: 'marine',
-    allowedBiomes: ['ocean', 'rainforest', 'savanna', 'desert'],
+    allowedBiomes: ['ocean', 'coral-atoll', 'rainforest', 'savanna', 'desert'],
     minWaterDepth: 1.5,
     territoryRadius: 210,
     lookAheadDistance: 16,
@@ -105,7 +121,7 @@ export const WILDLIFE_HABITAT_RULES: Record<WildlifeSpeciesId, SpeciesHabitatRul
   turtle: {
     species: 'turtle',
     domain: 'marine',
-    allowedBiomes: ['ocean', 'rainforest', 'forest', 'savanna', 'desert'],
+    allowedBiomes: ['ocean', 'coral-atoll', 'mediterranean', 'rainforest', 'forest', 'savanna', 'desert'],
     minWaterDepth: 1.0,
     territoryRadius: 145,
     lookAheadDistance: 14,
@@ -114,7 +130,7 @@ export const WILDLIFE_HABITAT_RULES: Record<WildlifeSpeciesId, SpeciesHabitatRul
   fish: {
     species: 'fish',
     domain: 'marine',
-    allowedBiomes: ['ocean', 'rainforest', 'forest', 'tundra', 'farmland', 'suburbs', 'canyon'],
+    allowedBiomes: ['ocean', 'coral-atoll', 'mediterranean', 'rainforest', 'forest', 'tundra', 'farmland', 'suburbs', 'canyon'],
     minWaterDepth: 0.65,
     territoryRadius: 85,
     lookAheadDistance: 10,
@@ -123,7 +139,7 @@ export const WILDLIFE_HABITAT_RULES: Record<WildlifeSpeciesId, SpeciesHabitatRul
   deer: {
     species: 'deer',
     domain: 'land',
-    allowedBiomes: ['forest', 'rainforest', 'canyon', 'farmland', 'mountains', 'desert'],
+    allowedBiomes: ['forest', 'cherry-blossom', 'redwood-forest', 'mediterranean', 'alpine-meadow', 'rainforest', 'canyon', 'farmland', 'mountains', 'desert'],
     minGroundElevation: 0.55,
     maxGroundSlope: 0.36,
     territoryRadius: 120,
@@ -133,7 +149,7 @@ export const WILDLIFE_HABITAT_RULES: Record<WildlifeSpeciesId, SpeciesHabitatRul
   camel: {
     species: 'camel',
     domain: 'land',
-    allowedBiomes: ['desert'],
+    allowedBiomes: ['desert', 'badlands-mesa'],
     minGroundElevation: 0.5,
     maxGroundSlope: 0.36,
     territoryRadius: 145,
@@ -153,7 +169,7 @@ export const WILDLIFE_HABITAT_RULES: Record<WildlifeSpeciesId, SpeciesHabitatRul
   bear: {
     species: 'bear',
     domain: 'land',
-    allowedBiomes: ['tundra', 'mountains', 'forest'],
+    allowedBiomes: ['tundra', 'mountains', 'redwood-forest', 'alpine-meadow', 'forest'],
     minGroundElevation: 0.55,
     maxGroundSlope: 0.38,
     territoryRadius: 125,
@@ -173,7 +189,7 @@ export const WILDLIFE_HABITAT_RULES: Record<WildlifeSpeciesId, SpeciesHabitatRul
   lion: {
     species: 'lion',
     domain: 'land',
-    allowedBiomes: ['savanna', 'canyon', 'rainforest'],
+    allowedBiomes: ['savanna', 'canyon', 'badlands-mesa', 'rainforest'],
     minGroundElevation: 0.55,
     maxGroundSlope: 0.35,
     territoryRadius: 135,
@@ -203,7 +219,7 @@ export const WILDLIFE_HABITAT_RULES: Record<WildlifeSpeciesId, SpeciesHabitatRul
   wolf: {
     species: 'wolf',
     domain: 'land',
-    allowedBiomes: ['forest', 'mountains', 'tundra', 'canyon', 'desert'],
+    allowedBiomes: ['forest', 'redwood-forest', 'alpine-meadow', 'mountains', 'tundra', 'canyon', 'badlands-mesa', 'desert'],
     minGroundElevation: 0.55,
     maxGroundSlope: 0.4,
     territoryRadius: 135,
@@ -213,7 +229,7 @@ export const WILDLIFE_HABITAT_RULES: Record<WildlifeSpeciesId, SpeciesHabitatRul
   cow: {
     species: 'cow',
     domain: 'land',
-    allowedBiomes: ['farmland', 'savanna'],
+    allowedBiomes: ['farmland', 'alpine-meadow', 'mediterranean', 'savanna'],
     minGroundElevation: 0.5,
     maxGroundSlope: 0.28,
     territoryRadius: 110,
@@ -223,7 +239,7 @@ export const WILDLIFE_HABITAT_RULES: Record<WildlifeSpeciesId, SpeciesHabitatRul
   horse: {
     species: 'horse',
     domain: 'land',
-    allowedBiomes: ['farmland', 'forest', 'mountains', 'canyon'],
+    allowedBiomes: ['farmland', 'alpine-meadow', 'mediterranean', 'badlands-mesa', 'forest', 'mountains', 'canyon'],
     minGroundElevation: 0.5,
     maxGroundSlope: 0.32,
     territoryRadius: 145,
@@ -243,7 +259,7 @@ export const WILDLIFE_HABITAT_RULES: Record<WildlifeSpeciesId, SpeciesHabitatRul
   crocodile: {
     species: 'crocodile',
     domain: 'land',
-    allowedBiomes: ['rainforest', 'savanna'],
+    allowedBiomes: ['rainforest', 'savanna', 'coral-atoll'],
     minGroundElevation: 0.35,
     maxGroundSlope: 0.24,
     territoryRadius: 95,
@@ -260,12 +276,98 @@ export const WILDLIFE_HABITAT_RULES: Record<WildlifeSpeciesId, SpeciesHabitatRul
     lookAheadDistance: 10,
     urbanExclusionRadius: 1650,
   },
+  flamingo: {
+    species: 'flamingo',
+    domain: 'land',
+    allowedBiomes: ['coral-atoll', 'rainforest', 'savanna', 'mediterranean'],
+    minGroundElevation: 0.35,
+    maxGroundSlope: 0.28,
+    territoryRadius: 115,
+    lookAheadDistance: 12,
+    urbanExclusionRadius: 1580,
+  },
+  kangaroo: {
+    species: 'kangaroo',
+    domain: 'land',
+    allowedBiomes: ['savanna', 'desert', 'badlands-mesa', 'mediterranean'],
+    minGroundElevation: 0.5,
+    maxGroundSlope: 0.34,
+    territoryRadius: 150,
+    lookAheadDistance: 15,
+    urbanExclusionRadius: 1650,
+  },
+  panda: {
+    species: 'panda',
+    domain: 'land',
+    allowedBiomes: ['cherry-blossom', 'rainforest', 'forest'],
+    minGroundElevation: 0.55,
+    maxGroundSlope: 0.35,
+    territoryRadius: 110,
+    lookAheadDistance: 11,
+    urbanExclusionRadius: 1620,
+  },
+  moose: {
+    species: 'moose',
+    domain: 'land',
+    allowedBiomes: ['redwood-forest', 'forest', 'mountains', 'alpine-meadow', 'tundra'],
+    minGroundElevation: 0.55,
+    maxGroundSlope: 0.36,
+    territoryRadius: 140,
+    lookAheadDistance: 14,
+    urbanExclusionRadius: 1680,
+  },
+  fox: {
+    species: 'fox',
+    domain: 'land',
+    allowedBiomes: ['cherry-blossom', 'redwood-forest', 'forest', 'alpine-meadow', 'mediterranean', 'farmland', 'tundra'],
+    minGroundElevation: 0.5,
+    maxGroundSlope: 0.38,
+    territoryRadius: 125,
+    lookAheadDistance: 12,
+    urbanExclusionRadius: 1480,
+  },
+  tiger: {
+    species: 'tiger',
+    domain: 'land',
+    allowedBiomes: ['rainforest', 'cherry-blossom', 'savanna'],
+    minGroundElevation: 0.55,
+    maxGroundSlope: 0.36,
+    territoryRadius: 140,
+    lookAheadDistance: 14,
+    urbanExclusionRadius: 1700,
+  },
+  bison: {
+    species: 'bison',
+    domain: 'land',
+    allowedBiomes: ['alpine-meadow', 'badlands-mesa', 'savanna', 'farmland', 'mountains'],
+    minGroundElevation: 0.55,
+    maxGroundSlope: 0.32,
+    territoryRadius: 145,
+    lookAheadDistance: 14,
+    urbanExclusionRadius: 1650,
+  },
+  seal: {
+    species: 'seal',
+    domain: 'land',
+    allowedBiomes: ['coral-atoll', 'tundra', 'redwood-forest'],
+    minGroundElevation: 0.3,
+    maxGroundSlope: 0.3,
+    territoryRadius: 95,
+    lookAheadDistance: 10,
+    urbanExclusionRadius: 1550,
+  },
   bird: {
     species: 'bird',
     domain: 'air',
     allowedBiomes: [
       'ocean',
+      'coral-atoll',
       'forest',
+      'cherry-blossom',
+      'redwood-forest',
+      'mediterranean',
+      'alpine-meadow',
+      'badlands-mesa',
       'rainforest',
       'savanna',
       'canyon',
@@ -317,21 +419,6 @@ export interface WildlifeSystemHandle {
   update: (ctx: WildlifeUpdateContext) => void;
   dispose: () => void;
 }
-
-const URBAN_HUB_IDS = new Set<DestinationId>([
-  'new-york',
-  'san-francisco',
-  'london',
-  'paris',
-  'rome',
-  'athens',
-  'dubai',
-  'taj-mahal',
-  'tokyo',
-  'sydney',
-  'rio',
-  'reykjavik',
-]);
 
 const WILDERNESS_PLAZA_RADIUS: Partial<Record<DestinationId, number>> = {
   giza: 420,
@@ -956,6 +1043,142 @@ function buildLandSpeciesBodyGeometry(kind: LandSpecies): THREE.BufferGeometry {
     tail.rotateX(-0.2);
     tail.translate(0, 1.08, -1.04);
     parts.push(chest, haunch, shoulder, hump, neckLow, neckUp, head, earL, earR, tail);
+  } else if (kind === 'flamingo') {
+    const body = new THREE.SphereGeometry(0.28, 10, 8);
+    body.scale(0.84, 0.92, 1.48);
+    body.translate(0, 1.05, 0);
+    const neckLow = new THREE.CylinderGeometry(0.045, 0.065, 0.56, 7);
+    neckLow.rotateX(0.38);
+    neckLow.translate(0, 1.38, 0.34);
+    const neckUp = new THREE.CylinderGeometry(0.04, 0.045, 0.48, 7);
+    neckUp.rotateX(-0.18);
+    neckUp.translate(0, 1.76, 0.42);
+    const head = new THREE.SphereGeometry(0.095, 8, 6);
+    head.translate(0, 2.02, 0.42);
+    const beak = new THREE.ConeGeometry(0.045, 0.24, 6);
+    beak.rotateX(Math.PI / 2 + 0.45);
+    beak.translate(0, 1.97, 0.56);
+    parts.push(body, neckLow, neckUp, head, beak);
+  } else if (kind === 'kangaroo') {
+    const torso = new THREE.SphereGeometry(0.42, 10, 8);
+    torso.scale(0.84, 1.32, 1.05);
+    torso.rotateX(0.38);
+    torso.translate(0, 1.05, 0.06);
+    const neck = new THREE.CylinderGeometry(0.13, 0.22, 0.52, 8);
+    neck.rotateX(0.22);
+    neck.translate(0, 1.56, 0.32);
+    const head = new THREE.ConeGeometry(0.15, 0.46, 7);
+    head.rotateX(Math.PI / 2 + 0.14);
+    head.translate(0, 1.82, 0.56);
+    for (const side of [-1, 1]) {
+      const ear = new THREE.ConeGeometry(0.055, 0.28, 5);
+      ear.rotateZ(-side * 0.25);
+      ear.translate(side * 0.12, 2.02, 0.36);
+      parts.push(ear);
+    }
+    const tail = new THREE.ConeGeometry(0.15, 1.35, 7);
+    tail.rotateX(-1.12);
+    tail.translate(0, 0.58, -0.72);
+    parts.push(torso, neck, head, tail);
+  } else if (kind === 'panda') {
+    const torso = new THREE.SphereGeometry(0.64, 12, 9);
+    torso.scale(1.02, 0.92, 1.38);
+    torso.translate(0, 0.98, 0);
+    const head = new THREE.SphereGeometry(0.42, 10, 8);
+    head.scale(1.04, 0.96, 1.02);
+    head.translate(0, 1.18, 1.02);
+    const snout = new THREE.SphereGeometry(0.18, 8, 6);
+    snout.translate(0, 1.1, 1.38);
+    for (const side of [-1, 1]) {
+      const ear = new THREE.SphereGeometry(0.13, 7, 6);
+      ear.translate(side * 0.3, 1.52, 0.94);
+      parts.push(ear);
+    }
+    parts.push(torso, head, snout);
+  } else if (kind === 'moose') {
+    const chest = new THREE.SphereGeometry(0.66, 12, 9);
+    chest.scale(0.88, 1.02, 1.62);
+    chest.translate(0, 1.48, 0);
+    const hump = new THREE.SphereGeometry(0.52, 10, 8);
+    hump.translate(0, 1.86, 0.56);
+    const head = new THREE.BoxGeometry(0.36, 0.44, 0.82);
+    head.rotateX(0.24);
+    head.translate(0, 1.84, 1.35);
+    for (const side of [-1, 1]) {
+      const palm = new THREE.BoxGeometry(0.68, 0.38, 0.12);
+      palm.rotateZ(side * 0.32);
+      palm.rotateY(side * 0.22);
+      palm.translate(side * 0.52, 2.24, 1.18);
+      parts.push(palm);
+    }
+    parts.push(chest, hump, head);
+  } else if (kind === 'fox') {
+    const torso = new THREE.SphereGeometry(0.28, 10, 7);
+    torso.scale(0.78, 0.78, 1.75);
+    torso.translate(0, 0.56, 0);
+    const head = new THREE.ConeGeometry(0.17, 0.48, 7);
+    head.rotateX(Math.PI / 2 + 0.08);
+    head.translate(0, 0.78, 0.68);
+    for (const side of [-1, 1]) {
+      const ear = new THREE.ConeGeometry(0.065, 0.22, 4);
+      ear.translate(side * 0.11, 0.96, 0.52);
+      parts.push(ear);
+    }
+    const tail = new THREE.SphereGeometry(0.18, 8, 6);
+    tail.scale(0.75, 0.75, 2.2);
+    tail.rotateX(-0.35);
+    tail.translate(0, 0.52, -0.78);
+    parts.push(torso, head, tail);
+  } else if (kind === 'tiger') {
+    const torso = new THREE.SphereGeometry(0.52, 11, 8);
+    torso.scale(0.84, 0.82, 1.82);
+    torso.translate(0, 0.96, 0);
+    const head = new THREE.SphereGeometry(0.32, 9, 7);
+    head.scale(0.96, 0.9, 1.16);
+    head.translate(0, 1.18, 1.16);
+    for (const side of [-1, 1]) {
+      const ear = new THREE.SphereGeometry(0.08, 6, 5);
+      ear.translate(side * 0.22, 1.44, 1.05);
+      parts.push(ear);
+    }
+    const tail = new THREE.CylinderGeometry(0.05, 0.06, 1.05, 6);
+    tail.rotateX(-0.55);
+    tail.translate(0, 0.82, -1.18);
+    parts.push(torso, head, tail);
+  } else if (kind === 'bison') {
+    const torso = new THREE.SphereGeometry(0.74, 12, 9);
+    torso.scale(0.98, 1.04, 1.56);
+    torso.translate(0, 1.32, -0.05);
+    const shoulderHump = new THREE.SphereGeometry(0.68, 10, 8);
+    shoulderHump.scale(0.96, 1.18, 0.98);
+    shoulderHump.translate(0, 1.62, 0.58);
+    const head = new THREE.SphereGeometry(0.46, 10, 8);
+    head.scale(0.95, 1.08, 1.05);
+    head.translate(0, 1.24, 1.24);
+    for (const side of [-1, 1]) {
+      const horn = new THREE.ConeGeometry(0.06, 0.36, 6);
+      horn.rotateZ(-side * 0.78);
+      horn.translate(side * 0.42, 1.48, 1.22);
+      parts.push(horn);
+    }
+    parts.push(torso, shoulderHump, head);
+  } else if (kind === 'seal') {
+    const body = new THREE.SphereGeometry(0.38, 10, 8);
+    body.scale(0.95, 0.68, 2.05);
+    body.translate(0, 0.32, 0);
+    const head = new THREE.SphereGeometry(0.24, 9, 7);
+    head.translate(0, 0.54, 0.78);
+    const tail = new THREE.ConeGeometry(0.28, 0.65, 6);
+    tail.rotateX(-Math.PI / 2);
+    tail.scale(1.2, 0.35, 1.0);
+    tail.translate(0, 0.2, -0.95);
+    for (const side of [-1, 1]) {
+      const flipper = new THREE.BoxGeometry(0.48, 0.08, 0.26);
+      flipper.rotateY(side * 0.25);
+      flipper.translate(side * 0.45, 0.14, 0.25);
+      parts.push(flipper);
+    }
+    parts.push(body, head, tail);
   } else {
     // Deer
     const chest = new THREE.SphereGeometry(0.44, 12, 9);
@@ -1014,11 +1237,31 @@ function buildLandSpeciesBodyGeometry(kind: LandSpecies): THREE.BufferGeometry {
     seed: 77 + kind.length * 13,
   });
 
-  // Paint distinctive per-vertex coat markings (Zebra stripes, Giraffe reticulations, Penguin tuxedo, Elephant ivory tusks, Lion mane)
+  // Paint distinctive per-vertex coat markings (Zebra/Tiger stripes, Panda patches, Giraffe reticulations, Penguin tuxedo, Flamingo beak, Fox tail tip)
   return paintVertexPattern(organic, (x, y, z) => {
     if (kind === 'zebra') {
       const stripe = Math.sin(z * 16.5 + y * 5.0) > 0.05;
       return stripe ? [0.96, 0.96, 0.96] : [0.14, 0.14, 0.16];
+    }
+    if (kind === 'tiger') {
+      const stripe = Math.sin(z * 15.0 + y * 4.2) > 0.32;
+      if (stripe) return [0.12, 0.1, 0.09];
+      if (y < 0.72) return [0.96, 0.94, 0.9];
+      return [0.95, 0.55, 0.18];
+    }
+    if (kind === 'panda') {
+      const isShoulderBand = z > 0.15 && z < 0.72;
+      const isEar = y > 1.38 && z > 0.75;
+      const isEyePatch = z > 1.24 && y > 1.12 && Math.abs(x) > 0.1;
+      return isShoulderBand || isEar || isEyePatch ? [0.12, 0.12, 0.14] : [0.97, 0.97, 0.98];
+    }
+    if (kind === 'flamingo') {
+      if (z > 0.5 && y > 1.88) return [0.14, 0.14, 0.16]; // Black-tipped curved bill
+      return [0.98, 0.52, 0.68];
+    }
+    if (kind === 'fox') {
+      if (z < -0.95 || (y < 0.66 && z > 0.3)) return [0.97, 0.97, 0.98]; // White tail tip & chest
+      return [0.92, 0.42, 0.16];
     }
     if (kind === 'giraffe') {
       const spot = Math.sin(x * 8.5) * Math.sin(y * 7.2) * Math.cos(z * 8.2);
@@ -1069,13 +1312,19 @@ function buildSculptedLegGeometry(): THREE.BufferGeometry {
 // ==================== MULTI-SPECIES ECOSYSTEM RESOLUTION ====================
 
 const BIOME_LAND_POOLS: Partial<Record<InfiniteBiomeKind, readonly LandSpecies[]>> = {
-  savanna: ['giraffe', 'elephant', 'zebra', 'lion', 'rhino', 'crocodile'],
-  forest: ['deer', 'wolf', 'bear', 'horse'],
-  rainforest: ['gorilla', 'crocodile', 'elephant', 'lion', 'deer'],
-  farmland: ['cow', 'horse', 'deer'],
-  desert: ['camel', 'wolf', 'deer'],
-  mountains: ['bear', 'wolf', 'deer', 'horse'],
-  tundra: ['penguin', 'bear', 'wolf'],
+  savanna: ['giraffe', 'elephant', 'zebra', 'lion', 'rhino', 'kangaroo', 'flamingo', 'bison', 'crocodile'],
+  forest: ['deer', 'wolf', 'bear', 'moose', 'fox', 'horse'],
+  'cherry-blossom': ['panda', 'deer', 'fox', 'tiger'],
+  'redwood-forest': ['moose', 'bear', 'deer', 'fox', 'wolf'],
+  mediterranean: ['deer', 'horse', 'fox', 'flamingo', 'kangaroo'],
+  'coral-atoll': ['flamingo', 'seal', 'crocodile'],
+  'alpine-meadow': ['bison', 'moose', 'deer', 'horse', 'bear', 'fox'],
+  'badlands-mesa': ['bison', 'camel', 'kangaroo', 'horse', 'lion', 'wolf'],
+  rainforest: ['gorilla', 'tiger', 'panda', 'flamingo', 'crocodile', 'elephant', 'deer'],
+  farmland: ['cow', 'horse', 'deer', 'bison', 'fox'],
+  desert: ['camel', 'kangaroo', 'wolf', 'deer'],
+  mountains: ['bear', 'moose', 'wolf', 'bison', 'deer', 'horse'],
+  tundra: ['penguin', 'seal', 'bear', 'moose', 'wolf', 'fox'],
   canyon: ['deer', 'wolf', 'lion', 'horse'],
 };
 
@@ -1101,10 +1350,22 @@ function resolveCoatColor(species: LandSpecies, biome: InfiniteBiomeKind, seedId
       return ['#74787c', '#64686d', '#807d78', '#5e6267'][vary];
     case 'lion':
       return biome === 'rainforest'
-        ? ['#d69e4a', '#c98f3a', '#dfb05e', '#b87f32'][vary] // Jungle big cat
+        ? ['#d69e4a', '#c98f3a', '#dfb05e', '#b87f32'][vary]
         : ['#d9a65a', '#c89448', '#e2b46b', '#bf8a40'][vary];
     case 'zebra':
-      return ['#ffffff', '#f8f8f5', '#f4f2ee', '#fcfcfc'][vary];
+    case 'panda':
+    case 'tiger':
+    case 'flamingo':
+    case 'fox':
+      return '#ffffff';
+    case 'kangaroo':
+      return ['#b87344', '#a86538', '#c68252', '#9a5a30'][vary];
+    case 'moose':
+      return ['#4a3224', '#3d281c', '#573b2b', '#432d20'][vary];
+    case 'bison':
+      return ['#3f2b1e', '#332217', '#4c3425', '#2e1e14'][vary];
+    case 'seal':
+      return ['#64748b', '#475569', '#94a3b8', '#526071'][vary];
     case 'wolf':
       if (biome === 'tundra') return ['#e5ebf0', '#d8e0e8', '#f1f5f9', '#cbd5e1'][vary];
       if (biome === 'desert') return ['#d4a46a', '#c49258', '#deb47e', '#b8864c'][vary];
@@ -1125,12 +1386,12 @@ function resolveCoatColor(species: LandSpecies, biome: InfiniteBiomeKind, seedId
 }
 
 function resolveBirdColor(biome: InfiniteBiomeKind, seedIdx: number): string {
-  if (biome === 'ocean') return ['#f8fafc', '#e2e8f0', '#cbd5e1', '#f1f5f9'][seedIdx % 4];
-  if (biome === 'rainforest') {
+  if (biome === 'ocean' || biome === 'coral-atoll') return ['#f8fafc', '#e2e8f0', '#cbd5e1', '#f1f5f9'][seedIdx % 4];
+  if (biome === 'rainforest' || biome === 'cherry-blossom') {
     return ['#ef4444', '#22c55e', '#3b82f6', '#eab308', '#f97316', '#ec4899'][seedIdx % 6];
   }
   if (biome === 'savanna') return ['#f8fafc', '#d97706', '#334155', '#fb7185'][seedIdx % 4];
-  if (biome === 'canyon' || biome === 'mountains') {
+  if (biome === 'canyon' || biome === 'badlands-mesa' || biome === 'mountains') {
     return ['#4b3629', '#33261d', '#6b4f3a', '#261c15'][seedIdx % 4];
   }
   if (biome === 'tundra') return '#f1f5f9';
@@ -1162,10 +1423,18 @@ const SPECIES_RIG_SPEC: Record<
   gorilla: { hipY: 0.96, legScaleY: 0.96, legThickness: 1.48, legXOff: 0.44, frontZOff: 0.42, rearZOff: -0.34, hasLegs: true },
   crocodile: { hipY: 0.2, legScaleY: 0.2, legThickness: 1.0, legXOff: 0.3, frontZOff: 0.4, rearZOff: -0.4, hasLegs: false },
   penguin: { hipY: 0.2, legScaleY: 0.2, legThickness: 1.0, legXOff: 0.15, frontZOff: 0, rearZOff: 0, hasLegs: false },
+  flamingo: { hipY: 0.98, legScaleY: 0.98, legThickness: 0.42, legXOff: 0.1, frontZOff: 0.04, rearZOff: -0.04, hasLegs: true },
+  kangaroo: { hipY: 0.88, legScaleY: 0.88, legThickness: 0.92, legXOff: 0.22, frontZOff: 0.26, rearZOff: -0.32, hasLegs: true },
+  panda: { hipY: 0.86, legScaleY: 0.84, legThickness: 1.52, legXOff: 0.36, frontZOff: 0.52, rearZOff: -0.52, hasLegs: true },
+  moose: { hipY: 1.42, legScaleY: 1.4, legThickness: 1.12, legXOff: 0.28, frontZOff: 0.62, rearZOff: -0.64, hasLegs: true },
+  fox: { hipY: 0.52, legScaleY: 0.52, legThickness: 0.68, legXOff: 0.14, frontZOff: 0.34, rearZOff: -0.36, hasLegs: true },
+  tiger: { hipY: 0.9, legScaleY: 0.88, legThickness: 1.18, legXOff: 0.25, frontZOff: 0.54, rearZOff: -0.58, hasLegs: true },
+  bison: { hipY: 1.18, legScaleY: 1.16, legThickness: 1.42, legXOff: 0.36, frontZOff: 0.64, rearZOff: -0.64, hasLegs: true },
+  seal: { hipY: 0.15, legScaleY: 0.15, legThickness: 1.0, legXOff: 0.2, frontZOff: 0, rearZOff: 0, hasLegs: false },
 };
 
 /**
- * TerraFlightEngine High-Density Procedural Wildlife System (760+ GPU-instanced animals, 22 species!):
+ * TerraFlightEngine High-Density Procedural Wildlife System (840+ GPU-instanced animals, 30 species!):
  * - Dynamic per-species compact instance counts (`mesh.count = activeIdx`) keep Quest 3 GPU cost minimal!
  * - Every animal uses organic procedural fur/hide micro-texturing (`textures.animalHide`) + vertex patterns.
  */
@@ -1174,7 +1443,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
   public readonly totalCount: number;
   public activeCount = 0;
 
-  private readonly BIRD_COUNT = 148;
+  private readonly BIRD_COUNT = 168;
   private readonly SHARK_COUNT = 26;
   private readonly ORCA_COUNT = 18;
   private readonly DOLPHIN_COUNT = 32;
@@ -1184,7 +1453,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
   private readonly FISH_SCHOOL_COUNT = 14;
   private readonly FISH_PER_SCHOOL = 22;
   private readonly FISH_COUNT = 308;
-  private readonly LAND_COUNT = 220;
+  private readonly LAND_COUNT = 280;
 
   private birdGeos: { body: THREE.BufferGeometry; leftWing: THREE.BufferGeometry; rightWing: THREE.BufferGeometry };
   private birdMat: THREE.MeshStandardMaterial;
@@ -1600,15 +1869,13 @@ export class WildlifeManager implements WildlifeSystemHandle {
     if (rule.urbanExclusionRadius > 0) {
       const nearestHub = ctx.getNearestHubAt(x, z);
       const hubId = nearestHub.dest.id;
-      if (URBAN_HUB_IDS.has(hubId)) {
+      const plazaRadius = WILDERNESS_PLAZA_RADIUS[hubId];
+      if (plazaRadius === undefined) {
         if (nearestHub.distance < rule.urbanExclusionRadius) {
           return false;
         }
-      } else {
-        const plazaRadius = WILDERNESS_PLAZA_RADIUS[hubId] ?? 0;
-        if (plazaRadius > 0 && nearestHub.distance < plazaRadius) {
-          return false;
-        }
+      } else if (plazaRadius > 0 && nearestHub.distance < plazaRadius) {
+        return false;
       }
     }
 

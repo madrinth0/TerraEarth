@@ -1555,17 +1555,19 @@ export function createCosmicSystem(): CosmicSystemHandle {
     cameraPos: THREE.Vector3,
     landedPlanet: PlanetId
   ) => {
-    const y = cameraPos.y;
+    const y = Math.max(0, cameraPos.y);
+    // Smooth logarithmic altitude curve from 0m ground -> 50,000m+ space (zero hard skybox swaps!)
+    const logAlt = Math.log10(1 + y / 180) / Math.log10(1 + 50000 / 180);
     const spaceFactor =
       landedPlanet !== 'earth'
-        ? THREE.MathUtils.clamp((y - 1200) / 1400, 0, 1)
-        : THREE.MathUtils.clamp((y - 1200) / 1600, 0, 1);
+        ? THREE.MathUtils.clamp(Math.pow(THREE.MathUtils.clamp(logAlt, 0, 1), 1.35), 0, 1)
+        : THREE.MathUtils.clamp(Math.pow(THREE.MathUtils.clamp(logAlt, 0, 1), 1.45), 0, 1);
 
-    group.visible = spaceFactor > 0.02;
+    group.visible = spaceFactor > 0.015;
     starField.position.copy(cameraPos);
     starMat.opacity = spaceFactor * 0.94;
 
-    earthGlobe.visible = landedPlanet === 'earth' && y > 1700 && y < 120000;
+    earthGlobe.visible = landedPlanet === 'earth' && y > 1800 && y < 120000;
     earthGlobe.position.x = cameraPos.x * 0.85;
     earthGlobe.position.z = cameraPos.z * 0.85;
     earthSphere.rotation.y = elapsed * 0.015;

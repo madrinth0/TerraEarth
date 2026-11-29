@@ -101,8 +101,9 @@ void main() {
   float elev = dir.y;
   float cosTheta = clamp(dot(dir, sunDir), -1.0, 1.0);
 
-  // Flight-altitude atmospheric thinning (subtle stratospheric cobalt darkening as you climb)
-  float altThin = clamp(uCameraAltitude / 2600.0, 0.0, 1.0);
+  // Logarithmic flight-altitude atmospheric thinning (0m ground -> 50,000m+ space, zero hard skybox swaps)
+  float logAlt = clamp(log(1.0 + max(0.0, uCameraAltitude) / 180.0) / log(1.0 + 50000.0 / 180.0), 0.0, 1.0);
+  float altThin = clamp(mix(logAlt, uSpaceFactor, 0.5), 0.0, 1.0);
 
   // Optical air mass approximation along view ray
   float posElev = max(elev, 0.0);
@@ -181,6 +182,16 @@ void main() {
   vec4 wp = modelMatrix * vec4(position, 1.0);
   wp.y += (sin(wp.x * 0.045 + uTime * 0.85) * 0.25 + cos(wp.z * 0.038 - uTime * 0.7) * 0.2) * uWaveScale;
   vWorldPos = wp.xyz;
+
+  // Subtle Planetary Horizon Curvature matching terrain/urban vertex shaders
+  vec2 horizDelta = wp.xz - cameraPosition.xz;
+  float horizDist = length(horizDelta);
+  if (horizDist > 1680.0 && cameraPosition.y > 240.0) {
+    float curveDist = horizDist - 1680.0;
+    float altScale = smoothstep(240.0, 2800.0, cameraPosition.y);
+    wp.y -= (curveDist * curveDist) * 0.0000048 * altScale;
+  }
+
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
 `;
@@ -284,9 +295,12 @@ void main() {
   float broadSpec = pow(max(dot(N, H), 0.0), 14.0) * 0.24 * dayLight;
   vec3 sunColor = mix(vec3(1.0, 0.72, 0.42), vec3(1.0, 0.96, 0.88), clamp(uSunDir.y * 2.5, 0.0, 1.0));
 
-  float foam = smoothstep(0.62, 0.92, wave.z) * max(0.0, uWaveScale - 1.15) * 0.30 * detailAtten + length(rainGrad) * 0.12;
+  // Animated cellular wave-crest whitecaps & shoreline surf lace
+  float foamLace = sin(vWorldPos.x * 0.38 + uTime * 1.4 + wave.z * 3.2) * cos(vWorldPos.z * 0.34 - uTime * 1.1);
+  float crestFoam = smoothstep(0.46, 0.84, wave.z + foamLace * 0.18) * (0.14 + 0.28 * max(0.0, uWaveScale - 0.85)) * detailAtten;
+  float foam = crestFoam + length(rainGrad) * 0.14;
   vec3 col = mix(waterBody, skyRefl, clamp(0.16 + fresnel * 0.76, 0.0, 0.92));
-  col += sunColor * (specSharp * 1.9 + broadSpec) + vec3(foam);
+  col += sunColor * (specSharp * 1.9 + broadSpec) + vec3(0.92, 0.97, 1.0) * foam * dayLight;
 
   // Flight-view Rayleigh + Mie aerial perspective over distant ocean
   float cosT = clamp(dot(viewDir, L), -1.0, 1.0);
@@ -351,24 +365,13 @@ export function createAtmosphereSystem(
   veilMesh.frustumCulled = false;
   group.add(veilMesh);
 
-  const sunLight = new THREE.DirectionalLight('#ffe4bc', 2.4);
+  // Quest 3-Safe Lighting: warm directional sun (#ffeedd) + warm HemisphereLight (#fff5e4 sky / #4a4238 ground), no real-time shadow maps
+  const sunLight = new THREE.DirectionalLight('#ffeedd', 2.4);
   sunLight.position.set(420, 260, 480);
-  if (!isSoftwareGl) {
-    sunLight.castShadow = true;
-    sunLight.shadow.mapSize.set(2048, 2048);
-    const d = 520;
-    sunLight.shadow.camera.left = -d;
-    sunLight.shadow.camera.right = d;
-    sunLight.shadow.camera.top = d;
-    sunLight.shadow.camera.bottom = -d;
-    sunLight.shadow.camera.near = 20;
-    sunLight.shadow.camera.far = 1600;
-    sunLight.shadow.bias = -0.0005;
-    sunLight.shadow.normalBias = 0.04;
-  }
+  sunLight.castShadow = false;
   group.add(sunLight);
 
-  const hemiLight = new THREE.HemisphereLight('#8cb8f0', '#2b2628', 0.95);
+  const hemiLight = new THREE.HemisphereLight('#fff5e4', '#4a4238', 1.05);
   group.add(hemiLight);
 
   const rimLight = new THREE.DirectionalLight('#7db4ff', 0.55);
@@ -587,6 +590,8 @@ export function createAtmosphereSystem(
   let activeCloudCount = 125;
   let baseFogDensity = 0.00036;
   let baseSunIntensity = 2.4;
+  let baseHemiIntensity = 1.05;
+  let baseScatterStrength = 0.78;
   let planetOverride: PlanetAtmosphereOverride | null = null;
   let lastConfig: AtmosphereConfig | null = null;
   let lastUniforms: UrbanShaderUniforms | null = null;
@@ -758,13 +763,13 @@ export function createAtmosphereSystem(
         _fogCol.lerp(new THREE.Color('#cbd5e1'), 0.58);
       }
 
-      _sunCol.set('#fff8ec');
-      _sunCol.lerp(new THREE.Color('#ffae63'), goldenFactor * 0.9);
+      _sunCol.set('#ffeedd');
+      _sunCol.lerp(new THREE.Color('#ffb56b'), goldenFactor * 0.72);
       _sunCol.lerp(new THREE.Color('#3b5a94'), nightFactor);
     }
 
-    _hemiSky.copy(_zenith).lerp(new THREE.Color('#9ec5f8'), 0.4 * (1 - nightFactor));
-    _hemiGnd.copy(_ground).lerp(new THREE.Color('#423632'), goldenFactor * 0.5);
+    _hemiSky.set('#fff5e4').lerp(_zenith, 0.22).lerp(new THREE.Color('#1a2844'), nightFactor);
+    _hemiGnd.set('#4a4238').lerp(_ground, 0.25).lerp(new THREE.Color('#0b0f19'), nightFactor);
 
     skyUniforms.uSunDir.value.copy(_sunVec);
     skyUniforms.uZenithColor.value.copy(_zenith);
@@ -809,15 +814,17 @@ export function createAtmosphereSystem(
               ? 0.75
               : 1.0;
 
+    baseScatterStrength = scatter;
     sunLight.position.copy(_sunVec).multiplyScalar(750);
     sunLight.color.copy(_sunCol);
     baseSunIntensity =
-      THREE.MathUtils.lerp(2.7, 0.45, planetOverride ? 0.1 : nightFactor) * sunWeatherDim;
+      THREE.MathUtils.lerp(2.55, 0.45, planetOverride ? 0.1 : nightFactor) * sunWeatherDim;
     sunLight.intensity = baseSunIntensity;
 
     hemiLight.color.copy(_hemiSky);
     hemiLight.groundColor.copy(_hemiGnd);
-    hemiLight.intensity = THREE.MathUtils.lerp(1.05, 0.4, planetOverride ? 0.15 : nightFactor);
+    baseHemiIntensity = THREE.MathUtils.lerp(1.08, 0.4, planetOverride ? 0.15 : nightFactor);
+    hemiLight.intensity = baseHemiIntensity;
 
     rimLight.intensity = THREE.MathUtils.lerp(0.55, 0.3, nightFactor);
 
@@ -869,28 +876,46 @@ export function createAtmosphereSystem(
     spaceFactor = 0,
     groundFloorY = 0
   ) => {
+    // Continuous logarithmic altitude curve (0m ground -> 50,000m+ space)
+    const camAlt = Math.max(0, cameraPos.y);
+    const logAltCurve = THREE.MathUtils.clamp(
+      Math.log10(1 + camAlt / 180) / Math.log10(1 + 50000 / 180),
+      0,
+      1
+    );
+    const smoothSpace = THREE.MathUtils.clamp(Math.max(spaceFactor, Math.pow(logAltCurve, 1.4)), 0, 1);
+
     skyMesh.position.copy(cameraPos);
     skyUniforms.uTime.value = elapsed;
-    skyUniforms.uSpaceFactor.value = spaceFactor;
-    skyUniforms.uCameraAltitude.value = Math.max(0, cameraPos.y);
+    skyUniforms.uSpaceFactor.value = smoothSpace;
+    skyUniforms.uCameraAltitude.value = camAlt;
+
+    // Smoothly interpolate Rayleigh/Mie sky scattering & sun/hemisphere intensity across logarithmic altitude curve
+    const altScatter = baseScatterStrength * (1.0 - smoothSpace * 0.88);
+    skyUniforms.uScatterStrength.value = altScatter;
+    waterUniforms.uScatterStrength.value = altScatter;
+
+    const spaceSunBoost = THREE.MathUtils.lerp(1.0, 1.18, smoothSpace);
+    const spaceHemiAtten = THREE.MathUtils.lerp(1.0, 0.32, smoothSpace);
+    hemiLight.intensity = baseHemiIntensity * spaceHemiAtten;
 
     if (veilMesh.visible) {
       veilMesh.position.copy(cameraPos);
     }
 
     // Dynamic thunderstorm sheet lightning!
-    if (effectiveWeather === 'storm' && spaceFactor < 0.4 && !planetOverride) {
+    if (effectiveWeather === 'storm' && smoothSpace < 0.4 && !planetOverride) {
       if (elapsed >= nextLightningAt) {
         lightningFlash = 0.85 + Math.random() * 0.35;
         nextLightningAt = elapsed + 3.2 + Math.random() * 5.8;
       }
       lightningFlash = Math.max(0, lightningFlash - 0.08);
       skyUniforms.uLightning.value = lightningFlash;
-      sunLight.intensity = baseSunIntensity + lightningFlash * 2.6;
+      sunLight.intensity = baseSunIntensity * spaceSunBoost + lightningFlash * 2.6;
     } else {
       lightningFlash = 0;
       skyUniforms.uLightning.value = 0;
-      sunLight.intensity = baseSunIntensity;
+      sunLight.intensity = baseSunIntensity * spaceSunBoost;
     }
 
     // Update GPU Procedural Particle Weather System (Rain, Snow, Volumetric Fog, Sand)
@@ -904,14 +929,15 @@ export function createAtmosphereSystem(
       _zenith,
       skyUniforms.uNightFactor.value,
       lightningFlash,
-      spaceFactor,
+      smoothSpace,
       groundFloorY
     );
 
-    // Sync smoothly-damped live weather & scattering uniforms into water & all urban/terrain shaders!
+    // Smoothly interpolate scene.fog density across the logarithmic altitude curve (0m -> 50,000m+ space)
     const veilFogBoost = 1 + veilIntensity * 4.5;
+    const logFogAtten = Math.pow(1 - logAltCurve, 2.35);
     const dynamicFogDensity =
-      baseFogDensity * (0.82 + lastLiveWeather.fog * 0.72) * Math.pow(1 - spaceFactor, 2.2) * veilFogBoost;
+      baseFogDensity * (0.82 + lastLiveWeather.fog * 0.72) * logFogAtten * veilFogBoost;
     fog.density = dynamicFogDensity;
     waterUniforms.uFogDensity.value = dynamicFogDensity;
     waterUniforms.uRainIntensity.value = lastLiveWeather.rain;
@@ -921,10 +947,11 @@ export function createAtmosphereSystem(
       lastUniforms.uUfRainIntensity.value = lastLiveWeather.rain;
       lastUniforms.uUfSnowCover.value = lastLiveWeather.snowCover;
       lastUniforms.uUfFogDensity.value = dynamicFogDensity;
-      lastUniforms.uUfSpaceFactor.value = spaceFactor;
+      lastUniforms.uUfScatterStrength.value = altScatter;
+      lastUniforms.uUfSpaceFactor.value = smoothSpace;
     }
 
-    waterMesh.visible = currentWaterEnabled && hasWater && spaceFactor < 0.72 && !planetOverride;
+    waterMesh.visible = currentWaterEnabled && hasWater && smoothSpace < 0.88 && !planetOverride;
     waterMesh.position.set(cameraPos.x, waterLevel, cameraPos.z);
     waterUniforms.uTime.value = elapsed;
 

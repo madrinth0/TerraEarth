@@ -1,7 +1,8 @@
 import type { DestinationConfig } from '../types';
+import { WORLD_CITIES_ATLAS } from './worldCitiesAtlas';
 
 /**
- * 16 Iconic Global Cities, Countries & Natural Wonders existing simultaneously on ONE
+ * 124 Iconic Global Cities, Countries & Natural Wonders existing simultaneously on ONE
  * continuous, infinite procedural Earth! Fly far in any direction (without teleporting!)
  * across oceans, rainforests, savannas, deserts, arctic tundras, mountains & canyons
  * to arrive naturally at any region in the world.
@@ -390,6 +391,7 @@ export const DESTINATIONS: DestinationConfig[] = [
       { x: -210, y: 115, z: -180, radius: 26, label: 'North Shore Glide' },
     ],
   },
+  ...WORLD_CITIES_ATLAS,
 ];
 
 export function getDestinationById(id: string): DestinationConfig {

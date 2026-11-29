@@ -294,6 +294,16 @@ export function applyUrbanFidelityShader(
       ufWorldPosition = modelMatrix * ufWorldPosition;
       vUfWorldPos = ufWorldPosition.xyz;
 
+      // Subtle Planetary Horizon Curvature past 1680m when flying high (zero near-field sag on city ground slabs)
+      vec2 ufHorizDelta = ufWorldPosition.xz - cameraPosition.xz;
+      float ufHorizDist = length(ufHorizDelta);
+      if (ufHorizDist > 1680.0 && cameraPosition.y > 240.0) {
+        float ufCurveDist = ufHorizDist - 1680.0;
+        float ufAltScale = smoothstep(240.0, 2800.0, cameraPosition.y);
+        ufWorldPosition.y -= (ufCurveDist * ufCurveDist) * 0.0000048 * ufAltScale;
+        gl_Position = projectionMatrix * viewMatrix * ufWorldPosition;
+      }
+
       vec3 ufObjNormal = objectNormal;
       #ifdef USE_INSTANCING
         ufObjNormal = mat3( instanceMatrix ) * ufObjNormal;
@@ -549,7 +559,7 @@ export function applyUrbanFidelityShader(
               ufAnalyticNudge += (ufWallT * edgeX + ufWallB * edgeY) * 0.12 * uUfFacadeRelief * ufFacadeMask * ufNearLod;
             }
 
-            ufRoughMod = mix(isBrick > 0.5 ? 0.90 : 0.80, 0.07, ufGlassMask * uUfGlassReflectivity);
+            ufRoughMod = mix(isBrick > 0.5 ? 0.90 : 0.84, 0.07, ufGlassMask * uUfGlassReflectivity);
             ufMetalMod = mix(0.05, 0.58 * uUfGlassReflectivity, ufGlassMask) + (1.0 - inWindow) * ufFacadeMask * isCurtainWall * 0.28;
           }
         }
@@ -561,7 +571,7 @@ export function applyUrbanFidelityShader(
           float gravelBorder = smoothstep(0.06, 0.0, min(min(roofCell.x, 1.0 - roofCell.x), min(roofCell.y, 1.0 - roofCell.y)));
           vec3 roofDetail = mix(finalRgb * (0.78 + 0.36 * roofGrain) * (1.0 - 0.14 * gravelBorder), vec3(0.50, 0.54, 0.58), hvac * 0.45);
           finalRgb = mix(finalRgb, roofDetail, ufRoofMask * uUfMicroDetail * 0.78);
-          ufRoughMod = 0.86;
+          ufRoughMod = 0.88;
           ufMetalMod = hvac * 0.28;
         }
         // ==================== BRANCH 3: STREETS / PLAZAS ====================
@@ -570,7 +580,7 @@ export function applyUrbanFidelityShader(
           float stoneGrain = ufNearLod > 0.05 ? ufFbm2(vUfWorldPos.xz * 0.38) : ufNoise(vUfWorldPos.xz * 0.20);
           vec3 streetDetail = finalRgb * (0.84 + 0.30 * stoneGrain);
           finalRgb = mix(finalRgb, streetDetail, ufStreetMask * uUfMicroDetail * 0.68);
-          ufRoughMod = 0.56 + 0.26 * stoneGrain;
+          ufRoughMod = 0.82 + 0.12 * stoneGrain;
           ufMetalMod = 0.02;
         }
         // ==================== BRANCH 4: NATURAL FOLIAGE ====================
@@ -628,7 +638,7 @@ export function applyUrbanFidelityShader(
           float snowMask = ufUpMask * smoothstep(0.30, 0.70, snowNoise + uUfSnowCover * 0.58 - 0.16) * uUfSnowCover;
           vec3 snowCol = vec3(0.91, 0.95, 0.99);
           finalRgb = mix(finalRgb, snowCol, snowMask * 0.84);
-          ufRoughMod = mix(ufRoughMod, 0.74, snowMask * 0.55);
+          ufRoughMod = mix(ufRoughMod, 0.84, snowMask * 0.55);
         }
 
         diffuseColor.rgb = finalRgb;
@@ -640,9 +650,10 @@ export function applyUrbanFidelityShader(
       '#include <roughnessmap_fragment>',
       `#include <roughnessmap_fragment>
       if (ufApplyMask > 0.5) {
-        roughnessFactor = clamp(mix(roughnessFactor, ufRoughMod, 0.86), 0.035, 0.98);
+        float minRough = mix(0.80, 0.05, max(ufGlassMask, max(ufPuddleMask, ufWetSurfaceMask * 0.85)));
+        roughnessFactor = clamp(mix(roughnessFactor, ufRoughMod, 0.86), minRough, 0.95);
       } else if (uUfSplitMode > 0.5) {
-        roughnessFactor = 0.94;
+        roughnessFactor = 0.90;
       }`
     );
 
@@ -716,18 +727,30 @@ export function applyWeatherSurfaceShader(
       '#include <common>',
       `#include <common>
       varying vec3 vUfWorldPos;
-      varying vec3 vUfWorldNormal;`
+      varying vec3 vUfWorldNormal;
+      varying vec2 vWsUv;`
     );
 
     shader.vertexShader = shader.vertexShader.replace(
       '#include <project_vertex>',
       `#include <project_vertex>
+      vWsUv = uv;
       vec4 wsWorldPos = vec4( transformed, 1.0 );
       #ifdef USE_INSTANCING
         wsWorldPos = instanceMatrix * wsWorldPos;
       #endif
       wsWorldPos = modelMatrix * wsWorldPos;
       vUfWorldPos = wsWorldPos.xyz;
+
+      // Subtle Planetary Horizon Curvature past 1680m when flying high (zero near-field sag on city ground slabs)
+      vec2 wsHorizDelta = wsWorldPos.xz - cameraPosition.xz;
+      float wsHorizDist = length(wsHorizDelta);
+      if (wsHorizDist > 1680.0 && cameraPosition.y > 240.0) {
+        float wsCurveDist = wsHorizDist - 1680.0;
+        float wsAltScale = smoothstep(240.0, 2800.0, cameraPosition.y);
+        wsWorldPos.y -= (wsCurveDist * wsCurveDist) * 0.0000048 * wsAltScale;
+        gl_Position = projectionMatrix * viewMatrix * wsWorldPos;
+      }
 
       vec3 wsObjNormal = objectNormal;
       #ifdef USE_INSTANCING
@@ -742,6 +765,7 @@ export function applyWeatherSurfaceShader(
       uniform float uWsPuddleBias;
       uniform float uWsAllowSnow;
       uniform float uWsIsRoad;
+      varying vec2 vWsUv;
       ${SHARED_WEATHER_SCATTER_GLSL}`
     );
 
@@ -769,6 +793,29 @@ export function applyWeatherSurfaceShader(
       float wsSlopeAccent = (1.0 - wsUp) * (ufNoise(vUfWorldPos.xz * 0.07 + vUfWorldPos.y * 0.05) - 0.45) * 0.14;
       float wsMacroDetail = wsMacroField + wsMidMottle + wsCloseGrain + wsSlopeAccent;
       diffuseColor.rgb *= clamp(1.0 + wsMacroDetail * (1.0 - uWsIsRoad * 0.72), 0.78, 1.22);
+
+      // Slope-based cliff rock strata & high-altitude alpine scree/snow transitions on natural terrain
+      if (uWsIsRoad < 0.5) {
+        float cliffMask = clamp(1.0 - smoothstep(0.45, 0.86, wsN.y), 0.0, 1.0);
+        if (cliffMask > 0.04) {
+          float strata = sin(vUfWorldPos.y * 0.42 + ufNoise(vUfWorldPos.xz * 0.035) * 4.5) * 0.5 + 0.5;
+          vec3 cliffRockCol = mix(vec3(0.42, 0.39, 0.35), vec3(0.58, 0.52, 0.45), strata);
+          diffuseColor.rgb = mix(diffuseColor.rgb, cliffRockCol, cliffMask * 0.62);
+        }
+        if (uWsAllowSnow > 0.5 && vUfWorldPos.y > 110.0) {
+          float altSnow = smoothstep(110.0, 175.0, vUfWorldPos.y + (ufNoise(vUfWorldPos.xz * 0.03) - 0.5) * 28.0) * wsUp;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.95, 0.99), altSnow * 0.82);
+        }
+      } else {
+        // Continuous UV-mapped road markings (dashed center line & crisp outer shoulder edge lines) on highway ribbons
+        float roadDistFade = 1.0 - smoothstep(180.0, 420.0, wsCamDist);
+        if (roadDistFade > 0.02 && vWsUv.x > 0.02 && vWsUv.x < 0.98) {
+          float centerLine = (1.0 - smoothstep(0.0, 0.022, abs(vWsUv.x - 0.5))) * step(0.38, fract(vWsUv.y * 3.0));
+          float edgeLine = (1.0 - smoothstep(0.0, 0.018, abs(abs(vWsUv.x - 0.5) - 0.43)));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95, 0.76, 0.22), centerLine * 0.82 * roadDistFade);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.94, 0.96), edgeLine * 0.72 * roadDistFade);
+        }
+      }
 
       float wsWetDistFade = smoothstep(720.0, 340.0, wsCamDist);
       if (uUfWetness > 0.01 && wsWetDistFade > 0.005) {
@@ -812,12 +859,13 @@ export function applyWeatherSurfaceShader(
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <roughnessmap_fragment>',
       `#include <roughnessmap_fragment>
+      roughnessFactor = clamp(roughnessFactor, 0.80, 0.95);
       if (wsWetMask > 0.01) {
-        roughnessFactor = mix(roughnessFactor, uWsIsRoad > 0.5 ? 0.16 : 0.28, wsWetMask * 0.75);
-        roughnessFactor = mix(roughnessFactor, 0.035, wsPuddleMask * 0.92);
+        roughnessFactor = mix(roughnessFactor, uWsIsRoad > 0.5 ? 0.18 : 0.32, wsWetMask * 0.72);
+        roughnessFactor = mix(roughnessFactor, 0.045, wsPuddleMask * 0.90);
       }
       if (wsSnowMask > 0.01) {
-        roughnessFactor = mix(roughnessFactor, 0.72, wsSnowMask * 0.6);
+        roughnessFactor = mix(roughnessFactor, 0.85, wsSnowMask * 0.6);
       }`
     );
 

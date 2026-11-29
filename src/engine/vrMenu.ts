@@ -788,23 +788,12 @@ export class VrInteractiveMenu {
       });
 
       this.drawButton(
-        'toggle_vignette',
+        'toggle_snap',
         624,
         contentY + 198,
-        180,
+        376,
         46,
-        `Vignette: ${snap.vrConfig.comfortVignette ? 'ON' : 'OFF'}`,
-        snap.vrConfig.comfortVignette,
-        '#f59e0b',
-        () => cb.onChangeVrConfig({ ...snap.vrConfig, comfortVignette: !snap.vrConfig.comfortVignette })
-      );
-      this.drawButton(
-        'toggle_snap',
-        818,
-        contentY + 198,
-        182,
-        46,
-        snap.vrConfig.snapTurn ? 'Turn: 30° Snap' : 'Turn: Smooth',
+        snap.vrConfig.snapTurn ? 'Turn Mode: 30° Snap Turn' : 'Turn Mode: Smooth Turn',
         snap.vrConfig.snapTurn,
         '#f59e0b',
         () => cb.onChangeVrConfig({ ...snap.vrConfig, snapTurn: !snap.vrConfig.snapTurn })

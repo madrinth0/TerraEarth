@@ -32,7 +32,13 @@ export type InfiniteBiomeKind =
   | 'desert'
   | 'ocean'
   | 'megacity'
-  | 'mountains';
+  | 'mountains'
+  | 'cherry-blossom'
+  | 'redwood-forest'
+  | 'mediterranean'
+  | 'coral-atoll'
+  | 'alpine-meadow'
+  | 'badlands-mesa';
 
 import type { InteriorArchetype } from '../types';
 
@@ -101,6 +107,21 @@ function fbm2D(x: number, z: number, octaves = 3): number {
     norm += amp;
     amp *= 0.5;
     freq *= 2.04;
+  }
+  return sum / norm;
+}
+
+function ridgedFbm2D(x: number, z: number, octaves = 3): number {
+  let sum = 0;
+  let amp = 0.5;
+  let freq = 1;
+  let norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    const n = 1.0 - Math.abs(valueNoise2D(x * freq, z * freq) * 2.0 - 1.0);
+    sum += n * n * amp;
+    norm += amp;
+    amp *= 0.5;
+    freq *= 2.08;
   }
   return sum / norm;
 }
@@ -203,6 +224,10 @@ const ALPS_ORIGIN = DESTINATIONS.find((d) => d.id === 'swiss-alps')?.worldOrigin
 const WALL_ORIGIN = DESTINATIONS.find((d) => d.id === 'great-wall')?.worldOrigin ?? [16400, 600];
 const REYKJAVIK_ORIGIN = DESTINATIONS.find((d) => d.id === 'reykjavik')?.worldOrigin ?? [2000, -4800];
 const DUBAI_ORIGIN = DESTINATIONS.find((d) => d.id === 'dubai')?.worldOrigin ?? [13200, 6200];
+const TOKYO_ORIGIN = DESTINATIONS.find((d) => d.id === 'tokyo')?.worldOrigin ?? [18800, 2200];
+const SF_ORIGIN = DESTINATIONS.find((d) => d.id === 'san-francisco')?.worldOrigin ?? [-5200, 1400];
+const ROME_ORIGIN = DESTINATIONS.find((d) => d.id === 'rome')?.worldOrigin ?? [8200, 1200];
+const ATHENS_ORIGIN = DESTINATIONS.find((d) => d.id === 'athens')?.worldOrigin ?? [9800, 2600];
 
 const BIOME_LABELS: Record<InfiniteBiomeKind, string> = {
   suburbs: 'Metro Suburbs & Parks',
@@ -217,23 +242,39 @@ const BIOME_LABELS: Record<InfiniteBiomeKind, string> = {
   ocean: 'Coastal Archipelago & Ocean',
   megacity: 'Procedural Metropolis',
   mountains: 'Alpine Peaks & Pine Valleys',
+  'cherry-blossom': 'Sakura Cherry Blossom Valleys',
+  'redwood-forest': 'Giant Coastal Redwood Groves',
+  mediterranean: 'Mediterranean Olive & Cypress Hills',
+  'coral-atoll': 'Turquoise Coral Atoll & Lagoons',
+  'alpine-meadow': 'Highland Wildflower Meadows',
+  'badlands-mesa': 'Terracotta Badlands & Hoodoo Mesas',
 };
 
 /**
- * Classifies any (worldX, worldZ) across the infinite continuous Earth into 12 rich biomes!
+ * Classifies any (worldX, worldZ) across the infinite continuous Earth into 18 rich biomes!
  */
 export function sampleInfiniteBiome(worldX: number, worldZ: number): InfiniteBiomeKind {
   if (Math.hypot(worldX - CANYON_ORIGIN[0], worldZ - CANYON_ORIGIN[1]) < 2350) return 'canyon';
   if (Math.hypot(worldX - GIZA_ORIGIN[0], worldZ - GIZA_ORIGIN[1]) < 2150) return 'desert';
   if (Math.hypot(worldX - DUBAI_ORIGIN[0], worldZ - DUBAI_ORIGIN[1]) < 2100) return 'desert';
   if (Math.hypot(worldX - RIO_ORIGIN[0], worldZ - RIO_ORIGIN[1]) < 2200) return 'rainforest';
-  if (Math.hypot(worldX - ALPS_ORIGIN[0], worldZ - ALPS_ORIGIN[1]) < 2200) return 'mountains';
+  const dAlps = Math.hypot(worldX - ALPS_ORIGIN[0], worldZ - ALPS_ORIGIN[1]);
+  if (dAlps < 1950) return 'mountains';
+  if (dAlps < 2550) return 'alpine-meadow';
   if (Math.hypot(worldX - WALL_ORIGIN[0], worldZ - WALL_ORIGIN[1]) < 2200) return 'mountains';
   if (Math.hypot(worldX - REYKJAVIK_ORIGIN[0], worldZ - REYKJAVIK_ORIGIN[1]) < 2250) {
     return worldX > REYKJAVIK_ORIGIN[0] ? 'volcanic' : 'tundra';
   }
+  const dTokyo = Math.hypot(worldX - TOKYO_ORIGIN[0], worldZ - TOKYO_ORIGIN[1]);
+  if (dTokyo >= 1640 && dTokyo < 2450) return 'cherry-blossom';
+  const dSf = Math.hypot(worldX - SF_ORIGIN[0], worldZ - SF_ORIGIN[1]);
+  if (dSf >= 1640 && dSf < 2450) return 'redwood-forest';
+  const dRome = Math.hypot(worldX - ROME_ORIGIN[0], worldZ - ROME_ORIGIN[1]);
+  const dAthens = Math.hypot(worldX - ATHENS_ORIGIN[0], worldZ - ATHENS_ORIGIN[1]);
+  if ((dRome >= 1640 && dRome < 2450) || (dAthens >= 1640 && dAthens < 2450)) return 'mediterranean';
 
-  for (const d of DESTINATIONS) {
+  for (let i = 0; i < DESTINATIONS.length; i++) {
+    const d = DESTINATIONS[i];
     if (
       d.id === 'grand-canyon' ||
       d.id === 'giza' ||
@@ -245,63 +286,78 @@ export function sampleInfiniteBiome(worldX: number, worldZ: number): InfiniteBio
     ) {
       continue;
     }
-    const dist = Math.hypot(worldX - d.worldOrigin[0], worldZ - d.worldOrigin[1]);
+    const dx = Math.abs(worldX - d.worldOrigin[0]);
+    const dz = Math.abs(worldZ - d.worldOrigin[1]);
+    if (dx > 2250 || dz > 2250) continue;
+    const dist = Math.hypot(dx, dz);
     if (dist < 1640) return 'suburbs';
     if (dist < 2180) return 'farmland';
   }
 
-  // Infinite deterministic 12-biome climate + geology noise!
+  // Infinite deterministic 18-biome climate + geology noise!
   const continental = fbm2D(worldX * 0.0002 + 11.3, worldZ * 0.0002 - 7.1, 3);
   const heat = fbm2D(worldX * 0.00017 - 34.7, worldZ * 0.00017 + 19.2, 2);
   const moisture = fbm2D(worldX * 0.00019 + 47.9, worldZ * 0.00019 - 28.6, 2);
   const urban = fbm2D(worldX * 0.0004 + 82.1, worldZ * 0.0004 + 53.4, 2);
 
-  if (continental < 0.31) return 'ocean';
+  if (continental < 0.27) return 'ocean';
+  if (continental < 0.33) {
+    return heat > 0.56 ? 'coral-atoll' : 'ocean';
+  }
   if (continental > 0.74) {
     if (heat > 0.62) return 'volcanic';
-    if (heat > 0.48) return 'canyon';
+    if (heat > 0.51 && moisture < 0.44) return 'badlands-mesa';
+    if (heat > 0.47) return 'canyon';
     return 'mountains';
   }
+  if (continental > 0.67 && heat < 0.46) return 'alpine-meadow';
   if (heat < 0.28) return 'tundra';
   if (heat > 0.66) return moisture > 0.56 ? 'rainforest' : 'desert';
-  if (heat > 0.54 && moisture < 0.44) return 'savanna';
+  if (heat > 0.56 && moisture < 0.42) return 'savanna';
+  if (heat > 0.51 && moisture >= 0.42 && moisture < 0.53) return 'mediterranean';
   if (urban > 0.66 && continental > 0.43 && continental < 0.66) return 'megacity';
   if (urban > 0.55) return 'suburbs';
-  if (moisture > 0.64) return 'rainforest';
+  if (moisture > 0.66) return heat > 0.48 ? 'rainforest' : 'redwood-forest';
+  if (moisture > 0.56 && heat >= 0.38 && heat <= 0.52) return 'cherry-blossom';
   if (heat > 0.45) return 'farmland';
   return 'forest';
 }
 
 /**
- * 100% Continuous, C1-smooth planetary heightfield across ALL biomes & hero hubs!
+ * 100% Continuous, C1-smooth planetary heightfield across ALL 18 biomes & 124 hero hubs!
  * Every adjacent chunk edge evaluates the exact same continuous function — ZERO 100m cliff walls or gaps!
  */
 export function sampleInfiniteGroundHeight(worldX: number, worldZ: number): number {
-  // 1. Base continuous procedural Earth topography (smoothly blends ocean -> flatlands -> hills -> alpine peaks)
+  // 1. Base continuous procedural Earth topography (multi-octave ridged mountains + rolling valleys + atolls)
   const continental = fbm2D(worldX * 0.0002 + 11.3, worldZ * 0.0002 - 7.1, 3);
   const heat = fbm2D(worldX * 0.00017 - 34.7, worldZ * 0.00017 + 19.2, 2);
   const urban = fbm2D(worldX * 0.0004 + 82.1, worldZ * 0.0004 + 53.4, 2);
 
-  // Smooth ocean floor -> shoreline -> inland transition (no vertical cliff drop at continental=0.31!)
+  // Smooth ocean floor -> coral atoll ring -> shoreline -> inland transition
   const landMask = THREE.MathUtils.smoothstep(continental, 0.25, 0.37);
   const islandNoise = fbm2D(worldX * 0.0018, worldZ * 0.0018, 3);
-  const oceanBase = -8.5 + Math.max(0, islandNoise - 0.62) * 52;
+  const oceanBase = -8.5 + Math.max(0, islandNoise - 0.58) * 54;
 
-  // Gentle rolling hills + smooth alpine mountain amplification where continental > 0.68
+  // Multi-octave rolling hills + ridged tectonic alpine peaks & stepped mesa plateaus
   const roll = fbm2D(worldX * 0.00125 + 4.1, worldZ * 0.00125 - 2.7, 3);
-  const mtnWeight = THREE.MathUtils.smoothstep(continental, 0.66, 0.80);
-  const ridgeNoise = fbm2D(worldX * 0.00095 + 5, worldZ * 0.00095 - 9, 4);
-  const ridgeH = Math.pow(Math.max(0, ridgeNoise - 0.24), 1.6) * 265;
+  const mtnWeight = THREE.MathUtils.smoothstep(continental, 0.65, 0.79);
+  const ridgeNoise = ridgedFbm2D(worldX * 0.00085 + 5, worldZ * 0.00085 - 9, 4);
+  const ridgeH = Math.pow(Math.max(0, ridgeNoise - 0.18), 1.55) * 285;
 
-  // Urban valleys gently flatten toward 0.2m so procedural suburbs/megacities sit cleanly on level ground
+  // Urban valleys gently flatten toward 2.2m dry elevation so procedural suburbs/megacities never sit below water
   const urbanFlat =
     THREE.MathUtils.smoothstep(urban, 0.52, 0.62) *
-    THREE.MathUtils.smoothstep(continental, 0.36, 0.44) *
+    THREE.MathUtils.smoothstep(continental, 0.35, 0.43) *
     (1 - mtnWeight);
-  const tundraDepress = THREE.MathUtils.smoothstep(0.32, 0.22, heat) * THREE.MathUtils.smoothstep(0.36, 0.20, roll) * 4.2;
+  const tundraDepress =
+    THREE.MathUtils.smoothstep(0.32, 0.22, heat) * THREE.MathUtils.smoothstep(0.36, 0.2, roll) * 4.2;
 
-  let h = THREE.MathUtils.lerp(oceanBase, 0.6 + roll * 26 + ridgeH * mtnWeight - tundraDepress, landMask);
-  h = THREE.MathUtils.lerp(h, 0.2, urbanFlat * 0.92);
+  let h = THREE.MathUtils.lerp(
+    oceanBase,
+    1.8 + roll * 26 + ridgeH * mtnWeight - tundraDepress,
+    landMask
+  );
+  h = THREE.MathUtils.lerp(h, 2.2, urbanFlat * 0.92);
 
   // 2. Smoothly blend each hero region's signature terrain over a generous 650m transition skirt!
   const dCanyon = Math.hypot(worldX - CANYON_ORIGIN[0], worldZ - CANYON_ORIGIN[1]);
@@ -328,15 +384,31 @@ export function sampleInfiniteGroundHeight(worldX: number, worldZ: number): numb
     h = THREE.MathUtils.lerp(h, getGreatWallHeightAt(worldX - WALL_ORIGIN[0], worldZ - WALL_ORIGIN[1]), w);
   }
 
-  // Smoothly level approaches around all urban hubs so city aprons never meet a cliff wall!
-  for (const d of DESTINATIONS) {
+  // Smoothly level approaches around all 124 urban hubs AND guarantee a dry coastal terrace (>= 2.35m)
+  // throughout the suburb/farmland ring (1150m..2200m) so ZERO suburban houses or barns ever spawn in water!
+  for (let i = 0; i < DESTINATIONS.length; i++) {
+    const d = DESTINATIONS[i];
     if (d.id === 'grand-canyon' || d.id === 'giza' || d.id === 'swiss-alps' || d.id === 'great-wall') {
       continue;
     }
-    const dist = Math.hypot(worldX - d.worldOrigin[0], worldZ - d.worldOrigin[1]);
-    if (dist < 2250) {
-      const w = 1 - THREE.MathUtils.smoothstep(dist, 1250, 2250);
-      h = THREE.MathUtils.lerp(h, 0.0, w);
+    const dx = Math.abs(worldX - d.worldOrigin[0]);
+    const dz = Math.abs(worldZ - d.worldOrigin[1]);
+    if (dx > 2350 || dz > 2350) continue;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 2350) {
+      // Inside the flat city core (< 1060m), ground meets 0.0m cleanly; across the suburb/farmland belt (1180..2050m),
+      // ground is guaranteed to sit on a dry >= 2.45m coastal shelf above sea level (-2.2m)!
+      if (dist < 1060) {
+        h = 0.0;
+      } else {
+        const coreRise = THREE.MathUtils.smoothstep(dist, 1060, 1200);
+        const shelfTargetY = coreRise * 2.45;
+        const dryShelfH = Math.max(h, shelfTargetY);
+        const coreFlatten = 1 - THREE.MathUtils.smoothstep(dist, 1060, 1340);
+        const leveledH = THREE.MathUtils.lerp(dryShelfH, shelfTargetY, coreFlatten);
+        const outerBlend = THREE.MathUtils.smoothstep(dist, 1850, 2350);
+        h = THREE.MathUtils.lerp(leveledH, h, outerBlend);
+      }
     }
   }
 
@@ -384,8 +456,8 @@ export function createInfiniteWorld(
     const mat = new THREE.MeshStandardMaterial({
       color,
       map: map ?? null,
-      roughness: 0.62,
-      metalness: 0.2,
+      roughness: 0.84,
+      metalness: 0.14,
     });
     return applyUrbanFidelityShader(mat, uniforms, {
       isPhotogrammetryTile: false,
@@ -431,12 +503,22 @@ export function createInfiniteWorld(
     }),
     boulder: makeSurface(new THREE.MeshStandardMaterial({ map: textures.mountainRock, color: '#7a756c', roughness: 0.94 }), { puddleBias: 0.28 }),
     urbanPad: makeUrban('#303742', 0.0),
-    asphalt: makeSurface(new THREE.MeshStandardMaterial({ map: textures.asphalt, roughness: 0.78, metalness: 0.08 }), { isRoad: true, puddleBias: 0.72 }),
+    asphalt: makeSurface(
+      new THREE.MeshStandardMaterial({
+        map: textures.asphalt,
+        roughness: 0.88,
+        metalness: 0.05,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
+      { isRoad: true, puddleBias: 0.72 }
+    ),
     intersectionCap: makeSurface(
       new THREE.MeshStandardMaterial({
         map: textures.asphalt,
         color: '#343b45',
-        roughness: 0.82,
+        roughness: 0.88,
         polygonOffset: true,
         polygonOffsetFactor: -3,
         polygonOffsetUnits: -3,
@@ -445,12 +527,22 @@ export function createInfiniteWorld(
     ),
     crosswalk: new THREE.MeshStandardMaterial({
       color: '#f1f5f9',
-      roughness: 0.7,
+      roughness: 0.84,
       polygonOffset: true,
       polygonOffsetFactor: -4,
       polygonOffsetUnits: -4,
     }),
-    sidewalk: makeSurface(new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#8e96a0', roughness: 0.86 }), { puddleBias: 0.58 }),
+    sidewalk: makeSurface(
+      new THREE.MeshStandardMaterial({
+        map: textures.concrete,
+        color: '#8e96a0',
+        roughness: 0.88,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
+      { puddleBias: 0.58 }
+    ),
     towerShaft: makeUrban('#a6b2c0', 0.56),
     podium: makeUrban('#7e8792', 0.2, textures.concrete),
     brick: makeUrban('#b56e57', 0.14, textures.brick),
@@ -464,6 +556,15 @@ export function createInfiniteWorld(
     jungleFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#2b7d40', roughness: 0.84 }),
     acaciaFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#829c46', roughness: 0.88 }),
     pine: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#336d45', roughness: 0.88 }),
+    cherryBlossomFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#f9a8d4', roughness: 0.84 }),
+    redwoodFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#245836', roughness: 0.86 }),
+    cypressFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#5c7a3e', roughness: 0.86 }),
+    willowFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#5fa348', roughness: 0.85 }),
+    fernFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#3b823e', roughness: 0.86 }),
+    cactusFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#3d7844', roughness: 0.84 }),
+    wildflowerMat: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#ffffff', roughness: 0.82 }),
+    fungiMat: new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#ffffff', roughness: 0.78 }),
+    adobeHut: new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#c89d70', roughness: 0.93, metalness: 0.02 }),
     beaconLight: new THREE.MeshBasicMaterial({
       color: '#fbbf24',
       transparent: true,
@@ -495,8 +596,8 @@ export function createInfiniteWorld(
     new THREE.MeshStandardMaterial({
       map: textures.asphalt,
       color: '#464e59',
-      roughness: 0.78,
-      metalness: 0.06,
+      roughness: 0.88,
+      metalness: 0.05,
       polygonOffset: true,
       polygonOffsetFactor: -4,
       polygonOffsetUnits: -4,
@@ -813,64 +914,96 @@ export function createInfiniteWorld(
   if (wChassisInst.instanceColor) wChassisInst.instanceColor.needsUpdate = true;
   group.add(wChassisInst, wCabinInst, wHeadInst, wTailInst, wWheelInst);
 
-  // Continuous per-vertex biome surface color (100% seamless across chunk borders — ZERO 320m square patches!)
+  // Continuous per-vertex biome surface color with smooth 5-tap spatial alpha-blended splat transitions across biome boundaries (ZERO overlapping coplanar biome meshes!)
   const _tmpColA = new THREE.Color();
   const _tmpColB = new THREE.Color();
+  const _splatTapCol = new THREE.Color();
+  const evalBiomeBaseColor = (b: InfiniteBiomeKind, gx: number, gz: number, y: number, micro: number, target: THREE.Color) => {
+    if (b === 'canyon' || b === 'badlands-mesa') {
+      if (y < 26) target.set(b === 'badlands-mesa' ? '#8c4a32' : '#6e5344');
+      else if (y < 78) target.set(b === 'badlands-mesa' ? '#c8643c' : '#b45838');
+      else if (y < 140) target.set(b === 'badlands-mesa' ? '#df8a54' : '#d27b4b');
+      else if (y < 188) target.set('#dfb078');
+      else target.set('#a8845c');
+    } else if (b === 'volcanic') {
+      if (y < 32) target.set('#3f4248');
+      else if (y < 98) target.set('#303238');
+      else if (y < 152) target.set('#543f36');
+      else target.set('#803d26');
+    } else if (b === 'mountains') {
+      if (y < 24) target.set('#4c7d44');
+      else if (y < 84) target.set('#6b7565');
+      else if (y < 148) target.set('#868a90');
+      else target.set('#edf2f7');
+    } else if (b === 'alpine-meadow') {
+      target.set('#5e9c48').lerp(_tmpColA.set('#84b856'), micro * 0.65);
+    } else if (b === 'cherry-blossom') {
+      target.set('#558b46').lerp(_tmpColA.set('#78a65a'), micro * 0.58);
+    } else if (b === 'redwood-forest') {
+      target.set('#2c5230').lerp(_tmpColA.set('#4a5436'), micro * 0.62);
+    } else if (b === 'mediterranean') {
+      target.set('#8f9652').lerp(_tmpColA.set('#b8a468'), micro * 0.6);
+    } else if (b === 'coral-atoll') {
+      target.set('#e8d5a5').lerp(_tmpColA.set('#7ad6c8'), micro * 0.55);
+    } else if (b === 'desert') {
+      target.set('#e5c58e').lerp(_tmpColA.set('#cfa162'), micro * 0.65);
+    } else if (b === 'rainforest') {
+      target.set('#286430').lerp(_tmpColA.set('#3c7d36'), micro * 0.6);
+    } else if (b === 'savanna') {
+      target.set('#b8a454').lerp(_tmpColA.set('#8f8b42'), micro * 0.55);
+    } else if (b === 'tundra') {
+      target.set('#dce7f2').lerp(_tmpColA.set('#b8c7d8'), micro * 0.55);
+    } else if (b === 'farmland') {
+      const plotHash = hash2(Math.floor(gx / 86), Math.floor(gz / 86));
+      const rowStripe = Math.sin((plotHash > 0.5 ? gx : gz) * 0.34) * 0.055;
+      if (plotHash < 0.26) target.set('#4c7c34');
+      else if (plotHash < 0.52) target.set('#668c3e');
+      else if (plotHash < 0.74) target.set('#b89a48');
+      else if (plotHash < 0.88) target.set('#6e553b');
+      else target.set('#3d6b30');
+      target.offsetHSL(0, 0, rowStripe);
+    } else if (b === 'megacity') {
+      target.set('#535d6a').lerp(_tmpColA.set('#667280'), micro * 0.45);
+    } else if (b === 'suburbs') {
+      target.set('#4b7b3e').lerp(_tmpColA.set('#648c4a'), micro * 0.55);
+    } else if (b === 'forest') {
+      target.set('#356832').lerp(_tmpColA.set('#4b7e3c'), micro * 0.65);
+    } else {
+      target.set('#cbb78d');
+    }
+  };
+
   const sampleSeamlessTerrainColor = (gx: number, gz: number, y: number, out: THREE.Color) => {
-    const b = sampleInfiniteBiome(gx, gz);
+    const bCenter = sampleInfiniteBiome(gx, gz);
     const micro = fbm2D(gx * 0.0085 + 13.7, gz * 0.0085 - 8.2);
     const fine = fbm2D(gx * 0.032 - 5.1, gz * 0.032 + 19.4);
 
-    if (b === 'canyon') {
-      if (y < 26) out.set('#6e5344');
-      else if (y < 78) out.set('#b45838');
-      else if (y < 140) out.set('#d27b4b');
-      else if (y < 188) out.set('#dfb078');
-      else out.set('#a8845c');
-    } else if (b === 'volcanic') {
-      if (y < 32) out.set('#3f4248');
-      else if (y < 98) out.set('#303238');
-      else if (y < 152) out.set('#543f36');
-      else out.set('#803d26');
-    } else if (b === 'mountains') {
-      if (y < 24) out.set('#4c7d44');
-      else if (y < 84) out.set('#6b7565');
-      else if (y < 148) out.set('#868a90');
-      else out.set('#edf2f7');
-    } else if (b === 'desert') {
-      out.set('#e5c58e').lerp(_tmpColA.set('#cfa162'), micro * 0.65);
-    } else if (b === 'rainforest') {
-      out.set('#286430').lerp(_tmpColA.set('#3c7d36'), micro * 0.6);
-    } else if (b === 'savanna') {
-      out.set('#b8a454').lerp(_tmpColA.set('#8f8b42'), micro * 0.55);
-    } else if (b === 'tundra') {
-      out.set('#dce7f2').lerp(_tmpColA.set('#b8c7d8'), micro * 0.55);
-    } else if (b === 'farmland') {
-      // Rich aerial patchwork crop fields (emerald pasture, golden wheat, plowed dark earth, clover!)
-      const plotHash = hash2(Math.floor(gx / 86), Math.floor(gz / 86));
-      const rowStripe = Math.sin((plotHash > 0.5 ? gx : gz) * 0.34) * 0.055;
-      if (plotHash < 0.26) out.set('#4c7c34');       // lush green pasture
-      else if (plotHash < 0.52) out.set('#668c3e');  // young meadow grass
-      else if (plotHash < 0.74) out.set('#b89a48');  // sunlit golden wheat field
-      else if (plotHash < 0.88) out.set('#6e553b');  // rich plowed loam soil
-      else out.set('#3d6b30');                       // deep clover hedgerow field
-      out.offsetHSL(0, 0, rowStripe);
-    } else if (b === 'megacity') {
-      out.set('#535d6a').lerp(_tmpColA.set('#667280'), micro * 0.45);
-    } else if (b === 'suburbs') {
-      out.set('#4b7b3e').lerp(_tmpColA.set('#648c4a'), micro * 0.55);
-    } else if (b === 'forest') {
-      out.set('#356832').lerp(_tmpColA.set('#4b7e3c'), micro * 0.65);
-    } else {
-      // Coastal sand & shallow shoal transition right at sea level
-      out.set('#cbb78d');
+    // 5-tap spatial splat blending across biome borders (78m blend kernel) so adjacent biomes dissolve smoothly into one another
+    evalBiomeBaseColor(bCenter, gx, gz, y, micro, out);
+    const splatR = 78.0;
+    const bN = sampleInfiniteBiome(gx, gz - splatR);
+    const bS = sampleInfiniteBiome(gx, gz + splatR);
+    const bE = sampleInfiniteBiome(gx + splatR, gz);
+    const bW = sampleInfiniteBiome(gx - splatR, gz);
+
+    if (bN !== bCenter || bS !== bCenter || bE !== bCenter || bW !== bCenter) {
+      let accR = out.r * 2.0;
+      let accG = out.g * 2.0;
+      let accB = out.b * 2.0;
+      for (const nb of [bN, bS, bE, bW]) {
+        evalBiomeBaseColor(nb, gx, gz, y, micro, _splatTapCol);
+        accR += _splatTapCol.r;
+        accG += _splatTapCol.g;
+        accB += _splatTapCol.b;
+      }
+      out.setRGB(accR / 6.0, accG / 6.0, accB / 6.0);
     }
 
     // True coastal beach sand ONLY right at ocean shoreline (y < 0.55m, NEVER over dry inland plains or farmland!)
-    if (y < 0.55 && b !== 'megacity' && b !== 'tundra' && b !== 'farmland' && b !== 'suburbs') {
+    if (y < 0.55 && bCenter !== 'megacity' && bCenter !== 'tundra' && bCenter !== 'farmland' && bCenter !== 'suburbs') {
       const sandT = THREE.MathUtils.clamp((0.55 - y) / 1.45, 0, 1);
       out.lerp(_tmpColB.set('#d8c294'), sandT * 0.72);
-    } else if (y < -0.5 && b !== 'tundra') {
+    } else if (y < -0.5 && bCenter !== 'tundra') {
       const shoalT = THREE.MathUtils.clamp((-0.5 - y) / 1.2, 0, 1);
       out.lerp(_tmpColB.set('#c4b082'), shoalT * 0.8);
     }
@@ -917,7 +1050,7 @@ export function createInfiniteWorld(
   }
 
   // Helper: check if world point (x, z) is too close to any global winding highway corridor
-  const isNearGlobalHighway = (x: number, z: number, clearance = 15): boolean => {
+  const isNearGlobalHighway = (x: number, z: number, clearance = 16): boolean => {
     const nearEvenCx = Math.round(x / (CHUNK_SIZE * 2)) * 2;
     const roadX = nearEvenCx * CHUNK_SIZE + getGlobalCorridorOffset(z, nearEvenCx);
     if (Math.abs(x - roadX) < clearance) return true;
@@ -925,6 +1058,24 @@ export function createInfiniteWorld(
     const nearEvenCz = Math.round(z / (CHUNK_SIZE * 2)) * 2;
     const roadZ = nearEvenCz * CHUNK_SIZE + getGlobalCorridorOffset(x, nearEvenCz);
     if (Math.abs(z - roadZ) < clearance) return true;
+    return false;
+  };
+
+  // Helper: check both global highways AND local chunk roads (for suburbs/megacity chunks where odd chunks also carry streets)
+  const isNearAnyRoadInChunk = (
+    x: number,
+    z: number,
+    cx: number,
+    cz: number,
+    hasOddChunkRoads: boolean,
+    clearance = 18
+  ): boolean => {
+    if (isNearGlobalHighway(x, z, clearance)) return true;
+    if (hasOddChunkRoads) {
+      const localRoadX = cx * CHUNK_SIZE + getGlobalCorridorOffset(z, cx);
+      const localRoadZ = cz * CHUNK_SIZE + getGlobalCorridorOffset(x, cz);
+      if (Math.abs(x - localRoadX) < clearance || Math.abs(z - localRoadZ) < clearance) return true;
+    }
     return false;
   };
 
@@ -957,49 +1108,62 @@ export function createInfiniteWorld(
 
     if (
       biome === 'canyon' ||
+      biome === 'badlands-mesa' ||
       biome === 'desert' ||
       biome === 'mountains' ||
+      biome === 'alpine-meadow' ||
       biome === 'forest' ||
+      biome === 'cherry-blossom' ||
+      biome === 'redwood-forest' ||
+      biome === 'mediterranean' ||
       biome === 'rainforest' ||
       biome === 'savanna' ||
       biome === 'tundra' ||
       biome === 'volcanic'
     ) {
-      const segs = biome === 'canyon' || biome === 'mountains' || biome === 'volcanic' ? 24 : 18;
+      const segs =
+        biome === 'canyon' || biome === 'badlands-mesa' || biome === 'mountains' || biome === 'volcanic' ? 24 : 18;
       const { mesh, geo } = buildHeightfieldMesh(wx0, wz0, segs, biome);
       disposableGeos.push(geo);
       cg.add(mesh);
 
-      // LARGE DENSE TREE & JUNGLE CLUSTERS (high aerial detail + individual multi-tier trunks/canopies at 90fps!)
+      // LARGE DENSE TREE & JUNGLE CLUSTERS across all forested & highland biomes (90fps InstancedMesh!)
       if (
         biome === 'forest' ||
+        biome === 'cherry-blossom' ||
+        biome === 'redwood-forest' ||
+        biome === 'mediterranean' ||
+        biome === 'alpine-meadow' ||
         biome === 'rainforest' ||
         biome === 'savanna' ||
         biome === 'mountains' ||
         biome === 'tundra' ||
-        biome === 'canyon'
+        biome === 'canyon' ||
+        biome === 'badlands-mesa'
       ) {
         const treeTarget =
           biome === 'rainforest'
             ? 210
-            : biome === 'forest'
-              ? 145
-              : biome === 'mountains'
-                ? 88
-                : biome === 'savanna'
-                  ? 56
-                  : biome === 'tundra'
-                    ? 34
-                    : 26;
+            : biome === 'redwood-forest'
+              ? 165
+              : biome === 'forest' || biome === 'cherry-blossom'
+                ? 145
+                : biome === 'mountains' || biome === 'mediterranean'
+                  ? 88
+                  : biome === 'alpine-meadow' || biome === 'savanna'
+                    ? 56
+                    : biome === 'tundra'
+                      ? 34
+                      : 26;
 
         // Generate 4–7 dense grove/jungle cluster centers inside the chunk so trees form realistic natural forests!
-        const groveCount = biome === 'rainforest' ? 7 : biome === 'forest' ? 5 : 4;
+        const groveCount = biome === 'rainforest' || biome === 'redwood-forest' ? 7 : biome === 'forest' || biome === 'cherry-blossom' ? 5 : 4;
         const groves: Array<{ x: number; z: number; r: number }> = [];
         for (let g = 0; g < groveCount; g++) {
           groves.push({
             x: wx0 + (rand() - 0.5) * (CHUNK_SIZE - 55),
             z: wz0 + (rand() - 0.5) * (CHUNK_SIZE - 55),
-            r: biome === 'rainforest' ? 42 + rand() * 44 : 28 + rand() * 36,
+            r: biome === 'rainforest' || biome === 'redwood-forest' ? 42 + rand() * 44 : 28 + rand() * 36,
           });
         }
 
@@ -1022,25 +1186,37 @@ export function createInfiniteWorld(
 
           const ty = sampleInfiniteGroundHeight(tx, tz);
           if (ty < 0.8) continue;
-          if (biome === 'canyon' && ty < 178) continue;
+          if ((biome === 'canyon' || biome === 'badlands-mesa') && ty < 178) continue;
           if (biome === 'mountains' && (ty < 4 || ty > 128)) continue;
           if (biome === 'tundra' && ty < 0.6) continue;
 
-          const isEmergent = biome === 'rainforest' && rand() < 0.24;
+          const isEmergent = (biome === 'rainforest' || biome === 'redwood-forest') && rand() < 0.32;
           const baseScale =
-            biome === 'rainforest'
+            biome === 'redwood-forest'
               ? isEmergent
-                ? 1.85 + rand() * 0.95
-                : 1.05 + rand() * 0.72
-              : biome === 'forest'
-                ? 0.92 + rand() * 0.85
-                : 0.82 + rand() * 0.68;
+                ? 2.25 + rand() * 1.15
+                : 1.45 + rand() * 0.85
+              : biome === 'rainforest'
+                ? isEmergent
+                  ? 1.85 + rand() * 0.95
+                  : 1.05 + rand() * 0.72
+                : biome === 'forest' || biome === 'cherry-blossom'
+                  ? 0.92 + rand() * 0.85
+                  : 0.82 + rand() * 0.68;
           tPositions.push({
             x: tx,
             y: ty,
             z: tz,
             s: baseScale,
-            tall: baseScale * (isEmergent ? 1.25 + rand() * 0.35 : 0.85 + rand() * 0.45),
+            tall:
+              baseScale *
+              (biome === 'redwood-forest'
+                ? 1.75 + rand() * 0.55
+                : biome === 'mediterranean'
+                  ? 1.45 + rand() * 0.4
+                  : isEmergent
+                    ? 1.25 + rand() * 0.35
+                    : 0.85 + rand() * 0.45),
           });
         }
 
@@ -1048,17 +1224,23 @@ export function createInfiniteWorld(
           const canopyGeo =
             biome === 'savanna'
               ? organicTrees.acaciaCanopy
-              : biome === 'forest' || biome === 'rainforest'
+              : biome === 'forest' || biome === 'rainforest' || biome === 'cherry-blossom'
                 ? organicTrees.broadCanopy
                 : organicTrees.pineCanopy;
           const canopyMat =
-            biome === 'rainforest'
-              ? sharedMats.jungleFoliage
-              : biome === 'savanna'
-                ? sharedMats.acaciaFoliage
-                : biome === 'forest'
-                  ? sharedMats.foliage
-                  : sharedMats.pine;
+            biome === 'cherry-blossom'
+              ? sharedMats.cherryBlossomFoliage
+              : biome === 'redwood-forest'
+                ? sharedMats.redwoodFoliage
+                : biome === 'mediterranean'
+                  ? sharedMats.cypressFoliage
+                  : biome === 'rainforest'
+                    ? sharedMats.jungleFoliage
+                    : biome === 'savanna'
+                      ? sharedMats.acaciaFoliage
+                      : biome === 'forest'
+                        ? sharedMats.foliage
+                        : sharedMats.pine;
 
           const trunks = new THREE.InstancedMesh(organicTrees.trunk, sharedMats.trunk, tPositions.length);
           const leaves = new THREE.InstancedMesh(canopyGeo, canopyMat, tPositions.length);
@@ -1081,9 +1263,14 @@ export function createInfiniteWorld(
           leaves.computeBoundingSphere();
           cg.add(trunks, leaves);
 
-          // Macro Undergrowth & Thick Canopy Cluster Mounds in Rainforest & Forest (lush unbroken canopy when flying fast & high!)
-          if (biome === 'rainforest' || biome === 'forest') {
-            const moundCount = biome === 'rainforest' ? 32 : 16;
+          // Macro Undergrowth & Thick Canopy Cluster Mounds in Rainforest, Redwood, Cherry Blossom & Forest
+          if (
+            biome === 'rainforest' ||
+            biome === 'redwood-forest' ||
+            biome === 'cherry-blossom' ||
+            biome === 'forest'
+          ) {
+            const moundCount = biome === 'rainforest' ? 32 : 18;
             const mounds = new THREE.InstancedMesh(canopyClusterGeo, canopyMat, moundCount);
             let mPlaced = 0;
             for (let m = 0; m < moundCount; m++) {
@@ -1093,7 +1280,7 @@ export function createInfiniteWorld(
               if (isNearGlobalHighway(mx, mz, 22)) continue;
               const my = sampleInfiniteGroundHeight(mx, mz);
               if (my < 1.0) continue;
-              const ms = biome === 'rainforest' ? 0.9 + rand() * 1.1 : 0.7 + rand() * 0.85;
+              const ms = biome === 'rainforest' || biome === 'redwood-forest' ? 0.9 + rand() * 1.1 : 0.7 + rand() * 0.85;
               dummy.position.set(mx, my + 2.8 * ms, mz);
               dummy.rotation.set(0, rand() * Math.PI * 2, 0);
               dummy.scale.set(ms * 1.35, ms * 0.65, ms * 1.25);
@@ -1109,37 +1296,191 @@ export function createInfiniteWorld(
             mounds.computeBoundingSphere();
             cg.add(mounds);
           }
+          // Understory Ferns, Shrubs, Wildflowers, Weeping Willows & Woodland Fungi Colonies
+          const fernTarget =
+            biome === 'rainforest' || biome === 'redwood-forest'
+              ? 52
+              : biome === 'forest' || biome === 'cherry-blossom' || biome === 'alpine-meadow'
+                ? 36
+                : 20;
+          const ferns = new THREE.InstancedMesh(organicTrees.fernShrubCluster, sharedMats.fernFoliage, fernTarget);
+          let fernPlaced = 0;
+          for (let f = 0; f < fernTarget * 2 && fernPlaced < fernTarget; f++) {
+            const fx = wx0 + (rand() - 0.5) * (CHUNK_SIZE - 22);
+            const fz = wz0 + (rand() - 0.5) * (CHUNK_SIZE - 22);
+            if (isNearGlobalHighway(fx, fz, 16)) continue;
+            const fy = sampleInfiniteGroundHeight(fx, fz);
+            if (fy < 0.9 || ((biome === 'canyon' || biome === 'badlands-mesa') && fy < 178)) continue;
+            const fs = 0.75 + rand() * 0.95;
+            dummy.position.set(fx, fy - 0.08, fz);
+            dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+            dummy.scale.set(fs, fs * (0.8 + rand() * 0.4), fs);
+            dummy.updateMatrix();
+            ferns.setMatrixAt(fernPlaced, dummy.matrix);
+            col.set('#4d9444').offsetHSL((rand() - 0.5) * 0.07, (rand() - 0.5) * 0.12, (rand() - 0.5) * 0.16);
+            ferns.setColorAt(fernPlaced, col);
+            fernPlaced++;
+          }
+          if (fernPlaced > 0) {
+            ferns.count = fernPlaced;
+            ferns.instanceMatrix.needsUpdate = true;
+            if (ferns.instanceColor) ferns.instanceColor.needsUpdate = true;
+            ferns.computeBoundingSphere();
+            cg.add(ferns);
+          }
+
+          // Woodland Fungi & Mushroom Colonies (Fly-agaric red, golden chanterelle, forest porcini, violet mycena)
+          if (
+            biome === 'rainforest' ||
+            biome === 'redwood-forest' ||
+            biome === 'forest' ||
+            biome === 'cherry-blossom' ||
+            biome === 'alpine-meadow' ||
+            biome === 'tundra'
+          ) {
+            const fungiTarget = biome === 'rainforest' || biome === 'redwood-forest' ? 34 : 24;
+            const fungiInst = new THREE.InstancedMesh(organicTrees.fungiMushroomCluster, sharedMats.fungiMat, fungiTarget);
+            const fungiPalette = ['#d93829', '#e59e24', '#9c623c', '#a855f7', '#e07a5f', '#38bdf8', '#f4a261'];
+            let fnPlaced = 0;
+            for (let f = 0; f < fungiTarget * 2 && fnPlaced < fungiTarget; f++) {
+              const gr = groves[f % groves.length];
+              const fx = gr.x + (rand() - 0.5) * gr.r * 1.15;
+              const fz = gr.z + (rand() - 0.5) * gr.r * 1.15;
+              if (isNearGlobalHighway(fx, fz, 15)) continue;
+              const fy = sampleInfiniteGroundHeight(fx, fz);
+              if (fy < 0.8) continue;
+              const fs = 0.7 + rand() * 1.15;
+              dummy.position.set(fx, fy - 0.04, fz);
+              dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+              dummy.scale.setScalar(fs);
+              dummy.updateMatrix();
+              fungiInst.setMatrixAt(fnPlaced, dummy.matrix);
+              col.set(fungiPalette[f % fungiPalette.length]).offsetHSL((rand() - 0.5) * 0.04, 0, (rand() - 0.5) * 0.12);
+              fungiInst.setColorAt(fnPlaced, col);
+              fnPlaced++;
+            }
+            if (fnPlaced > 0) {
+              fungiInst.count = fnPlaced;
+              fungiInst.instanceMatrix.needsUpdate = true;
+              if (fungiInst.instanceColor) fungiInst.instanceColor.needsUpdate = true;
+              fungiInst.computeBoundingSphere();
+              cg.add(fungiInst);
+            }
+          }
+
+          // Wildflower & Meadow Blossom Patches
+          if (
+            biome === 'alpine-meadow' ||
+            biome === 'cherry-blossom' ||
+            biome === 'forest' ||
+            biome === 'mediterranean' ||
+            biome === 'savanna'
+          ) {
+            const flowerTarget = biome === 'alpine-meadow' || biome === 'cherry-blossom' ? 42 : 26;
+            const flowers = new THREE.InstancedMesh(organicTrees.wildflowerPatch, sharedMats.wildflowerMat, flowerTarget);
+            const bloomPalette = ['#f472b6', '#facc15', '#c084fc', '#fb7185', '#60a5fa', '#fb923c', '#a3e635'];
+            let flPlaced = 0;
+            for (let f = 0; f < flowerTarget * 2 && flPlaced < flowerTarget; f++) {
+              const fx = wx0 + (rand() - 0.5) * (CHUNK_SIZE - 24);
+              const fz = wz0 + (rand() - 0.5) * (CHUNK_SIZE - 24);
+              if (isNearGlobalHighway(fx, fz, 15)) continue;
+              const fy = sampleInfiniteGroundHeight(fx, fz);
+              if (fy < 0.9) continue;
+              const fs = 0.8 + rand() * 0.9;
+              dummy.position.set(fx, fy - 0.04, fz);
+              dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+              dummy.scale.setScalar(fs);
+              dummy.updateMatrix();
+              flowers.setMatrixAt(flPlaced, dummy.matrix);
+              col.set(bloomPalette[f % bloomPalette.length]).offsetHSL((rand() - 0.5) * 0.04, 0, (rand() - 0.5) * 0.1);
+              flowers.setColorAt(flPlaced, col);
+              flPlaced++;
+            }
+            if (flPlaced > 0) {
+              flowers.count = flPlaced;
+              flowers.instanceMatrix.needsUpdate = true;
+              if (flowers.instanceColor) flowers.instanceColor.needsUpdate = true;
+              flowers.computeBoundingSphere();
+              cg.add(flowers);
+            }
+          }
         }
       }
 
-      // Weathered Natural Boulders scattered across Savanna, Mountains, Volcanic & Canyon plateaus
-      if (biome === 'savanna' || biome === 'volcanic' || biome === 'mountains' || biome === 'desert') {
-        const rockCount = 12;
+      // Desert Saguaro Cacti & Spiny Agave Succulents across Desert, Badlands, Canyon & Savanna
+      if (biome === 'desert' || biome === 'badlands-mesa' || biome === 'canyon' || biome === 'savanna') {
+        const cactusTarget = biome === 'desert' ? 34 : 20;
+        const cacti = new THREE.InstancedMesh(organicTrees.desertCactusAgave, sharedMats.cactusFoliage, cactusTarget);
+        let cPlaced = 0;
+        for (let i = 0; i < cactusTarget * 2 && cPlaced < cactusTarget; i++) {
+          const cxPos = wx0 + (rand() - 0.5) * (CHUNK_SIZE - 28);
+          const czPos = wz0 + (rand() - 0.5) * (CHUNK_SIZE - 28);
+          if (isNearGlobalHighway(cxPos, czPos, 17)) continue;
+          const cyPos = sampleInfiniteGroundHeight(cxPos, czPos);
+          if (cyPos < 1.2 || ((biome === 'canyon' || biome === 'badlands-mesa') && cyPos < 175)) continue;
+          const cs = 0.75 + rand() * 0.85;
+          dummy.position.set(cxPos, cyPos - 0.15, czPos);
+          dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+          dummy.scale.setScalar(cs);
+          dummy.updateMatrix();
+          cacti.setMatrixAt(cPlaced, dummy.matrix);
+          col.set('#448248').offsetHSL((rand() - 0.5) * 0.05, (rand() - 0.5) * 0.1, (rand() - 0.5) * 0.14);
+          cacti.setColorAt(cPlaced, col);
+          cPlaced++;
+        }
+        if (cPlaced > 0) {
+          cacti.count = cPlaced;
+          cacti.instanceMatrix.needsUpdate = true;
+          if (cacti.instanceColor) cacti.instanceColor.needsUpdate = true;
+          cacti.computeBoundingSphere();
+          cg.add(cacti);
+        }
+      }
+
+      // Weathered Natural Boulders scattered across Savanna, Mountains, Badlands, Alpine Meadow, Volcanic & Desert (NEVER on roads!)
+      if (
+        biome === 'savanna' ||
+        biome === 'volcanic' ||
+        biome === 'mountains' ||
+        biome === 'badlands-mesa' ||
+        biome === 'alpine-meadow' ||
+        biome === 'desert'
+      ) {
+        const rockCount = biome === 'badlands-mesa' ? 18 : 12;
         const rocks = new THREE.InstancedMesh(boulderGeo, sharedMats.boulder, rockCount);
-        for (let i = 0; i < rockCount; i++) {
+        let rPlaced = 0;
+        for (let i = 0; i < rockCount * 2 && rPlaced < rockCount; i++) {
           const rx = wx0 + (rand() - 0.5) * (CHUNK_SIZE - 30);
           const rz = wz0 + (rand() - 0.5) * (CHUNK_SIZE - 30);
+          if (isNearGlobalHighway(rx, rz, 20)) continue;
           const ry = sampleInfiniteGroundHeight(rx, rz);
+          if (ry < 0.8) continue;
           const s = 0.65 + rand() * 1.65;
           dummy.position.set(rx, ry + s * 0.3, rz);
           dummy.rotation.set(rand() * 2, rand() * Math.PI * 2, rand() * 2);
-          dummy.scale.set(s * 1.2, s * 0.75, s);
+          dummy.scale.set(s * 1.2, biome === 'badlands-mesa' ? s * 1.85 : s * 0.75, s);
           dummy.updateMatrix();
-          rocks.setMatrixAt(i, dummy.matrix);
+          rocks.setMatrixAt(rPlaced, dummy.matrix);
+          rPlaced++;
         }
-        rocks.instanceMatrix.needsUpdate = true;
-        rocks.computeBoundingSphere();
-        cg.add(rocks);
+        if (rPlaced > 0) {
+          rocks.count = rPlaced;
+          rocks.instanceMatrix.needsUpdate = true;
+          rocks.computeBoundingSphere();
+          cg.add(rocks);
+        }
       }
 
-      // Glowing Volcanic Lava Fissures in high volcanic peaks!
+      // Glowing Volcanic Lava Fissures in high volcanic peaks (clear of roads!)
       if (biome === 'volcanic' && rand() < 0.65) {
         const lx = wx0 + (rand() - 0.5) * 120;
         const lz = wz0 + (rand() - 0.5) * 120;
-        const ly = sampleInfiniteGroundHeight(lx, lz);
-        const lavaPool = new THREE.Mesh(new THREE.CylinderGeometry(10, 14, 1.4, 9), sharedMats.lavaGlow);
-        lavaPool.position.set(lx, ly + 0.2, lz);
-        cg.add(lavaPool);
+        if (!isNearGlobalHighway(lx, lz, 24)) {
+          const ly = sampleInfiniteGroundHeight(lx, lz);
+          const lavaPool = new THREE.Mesh(new THREE.CylinderGeometry(10, 14, 1.4, 9), sharedMats.lavaGlow);
+          lavaPool.position.set(lx, ly + 0.2, lz);
+          cg.add(lavaPool);
+        }
       }
 
       // Floating Jagged Icebergs in submerged Arctic Tundra fjords!
@@ -1167,56 +1508,123 @@ export function createInfiniteWorld(
         }
       }
 
-      // Terraced Stucco Desert Villages on flat Sahara dunes (strictly outside Giza monument core + dry check!)
+      // Vernacular Desert Adobe & Thatch Huts in Desert/Savanna/Badlands vs Mediterranean Stucco Villas (strictly clear of roads & Giza!)
       const nearGizaCore = Math.hypot(wx0 - GIZA_ORIGIN[0], wz0 - GIZA_ORIGIN[1]) < 1180;
-      if (biome === 'desert' && !nearGizaCore && rand() < 0.35) {
-        const count = 8 + Math.floor(rand() * 8);
-        const houses = new THREE.InstancedMesh(archetypes.stuccoVilla, sharedMats.sandstoneBldg, count);
+      const isDesertHutBiome = biome === 'desert' || biome === 'savanna' || biome === 'badlands-mesa';
+      if ((isDesertHutBiome || biome === 'mediterranean') && !nearGizaCore && rand() < 0.45) {
+        const count = isDesertHutBiome ? 6 + Math.floor(rand() * 6) : 8 + Math.floor(rand() * 8);
+        const dwellingGeo = isDesertHutBiome ? archetypes.desertAdobeHut : archetypes.stuccoVilla;
+        const dwellingMat = isDesertHutBiome ? sharedMats.adobeHut : sharedMats.sandstoneBldg;
+        const houses = new THREE.InstancedMesh(dwellingGeo, dwellingMat, count);
+        const hutDoorPositions: Array<{ x: number; y: number; z: number; rotY: number }> = [];
         let hPlaced = 0;
-        for (let i = 0; i < count; i++) {
-          const bx = wx0 + (rand() - 0.5) * 190;
-          const bz = wz0 + (rand() - 0.5) * 190;
+        for (let i = 0; i < count * 2 && hPlaced < count; i++) {
+          const bx = wx0 + (rand() - 0.5) * 200;
+          const bz = wz0 + (rand() - 0.5) * 200;
+          if (isNearGlobalHighway(bx, bz, 26)) continue;
           const by = sampleInfiniteGroundHeight(bx, bz);
           const minCorner = Math.min(
             by,
-            sampleInfiniteGroundHeight(bx + 10, bz + 10),
-            sampleInfiniteGroundHeight(bx - 10, bz - 10),
-            sampleInfiniteGroundHeight(bx + 10, bz - 10),
-            sampleInfiniteGroundHeight(bx - 10, bz + 10)
+            sampleInfiniteGroundHeight(bx + 9, bz + 9),
+            sampleInfiniteGroundHeight(bx - 9, bz - 9),
+            sampleInfiniteGroundHeight(bx + 9, bz - 9),
+            sampleInfiniteGroundHeight(bx - 9, bz + 9)
           );
-          if (minCorner < 1.2) continue;
+          const maxCorner = Math.max(
+            by,
+            sampleInfiniteGroundHeight(bx + 9, bz + 9),
+            sampleInfiniteGroundHeight(bx - 9, bz - 9)
+          );
+          if (minCorner < 1.8 || maxCorner - minCorner > 3.6) continue;
           const rotY = rand() * Math.PI * 2;
-          const sw = 10 + rand() * 10;
-          const sh = 6.5 + rand() * 11;
-          const sd = 10 + rand() * 10;
-          dummy.position.set(bx, minCorner - 1.6, bz);
+          const sw = isDesertHutBiome ? 7.5 + rand() * 4.5 : 10 + rand() * 10;
+          const sh = isDesertHutBiome ? 4.4 + rand() * 2.2 : 6.5 + rand() * 11;
+          const sd = isDesertHutBiome ? 7.5 + rand() * 4.5 : 10 + rand() * 10;
+          dummy.position.set(bx, minCorner - 0.6, bz);
           dummy.rotation.set(0, rotY, 0);
-          dummy.scale.set(sw, sh + 1.6, sd);
+          dummy.scale.set(sw, sh + 0.6, sd);
           dummy.updateMatrix();
           houses.setMatrixAt(hPlaced, dummy.matrix);
-          col.set('#dfd0b6').offsetHSL((rand() - 0.5) * 0.04, (rand() - 0.5) * 0.12, (rand() - 0.5) * 0.14);
+          col
+            .set(biome === 'mediterranean' ? '#f5efe6' : '#cfa375')
+            .offsetHSL((rand() - 0.5) * 0.04, (rand() - 0.5) * 0.1, (rand() - 0.5) * 0.12);
           houses.setColorAt(hPlaced, col);
-          if (hPlaced < 2) {
+          if (hPlaced < 3) {
+            const doorX = bx + Math.sin(rotY) * (sd * 0.42);
+            const doorZ = bz + Math.cos(rotY) * (sd * 0.42);
+            hutDoorPositions.push({ x: doorX, y: by + 0.1, z: doorZ, rotY });
             portals.push({
-              id: hPlaced === 0 ? 'house' : 'cafe',
-              label: hPlaced === 0 ? `Sahara Courtyard Villa #${chunkSeedBase % 99}` : `Oasis Tea & Spice Market`,
-              worldPos: new THREE.Vector3(bx + Math.sin(rotY) * (sd * 0.52), by + 1.8, bz + Math.cos(rotY) * (sd * 0.52)),
+              id: hPlaced % 2 === 0 ? 'house' : 'cafe',
+              label:
+                biome === 'mediterranean'
+                  ? hPlaced % 2 === 0
+                    ? `Mediterranean Olive Villa #${chunkSeedBase % 99}`
+                    : `Aegean Terrace Taverna`
+                  : hPlaced % 2 === 0
+                    ? `Nomad Adobe Desert Hut #${(chunkSeedBase + hPlaced) % 99}`
+                    : `Oasis Mud-Brick Tea Hut`,
+              worldPos: new THREE.Vector3(bx + Math.sin(rotY) * (sd * 0.56), by + 1.6, bz + Math.cos(rotY) * (sd * 0.56)),
               triggerRadius: 8.5,
               seed: chunkSeedBase + hPlaced * 31,
             });
           }
           hPlaced++;
         }
-        houses.count = hPlaced;
-        houses.instanceMatrix.needsUpdate = true;
-        if (houses.instanceColor) houses.instanceColor.needsUpdate = true;
-        houses.computeBoundingSphere();
-        cg.add(houses);
+        if (hPlaced > 0) {
+          houses.count = hPlaced;
+          houses.instanceMatrix.needsUpdate = true;
+          if (houses.instanceColor) houses.instanceColor.needsUpdate = true;
+          houses.computeBoundingSphere();
+          cg.add(houses);
+        }
+        if (hutDoorPositions.length > 0) {
+          const hutDoors = new THREE.InstancedMesh(unitBox, doorGlowMat, hutDoorPositions.length);
+          hutDoorPositions.forEach((dm, idx) => {
+            dummy.position.set(dm.x, dm.y, dm.z);
+            dummy.rotation.set(0, dm.rotY, 0);
+            dummy.scale.set(1.6, 2.3, 0.3);
+            dummy.updateMatrix();
+            hutDoors.setMatrixAt(idx, dummy.matrix);
+          });
+          hutDoors.instanceMatrix.needsUpdate = true;
+          hutDoors.computeBoundingSphere();
+          cg.add(hutDoors);
+        }
       }
-    } else if (biome === 'ocean') {
-      const { mesh, geo } = buildHeightfieldMesh(wx0, wz0, 12, 'ocean');
+    } else if (biome === 'ocean' || biome === 'coral-atoll') {
+      const { mesh, geo } = buildHeightfieldMesh(wx0, wz0, 14, biome);
       disposableGeos.push(geo);
       cg.add(mesh);
+
+      // Palm trees & beach umbrellas on emergent dry Coral Atoll islands!
+      if (biome === 'coral-atoll') {
+        const palmPositions: Array<{ x: number; y: number; z: number; s: number }> = [];
+        for (let i = 0; i < 24; i++) {
+          const px = wx0 + (rand() - 0.5) * (CHUNK_SIZE - 30);
+          const pz = wz0 + (rand() - 0.5) * (CHUNK_SIZE - 30);
+          const py = sampleInfiniteGroundHeight(px, pz);
+          if (py >= 0.65) {
+            palmPositions.push({ x: px, y: py, z: pz, s: 0.85 + rand() * 0.55 });
+          }
+        }
+        if (palmPositions.length > 0) {
+          const trunks = new THREE.InstancedMesh(organicTrees.trunk, sharedMats.trunk, palmPositions.length);
+          const leaves = new THREE.InstancedMesh(organicTrees.acaciaCanopy, sharedMats.jungleFoliage, palmPositions.length);
+          palmPositions.forEach((p, idx) => {
+            dummy.position.set(p.x, p.y - 0.35, p.z);
+            dummy.rotation.set((rand() - 0.5) * 0.18, rand() * Math.PI * 2, (rand() - 0.5) * 0.18);
+            dummy.scale.set(p.s * 0.75, p.s * 1.25, p.s * 0.75);
+            dummy.updateMatrix();
+            trunks.setMatrixAt(idx, dummy.matrix);
+            leaves.setMatrixAt(idx, dummy.matrix);
+          });
+          trunks.instanceMatrix.needsUpdate = true;
+          leaves.instanceMatrix.needsUpdate = true;
+          trunks.computeBoundingSphere();
+          leaves.computeBoundingSphere();
+          cg.add(trunks, leaves);
+        }
+      }
     } else if (biome === 'farmland') {
       const { mesh, geo } = buildHeightfieldMesh(wx0, wz0, 14, 'farmland');
       disposableGeos.push(geo);
@@ -1299,56 +1707,79 @@ export function createInfiniteWorld(
         buildTerrainRoadRibbon(cg, disposableGeos, 'x', wx0, wz0, cz, 10.6, false, -CHUNK_SIZE * 0.5, CHUNK_SIZE * 0.5);
       }
 
-      // Deterministic recognizable roadside Real-World Venues in infinite suburbs & towns (with strict building exclusion radius!)
+      // Deterministic recognizable roadside Real-World Venues & Social Meetups in infinite suburbs & megacities!
       let venueClear: { x: number; z: number; r: number } | null = null;
-      if (centerY > 1.2 && hash2(cx * 3 + 11, cz * 5 + 17) > 0.52) {
-        const vx = wx0 + 62;
-        const vz = wz0 - 60;
-        const vy = sampleInfiniteGroundHeight(vx, vz);
-        const vyA = sampleInfiniteGroundHeight(vx + 18, vz + 18);
-        const vyB = sampleInfiniteGroundHeight(vx - 18, vz - 18);
-        if (vy > 1.4 && Math.abs(vyA - vy) < 2.2 && Math.abs(vyB - vy) < 2.2 && !isNearGlobalHighway(vx, vz, 30)) {
-          const venueKinds: RealWorldVenueKind[] = [
-            'starbucks',
-            'tesco',
-            'ikea',
-            'costco',
-            'gym',
-            'petrol-station',
-            'shopping-centre',
-            'parking-garage',
-            'diner',
-            'cinema',
-          ];
-          const chosen = venueKinds[Math.abs(cx * 7 + cz * 13) % venueKinds.length];
-          const venue = createRealWorldVenue(
-            {
-              kind: chosen,
-              x: vx,
-              z: vz,
-              rotY: 0,
-              roadAxis: 'x',
-              roadCoord: wz0,
-              seed: chunkSeedBase + 991,
-            },
-            textures,
-            uniforms
-          );
-          venue.group.position.y = vy - 0.04;
-          venue.group.traverse((obj) => {
-            const mesh = obj as THREE.Mesh;
-            if (mesh.geometry) disposableGeos.push(mesh.geometry);
-          });
-          cg.add(venue.group);
-          venueClear = { x: vx, z: vz, r: venue.clearCenter.r + 20 };
-          for (const vp of venue.portals) {
-            portals.push({
-              id: vp.id,
-              label: vp.label,
-              worldPos: new THREE.Vector3(vp.position.x, vy + 1.8, vp.position.z),
-              triggerRadius: 9.0,
-              seed: vp.seed ?? chunkSeedBase + 991,
+      if (centerY > 1.2 && hash2(cx * 3 + 11, cz * 5 + 17) > 0.42) {
+        // Test 4 candidate quadrant centers so the venue NEVER overlaps a winding global highway or local chunk street!
+        const candidateQuadrants: Array<[number, number]> = [
+          [78, -78],
+          [-78, 78],
+          [78, 78],
+          [-78, -78],
+        ];
+        for (const [qOx, qOz] of candidateQuadrants) {
+          const vx = wx0 + qOx;
+          const vz = wz0 + qOz;
+          if (isNearAnyRoadInChunk(vx, vz, cx, cz, true, 46)) continue;
+          const vy = sampleInfiniteGroundHeight(vx, vz);
+          const vyA = sampleInfiniteGroundHeight(vx + 18, vz + 18);
+          const vyB = sampleInfiniteGroundHeight(vx - 18, vz - 18);
+          if (vy > 1.8 && Math.abs(vyA - vy) < 2.2 && Math.abs(vyB - vy) < 2.2) {
+            const venueKinds: RealWorldVenueKind[] = [
+              'starbucks',
+              'mcdonalds',
+              'apple-store',
+              'tesco',
+              'ikea',
+              'costco',
+              'walmart',
+              'target',
+              '7-eleven',
+              'uniqlo',
+              'food-truck-meetup',
+              'farmers-market',
+              'skatepark-meetup',
+              'street-concert',
+              'transit-hub',
+              'gym',
+              'petrol-station',
+              'shopping-centre',
+              'parking-garage',
+              'diner',
+              'cinema',
+              'hospital',
+            ];
+            const chosen = venueKinds[Math.abs(cx * 7 + cz * 13) % venueKinds.length];
+            const venue = createRealWorldVenue(
+              {
+                kind: chosen,
+                x: vx,
+                z: vz,
+                rotY: 0,
+                roadAxis: 'x',
+                roadCoord: wz0,
+                seed: chunkSeedBase + 991,
+              },
+              textures,
+              uniforms
+            );
+            venue.group.position.y = vy - 0.04;
+            venue.group.traverse((obj) => {
+              const mesh = obj as THREE.Mesh;
+              if (mesh.geometry) disposableGeos.push(mesh.geometry);
             });
+            cg.add(venue.group);
+            venueClear = { x: vx, z: vz, r: venue.clearCenter.r + 22 };
+            for (const vp of venue.portals) {
+              portals.push({
+                id: vp.id,
+                label: vp.label,
+                worldPos: new THREE.Vector3(vp.position.x, vy + 1.8, vp.position.z),
+                triggerRadius: 9.0,
+                seed: vp.seed ?? chunkSeedBase + 991,
+              });
+            }
+            break;
           }
         }
       }
@@ -1380,14 +1811,11 @@ export function createInfiniteWorld(
         for (const qz of [-1, 1]) {
           const perQuad = Math.floor(bldgTarget / 4);
           for (let j = 0; j < perQuad && placed < bldgTarget; j++) {
-            const gx = wx0 + qx * (38 + (j % 3) * 44 + (rand() - 0.5) * 6);
-            const gz = wz0 + qz * (38 + Math.floor(j / 3) * 52 + (rand() - 0.5) * 6);
-            // Strictly skip buildings overlapping placed RealWorldVenue (Mall/IKEA/Costco/Garage) OR winding roads!
+            const gx = wx0 + qx * (42 + (j % 3) * 44 + (rand() - 0.5) * 6);
+            const gz = wz0 + qz * (42 + Math.floor(j / 3) * 52 + (rand() - 0.5) * 6);
+            // Strictly skip buildings overlapping placed RealWorldVenue (Mall/IKEA/Costco/Garage) OR any winding roads (26m clearance)!
             if (venueClear && Math.hypot(gx - venueClear.x, gz - venueClear.z) < venueClear.r) continue;
-            if (isNearGlobalHighway(gx, gz, 18)) continue;
-            const localRoadX = wx0 + getGlobalCorridorOffset(gz, cx);
-            const localRoadZ = wz0 + getGlobalCorridorOffset(gx, cz);
-            if (Math.abs(gx - localRoadX) < 16 || Math.abs(gz - localRoadZ) < 16) continue;
+            if (isNearAnyRoadInChunk(gx, gz, cx, cz, true, 26)) continue;
 
             const gy = sampleInfiniteGroundHeight(gx, gz);
             // 4-corner dry-land & slope verification — guarantees ZERO houses float over ocean or cliffs!
@@ -1513,7 +1941,7 @@ export function createInfiniteWorld(
           const tx = wx0 + qx * (24 + rand() * 120);
           const tz = wz0 + qz * (24 + rand() * 120);
           if (venueClear && Math.hypot(tx - venueClear.x, tz - venueClear.z) < venueClear.r) continue;
-          if (isNearGlobalHighway(tx, tz, 14)) continue;
+          if (isNearAnyRoadInChunk(tx, tz, cx, cz, true, 16)) continue;
           const ty = sampleInfiniteGroundHeight(tx, tz);
           if (ty < 0.8) continue;
           dummy.position.set(tx, ty - 0.25, tz);
@@ -1534,6 +1962,34 @@ export function createInfiniteWorld(
         trunks.computeBoundingSphere();
         leaves.computeBoundingSphere();
         cg.add(trunks, leaves);
+
+        // Suburban garden shrubs & flower beds
+        const subShrubCount = 24;
+        const subShrubs = new THREE.InstancedMesh(organicTrees.fernShrubCluster, sharedMats.fernFoliage, subShrubCount);
+        let sPlaced = 0;
+        for (let i = 0; i < subShrubCount * 2 && sPlaced < subShrubCount; i++) {
+          const sx = wx0 + (rand() - 0.5) * (CHUNK_SIZE - 30);
+          const sz = wz0 + (rand() - 0.5) * (CHUNK_SIZE - 30);
+          if (venueClear && Math.hypot(sx - venueClear.x, sz - venueClear.z) < venueClear.r) continue;
+          if (isNearAnyRoadInChunk(sx, sz, cx, cz, true, 15)) continue;
+          const sy = sampleInfiniteGroundHeight(sx, sz);
+          if (sy < 1.2) continue;
+          dummy.position.set(sx, sy - 0.05, sz);
+          dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+          dummy.scale.setScalar(0.7 + rand() * 0.65);
+          dummy.updateMatrix();
+          subShrubs.setMatrixAt(sPlaced, dummy.matrix);
+          col.set('#4c9442').offsetHSL((rand() - 0.5) * 0.06, 0, (rand() - 0.5) * 0.12);
+          subShrubs.setColorAt(sPlaced, col);
+          sPlaced++;
+        }
+        if (sPlaced > 0) {
+          subShrubs.count = sPlaced;
+          subShrubs.instanceMatrix.needsUpdate = true;
+          if (subShrubs.instanceColor) subShrubs.instanceColor.needsUpdate = true;
+          subShrubs.computeBoundingSphere();
+          cg.add(subShrubs);
+        }
       }
     }
 
@@ -1608,7 +2064,7 @@ export function createInfiniteWorld(
         if (!activeHubOrigin || isNaturalTerrainHub) return false;
         const dx = Math.abs(cx * CHUNK_SIZE - activeHubOrigin[0]);
         const dz = Math.abs(cz * CHUNK_SIZE - activeHubOrigin[1]);
-        return dx < 1040 && dz < 1040;
+        return dx < 1160 && dz < 1160;
       };
 
       for (const [key, ch] of chunks.entries()) {

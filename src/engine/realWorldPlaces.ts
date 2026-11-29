@@ -17,7 +17,18 @@ export type RealWorldVenueKind =
   | 'petrol-station'
   | 'cinema'
   | 'hospital'
-  | 'diner';
+  | 'diner'
+  | 'mcdonalds'
+  | 'apple-store'
+  | 'walmart'
+  | 'target'
+  | '7-eleven'
+  | 'uniqlo'
+  | 'food-truck-meetup'
+  | 'farmers-market'
+  | 'skatepark-meetup'
+  | 'street-concert'
+  | 'transit-hub';
 
 export interface RealWorldVenuePlacement {
   kind: RealWorldVenueKind;
@@ -214,34 +225,42 @@ function addSurfaceParkingLot(
   const lotMat = new THREE.MeshStandardMaterial({
     map: asphaltTex,
     color: '#343b46',
-    roughness: 0.82,
-    metalness: 0.05,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
-  });
-  const lineMat = new THREE.MeshStandardMaterial({
-    color: '#f8fafc',
-    roughness: 0.72,
+    roughness: 0.88,
+    metalness: 0.04,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
-  const curbMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#cbd5e1', roughness: 0.85 });
+  const lineMat = new THREE.MeshStandardMaterial({
+    color: '#f8fafc',
+    roughness: 0.84,
+    polygonOffset: true,
+    polygonOffsetFactor: -5,
+    polygonOffsetUnits: -5,
+  });
+  const curbMat = new THREE.MeshStandardMaterial({
+    map: textures.concrete,
+    color: '#cbd5e1',
+    roughness: 0.88,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
 
-  const pad = new THREE.Mesh(new THREE.BoxGeometry(opts.lotWidth, 0.14, opts.lotDepth), lotMat);
-  pad.position.set(0, 0.07, opts.lotCenterZ);
+  // Layer 2: Parking lot asphalt pad top at y = 0.04m
+  const pad = new THREE.Mesh(new THREE.BoxGeometry(opts.lotWidth, 0.08, opts.lotDepth), lotMat);
+  pad.position.set(0, 0.0, opts.lotCenterZ);
   pad.receiveShadow = true;
   parent.add(pad);
 
-  // Side curbs
+  // Layer 7: Side curbs top at y = 0.16m
   for (const sx of [-opts.lotWidth * 0.5, opts.lotWidth * 0.5]) {
-    const curb = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.28, opts.lotDepth), curbMat);
-    curb.position.set(sx, 0.14, opts.lotCenterZ);
+    const curb = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.16, opts.lotDepth), curbMat);
+    curb.position.set(sx, 0.08, opts.lotCenterZ);
     parent.add(curb);
   }
 
-  // Painted parking stall lines + live ParkingSpotSpec entries facing the building!
+  // Layer 6: Painted parking stall lines top at y = 0.12m + live ParkingSpotSpec entries facing the building!
   const stallSpacing = 3.6;
   const maxStalls = Math.min(opts.stallCount, Math.floor((opts.lotWidth - 6) / stallSpacing));
   const startX = -((maxStalls - 1) * stallSpacing) * 0.5;
@@ -252,7 +271,7 @@ function addSurfaceParkingLot(
   for (let i = 0; i <= maxStalls; i++) {
     const lx = startX - stallSpacing * 0.5 + i * stallSpacing;
     const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.02, 5.2), lineMat);
-    stripe.position.set(lx, 0.155, stallZ);
+    stripe.position.set(lx, 0.11, stallZ);
     parent.add(stripe);
   }
 
@@ -971,6 +990,632 @@ export function createRealWorldVenue(
     });
     obstacles.push(makeObstacleBox(placement.x, placement.z, placement.rotY, 0, -6, 14.5, 9.6));
     addPortal('office', `City General Hospital${placement.cityTag ? ` (${placement.cityTag})` : ''}`, 0, 4.8);
+  } else if (placement.kind === 'mcdonalds') {
+    clearR = 26;
+    const darkClad = new THREE.MeshStandardMaterial({ map: textures.brick, color: '#292524', roughness: 0.84 });
+    const redAccent = new THREE.MeshStandardMaterial({ color: '#da291c', roughness: 0.55 });
+    const goldArchMat = new THREE.MeshStandardMaterial({
+      color: '#ffc72c',
+      emissive: '#f59e0b',
+      emissiveIntensity: 0.48,
+      roughness: 0.35,
+    });
+
+    const body = new THREE.Mesh(new THREE.BoxGeometry(17, 5.4, 12), darkClad);
+    body.position.set(0, 2.7, -3.5);
+    const roofVisor = new THREE.Mesh(new THREE.BoxGeometry(17.6, 0.9, 12.8), redAccent);
+    roofVisor.position.set(0, 5.2, -3.5);
+    const yellowBrow = new THREE.Mesh(new THREE.BoxGeometry(18.0, 0.35, 13.2), goldArchMat);
+    yellowBrow.position.set(0, 5.7, -3.5);
+    const glassFront = new THREE.Mesh(new THREE.BoxGeometry(13.5, 3.2, 0.4), warmGlassMat);
+    glassFront.position.set(0, 1.8, 2.55);
+    root.add(body, roofVisor, yellowBrow, glassFront);
+
+    // Sculpted Golden Arches on roof & roadside pylon
+    for (const ax of [-1.05, 1.05]) {
+      const arch = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.24, 8, 16, Math.PI), goldArchMat);
+      arch.position.set(ax, 6.4, 2.4);
+      root.add(arch);
+    }
+
+    const signTex = getVenueSignTexture('mcdonalds', {
+      bg: '#da291c',
+      fg: '#ffc72c',
+      title: "McDONALD'S",
+      subtitle: 'DRIVE-THRU • McCAFÉ • 24H',
+      accentBar: '#ffc72c',
+      accentColor: '#ffffff',
+    });
+    const signMat = new THREE.MeshStandardMaterial({
+      map: signTex,
+      emissiveMap: signTex,
+      emissive: '#ffffff',
+      emissiveIntensity: 0.5,
+    });
+    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(10.5, 2.7, 0.4), signMat);
+    signBoard.position.set(0, 4.6, 2.8);
+    root.add(signBoard);
+
+    addSurfaceParkingLot(root, placement, textures, {
+      lotWidth: 18,
+      lotDepth: 11,
+      lotCenterZ: 11.2,
+      stallCount: 5,
+      venueName: "McDonald's Drive-Thru",
+      parkingOut: parkingSpots,
+    });
+    obstacles.push(makeObstacleBox(placement.x, placement.z, placement.rotY, 0, -3.5, 9.0, 6.5));
+    addPortal('cafe', `McDonald's & McCafé${placement.cityTag ? ` (${placement.cityTag})` : ''}`, 0, 3.6);
+  } else if (placement.kind === 'apple-store') {
+    clearR = 28;
+    const silverRoofMat = new THREE.MeshStandardMaterial({
+      map: textures.concrete,
+      color: '#e2e8f0',
+      roughness: 0.35,
+      metalness: 0.65,
+    });
+    const oakTableMat = new THREE.MeshStandardMaterial({
+      map: textures.woodFloor,
+      color: '#d6b388',
+      roughness: 0.72,
+    });
+
+    // Iconic Glass Cube & Cantilevered Carbon-Fiber Silver Roof Pavilion
+    const glassPavilion = new THREE.Mesh(new THREE.BoxGeometry(20, 7.6, 14), glassMat);
+    glassPavilion.position.set(0, 3.8, -3.0);
+    const floatingRoof = new THREE.Mesh(new THREE.BoxGeometry(23.5, 0.55, 17.5), silverRoofMat);
+    floatingRoof.position.set(0, 7.85, -3.0);
+    const stonePlinth = new THREE.Mesh(new THREE.BoxGeometry(24, 0.24, 20), concreteMat);
+    stonePlinth.position.set(0, 0.12, -1.0);
+    root.add(glassPavilion, floatingRoof, stonePlinth);
+
+    // Interior blonde-oak Genius Bar & product tables visible through the glass walls
+    for (const tx of [-5.5, 0, 5.5]) {
+      for (const tz of [-5.2, -1.2]) {
+        const table = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.9, 1.6), oakTableMat);
+        table.position.set(tx, 0.55, tz);
+        root.add(table);
+      }
+    }
+
+    const signTex = getVenueSignTexture('apple-store', {
+      bg: '#0f172a',
+      fg: '#f8fafc',
+      title: 'APPLE STORE',
+      subtitle: 'FLAGSHIP PAVILION • GENIUS BAR',
+      accentBar: '#38bdf8',
+      accentColor: '#bae6fd',
+    });
+    const signMat = new THREE.MeshStandardMaterial({
+      map: signTex,
+      emissiveMap: signTex,
+      emissive: '#ffffff',
+      emissiveIntensity: 0.55,
+    });
+    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(9.6, 2.4, 0.35), signMat);
+    signBoard.position.set(0, 6.4, 4.15);
+    root.add(signBoard);
+
+    addSurfaceParkingLot(root, placement, textures, {
+      lotWidth: 20,
+      lotDepth: 10,
+      lotCenterZ: 13.0,
+      stallCount: 5,
+      venueName: 'Apple Flagship Store',
+      parkingOut: parkingSpots,
+    });
+    obstacles.push(makeObstacleBox(placement.x, placement.z, placement.rotY, 0, -3.0, 10.5, 7.5));
+    addPortal('shop', `Apple Flagship Store & Genius Bar${placement.cityTag ? ` (${placement.cityTag})` : ''}`, 0, 4.8);
+  } else if (placement.kind === 'walmart') {
+    clearR = 40;
+    const wmBlue = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#0071ce', roughness: 0.58 });
+    const wmGray = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#cbd5e1', roughness: 0.82 });
+    const wmSpark = new THREE.MeshStandardMaterial({ color: '#ffc220', emissive: '#f59e0b', emissiveIntensity: 0.35 });
+
+    const supercenter = new THREE.Mesh(new THREE.BoxGeometry(36, 10.2, 21), wmGray);
+    supercenter.position.set(0, 5.1, -6.5);
+    const blueCenterFront = new THREE.Mesh(new THREE.BoxGeometry(16, 11.4, 2.2), wmBlue);
+    blueCenterFront.position.set(0, 5.7, 3.6);
+    const sparkBar = new THREE.Mesh(new THREE.BoxGeometry(36.4, 0.9, 21.4), wmSpark);
+    sparkBar.position.set(0, 9.6, -6.5);
+    root.add(supercenter, blueCenterFront, sparkBar);
+
+    const signTex = getVenueSignTexture('walmart', {
+      bg: '#0071ce',
+      fg: '#ffffff',
+      title: 'WALMART ★',
+      subtitle: 'SUPERCENTER • GROCERY • PHARMACY',
+      accentBar: '#ffc220',
+      accentColor: '#fde047',
+    });
+    const signMat = new THREE.MeshStandardMaterial({
+      map: signTex,
+      emissiveMap: signTex,
+      emissive: '#ffffff',
+      emissiveIntensity: 0.45,
+    });
+    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(13.5, 3.6, 0.45), signMat);
+    signBoard.position.set(0, 8.8, 4.85);
+    root.add(signBoard);
+
+    addSurfaceParkingLot(root, placement, textures, {
+      lotWidth: 34,
+      lotDepth: 14,
+      lotCenterZ: 14.8,
+      stallCount: 8,
+      venueName: 'Walmart Supercenter',
+      parkingOut: parkingSpots,
+    });
+    obstacles.push(makeObstacleBox(placement.x, placement.z, placement.rotY, 0, -6.2, 18.5, 11.5));
+    addPortal('shop', `Walmart Supercenter${placement.cityTag ? ` (${placement.cityTag})` : ''}`, 0, 5.5);
+  } else if (placement.kind === 'target') {
+    clearR = 36;
+    const tgtWhite = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#f8fafc', roughness: 0.78 });
+    const tgtRed = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#cc0000', roughness: 0.52 });
+
+    const box = new THREE.Mesh(new THREE.BoxGeometry(30, 9.8, 19), tgtWhite);
+    box.position.set(0, 4.9, -6.0);
+    const redPortal = new THREE.Mesh(new THREE.BoxGeometry(12, 10.6, 2.4), tgtRed);
+    redPortal.position.set(0, 5.3, 3.2);
+    root.add(box, redPortal);
+
+    // Iconic red concrete Target bollard spheres along the entrance walkway!
+    for (const bx of [-6.5, -3.2, 3.2, 6.5]) {
+      const bollard = new THREE.Mesh(new THREE.SphereGeometry(0.55, 12, 10), tgtRed);
+      bollard.position.set(bx, 0.55, 5.8);
+      root.add(bollard);
+    }
+
+    const signTex = getVenueSignTexture('target', {
+      bg: '#cc0000',
+      fg: '#ffffff',
+      title: '◎ TARGET',
+      subtitle: 'EXPECT MORE • PAY LESS',
+      accentBar: '#ffffff',
+      accentColor: '#fecaca',
+    });
+    const signMat = new THREE.MeshStandardMaterial({
+      map: signTex,
+      emissiveMap: signTex,
+      emissive: '#ffffff',
+      emissiveIntensity: 0.45,
+    });
+    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(11.5, 3.4, 0.45), signMat);
+    signBoard.position.set(0, 8.2, 4.55);
+    root.add(signBoard);
+
+    addSurfaceParkingLot(root, placement, textures, {
+      lotWidth: 28,
+      lotDepth: 13,
+      lotCenterZ: 14.0,
+      stallCount: 7,
+      venueName: 'Target Superstore',
+      parkingOut: parkingSpots,
+    });
+    obstacles.push(makeObstacleBox(placement.x, placement.z, placement.rotY, 0, -5.8, 15.5, 10.2));
+    addPortal('shop', `Target Department Store${placement.cityTag ? ` (${placement.cityTag})` : ''}`, 0, 5.0);
+  } else if (placement.kind === '7-eleven') {
+    clearR = 22;
+    const brickWall = new THREE.MeshStandardMaterial({ map: textures.brick, color: '#d6c7b2', roughness: 0.84 });
+    const greenBand = new THREE.MeshStandardMaterial({ color: '#008061', roughness: 0.5 });
+    const orangeBand = new THREE.MeshStandardMaterial({ color: '#f58220', emissive: '#ea580c', emissiveIntensity: 0.28 });
+    const redBand = new THREE.MeshStandardMaterial({ color: '#ee2737', emissive: '#dc2626', emissiveIntensity: 0.28 });
+
+    const store = new THREE.Mesh(new THREE.BoxGeometry(15, 4.8, 10), brickWall);
+    store.position.set(0, 2.4, -3.0);
+    const s1 = new THREE.Mesh(new THREE.BoxGeometry(15.4, 0.42, 10.4), orangeBand);
+    s1.position.set(0, 4.45, -3.0);
+    const s2 = new THREE.Mesh(new THREE.BoxGeometry(15.4, 0.42, 10.4), greenBand);
+    s2.position.set(0, 4.0, -3.0);
+    const s3 = new THREE.Mesh(new THREE.BoxGeometry(15.4, 0.42, 10.4), redBand);
+    s3.position.set(0, 3.55, -3.0);
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(11.5, 2.7, 0.4), warmGlassMat);
+    glass.position.set(0, 1.6, 2.1);
+    root.add(store, s1, s2, s3, glass);
+
+    const signTex = getVenueSignTexture('7-eleven', {
+      bg: '#008061',
+      fg: '#ffffff',
+      title: '7-ELEVEN',
+      subtitle: '24 HOURS • COFFEE • KONBINI',
+      accentBar: '#f58220',
+      accentColor: '#fde047',
+    });
+    const signMat = new THREE.MeshStandardMaterial({
+      map: signTex,
+      emissiveMap: signTex,
+      emissive: '#ffffff',
+      emissiveIntensity: 0.52,
+    });
+    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(9.2, 2.4, 0.35), signMat);
+    signBoard.position.set(0, 5.7, 2.2);
+    root.add(signBoard);
+
+    addSurfaceParkingLot(root, placement, textures, {
+      lotWidth: 15,
+      lotDepth: 9,
+      lotCenterZ: 9.5,
+      stallCount: 4,
+      venueName: '7-Eleven 24H Mart',
+      parkingOut: parkingSpots,
+    });
+    obstacles.push(makeObstacleBox(placement.x, placement.z, placement.rotY, 0, -3.0, 8.0, 5.5));
+    addPortal('shop', `7-Eleven 24H Convenience Store${placement.cityTag ? ` (${placement.cityTag})` : ''}`, 0, 3.2);
+  } else if (placement.kind === 'uniqlo') {
+    clearR = 26;
+    const facadeMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#f1f5f9', roughness: 0.72 });
+    const uqRed = new THREE.MeshStandardMaterial({ color: '#e60012', emissive: '#dc2626', emissiveIntensity: 0.35 });
+
+    const flagship = new THREE.Mesh(new THREE.BoxGeometry(20, 14, 15), facadeMat);
+    flagship.position.set(0, 7, -4.5);
+    const glassCurtain = new THREE.Mesh(new THREE.BoxGeometry(17.5, 11.5, 0.45), warmGlassMat);
+    glassCurtain.position.set(0, 6.0, 3.1);
+    const redCubeLogo = new THREE.Mesh(new THREE.BoxGeometry(4.4, 4.4, 0.9), uqRed);
+    redCubeLogo.position.set(-6.4, 11.2, 3.4);
+    root.add(flagship, glassCurtain, redCubeLogo);
+
+    const signTex = getVenueSignTexture('uniqlo', {
+      bg: '#e60012',
+      fg: '#ffffff',
+      title: 'UNIQLO • ZARA',
+      subtitle: 'GLOBAL FASHION FLAGSHIP',
+      accentBar: '#1e293b',
+      accentColor: '#f8fafc',
+    });
+    const signMat = new THREE.MeshStandardMaterial({
+      map: signTex,
+      emissiveMap: signTex,
+      emissive: '#ffffff',
+      emissiveIntensity: 0.5,
+    });
+    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(11.5, 3.0, 0.4), signMat);
+    signBoard.position.set(1.5, 11.2, 3.4);
+    root.add(signBoard);
+
+    addSurfaceParkingLot(root, placement, textures, {
+      lotWidth: 20,
+      lotDepth: 10,
+      lotCenterZ: 11.5,
+      stallCount: 5,
+      venueName: 'Uniqlo & Zara Flagship',
+      parkingOut: parkingSpots,
+    });
+    obstacles.push(makeObstacleBox(placement.x, placement.z, placement.rotY, 0, -4.5, 10.5, 8.0));
+    addPortal('shop', `Uniqlo & Zara Fashion Flagship${placement.cityTag ? ` (${placement.cityTag})` : ''}`, 0, 4.2);
+  } else if (placement.kind === 'food-truck-meetup') {
+    // ACTIVE SOCIAL MEETUP: Street Food Truck Festival & String-Lit Picnic Plaza!
+    clearR = 28;
+    const plazaStone = new THREE.MeshStandardMaterial({
+      map: textures.concrete,
+      color: '#d6d3d1',
+      roughness: 0.88,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const timberMat = new THREE.MeshStandardMaterial({ map: textures.woodFloor, color: '#92623a', roughness: 0.84 });
+    const stringLightMat = new THREE.MeshStandardMaterial({
+      color: '#fef08a',
+      emissive: '#f59e0b',
+      emissiveIntensity: 0.85,
+    });
+
+    const plazaPad = new THREE.Mesh(new THREE.BoxGeometry(26, 0.1, 18), plazaStone);
+    plazaPad.position.set(0, 0.01, -1.0);
+    root.add(plazaPad);
+
+    // 3 Gourmet Food Trucks parked in a semi-circle around the meetup tables
+    const truckColors = ['#ef4444', '#0ea5e9', '#eab308'];
+    const truckCoords: Array<[number, number, number]> = [
+      [-8.5, -5.5, 0.25],
+      [0, -7.2, 0],
+      [8.5, -5.5, -0.25],
+    ];
+    truckCoords.forEach(([tx, tz, ry], idx) => {
+      const tMat = new THREE.MeshStandardMaterial({ color: truckColors[idx], roughness: 0.55, metalness: 0.22 });
+      const truck = new THREE.Group();
+      truck.position.set(tx, 0, tz);
+      truck.rotation.y = ry;
+      const body = new THREE.Mesh(new THREE.BoxGeometry(6.2, 2.9, 2.5), tMat);
+      body.position.y = 1.85;
+      const window = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.2, 0.2), warmGlassMat);
+      window.position.set(0, 2.1, 1.28);
+      const awning = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.12, 1.4), tMat);
+      awning.position.set(0, 2.8, 1.85);
+      truck.add(body, window, awning);
+      root.add(truck);
+    });
+
+    // 4 Community Picnic Tables with colourful umbrellas & overhead festival string lights
+    for (const px of [-5.2, 5.2]) {
+      for (const pz of [-1.2, 3.6]) {
+        const table = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.8, 1.6), timberMat);
+        table.position.set(px, 0.45, pz);
+        const umb = new THREE.Mesh(
+          new THREE.ConeGeometry(1.7, 0.65, 8),
+          new THREE.MeshStandardMaterial({ color: px < 0 ? '#f97316' : '#10b981', roughness: 0.78 })
+        );
+        umb.position.set(px, 2.45, pz);
+        root.add(table, umb);
+      }
+    }
+    const festivalArch = new THREE.Mesh(new THREE.BoxGeometry(20, 0.18, 0.18), stringLightMat);
+    festivalArch.position.set(0, 4.4, 2.5);
+    root.add(festivalArch);
+
+    const signTex = getVenueSignTexture('food-truck-meetup', {
+      bg: '#1c1917',
+      fg: '#fbbf24',
+      title: 'FOOD TRUCK MEETUP',
+      subtitle: 'STREET TACOS • RAMEN • CRAFT COFFEE',
+      accentBar: '#f97316',
+      accentColor: '#fde68a',
+    });
+    const signMat = new THREE.MeshStandardMaterial({
+      map: signTex,
+      emissiveMap: signTex,
+      emissive: '#ffffff',
+      emissiveIntensity: 0.55,
+    });
+    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(9.8, 2.4, 0.35), signMat);
+    signBoard.position.set(0, 4.8, 6.8);
+    root.add(signBoard);
+
+    addSurfaceParkingLot(root, placement, textures, {
+      lotWidth: 22,
+      lotDepth: 9,
+      lotCenterZ: 12.8,
+      stallCount: 5,
+      venueName: 'Food Truck Meetup Plaza',
+      parkingOut: parkingSpots,
+    });
+    obstacles.push(makeObstacleBox(placement.x, placement.z, placement.rotY, 0, -6.5, 11.5, 3.2));
+    addPortal('cafe', `Street Food Truck Meetup Plaza${placement.cityTag ? ` (${placement.cityTag})` : ''}`, 0, 5.2);
+  } else if (placement.kind === 'farmers-market') {
+    // ACTIVE SOCIAL MEETUP: Open-Air Artisan Farmers Market & Community Square
+    clearR = 28;
+    const cobbleMat = new THREE.MeshStandardMaterial({
+      map: textures.sandstone,
+      color: '#c7baa8',
+      roughness: 0.9,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const woodMat = new THREE.MeshStandardMaterial({ map: textures.woodFloor, color: '#855834', roughness: 0.86 });
+    const canopyGreen = new THREE.MeshStandardMaterial({ color: '#15803d', roughness: 0.8 });
+    const canopyCream = new THREE.MeshStandardMaterial({ color: '#fef3c7', roughness: 0.8 });
+
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(26, 0.1, 18), cobbleMat);
+    pad.position.set(0, 0.01, -1.0);
+    root.add(pad);
+
+    // 6 Open-Air Market Booths with pitched canvas canopies & harvest tables
+    for (const sx of [-7.5, 0, 7.5]) {
+      for (const [idx, sz] of [-4.5, 2.0].entries()) {
+        const counter = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.0, 2.2), woodMat);
+        counter.position.set(sx, 0.55, sz);
+        const roof = new THREE.Mesh(
+          new THREE.ConeGeometry(3.2, 1.2, 4),
+          (idx + Math.round(sx)) % 2 === 0 ? canopyGreen : canopyCream
+        );
+        roof.rotation.y = Math.PI / 4;
+        roof.position.set(sx, 3.1, sz);
+        root.add(counter, roof);
+      }
+    }
+
+    const signTex = getVenueSignTexture('farmers-market', {
+      bg: '#14532d',
+      fg: '#fef08a',
+      title: 'FARMERS MARKET',
+      subtitle: 'ORGANIC PRODUCE • BAKERY • MEETUP',
+      accentBar: '#22c55e',
+      accentColor: '#dcfce7',
+    });
+    const signMat = new THREE.MeshStandardMaterial({
+      map: signTex,
+      emissiveMap: signTex,
+      emissive: '#ffffff',
+      emissiveIntensity: 0.45,
+    });
+    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(10.0, 2.4, 0.35), signMat);
+    signBoard.position.set(0, 4.5, 6.8);
+    root.add(signBoard);
+
+    addSurfaceParkingLot(root, placement, textures, {
+      lotWidth: 22,
+      lotDepth: 9,
+      lotCenterZ: 12.8,
+      stallCount: 5,
+      venueName: 'Artisan Farmers Market',
+      parkingOut: parkingSpots,
+    });
+    addPortal('shop', `Open-Air Farmers Market & Meetup${placement.cityTag ? ` (${placement.cityTag})` : ''}`, 0, 5.2);
+  } else if (placement.kind === 'skatepark-meetup') {
+    // ACTIVE SOCIAL MEETUP: Urban Skatepark Bowl & Streetball Court Meetup!
+    clearR = 30;
+    const courtMat = new THREE.MeshStandardMaterial({
+      map: textures.asphalt,
+      color: '#1d4ed8',
+      roughness: 0.86,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
+    const skateConcrete = new THREE.MeshStandardMaterial({
+      map: textures.concrete,
+      color: '#94a3b8',
+      roughness: 0.84,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const orangeRim = new THREE.MeshStandardMaterial({ color: '#f97316', emissive: '#ea580c', emissiveIntensity: 0.3 });
+
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(28, 0.1, 18), skateConcrete);
+    deck.position.set(0, 0.01, -1.0);
+    const bballCourt = new THREE.Mesh(new THREE.BoxGeometry(12, 0.12, 14), courtMat);
+    bballCourt.position.set(6.5, 0.02, -1.0);
+    root.add(deck, bballCourt);
+
+    // Basketball hoops at both ends of the streetball court
+    for (const hz of [-7.4, 5.4]) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 3.6, 8), metalMat);
+      pole.position.set(6.5, 1.8, hz);
+      const backboard = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.2, 0.12), warmGlassMat);
+      backboard.position.set(6.5, 3.3, hz + (hz < 0 ? 0.3 : -0.3));
+      const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.05, 6, 14), orangeRim);
+      hoop.rotation.x = Math.PI / 2;
+      hoop.position.set(6.5, 3.05, hz + (hz < 0 ? 0.65 : -0.65));
+      root.add(pole, backboard, hoop);
+    }
+
+    // Concrete Quarter-Pipe Skate Ramps & Grind Rail on the left half
+    for (const rx of [-11.5, -2.5]) {
+      const ramp = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.8, 12), skateConcrete);
+      ramp.position.set(rx, 0.9, -1.0);
+      ramp.rotation.z = rx < -7 ? -0.35 : 0.35;
+      root.add(ramp);
+    }
+    const grindRail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.55, 7.5), orangeRim);
+    grindRail.position.set(-7.0, 0.32, -1.0);
+    root.add(grindRail);
+
+    const signTex = getVenueSignTexture('skatepark-meetup', {
+      bg: '#0f172a',
+      fg: '#38bdf8',
+      title: 'SKATE & STREETBALL',
+      subtitle: 'COMMUNITY SPORTS PARK & MEETUP',
+      accentBar: '#f97316',
+      accentColor: '#fdba74',
+    });
+    const signMat = new THREE.MeshStandardMaterial({
+      map: signTex,
+      emissiveMap: signTex,
+      emissive: '#ffffff',
+      emissiveIntensity: 0.5,
+    });
+    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(9.6, 2.4, 0.35), signMat);
+    signBoard.position.set(0, 4.4, 7.5);
+    root.add(signBoard);
+
+    addSurfaceParkingLot(root, placement, textures, {
+      lotWidth: 22,
+      lotDepth: 9,
+      lotCenterZ: 13.0,
+      stallCount: 5,
+      venueName: 'Skatepark & Streetball Meetup',
+      parkingOut: parkingSpots,
+    });
+    addPortal('office', `Urban Skatepark & Streetball Clubhouse${placement.cityTag ? ` (${placement.cityTag})` : ''}`, 0, 5.8);
+  } else if (placement.kind === 'street-concert') {
+    // ACTIVE SOCIAL MEETUP: Outdoor Amphitheatre & Live Street Concert Stage
+    clearR = 30;
+    const stageDeckMat = new THREE.MeshStandardMaterial({ map: textures.woodFloor, color: '#3f2e21', roughness: 0.82 });
+    const shellMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.65 });
+    const stageGlow = new THREE.MeshStandardMaterial({
+      color: '#a855f7',
+      emissive: '#9333ea',
+      emissiveIntensity: 0.75,
+    });
+
+    const stageBase = new THREE.Mesh(new THREE.BoxGeometry(16, 1.2, 8), stageDeckMat);
+    stageBase.position.set(0, 0.6, -5.0);
+    const acousticShell = new THREE.Mesh(
+      new THREE.CylinderGeometry(8.2, 8.8, 8.5, 16, 1, false, 0, Math.PI),
+      shellMat
+    );
+    acousticShell.rotation.y = Math.PI;
+    acousticShell.position.set(0, 4.2, -6.5);
+    const lightTruss = new THREE.Mesh(new THREE.BoxGeometry(14, 0.45, 0.45), stageGlow);
+    lightTruss.position.set(0, 6.8, -2.2);
+    root.add(stageBase, acousticShell, lightTruss);
+
+    // Audience amphitheatre benches facing the stage
+    for (const bz of [0.5, 3.2, 5.8]) {
+      const bench = new THREE.Mesh(new THREE.BoxGeometry(14, 0.55, 0.9), stageDeckMat);
+      bench.position.set(0, 0.3, bz);
+      root.add(bench);
+    }
+
+    const signTex = getVenueSignTexture('street-concert', {
+      bg: '#2e1065',
+      fg: '#f0abfc',
+      title: 'LIVE CONCERT PLAZA',
+      subtitle: 'OUTDOOR AMPHITHEATRE • MUSIC MEETUP',
+      accentBar: '#c084fc',
+      accentColor: '#ffffff',
+    });
+    const signMat = new THREE.MeshStandardMaterial({
+      map: signTex,
+      emissiveMap: signTex,
+      emissive: '#ffffff',
+      emissiveIntensity: 0.58,
+    });
+    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(10.5, 2.5, 0.35), signMat);
+    signBoard.position.set(0, 7.8, -1.8);
+    root.add(signBoard);
+
+    addSurfaceParkingLot(root, placement, textures, {
+      lotWidth: 20,
+      lotDepth: 9,
+      lotCenterZ: 12.2,
+      stallCount: 5,
+      venueName: 'Live Concert Amphitheatre',
+      parkingOut: parkingSpots,
+    });
+    obstacles.push(makeObstacleBox(placement.x, placement.z, placement.rotY, 0, -5.5, 8.5, 4.5));
+    addPortal('museum', `Live Music Amphitheatre & Backstage${placement.cityTag ? ` (${placement.cityTag})` : ''}`, 0, 1.5);
+  } else if (placement.kind === 'transit-hub') {
+    // ACTIVE SOCIAL MEETUP: Metro Subway Portal & City Bus Terminal Meetup
+    clearR = 24;
+    const metroBlue = new THREE.MeshStandardMaterial({
+      color: '#0284c7',
+      emissive: '#0369a1',
+      emissiveIntensity: 0.35,
+      roughness: 0.45,
+    });
+
+    const canopyArch = new THREE.Mesh(new THREE.BoxGeometry(14, 0.5, 6.5), glassMat);
+    canopyArch.position.set(-3.5, 3.8, -2.0);
+    canopyArch.rotation.x = -0.12;
+    const metroWalls = new THREE.Mesh(new THREE.BoxGeometry(8, 3.2, 5.5), concreteMat);
+    metroWalls.position.set(-3.5, 1.6, -2.5);
+    const busShelter = new THREE.Mesh(new THREE.BoxGeometry(8.5, 3.0, 3.2), warmGlassMat);
+    busShelter.position.set(6.5, 1.5, 1.5);
+    const totem = new THREE.Mesh(new THREE.BoxGeometry(1.4, 6.2, 0.8), metroBlue);
+    totem.position.set(1.5, 3.1, 3.8);
+    root.add(canopyArch, metroWalls, busShelter, totem);
+
+    const signTex = getVenueSignTexture('transit-hub', {
+      bg: '#0c4a6e',
+      fg: '#38bdf8',
+      title: 'METRO & BUS HUB',
+      subtitle: 'CENTRAL TRANSIT STATION • EXPRESS LINES',
+      accentBar: '#0284c7',
+      accentColor: '#e0f2fe',
+    });
+    const signMat = new THREE.MeshStandardMaterial({
+      map: signTex,
+      emissiveMap: signTex,
+      emissive: '#ffffff',
+      emissiveIntensity: 0.5,
+    });
+    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(9.0, 2.2, 0.35), signMat);
+    signBoard.position.set(-3.5, 4.8, 1.2);
+    root.add(signBoard);
+
+    addSurfaceParkingLot(root, placement, textures, {
+      lotWidth: 18,
+      lotDepth: 9,
+      lotCenterZ: 10.5,
+      stallCount: 4,
+      venueName: 'Metro Transit Park & Ride',
+      parkingOut: parkingSpots,
+    });
+    obstacles.push(makeObstacleBox(placement.x, placement.z, placement.rotY, -3.5, -2.5, 4.5, 3.2));
+    addPortal('office', `Metro Station Concourse & Café${placement.cityTag ? ` (${placement.cityTag})` : ''}`, -3.5, 1.8);
   } else {
     // 'diner' — Retro Chrome & Red Drive-Thru Burger Diner
     clearR = 24;
@@ -985,7 +1630,7 @@ export function createRealWorldVenue(
     root.add(body, roofBand, frontGlass);
 
     const signTex = getVenueSignTexture('diner', {
-      bg: '#b91c1c',
+      bg: '#b911c1',
       fg: '#fef08a',
       title: 'STAR DINER',
       subtitle: 'BURGERS • SHAKES • DRIVE-THRU',

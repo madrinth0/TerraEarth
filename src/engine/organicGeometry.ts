@@ -112,6 +112,8 @@ export interface ImperfectBuildingArchetypes {
   stuccoVilla: THREE.BufferGeometry;
   /** 3-tier setback Art Deco tower with fluted corner buttresses & stepped crown lantern */
   steppedArtDeco: THREE.BufferGeometry;
+  /** Vernacular Desert Adobe & Thatch Hut with battered mud-brick walls, protruding vigas, reed shade porch & clay beehive oven */
+  desertAdobeHut: THREE.BufferGeometry;
   dispose: () => void;
 }
 
@@ -282,6 +284,58 @@ export function createImperfectBuildingArchetypes(): ImperfectBuildingArchetypes
   const steppedArtDeco = safeMergeGeometries(decoParts);
   decoParts.forEach((p) => p.dispose());
 
+  // 8. Vernacular Desert Adobe & Thatch Hut (hand-formed tapered mud-brick walls, corner buttresses, protruding timber roof vigas, woven reed awning & domed outdoor clay oven)
+  const hutMain = new THREE.BoxGeometry(0.84, 0.72, 0.78, 3, 2, 3);
+  hutMain.translate(0, 0.36, -0.04);
+  perturbGeometryWatertight(hutMain, {
+    amplitudeX: 0.025,
+    amplitudeY: 0.018,
+    amplitudeZ: 0.025,
+    seed: 771,
+    keepBottomFlat: true,
+    taperTop: 0.08,
+  });
+  const hutParts: THREE.BufferGeometry[] = [hutMain];
+  // Rounded adobe corner buttresses
+  for (const bx of [-0.40, 0.40]) {
+    for (const bz of [-0.41, 0.33]) {
+      const buttress = new THREE.CylinderGeometry(0.06, 0.11, 0.76, 6);
+      buttress.translate(bx, 0.38, bz);
+      hutParts.push(buttress);
+    }
+  }
+  // Low mud-plaster roof parapet & slightly domed earthen roof cap
+  const hutRoofCap = new THREE.CylinderGeometry(0.36, 0.48, 0.12, 8);
+  hutRoofCap.scale(1.05, 1.0, 0.95);
+  hutRoofCap.translate(0, 0.76, -0.04);
+  hutParts.push(hutRoofCap);
+  // Protruding timber viga ceiling beams along front & sides
+  for (let vx = -0.30; vx <= 0.30; vx += 0.20) {
+    const viga = new THREE.CylinderGeometry(0.024, 0.028, 0.96, 5);
+    viga.rotateX(Math.PI / 2);
+    viga.translate(vx, 0.65, -0.03);
+    hutParts.push(viga);
+  }
+  // Sloped woven-reed front shade ramada supported on 2 rustic wood poles
+  const reedShade = new THREE.BoxGeometry(0.76, 0.04, 0.34);
+  reedShade.rotateX(0.16);
+  reedShade.translate(0, 0.56, 0.48);
+  hutParts.push(reedShade);
+  for (const px of [-0.32, 0.32]) {
+    const pole = new THREE.CylinderGeometry(0.025, 0.032, 0.55, 5);
+    pole.translate(px, 0.275, 0.61);
+    hutParts.push(pole);
+  }
+  // Side domed clay beehive bread oven (horno) with smoke vent
+  const hornoDome = new THREE.SphereGeometry(0.18, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.55);
+  hornoDome.translate(0.46, 0.06, 0.18);
+  const hornoPlinth = new THREE.CylinderGeometry(0.19, 0.21, 0.12, 8);
+  hornoPlinth.translate(0.46, 0.06, 0.18);
+  hutParts.push(hornoDome, hornoPlinth);
+
+  const desertAdobeHut = safeMergeGeometries(hutParts);
+  hutParts.forEach((p) => p.dispose());
+
   return {
     chamferedTower,
     weatheredPodium,
@@ -290,6 +344,7 @@ export function createImperfectBuildingArchetypes(): ImperfectBuildingArchetypes
     rooftopClutter,
     stuccoVilla,
     steppedArtDeco,
+    desertAdobeHut,
     dispose: () => {
       chamferedTower.dispose();
       weatheredPodium.dispose();
@@ -298,13 +353,15 @@ export function createImperfectBuildingArchetypes(): ImperfectBuildingArchetypes
       rooftopClutter.dispose();
       stuccoVilla.dispose();
       steppedArtDeco.dispose();
+      desertAdobeHut.dispose();
     },
   };
 }
 
 /**
- * Creates a gnarled, asymmetrical organic tree trunk & multi-lobe sculpted canopy
- * (far more realistic than a single straight cylinder + sphere, still Quest-3 instancing friendly!).
+ * Creates a gnarled, asymmetrical organic tree trunk, multi-lobe sculpted canopies,
+ * weeping willow, understory fern/shrub clusters, desert cacti/agave, wildflower patches,
+ * and multi-cap woodland fungi/mushroom colonies (all Quest-3 instancing friendly!).
  */
 export function createOrganicTreeGeometries(): {
   trunk: THREE.BufferGeometry;
@@ -313,6 +370,11 @@ export function createOrganicTreeGeometries(): {
   acaciaCanopy: THREE.BufferGeometry;
   palmTrunk: THREE.BufferGeometry;
   palmFronds: THREE.BufferGeometry;
+  weepingWillowCanopy: THREE.BufferGeometry;
+  fernShrubCluster: THREE.BufferGeometry;
+  desertCactusAgave: THREE.BufferGeometry;
+  wildflowerPatch: THREE.BufferGeometry;
+  fungiMushroomCluster: THREE.BufferGeometry;
   dispose: () => void;
 } {
   // Gnarled slightly leaning main trunk + 2 upper fork limbs
@@ -407,16 +469,123 @@ export function createOrganicTreeGeometries(): {
       new THREE.Vector3(1.45 + Math.cos(a) * 2.1, 12.1, -0.35 + Math.sin(a) * 2.1),
       new THREE.Vector3(1.45 + Math.cos(a) * 4.4, 10.6, -0.35 + Math.sin(a) * 4.4),
     ]);
-    const frond = new THREE.TubeGeometry(fCurve, 5, 0.28, 4, false);
-    frond.scale(1, 0.55, 1);
-    frond.translate(0, 5.1, 0); // Compensate scale Y around ~11.2
-    // Rebuild cleanly without scale shift
-    frond.dispose();
     const f2 = new THREE.TubeGeometry(fCurve, 5, 0.22, 4, false);
     frondParts.push(f2);
   }
   const palmFronds = safeMergeGeometries(frondParts);
   frondParts.forEach((f) => f.dispose());
+
+  // Weeping Willow / Hanging Moss Curtain Canopy (dome crown + 8 cascading drooping foliage curtains)
+  const willowParts: THREE.BufferGeometry[] = [];
+  const willowDome = new THREE.IcosahedronGeometry(1, 1);
+  willowDome.scale(3.2, 1.8, 3.1);
+  willowDome.translate(0, 6.2, 0);
+  perturbGeometryWatertight(willowDome, { amplitudeX: 0.3, amplitudeY: 0.24, amplitudeZ: 0.3, seed: 977 });
+  willowParts.push(willowDome);
+  for (let i = 0; i < 8; i++) {
+    const ang = (i / 8) * Math.PI * 2 + 0.15;
+    const rad = 2.1 + (i % 2) * 0.65;
+    const drape = new THREE.CylinderGeometry(0.28, 0.62, 4.4, 5);
+    drape.translate(Math.cos(ang) * rad, 4.1, Math.sin(ang) * rad);
+    perturbGeometryWatertight(drape, { amplitudeX: 0.18, amplitudeY: 0.14, amplitudeZ: 0.18, seed: 981 + i });
+    willowParts.push(drape);
+  }
+  const weepingWillowCanopy = safeMergeGeometries(willowParts);
+  willowParts.forEach((w) => w.dispose());
+
+  // Understory Fern & Bushy Shrub Cluster (7 radiating arched fern fronds + textured center bush)
+  const fernParts: THREE.BufferGeometry[] = [];
+  const bushCore = new THREE.IcosahedronGeometry(0.95, 1);
+  bushCore.scale(1.35, 0.72, 1.25);
+  bushCore.translate(0, 0.55, 0);
+  perturbGeometryWatertight(bushCore, { amplitudeX: 0.16, amplitudeY: 0.12, amplitudeZ: 0.16, seed: 1011 });
+  fernParts.push(bushCore);
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * Math.PI * 2 + 0.3;
+    const blade = new THREE.BoxGeometry(0.36, 0.08, 1.65);
+    blade.translate(0, 0, 0.75);
+    blade.rotateX(0.45);
+    blade.rotateY(a);
+    blade.translate(0, 0.42, 0);
+    fernParts.push(blade);
+  }
+  const fernShrubCluster = safeMergeGeometries(fernParts);
+  fernParts.forEach((f) => f.dispose());
+
+  // Desert Saguaro Cactus & Spiny Agave Succulent Cluster
+  const cactusParts: THREE.BufferGeometry[] = [];
+  const mainStem = new THREE.CylinderGeometry(0.34, 0.40, 4.8, 7);
+  mainStem.translate(0, 2.4, 0);
+  const arm1H = new THREE.CylinderGeometry(0.24, 0.26, 1.1, 6);
+  arm1H.rotateZ(Math.PI / 2);
+  arm1H.translate(0.65, 2.3, 0);
+  const arm1V = new THREE.CylinderGeometry(0.22, 0.25, 1.8, 6);
+  arm1V.translate(1.15, 3.1, 0);
+  const arm2H = new THREE.CylinderGeometry(0.22, 0.25, 0.95, 6);
+  arm2H.rotateZ(Math.PI / 2);
+  arm2H.translate(-0.58, 1.75, 0.15);
+  const arm2V = new THREE.CylinderGeometry(0.20, 0.23, 1.5, 6);
+  arm2V.translate(-1.02, 2.45, 0.15);
+  cactusParts.push(mainStem, arm1H, arm1V, arm2H, arm2V);
+  // Spiny agave rosette at cactus base
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const leaf = new THREE.ConeGeometry(0.22, 1.15, 4);
+    leaf.rotateX(0.95);
+    leaf.rotateY(a);
+    leaf.translate(1.1 + Math.cos(a) * 0.35, 0.38, 0.95 + Math.sin(a) * 0.35);
+    cactusParts.push(leaf);
+  }
+  const desertCactusAgave = safeMergeGeometries(cactusParts);
+  cactusParts.forEach((c) => c.dispose());
+
+  // Meadow Wildflower & Botanical Blossom Patch (leafy ground cushion + 6 raised blossom heads)
+  const flowerParts: THREE.BufferGeometry[] = [];
+  const leafPad = new THREE.CylinderGeometry(1.35, 1.55, 0.28, 7);
+  leafPad.translate(0, 0.14, 0);
+  perturbGeometryWatertight(leafPad, { amplitudeX: 0.18, amplitudeY: 0.06, amplitudeZ: 0.18, seed: 1033 });
+  flowerParts.push(leafPad);
+  const blossomOffsets: Array<[number, number, number, number]> = [
+    [0.0, 0.62, 0.0, 0.36],
+    [-0.68, 0.52, 0.44, 0.30],
+    [0.72, 0.56, -0.38, 0.32],
+    [-0.45, 0.48, -0.66, 0.28],
+    [0.54, 0.50, 0.62, 0.29],
+    [0.12, 0.58, -0.78, 0.26],
+  ];
+  for (const [bx, by, bz, br] of blossomOffsets) {
+    const bloom = new THREE.DodecahedronGeometry(br, 0);
+    bloom.scale(1.15, 0.65, 1.15);
+    bloom.translate(bx, by, bz);
+    flowerParts.push(bloom);
+  }
+  const wildflowerPatch = safeMergeGeometries(flowerParts);
+  flowerParts.forEach((fl) => fl.dispose());
+
+  // Woodland Fungi & Mushroom Colony (4 clustered organic stalks + domed umbonate mushroom caps)
+  const fungiParts: THREE.BufferGeometry[] = [];
+  const mushroomSpecs: Array<[number, number, number, number, number]> = [
+    [0.0, 0.0, 1.15, 0.68, 0.08],
+    [-0.62, 0.42, 0.82, 0.48, -0.14],
+    [0.58, -0.36, 0.68, 0.42, 0.16],
+    [0.24, 0.64, 0.50, 0.32, -0.09],
+  ];
+  for (let i = 0; i < mushroomSpecs.length; i++) {
+    const [mx, mz, stemH, capR, tilt] = mushroomSpecs[i];
+    const stem = new THREE.CylinderGeometry(capR * 0.22, capR * 0.32, stemH, 6);
+    stem.translate(0, stemH * 0.5, 0);
+    stem.rotateZ(tilt);
+    stem.translate(mx, 0, mz);
+    const cap = new THREE.SphereGeometry(capR, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.58);
+    cap.scale(1.08, 0.82, 1.08);
+    cap.translate(0, stemH * 0.96, 0);
+    cap.rotateZ(tilt);
+    cap.translate(mx, 0, mz);
+    perturbGeometryWatertight(cap, { amplitudeX: capR * 0.08, amplitudeY: capR * 0.05, amplitudeZ: capR * 0.08, seed: 1081 + i });
+    fungiParts.push(stem, cap);
+  }
+  const fungiMushroomCluster = safeMergeGeometries(fungiParts);
+  fungiParts.forEach((fn) => fn.dispose());
 
   return {
     trunk,
@@ -425,6 +594,11 @@ export function createOrganicTreeGeometries(): {
     acaciaCanopy,
     palmTrunk,
     palmFronds,
+    weepingWillowCanopy,
+    fernShrubCluster,
+    desertCactusAgave,
+    wildflowerPatch,
+    fungiMushroomCluster,
     dispose: () => {
       trunk.dispose();
       broadCanopy.dispose();
@@ -432,6 +606,11 @@ export function createOrganicTreeGeometries(): {
       acaciaCanopy.dispose();
       palmTrunk.dispose();
       palmFronds.dispose();
+      weepingWillowCanopy.dispose();
+      fernShrubCluster.dispose();
+      desertCactusAgave.dispose();
+      wildflowerPatch.dispose();
+      fungiMushroomCluster.dispose();
     },
   };
 }

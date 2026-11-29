@@ -132,8 +132,8 @@ function makeEngineeredMat(
   const mat = new THREE.MeshStandardMaterial({
     color,
     map: opts?.map ?? null,
-    roughness: opts?.roughness ?? 0.65,
-    metalness: opts?.metalness ?? 0.16,
+    roughness: opts?.roughness ?? 0.84,
+    metalness: opts?.metalness ?? 0.14,
   });
   return applyUrbanFidelityShader(mat, uniforms, {
     isPhotogrammetryTile: false,

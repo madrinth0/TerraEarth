@@ -38,7 +38,7 @@ const INITIAL_ATMOSPHERE: AtmosphereConfig = {
 
 const INITIAL_VR_CONFIG: VrPerformanceConfig = {
   profile: 'quest3-90hz',
-  comfortVignette: true,
+  comfortVignette: false,
   snapTurn: true,
   playerScale: 1.0,
   speedMultiplier: 1.0,

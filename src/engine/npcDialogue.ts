@@ -1,5 +1,7 @@
+import { getDestinationById } from '../data/destinations';
 import type {
   DestinationId,
+  HeroDestinationId,
   NpcDialogueChoice,
   NpcDialogueMessage,
   NpcDialogueSession,
@@ -47,7 +49,7 @@ interface CityCulturePack {
   streetFlavor: string[];
 }
 
-const CITY_CULTURES: Record<DestinationId, CityCulturePack> = {
+const CITY_CULTURES: Record<HeroDestinationId, CityCulturePack> = {
   'new-york': {
     firstNames: ['Maya', 'Devon', 'Elena', 'Marcus', 'Priya', 'Liam', 'Sofia', 'Dante', 'Hannah', 'Andre', 'Chloe', 'Tariq'],
     lastNames: ['Alvarez', 'Brooks', 'Chen', 'Kowalski', 'Patel', 'Russo', 'Washington', 'Morales', 'Kim', 'O’Connor'],
@@ -460,12 +462,49 @@ function destSeedOffset(destId: DestinationId): number {
   return acc;
 }
 
+function resolveCityCulturePack(destId: DestinationId): CityCulturePack {
+  const direct = (CITY_CULTURES as Record<string, CityCulturePack | undefined>)[destId];
+  if (direct) return direct;
+
+  const dest = getDestinationById(destId);
+  const basePack =
+    dest.continent === 'Asia'
+      ? CITY_CULTURES.tokyo
+      : dest.continent === 'Middle East & Africa'
+        ? CITY_CULTURES.dubai
+        : dest.continent === 'South America'
+          ? CITY_CULTURES.rio
+          : dest.continent === 'Europe'
+            ? CITY_CULTURES.paris
+            : CITY_CULTURES['new-york'];
+
+  const cityShort = dest.name.split('&')[0].trim();
+  return {
+    firstNames: basePack.firstNames,
+    lastNames: basePack.lastNames,
+    landmarks: dest.heroLandmarks.map(
+      (lm) => `${lm} right here in ${cityShort} — one of the best sights in ${dest.country}`
+    ),
+    foodSpots: [
+      `an espresso and fresh pastry at the local Starbucks or artisan café along ${cityShort} Boulevard`,
+      `the outdoor street food truck plaza and farmers market two blocks from ${dest.heroLandmarks[0] ?? 'downtown'}`,
+      `a classic regional specialty lunch in the ${cityShort} historic market district`,
+      ...basePack.foodSpots.slice(0, 2),
+    ],
+    streetFlavor: [
+      `${cityShort} has such an unmistakable energy today — people out shopping, meeting at cafés, and cruising the avenues.`,
+      `You can see ${dest.heroLandmarks[0] ?? 'the main skyline'} rising right over the rooftops from this corner in ${dest.country}.`,
+      ...basePack.streetFlavor,
+    ],
+  };
+}
+
 export function getNpcPersona(
   destinationId: DestinationId,
   npcId: number,
   archetype: 'business' | 'leisure'
 ): NpcPersona {
-  const pack = CITY_CULTURES[destinationId] ?? CITY_CULTURES.custom;
+  const pack = resolveCityCulturePack(destinationId);
   const base = destSeedOffset(destinationId) + npcId * 7919;
   const h1 = hashInt(base + 11);
   const h2 = hashInt(base + 37);
@@ -521,7 +560,7 @@ function describeTimeReaction(timeOfDay: TimeOfDayPreset): string {
 
 function buildOpeningLine(state: NpcDialogueRuntimeState): string {
   const { context, persona } = state;
-  const pack = CITY_CULTURES[context.destinationId] ?? CITY_CULTURES.custom;
+  const pack = resolveCityCulturePack(context.destinationId);
   const flavor = pack.streetFlavor[hashInt(context.npcId + 503) % pack.streetFlavor.length];
 
   if (context.wasBumped || state.mood === 'angry') {
@@ -672,7 +711,7 @@ export function advanceNpcDialogue(
     runtime.askedTopics.add('vibe');
     runtime.mood = 'chatting';
     moodChange = 'chatting';
-    const pack = CITY_CULTURES[runtime.context.destinationId] ?? CITY_CULTURES.custom;
+    const pack = resolveCityCulturePack(runtime.context.destinationId);
     const flavor = pack.streetFlavor[hashInt(runtime.persona.npcId + runtime.turnCount * 97) % pack.streetFlavor.length];
     reply = `Right? ${flavor} Stick around long enough and you’ll see people parking, heading into cafés, or watching traffic roll over the bridges.`;
   } else {

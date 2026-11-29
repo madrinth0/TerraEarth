@@ -574,11 +574,24 @@ type SpecializedVenueTheme =
   | 'mall'
   | 'garage'
   | 'petrol'
+  | 'desert-hut'
   | null;
 
 function detectSpecializedVenueTheme(label?: string): SpecializedVenueTheme {
   if (!label) return null;
   const l = label.toLowerCase();
+  if (
+    l.includes('hut') ||
+    l.includes('nomad') ||
+    l.includes('adobe') ||
+    l.includes('bedouin') ||
+    l.includes('mud-brick') ||
+    l.includes('oasis') ||
+    l.includes('sahara') ||
+    l.includes('kasbah')
+  ) {
+    return 'desert-hut';
+  }
   if (l.includes('ikea')) return 'ikea';
   if (l.includes('tesco') || l.includes('costco') || l.includes('wholesale') || l.includes('superstore')) return 'supermarket';
   if (l.includes('starbucks') || l.includes('roastery')) return 'coffee-chain';
@@ -623,16 +636,28 @@ function buildProceduralUniqueInterior(
     venueTheme === 'cinema';
 
   // Unique seeded dimensions & floor count so EVERY building feels distinct!
+  // Desert huts are authentic cozy single-story earthen dwellings (floorCount = 1)
   const floorCount =
-    type === 'office' || venueTheme === 'mall' || (type === 'penthouse' && rand() > 0.5)
-      ? 3
-      : venueTheme === 'cinema' || venueTheme === 'petrol'
-        ? 1
+    venueTheme === 'desert-hut' || venueTheme === 'cinema' || venueTheme === 'petrol'
+      ? 1
+      : type === 'office' || venueTheme === 'mall' || (type === 'penthouse' && rand() > 0.5)
+        ? 3
         : 2;
 
-  const W = Math.round((isGrand ? 22 + rand() * 6 : 16 + rand() * 5) * 2) / 2;
-  const D = Math.round((isGrand ? 18 + rand() * 6 : 14 + rand() * 5) * 2) / 2;
-  const FH = isGrand ? 4.5 + Math.round(rand() * 5) * 0.1 : 4.0 + Math.round(rand() * 5) * 0.1;
+  const W =
+    venueTheme === 'desert-hut'
+      ? 12.0
+      : Math.round((isGrand ? 22 + rand() * 6 : 16 + rand() * 5) * 2) / 2;
+  const D =
+    venueTheme === 'desert-hut'
+      ? 11.0
+      : Math.round((isGrand ? 18 + rand() * 6 : 14 + rand() * 5) * 2) / 2;
+  const FH =
+    venueTheme === 'desert-hut'
+      ? 3.6
+      : isGrand
+        ? 4.5 + Math.round(rand() * 5) * 0.1
+        : 4.0 + Math.round(rand() * 5) * 0.1;
   const totalH = FH * floorCount;
 
   // Seeded architectural variations: staircase side (+1 East OR -1 West), floorplan style (0..3)
@@ -652,7 +677,7 @@ function buildProceduralUniqueInterior(
   const allBubbles: THREE.Mesh[] = [];
   const allFans: THREE.Group[] = [];
 
-  // 6 Rich Textured Material Palettes (ZERO flat untextured surfaces!)
+  // 10 Rich Textured Architectural & Home Style Presets (ZERO flat untextured surfaces!)
   const palettes = [
     { name: 'Warm Oak & Stucco', wallTex: textures.stuccoWall, wallCol: '#ede5d8', accentCol: '#2b3d52', floorTex: textures.woodFloor, floorCol: '#ffffff', trimCol: '#4a3222', ceilCol: '#242c38', accentHex: '#f59e0b' },
     { name: 'Exposed Brick Loft', wallTex: textures.brick, wallCol: '#d9c5b8', accentCol: '#1f2937', floorTex: textures.woodFloor, floorCol: '#d4b896', trimCol: '#292524', ceilCol: '#1e242e', accentHex: '#fb923c' },
@@ -660,6 +685,10 @@ function buildProceduralUniqueInterior(
     { name: 'Nordic Birch Studio', wallTex: textures.stuccoWall, wallCol: '#eef2f6', accentCol: '#254d47', floorTex: textures.woodFloor, floorCol: '#efe0c4', trimCol: '#785a3a', ceilCol: '#2d3748', accentHex: '#34d399' },
     { name: 'Modern Slate & Glass', wallTex: textures.concrete, wallCol: '#d5dde6', accentCol: '#0f172a', floorTex: textures.officeCarpet, floorCol: '#e2e8f0', trimCol: '#334155', ceilCol: '#161f2e', accentHex: '#38bdf8' },
     { name: 'Terracotta Villa', wallTex: textures.stuccoWall, wallCol: '#f0dfd0', accentCol: '#7c2d12', floorTex: textures.tileFloor, floorCol: '#e6d3bd', trimCol: '#4a2e1d', ceilCol: '#2e221b', accentHex: '#f97316' },
+    { name: 'Mid-Century Walnut & Olive', wallTex: textures.stuccoWall, wallCol: '#eae4d7', accentCol: '#3f4f3a', floorTex: textures.woodFloor, floorCol: '#c69c72', trimCol: '#3d2616', ceilCol: '#26231f', accentHex: '#eab308' },
+    { name: 'Coastal Driftwood & Linen', wallTex: textures.stuccoWall, wallCol: '#f4f6f8', accentCol: '#1e4e68', floorTex: textures.woodFloor, floorCol: '#e5dac9', trimCol: '#6e5d4f', ceilCol: '#283645', accentHex: '#38bdf8' },
+    { name: 'Bohemian Artisan Studio', wallTex: textures.brick, wallCol: '#e4cfc0', accentCol: '#6b2d5c', floorTex: textures.woodFloor, floorCol: '#cfa87e', trimCol: '#4a2c1d', ceilCol: '#2b1e28', accentHex: '#f472b6' },
+    { name: 'Kyoto Hinoki & Zen', wallTex: textures.stuccoWall, wallCol: '#ebe6dc', accentCol: '#2c3e35', floorTex: textures.woodFloor, floorCol: '#e3c998', trimCol: '#4f3824', ceilCol: '#232924', accentHex: '#a3e635' },
   ];
   const pal = palettes[Math.floor(rand() * palettes.length)];
 
@@ -686,7 +715,12 @@ function buildProceduralUniqueInterior(
   let accentWallMat: THREE.MeshStandardMaterial;
   let accentHex = pal.accentHex;
 
-  if (venueTheme === 'ikea') {
+  if (venueTheme === 'desert-hut') {
+    floorMat = new THREE.MeshStandardMaterial({ map: textures.sand, color: '#c8a675', roughness: 0.96, metalness: 0.01 });
+    wallMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#c49566', roughness: 0.94, metalness: 0.02 });
+    accentWallMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#b07e52', roughness: 0.94, metalness: 0.02 });
+    accentHex = '#f59e0b';
+  } else if (venueTheme === 'ikea') {
     floorMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#cbd5e1', roughness: 0.55 });
     wallMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#1d4ed8', roughness: 0.48, metalness: 0.25 });
     accentWallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#facc15', roughness: 0.55 });
@@ -820,14 +854,26 @@ function buildProceduralUniqueInterior(
     );
   }
 
-  // Solid architectural ceiling + skylight glow or exposed loft trusses!
-  const ceilMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: pal.ceilCol, roughness: 0.85 });
+  // Solid architectural ceiling + skylight glow or exposed loft trusses (or woven reed thatch & timber vigas in desert-hut!)
+  const ceilMat =
+    venueTheme === 'desert-hut'
+      ? new THREE.MeshStandardMaterial({ map: textures.hay, color: '#9c7a48', roughness: 0.95 })
+      : new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: pal.ceilCol, roughness: 0.85 });
   const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W, D), ceilMat);
   ceil.rotation.x = Math.PI / 2;
   ceil.position.y = totalH;
   group.add(ceil);
 
-  if (layoutStyle === 2 || type === 'chalet' || type === 'barn' || venueTheme === 'ikea') {
+  if (venueTheme === 'desert-hut') {
+    // Round bark-wrapped timber viga roof beams & transverse latilla poles across the hut ceiling
+    const vigaMat = new THREE.MeshStandardMaterial({ map: textures.bark, color: '#5c3c24', roughness: 0.92 });
+    for (let bz = -D * 0.38; bz <= D * 0.38; bz += 2.2) {
+      const viga = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.15, W - 0.3, 8), vigaMat);
+      viga.rotation.z = Math.PI / 2;
+      viga.position.set(0, totalH - 0.16, bz);
+      group.add(viga);
+    }
+  } else if (layoutStyle === 2 || type === 'chalet' || type === 'barn' || venueTheme === 'ikea') {
     const beamMat = venueTheme === 'ikea' || venueTheme === 'supermarket' ? metalMat : darkWoodMat;
     for (let bz = -D * 0.35; bz <= D * 0.35; bz += 3.8) {
       const beam = new THREE.Mesh(new THREE.BoxGeometry(W - 0.8, 0.34, 0.28), beamMat);
@@ -857,8 +903,14 @@ function buildProceduralUniqueInterior(
   frontWall.position.set(0, totalH / 2, D / 2);
   group.add(backWall, leftWall, rightWall, frontWall);
 
-  // Architectural framed backlit windows with drapes/blinds (skipped in pyramid/cinema/garage)
-  if (type !== 'pyramid' && type !== 'barn' && venueTheme !== 'cinema' && venueTheme !== 'garage') {
+  // Architectural framed backlit windows with drapes/blinds (skipped in pyramid/cinema/garage/desert-hut)
+  if (
+    type !== 'pyramid' &&
+    type !== 'barn' &&
+    venueTheme !== 'cinema' &&
+    venueTheme !== 'garage' &&
+    venueTheme !== 'desert-hut'
+  ) {
     const dayViewMat = new THREE.MeshStandardMaterial({
       color: type === 'observatory' ? '#1e3a5f' : '#e0f2fe',
       emissive: type === 'observatory' ? '#38bdf8' : '#fef3c7',
@@ -898,15 +950,20 @@ function buildProceduralUniqueInterior(
       ? '#6366f1'
       : venueTheme === 'gym' || venueTheme === 'supermarket' || type === 'office'
         ? '#f0f9ff'
-        : type === 'pyramid' || type === 'chalet' || type === 'barn'
-          ? '#ffcf86'
+        : venueTheme === 'desert-hut' || type === 'pyramid' || type === 'chalet' || type === 'barn'
+          ? '#ffbe6b'
           : '#fff4e0';
 
   for (let fi = 0; fi < floorCount; fi++) {
-    const pt = new THREE.PointLight(lightHex, venueTheme === 'cinema' ? 16 : 32, 34, 1.2);
-    pt.position.set(mainCenterX * 0.6, fi * FH + FH - 0.7, 0);
+    const pt = new THREE.PointLight(
+      lightHex,
+      venueTheme === 'cinema' ? 16 : venueTheme === 'desert-hut' ? 22 : 32,
+      34,
+      1.2
+    );
+    pt.position.set(venueTheme === 'desert-hut' ? 0 : mainCenterX * 0.6, fi * FH + FH - 0.7, 0);
     group.add(pt);
-    if (venueTheme !== 'cinema' && type !== 'pyramid') {
+    if (venueTheme !== 'cinema' && venueTheme !== 'desert-hut' && type !== 'pyramid') {
       addCeilingPendant(group, mainCenterX * 0.6, (fi + 1) * FH, -D * 0.18, metalMat, lightHex, uniqueSeed + fi);
       addCeilingPendant(group, mainCenterX * 0.6, (fi + 1) * FH, D * 0.18, metalMat, lightHex, uniqueSeed + fi);
     }
@@ -949,41 +1006,216 @@ function buildProceduralUniqueInterior(
     animatedPeople.push({ head: p.head, leftArm: p.leftArm, rightArm: p.rightArm, phase: rand() * 6, role });
   };
 
-  // Header Signboard
-  const mainTitle = (customLabel || `${type.toUpperCase()} · ${pal.name}`).toUpperCase();
-  const subTitle =
-    venueTheme === 'ikea'
-      ? 'SHOWROOM VIGNETTES · MARKET HALL · SWEDISH BISTRO'
-      : venueTheme === 'supermarket'
-        ? 'FRESH PRODUCE · WAREHOUSE AISLES · EXPRESS CHECKOUT'
-        : venueTheme === 'coffee-chain'
-          ? 'ESPRESSO ROASTERY · PASTRY BAR · UPPER LOUNGE'
-          : venueTheme === 'diner'
-            ? 'ALL-DAY GRILL · CHROME COUNTER · VINYL BOOTHS'
-            : venueTheme === 'gym'
-              ? 'CARDIO DECK · FREE WEIGHTS · POWER RACKS'
-              : venueTheme === 'cinema'
-                ? 'IMAX AUDITORIUM · DOLBY SURROUND · CONCESSIONS'
-                : venueTheme === 'mall'
-                  ? 'GRAND ATRIUM · BOUTIQUE GALLERIA · SKY BALCONY'
-                  : venueTheme === 'garage'
-                    ? 'MULTI-LEVEL STRUCTURAL PARKING DECK'
-                    : `${floorCount} FLOORS · ${pal.name.toUpperCase()}`;
+  // Header Signboard (skipped in vernacular desert-hut so it has zero modern digital signs!)
+  if (venueTheme !== 'desert-hut') {
+    const mainTitle = (customLabel || `${type.toUpperCase()} · ${pal.name}`).toUpperCase();
+    const subTitle =
+      venueTheme === 'ikea'
+        ? 'SHOWROOM VIGNETTES · MARKET HALL · SWEDISH BISTRO'
+        : venueTheme === 'supermarket'
+          ? 'FRESH PRODUCE · WAREHOUSE AISLES · EXPRESS CHECKOUT'
+          : venueTheme === 'coffee-chain'
+            ? 'ESPRESSO ROASTERY · PASTRY BAR · UPPER LOUNGE'
+            : venueTheme === 'diner'
+              ? 'ALL-DAY GRILL · CHROME COUNTER · VINYL BOOTHS'
+              : venueTheme === 'gym'
+                ? 'CARDIO DECK · FREE WEIGHTS · POWER RACKS'
+                : venueTheme === 'cinema'
+                  ? 'IMAX AUDITORIUM · DOLBY SURROUND · CONCESSIONS'
+                  : venueTheme === 'mall'
+                    ? 'GRAND ATRIUM · BOUTIQUE GALLERIA · SKY BALCONY'
+                    : venueTheme === 'garage'
+                      ? 'MULTI-LEVEL STRUCTURAL PARKING DECK'
+                      : `${floorCount} FLOORS · ${pal.name.toUpperCase()}`;
 
-  const signTex = makeSignTexture(mainTitle, subTitle, '#0f172a', accentHex);
-  disposableTextures.push(signTex);
-  const signMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(6.8, 1.38, 0.14),
-    new THREE.MeshStandardMaterial({ map: signTex, emissiveMap: signTex, emissive: '#ffffff', emissiveIntensity: 0.55 })
-  );
-  signMesh.position.set(mainCenterX, 3.25, -D / 2 + 0.34);
-  group.add(signMesh);
+    const signTex = makeSignTexture(mainTitle, subTitle, '#0f172a', accentHex);
+    disposableTextures.push(signTex);
+    const signMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(6.8, 1.38, 0.14),
+      new THREE.MeshStandardMaterial({ map: signTex, emissiveMap: signTex, emissive: '#ffffff', emissiveIntensity: 0.55 })
+    );
+    signMesh.position.set(mainCenterX, 3.25, -D / 2 + 0.34);
+    group.add(signMesh);
+  }
 
   const f2Y = fHeights[1] ?? 0;
   const f3Y = fHeights[2] ?? f2Y;
 
-  // ==================== SPECIALIZED REAL-WORLD VENUE INTERIORS ====================
-  if (venueTheme === 'ikea') {
+  // ==================== SPECIALIZED REAL-WORLD VENUE & VERNACULAR HUT INTERIORS ====================
+  if (venueTheme === 'desert-hut') {
+    // Authentic Vernacular Desert Adobe & Thatch Hut Interior (earthen floor, fire pit, tea kettle tripod, Berber rugs, Majlis cushions, clay amphorae, spice sacks, sleeping cot, oud lute)
+    const clayMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#b85d38', roughness: 0.88 });
+    const terracottaMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#9c4221', roughness: 0.85 });
+    const burlapMat = new THREE.MeshStandardMaterial({ map: textures.hay, color: '#a88454', roughness: 0.94 });
+    const ironMat = new THREE.MeshStandardMaterial({ color: '#1f2937', roughness: 0.65, metalness: 0.72 });
+    const emberMat = new THREE.MeshStandardMaterial({ color: '#ea580c', emissive: '#f97316', emissiveIntensity: 2.2, roughness: 0.4 });
+    const kilimRed = new THREE.MeshStandardMaterial({ map: textures.officeCarpet, color: '#881337', roughness: 0.92 });
+    const kilimOchre = new THREE.MeshStandardMaterial({ map: textures.officeCarpet, color: '#b45309', roughness: 0.92 });
+    const kilimIndigo = new THREE.MeshStandardMaterial({ map: textures.officeCarpet, color: '#1e3a8a', roughness: 0.92 });
+    const timberMat = new THREE.MeshStandardMaterial({ map: textures.bark, color: '#5c3c24', roughness: 0.9 });
+
+    // 1. Central Sunken Stone Fire Hearth with Tripod & Suspended Brass/Iron Tea Kettle
+    for (let s = 0; s < 12; s++) {
+      const ang = (s / 12) * Math.PI * 2;
+      const hearthStone = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24, 0), stoneMat);
+      hearthStone.scale.set(1.2, 0.7, 1.0);
+      hearthStone.position.set(Math.cos(ang) * 0.92, 0.12, -0.4 + Math.sin(ang) * 0.92);
+      hearthStone.rotation.y = ang;
+      group.add(hearthStone);
+    }
+    const emberBed = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.78, 0.09, 12), emberMat);
+    emberBed.position.set(0, 0.05, -0.4);
+    const flameCone = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.55, 7), new THREE.MeshBasicMaterial({ color: '#fb923c' }));
+    flameCone.position.set(0, 0.34, -0.4);
+    const hearthLight = new THREE.PointLight('#fb923c', 18, 13, 1.4);
+    hearthLight.position.set(0, 0.75, -0.4);
+    group.add(emberBed, flameCone, hearthLight);
+    flickeringLights.push({ light: hearthLight, baseIntensity: 18, phase: 1.3 });
+
+    // 3 Forged Iron Tripod Legs + Hanging Tea Kettle over the fire
+    for (let l = 0; l < 3; l++) {
+      const a = (l / 3) * Math.PI * 2 + 0.3;
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.032, 1.55, 6), ironMat);
+      leg.position.set(Math.cos(a) * 0.48, 0.72, -0.4 + Math.sin(a) * 0.48);
+      leg.rotation.z = Math.cos(a) * 0.36;
+      leg.rotation.x = -Math.sin(a) * 0.36;
+      group.add(leg);
+    }
+    const kettleChain = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.48, 6), ironMat);
+    kettleChain.position.set(0, 1.15, -0.4);
+    const kettleBody = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), goldMat);
+    kettleBody.scale.set(1.1, 0.85, 1.1);
+    kettleBody.position.set(0, 0.82, -0.4);
+    group.add(kettleChain, kettleBody);
+
+    // 2. Layered Hand-Woven Berber & Kilim Carpets + Low Majlis Floor Cushions & Brass Tea Tray
+    const rugMain = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.03, 3.4), kilimRed);
+    rugMain.position.set(-2.2, 0.015, -1.6);
+    const rugBorder = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.035, 3.0), kilimOchre);
+    rugBorder.position.set(-2.2, 0.02, -1.6);
+    const rugSide = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.03, 2.6), kilimIndigo);
+    rugSide.position.set(2.5, 0.015, -1.8);
+    rugSide.rotation.y = 0.18;
+    group.add(rugMain, rugBorder, rugSide);
+
+    const cushionMats = [kilimRed, kilimOchre, kilimIndigo];
+    const cushionCoords: Array<[number, number, number]> = [
+      [-3.5, -2.5, 0.3],
+      [-2.2, -2.8, 0.0],
+      [-0.9, -2.5, -0.3],
+      [-3.6, -1.1, 1.4],
+      [2.6, -2.5, -0.2],
+      [3.5, -1.4, -1.2],
+    ];
+    cushionCoords.forEach(([cx, cz, rot], idx) => {
+      const cush = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.22, 0.82), cushionMats[idx % cushionMats.length]);
+      cush.position.set(cx, 0.12, cz);
+      cush.rotation.y = rot;
+      const bolster = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.78, 8), cushionMats[(idx + 1) % cushionMats.length]);
+      bolster.rotation.z = Math.PI / 2;
+      bolster.position.set(cx, 0.28, cz - 0.24);
+      bolster.rotation.y = rot;
+      group.add(cush, bolster);
+    });
+
+    // Hammered Brass Tea Tray & Clay Mint-Tea Cups
+    const brassTray = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.52, 0.05, 16), goldMat);
+    brassTray.position.set(-2.2, 0.06, -1.5);
+    const teapot = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.14, 0.28, 10), goldMat);
+    teapot.position.set(-2.2, 0.22, -1.5);
+    group.add(brassTray, teapot);
+    for (let c = 0; c < 4; c++) {
+      const a = (c / 4) * Math.PI * 2 + 0.4;
+      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.036, 0.09, 8), clayMat);
+      cup.position.set(-2.2 + Math.cos(a) * 0.32, 0.12, -1.5 + Math.sin(a) * 0.32);
+      group.add(cup);
+    }
+
+    // 3. Terracotta Water Amphorae, Woven Reed Baskets & Open Spice Sacks (Saffron, Cumin, Paprika)
+    const amphoraCoords: Array<[number, number, number]> = [
+      [4.4, -3.8, 1.0],
+      [4.9, -3.2, 0.82],
+      [4.1, -3.1, 0.72],
+      [-4.6, 2.8, 0.95],
+      [-4.9, 2.0, 0.78],
+    ];
+    for (const [ax, az, as] of amphoraCoords) {
+      const belly = new THREE.Mesh(new THREE.SphereGeometry(0.34 * as, 10, 8), clayMat);
+      belly.scale.set(1, 1.35, 1);
+      belly.position.set(ax, 0.42 * as, az);
+      const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.14 * as, 0.18 * as, 0.38 * as, 10), terracottaMat);
+      neck.position.set(ax, 0.88 * as, az);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.15 * as, 0.03 * as, 6, 12), terracottaMat);
+      rim.rotation.x = Math.PI / 2;
+      rim.position.set(ax, 1.06 * as, az);
+      group.add(belly, neck, rim);
+    }
+
+    // Burlap Spice & Date Sacks with colorful spice mounds
+    const spiceColors = ['#d97706', '#dc2626', '#ca8a04', '#7c2d12', '#15803d'];
+    for (let sp = 0; sp < 5; sp++) {
+      const sx = 2.2 + (sp % 3) * 0.82;
+      const sz = 1.8 + Math.floor(sp / 3) * 0.85;
+      const sack = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.56, 10), burlapMat);
+      sack.position.set(sx, 0.28, sz);
+      const mound = new THREE.Mesh(
+        new THREE.ConeGeometry(0.28, 0.18, 10),
+        new THREE.MeshStandardMaterial({ color: spiceColors[sp], roughness: 0.9 })
+      );
+      mound.position.set(sx, 0.64, sz);
+      group.add(sack, mound);
+    }
+
+    // 4. Rustic Timber & Woven Rope Sleeping Cot in Rear Corner
+    const cotFrame = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.12, 1.15), timberMat);
+    cotFrame.position.set(-4.1, 0.38, -3.9);
+    const cotBlanket = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.14, 1.05), kilimOchre);
+    cotBlanket.position.set(-4.1, 0.48, -3.9);
+    const cotPillow = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.88, 8), kilimRed);
+    cotPillow.position.set(-4.85, 0.58, -3.9);
+    group.add(cotFrame, cotBlanket, cotPillow);
+    for (const lx of [-5.0, -3.2]) {
+      for (const lz of [-4.4, -3.4]) {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.045, 0.38, 6), timberMat);
+        leg.position.set(lx, 0.19, lz);
+        group.add(leg);
+      }
+    }
+
+    // 5. Recessed Adobe Wall Niches with Clay Oil Lamps + Wall-Hung Wooden Oud (Desert Lute)
+    for (const nx of [-2.4, 2.2]) {
+      const nicheVoid = new THREE.Mesh(
+        new THREE.BoxGeometry(1.1, 0.85, 0.18),
+        new THREE.MeshStandardMaterial({ color: '#5c3c24', roughness: 0.95 })
+      );
+      nicheVoid.position.set(nx, 1.75, -D / 2 + 0.22);
+      const nichePot = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 7), terracottaMat);
+      nichePot.scale.set(1, 1.3, 1);
+      nichePot.position.set(nx - 0.2, 1.6, -D / 2 + 0.26);
+      const oilFlame = new THREE.Mesh(new THREE.SphereGeometry(0.07, 6, 6), emberMat);
+      oilFlame.position.set(nx + 0.22, 1.52, -D / 2 + 0.26);
+      group.add(nicheVoid, nichePot, oilFlame);
+    }
+    // Traditional Wooden Oud / Lute on back wall
+    const oudBody = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 8), timberMat);
+    oudBody.scale.set(0.95, 1.25, 0.38);
+    oudBody.position.set(0, 2.05, -D / 2 + 0.25);
+    const oudNeck = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.72, 0.06), darkWoodMat);
+    oudNeck.position.set(0, 2.58, -D / 2 + 0.26);
+    group.add(oudBody, oudNeck);
+
+    // 6. Hanging Wrought-Iron & Amber Oil Lanterns
+    for (const [lx, lz] of [[-2.4, -1.6], [2.4, -1.6]]) {
+      const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.95, 6), ironMat);
+      chain.position.set(lx, totalH - 0.55, lz);
+      const lantern = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.12, 0.36, 6), emberMat);
+      lantern.position.set(lx, totalH - 1.15, lz);
+      group.add(chain, lantern);
+    }
+
+    spawnNpc(-2.2, 0, -2.55, 0, true, 'talk', '#b45309');
+    spawnNpc(1.6, 0, -0.8, -0.7, false, 'wave', '#92400e');
+  } else if (venueTheme === 'ikea') {
     // Winding Showroom Room Pods (Living Room, Bedroom, Kitchen) + Warehouse Flat-Pack Racks!
     const yellowMat = new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.4 });
     const blueMat = new THREE.MeshStandardMaterial({ color: '#1d4ed8', roughness: 0.45 });
@@ -1343,66 +1575,290 @@ function buildProceduralUniqueInterior(
     }
     spawnNpc(mainCenterX - 1.5, f3Y, -1.8, 0.5, false, 'talk', '#f59e0b');
   } else if (type === 'house' || type === 'apartment' || type === 'chalet' || type === 'penthouse') {
-    // Truly individual residential layouts: seeded furniture style, rug, sofa orientation, dining/kitchen, hearth/piano/aquarium!
+    // ULTRA-DETAILED LIVED-IN HOME INTERIORS (25+ Household Appliances, Furniture Pieces & Personal Belongings!)
     const sofaColors = ['#334155', '#1d4ed8', '#0f766e', '#78350f', '#7c2d12', '#4c1d95', '#e2e8f0', '#3f6212'];
-    const sofaMat = new THREE.MeshStandardMaterial({ color: sofaColors[Math.floor(rand() * sofaColors.length)], roughness: 0.78 });
-    const rugColors = ['#991b1b', '#1e3a5f', '#475569', '#3f6212', '#78350f', '#cbd5e1'];
+    const sofaColorHex = sofaColors[Math.floor(rand() * sofaColors.length)];
+    const sofaMat = new THREE.MeshStandardMaterial({ color: sofaColorHex, roughness: 0.78 });
+    const pillowCols = ['#f59e0b', '#ec4899', '#38bdf8', '#a3e635', '#f43f5e', '#f8fafc'];
+    const rugColors = ['#991b1b', '#1e3a5f', '#475569', '#3f6212', '#78350f', '#cbd5e1', '#6b21a8'];
     const rugMat = new THREE.MeshStandardMaterial({ map: textures.officeCarpet, color: rugColors[Math.floor(rand() * rugColors.length)], roughness: 0.92 });
+    const applianceSteel = new THREE.MeshStandardMaterial({ map: textures.metal, color: '#cbd5e1', roughness: 0.24, metalness: 0.85 });
+    const matteBlack = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.35, metalness: 0.4 });
+    const ceramicWhite = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.2, metalness: 0.1 });
+    const copperPotMat = new THREE.MeshStandardMaterial({ color: '#d97742', roughness: 0.25, metalness: 0.88 });
+    const burnerGlowMat = new THREE.MeshBasicMaterial({ color: '#f97316' });
 
     const livingZ = rand() < 0.5 ? -0.8 : 1.0;
     const kitchenZ = livingZ < 0 ? 3.2 : -4.2;
 
-    const rug = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.03, 4.2), rugMat);
-    rug.position.set(mainCenterX - 1.2, 0.015, livingZ);
+    // 1. Living Room Area Rug, Sofa with Armrests & 4 Throw Pillows, Coffee Table with Books/Mugs/Remote
+    const rug = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.03, 4.4), rugMat);
+    rug.position.set(mainCenterX - 1.4, 0.015, livingZ);
     group.add(rug);
 
-    // Sofa + Optional L-Chaise or Twin Armchairs
-    const sofaBase = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.52, 1.1), sofaMat);
-    sofaBase.position.set(mainCenterX - 1.2, 0.26, livingZ - 1.4);
-    const sofaBack = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.68, 0.28), sofaMat);
-    sofaBack.position.set(mainCenterX - 1.2, 0.72, livingZ - 1.82);
-    const coffeeTbl = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.08, 1.0), darkWoodMat);
-    coffeeTbl.position.set(mainCenterX - 1.2, 0.45, livingZ + 0.1);
-    group.add(sofaBase, sofaBack, coffeeTbl);
+    const sofaX = mainCenterX - 1.4;
+    const sofaZ = livingZ - 1.35;
+    const sofaBase = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.48, 1.08), sofaMat);
+    sofaBase.position.set(sofaX, 0.24, sofaZ);
+    const sofaBack = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.66, 0.26), sofaMat);
+    sofaBack.position.set(sofaX, 0.7, sofaZ - 0.42);
+    const armL = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.64, 1.12), sofaMat);
+    armL.position.set(sofaX - 1.82, 0.36, sofaZ);
+    const armR = armL.clone();
+    armR.position.x = sofaX + 1.82;
+    group.add(sofaBase, sofaBack, armL, armR);
+
+    // 4 Contrasting Throw Pillows on the Sofa
+    for (let pi = 0; pi < 4; pi++) {
+      const pMat = new THREE.MeshStandardMaterial({ color: pillowCols[(uniqueSeed + pi) % pillowCols.length], roughness: 0.82 });
+      const throwPillow = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.42, 0.16), pMat);
+      throwPillow.position.set(sofaX - 1.35 + pi * 0.9, 0.64, sofaZ - 0.22);
+      throwPillow.rotation.set(-0.22, (pi - 1.5) * 0.15, (pi % 2 === 0 ? 1 : -1) * 0.12);
+      group.add(throwPillow);
+    }
+
+    // Coffee Table + Open Art Book + Ceramic Coffee Mugs + TV Remote
+    const coffeeTbl = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.08, 1.02), darkWoodMat);
+    coffeeTbl.position.set(sofaX, 0.45, livingZ + 0.05);
+    const tblShelf = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.04, 0.86), darkWoodMat);
+    tblShelf.position.set(sofaX, 0.18, livingZ + 0.05);
+    const coffeeBook = new THREE.Mesh(
+      new THREE.BoxGeometry(0.42, 0.05, 0.3),
+      new THREE.MeshStandardMaterial({ color: '#1e3a8a', roughness: 0.6 })
+    );
+    coffeeBook.position.set(sofaX - 0.45, 0.515, livingZ + 0.08);
+    const mug1 = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.048, 0.11, 10), ceramicWhite);
+    mug1.position.set(sofaX + 0.25, 0.545, livingZ - 0.1);
+    const mug2 = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.048, 0.11, 10), copperPotMat);
+    mug2.position.set(sofaX + 0.48, 0.545, livingZ + 0.14);
+    const tvRemote = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.025, 0.22), matteBlack);
+    tvRemote.position.set(sofaX - 0.05, 0.502, livingZ + 0.22);
+    tvRemote.rotation.y = 0.35;
+    group.add(coffeeTbl, tblShelf, coffeeBook, mug1, mug2, tvRemote);
 
     if (uniqueSeed % 2 === 0) {
-      // L-Sectional Chaise extension
-      const chaise = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.52, 2.4), sofaMat);
-      chaise.position.set(mainCenterX - 3.2, 0.26, livingZ - 0.6);
+      const chaise = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.48, 2.3), sofaMat);
+      chaise.position.set(sofaX - 1.4, 0.24, livingZ - 0.6);
       group.add(chaise);
     } else {
-      // Accent Armchair across coffee table
-      const chair = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.78, 1.0), sofaMat);
-      chair.position.set(mainCenterX + 1.2, 0.39, livingZ + 0.2);
-      chair.rotation.y = -0.6;
+      const chair = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.76, 0.98), sofaMat);
+      chair.position.set(sofaX + 2.35, 0.38, livingZ + 0.1);
+      chair.rotation.y = -0.55;
       group.add(chair);
     }
 
-    // Kitchen Island & Cabinets
-    const island = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.98, 1.2), darkWoodMat);
-    island.position.set(mainCenterX + 1.4, 0.49, kitchenZ);
-    const islandTop = new THREE.Mesh(new THREE.BoxGeometry(3.75, 0.08, 1.34), tileMat);
-    islandTop.position.set(mainCenterX + 1.4, 1.02, kitchenZ);
+    // 2. Widescreen 65" Flat-Panel TV Entertainment Unit + Soundbar + Game Console + Bookshelf Speakers
+    const tvConsoleZ = livingZ + 1.55;
+    const tvStand = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.52, 0.58), darkWoodMat);
+    tvStand.position.set(sofaX, 0.26, tvConsoleZ);
+    const tvScreenTex = makeArtworkTexture(uniqueSeed + 109, 'cinema');
+    disposableTextures.push(tvScreenTex);
+    const tvBezel = new THREE.Mesh(new THREE.BoxGeometry(2.15, 1.24, 0.07), matteBlack);
+    tvBezel.position.set(sofaX, 1.26, tvConsoleZ);
+    const tvDisplay = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.05, 1.14),
+      new THREE.MeshStandardMaterial({ map: tvScreenTex, emissiveMap: tvScreenTex, emissive: '#ffffff', emissiveIntensity: 0.85 })
+    );
+    tvDisplay.rotation.y = Math.PI;
+    tvDisplay.position.set(sofaX, 1.26, tvConsoleZ - 0.042);
+    const soundbar = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.09, 0.12), matteBlack);
+    soundbar.position.set(sofaX, 0.57, tvConsoleZ - 0.14);
+    const gameConsole = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.09, 0.28), ceramicWhite);
+    gameConsole.position.set(sofaX + 0.92, 0.565, tvConsoleZ);
+    const speakerL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.44, 0.24), matteBlack);
+    speakerL.position.set(sofaX - 1.22, 0.74, tvConsoleZ);
+    const speakerR = speakerL.clone();
+    speakerR.position.x = sofaX + 1.22;
+    group.add(tvStand, tvBezel, tvDisplay, soundbar, gameConsole, speakerL, speakerR);
+
+    // Standing Arc Floor Lamp beside Sofa
+    const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.28, 0.05, 12), applianceSteel);
+    lampBase.position.set(sofaX - 2.35, 0.025, sofaZ - 0.1);
+    const lampPole = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 2.05, 8), applianceSteel);
+    lampPole.position.set(sofaX - 2.35, 1.05, sofaZ - 0.1);
+    const lampShade = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.28, 0.36, 0.38, 14),
+      new THREE.MeshStandardMaterial({ color: '#fef3c7', emissive: '#fde68a', emissiveIntensity: 1.1, roughness: 0.4 })
+    );
+    lampShade.position.set(sofaX - 2.35, 2.05, sofaZ - 0.1);
+    group.add(lampBase, lampPole, lampShade);
+
+    // 3. Full Kitchen & Appliances: Refrigerator, 4-Burner Stove/Oven, Range Hood, Sink/Faucet, Microwave, Toaster, Kettle, Fruit Bowl & Barstools!
+    const kCenterX = mainCenterX + 1.65;
+    const island = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.96, 1.18), darkWoodMat);
+    island.position.set(kCenterX, 0.48, kitchenZ);
+    const islandTop = new THREE.Mesh(new THREE.BoxGeometry(3.96, 0.08, 1.34), tileMat);
+    islandTop.position.set(kCenterX, 1.0, kitchenZ);
     group.add(island, islandTop);
 
-    // Seeded Hero Focal Point: Stone Fireplace OR Grand Piano OR Glowing Aquarium / Hydro-Cooler!
+    // Stainless Basin Sink + Gooseneck Chrome Faucet + Dish Rack on Island
+    const sinkBasin = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.03, 0.56), applianceSteel);
+    sinkBasin.position.set(kCenterX - 0.85, 1.045, kitchenZ);
+    const faucetStem = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.025, 0.34, 8), applianceSteel);
+    faucetStem.position.set(kCenterX - 0.85, 1.21, kitchenZ - 0.24);
+    const faucetSpout = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.22), applianceSteel);
+    faucetSpout.position.set(kCenterX - 0.85, 1.36, kitchenZ - 0.14);
+    // Ceramic Fruit Bowl with Apples & Oranges + Cutting Board + Electric Kettle + Toaster
+    const fruitBowl = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.14, 0.12, 12), ceramicWhite);
+    fruitBowl.position.set(kCenterX + 0.35, 1.1, kitchenZ + 0.1);
+    const fruitCols = ['#dc2626', '#f97316', '#22c55e', '#eab308'];
+    for (let fr = 0; fr < 4; fr++) {
+      const fruit = new THREE.Mesh(
+        new THREE.SphereGeometry(0.068, 8, 6),
+        new THREE.MeshStandardMaterial({ color: fruitCols[fr], roughness: 0.35 })
+      );
+      fruit.position.set(kCenterX + 0.28 + (fr % 2) * 0.13, 1.17, kitchenZ + 0.04 + Math.floor(fr / 2) * 0.12);
+      group.add(fruit);
+    }
+    const toaster = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.22, 0.22), applianceSteel);
+    toaster.position.set(kCenterX + 1.15, 1.15, kitchenZ - 0.18);
+    const kettle = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 0.24, 10), matteBlack);
+    kettle.position.set(kCenterX + 1.55, 1.16, kitchenZ - 0.15);
+    group.add(sinkBasin, faucetStem, faucetSpout, fruitBowl, toaster, kettle);
+
+    // 3 Kitchen Barstools along the island
+    for (let bs = -1; bs <= 1; bs++) {
+      const stX = kCenterX + bs * 1.05;
+      const stZ = kitchenZ + (livingZ < 0 ? -0.92 : 0.92);
+      const stSeat = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.08, 12), sofaMat);
+      stSeat.position.set(stX, 0.72, stZ);
+      const stLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.14, 0.7, 8), applianceSteel);
+      stLeg.position.set(stX, 0.35, stZ);
+      group.add(stSeat, stLeg);
+    }
+
+    // Back-Wall Kitchen Appliance Bank: Double-Door Refrigerator + 4-Burner Stove/Oven + Range Hood + Microwave
+    const appZ = livingZ < 0 ? D / 2 - 0.65 : -D / 2 + 0.65;
+    const appSign = livingZ < 0 ? -1 : 1;
+    // Double-Door Refrigerator
+    const fridge = new THREE.Mesh(new THREE.BoxGeometry(1.15, 2.12, 0.88), applianceSteel);
+    fridge.position.set(kCenterX + 1.55, 1.06, appZ);
+    const dispenser = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.34, 0.05), matteBlack);
+    dispenser.position.set(kCenterX + 1.32, 1.28, appZ + appSign * 0.45);
+    const handleL = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.75, 6), matteBlack);
+    handleL.position.set(kCenterX + 1.51, 1.38, appZ + appSign * 0.47);
+    const handleR = handleL.clone();
+    handleR.position.x = kCenterX + 1.59;
+    group.add(fridge, dispenser, handleL, handleR);
+
+    // 4-Burner Stove & Oven + Copper Pot + Range Hood + Microwave Cabinet
+    const stove = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.94, 0.84), applianceSteel);
+    stove.position.set(kCenterX + 0.25, 0.47, appZ);
+    const ovenGlass = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.46, 0.04), matteBlack);
+    ovenGlass.position.set(kCenterX + 0.25, 0.42, appZ + appSign * 0.43);
+    const rangeHood = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.28, 0.68), applianceSteel);
+    rangeHood.position.set(kCenterX + 0.25, 2.05, appZ);
+    const potBody = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.15, 0.18, 12), copperPotMat);
+    potBody.position.set(kCenterX + 0.05, 1.04, appZ - appSign * 0.12);
+    group.add(stove, ovenGlass, rangeHood, potBody);
+    for (const [bx, bz] of [[-0.22, -0.16], [0.22, -0.16], [-0.22, 0.16], [0.22, 0.16]]) {
+      const burner = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.02, 10), burnerGlowMat);
+      burner.position.set(kCenterX + 0.25 + bx, 0.95, appZ + bz);
+      group.add(burner);
+    }
+    // Microwave Cabinet beside Stove
+    const microCab = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.94, 0.82), darkWoodMat);
+    microCab.position.set(kCenterX - 0.88, 0.47, appZ);
+    const microwave = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.38, 0.46), matteBlack);
+    microwave.position.set(kCenterX - 0.88, 1.14, appZ);
+    const microScreen = new THREE.Mesh(
+      new THREE.BoxGeometry(0.12, 0.26, 0.03),
+      new THREE.MeshStandardMaterial({ color: '#052e16', emissive: '#34d399', emissiveIntensity: 1.2 })
+    );
+    microScreen.position.set(kCenterX - 0.66, 1.14, appZ + appSign * 0.24);
+    group.add(microCab, microwave, microScreen);
+
+    // 4. Full Dining Table + 4 High-Back Dining Chairs + Plates & Centerpiece
+    const dineX = mainCenterX - 2.6;
+    const dineZ = kitchenZ;
+    const dineTbl = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.09, 1.25), darkWoodMat);
+    dineTbl.position.set(dineX, 0.76, dineZ);
+    const dinePed = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.72, 0.45), darkWoodMat);
+    dinePed.position.set(dineX, 0.36, dineZ);
+    const centerpiece = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.09, 0.28, 10), copperPotMat);
+    centerpiece.position.set(dineX, 0.94, dineZ);
+    group.add(dineTbl, dinePed, centerpiece);
+    const chairOffsets: Array<[number, number, number]> = [
+      [-0.62, -0.82, 0],
+      [0.62, -0.82, 0],
+      [-0.62, 0.82, Math.PI],
+      [0.62, 0.82, Math.PI],
+    ];
+    for (const [cxOff, czOff, cRot] of chairOffsets) {
+      const chSeat = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.08, 0.48), sofaMat);
+      chSeat.position.set(dineX + cxOff, 0.46, dineZ + czOff);
+      const chBack = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.52, 0.07), darkWoodMat);
+      chBack.position.set(dineX + cxOff, 0.74, dineZ + czOff + (czOff < 0 ? -0.22 : 0.22));
+      chBack.rotation.y = cRot;
+      const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.13, 0.025, 12), ceramicWhite);
+      plate.position.set(dineX + cxOff, 0.82, dineZ + (czOff < 0 ? -0.32 : 0.32));
+      group.add(chSeat, chBack, plate);
+    }
+
+    // 5. Built-In Bookcase + Vintage Vinyl Record Turntable Station + Acoustic Guitar on Stand + Pet Cat Tree!
+    const wallSideX = -stairSide * (W / 2 - 0.55);
+    const bookcase = new THREE.Mesh(new THREE.BoxGeometry(0.58, 2.8, 2.4), darkWoodMat);
+    bookcase.position.set(wallSideX, 1.4, livingZ - 2.6);
+    group.add(bookcase);
+    const bkColors = ['#991b1b', '#1e3a8a', '#14532d', '#d97706', '#581c87'];
+    for (let sh = 0; sh < 4; sh++) {
+      const books = new THREE.Mesh(
+        new THREE.BoxGeometry(0.42, 0.36, 2.1),
+        new THREE.MeshStandardMaterial({ color: bkColors[(sh + uniqueSeed) % bkColors.length], roughness: 0.75 })
+      );
+      books.position.set(wallSideX + stairSide * 0.1, 0.52 + sh * 0.64, livingZ - 2.6);
+      group.add(books);
+    }
+
+    // Vinyl Turntable Credenza + Spinning LP Record + Acoustic Guitar on Stand + Cat Tree Scratching Post
+    const credenza = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.78, 1.65), darkWoodMat);
+    credenza.position.set(wallSideX, 0.39, livingZ + 2.2);
+    const turntablePlinth = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.09, 0.54), copperPotMat);
+    turntablePlinth.position.set(wallSideX, 0.825, livingZ + 1.95);
+    const vinylDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.015, 14), matteBlack);
+    vinylDisc.position.set(wallSideX, 0.88, livingZ + 1.95);
+    const recordCrate = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.36, 0.44), new THREE.MeshStandardMaterial({ color: '#e11d48', roughness: 0.7 }));
+    recordCrate.position.set(wallSideX, 0.96, livingZ + 2.65);
+    group.add(credenza, turntablePlinth, vinylDisc, recordCrate);
+    rotatingMeshes.push({ obj: vinylDisc, speed: 1.8 });
+
+    // Acoustic Guitar on Stand
+    const guitarBody = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.12, 12), copperPotMat);
+    guitarBody.rotation.z = Math.PI / 2;
+    guitarBody.scale.set(1.3, 1.0, 0.95);
+    guitarBody.position.set(wallSideX + stairSide * 0.42, 0.52, livingZ + 3.45);
+    const guitarNeck = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.68, 0.06), darkWoodMat);
+    guitarNeck.position.set(wallSideX + stairSide * 0.42, 1.02, livingZ + 3.45);
+    group.add(guitarBody, guitarNeck);
+
+    // Cozy Pet Corner: Multi-Tier Cat Tree Scratching Post & Pet Bed
+    const catMat = new THREE.MeshStandardMaterial({ map: textures.officeCarpet, color: '#d6d3d1', roughness: 0.92 });
+    const sisalMat = new THREE.MeshStandardMaterial({ map: textures.hay, color: '#c4a478', roughness: 0.95 });
+    const catBase = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.08, 0.75), catMat);
+    catBase.position.set(mainCenterX + 2.8, 0.04, livingZ - 1.9);
+    const sisalPole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.25, 8), sisalMat);
+    sisalPole.position.set(mainCenterX + 2.8, 0.66, livingZ - 1.9);
+    const catPerch = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.09, 12), catMat);
+    catPerch.position.set(mainCenterX + 2.8, 1.32, livingZ - 1.9);
+    group.add(catBase, sisalPole, catPerch);
+
+    // Seeded Hero Focal Point: Stone Fireplace OR Grand Piano OR Glowing Hydro-Cooler!
     const focalChoice = type === 'chalet' ? 0 : uniqueSeed % 3;
     const focalX = -stairSide * (W / 2 - 0.85);
     if (focalChoice === 0) {
-      const hearth = new THREE.Mesh(new THREE.BoxGeometry(1.2, 3.8, 2.5), stoneMat);
+      const hearth = new THREE.Mesh(new THREE.BoxGeometry(1.2, 3.8, 2.3), stoneMat);
       hearth.position.set(focalX, 1.9, livingZ);
-      const fireGlow = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.7, 7), new THREE.MeshBasicMaterial({ color: '#f97316' }));
+      const fireGlow = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.7, 7), burnerGlowMat);
       fireGlow.position.set(focalX + stairSide * 0.52, 0.55, livingZ);
       const fireLight = new THREE.PointLight('#fb923c', 14, 12, 1.5);
       fireLight.position.set(focalX + stairSide * 0.85, 0.85, livingZ);
       group.add(hearth, fireGlow, fireLight);
       flickeringLights.push({ light: fireLight, baseIntensity: 14, phase: rand() * 5 });
     } else if (focalChoice === 1) {
-      // Sculpted Ebony Grand Piano!
       const pianoMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.14, metalness: 0.35 });
       const pBody = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.42, 2.2), pianoMat);
       pBody.position.set(focalX + stairSide * 1.4, 0.96, livingZ);
-      const keys = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.08, 0.34), new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.2 }));
+      const keys = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.08, 0.34), ceramicWhite);
       keys.position.set(focalX + stairSide * 1.4, 0.86, livingZ + 1.15);
       group.add(pBody, keys);
     } else {
@@ -1413,7 +1869,7 @@ function buildProceduralUniqueInterior(
       allFans.push(...cooler.fans);
     }
 
-    // Seeded Framed Gallery Paintings (2–3 unique canvases)
+    // Seeded Framed Gallery Paintings + Wall Clock
     for (let k = 0; k < 2; k++) {
       const artTex = makeArtworkTexture(uniqueSeed + k * 29, 'painting');
       disposableTextures.push(artTex);
@@ -1423,29 +1879,119 @@ function buildProceduralUniqueInterior(
       artCanvas.position.set(mainCenterX - 3.0 + k * 4.8, 2.25, -D / 2 + 0.31);
       group.add(artFrame, artCanvas);
     }
+    const clockRim = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.06, 16), goldMat);
+    clockRim.rotation.x = Math.PI / 2;
+    clockRim.position.set(mainCenterX - 0.4, 2.65, -D / 2 + 0.24);
+    const clockFace = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.31, 0.07, 16), ceramicWhite);
+    clockFace.rotation.x = Math.PI / 2;
+    clockFace.position.set(mainCenterX - 0.4, 2.65, -D / 2 + 0.245);
+    group.add(clockRim, clockFace);
 
-    // Floor 2: Master Bedroom Suite + Bookshelf + Study Desk
+    // 6. Floor 2: Master Bedroom (4 Pillows, Nightstands, Lamps), Open Wardrobe Closet with Hanging Clothes & Mirror, Dual-Monitor PC Gaming/Study Desk, & Bath/Laundry Nook!
     if (floorCount >= 2) {
-      const bedX = mainCenterX + (uniqueSeed % 2 === 0 ? -2.6 : 1.6);
+      const bedX = mainCenterX - 2.4;
+      const bedZ = -2.8;
       const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.42, 3.2), darkWoodMat);
-      bedFrame.position.set(bedX, f2Y + 0.21, -2.8);
-      const mattress = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.28, 3.0), new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.85 }));
-      mattress.position.set(bedX, f2Y + 0.54, -2.8);
+      bedFrame.position.set(bedX, f2Y + 0.21, bedZ);
+      const mattress = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.28, 3.0), ceramicWhite);
+      mattress.position.set(bedX, f2Y + 0.54, bedZ);
       const duvet = new THREE.Mesh(new THREE.BoxGeometry(2.66, 0.16, 2.1), sofaMat);
-      duvet.position.set(bedX, f2Y + 0.65, -2.3);
-      const headboard = new THREE.Mesh(new THREE.BoxGeometry(2.9, 1.35, 0.18), darkWoodMat);
-      headboard.position.set(bedX, f2Y + 0.72, -4.4);
+      duvet.position.set(bedX, f2Y + 0.65, bedZ + 0.45);
+      const headboard = new THREE.Mesh(new THREE.BoxGeometry(2.9, 1.38, 0.18), darkWoodMat);
+      headboard.position.set(bedX, f2Y + 0.72, bedZ - 1.6);
       group.add(bedFrame, mattress, duvet, headboard);
 
-      const deskX = mainCenterX + (uniqueSeed % 2 === 0 ? 2.0 : -2.8);
-      const desk = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.08, 0.95), darkWoodMat);
-      desk.position.set(deskX, f2Y + 0.76, -3.2);
-      group.add(desk);
-      spawnNpc(deskX, f2Y, -2.45, Math.PI, true, 'read');
+      // 4 Plumped Bed Pillows + Twin Nightstands & Warm Table Lamps
+      for (const pxOff of [-0.68, 0.68]) {
+        const sleepPillow = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.16, 0.46), ceramicWhite);
+        sleepPillow.position.set(bedX + pxOff, f2Y + 0.74, bedZ - 1.15);
+        sleepPillow.rotation.x = 0.22;
+        const accentPillow = new THREE.Mesh(
+          new THREE.BoxGeometry(0.55, 0.28, 0.18),
+          new THREE.MeshStandardMaterial({ color: pillowCols[uniqueSeed % pillowCols.length], roughness: 0.8 })
+        );
+        accentPillow.position.set(bedX + pxOff, f2Y + 0.78, bedZ - 0.85);
+        group.add(sleepPillow, accentPillow);
+      }
+      for (const nsSide of [-1.85, 1.85]) {
+        const nStand = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.62, 0.58), darkWoodMat);
+        nStand.position.set(bedX + nsSide, f2Y + 0.31, bedZ - 1.25);
+        const nLamp = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.14, 0.2, 0.28, 10),
+          new THREE.MeshStandardMaterial({ color: '#fef3c7', emissive: '#fde68a', emissiveIntensity: 1.0 })
+        );
+        nLamp.position.set(bedX + nsSide, f2Y + 0.82, bedZ - 1.25);
+        group.add(nStand, nLamp);
+      }
+
+      // Open Wardrobe Closet with Hanging Clothes Rail (7 Shirts/Coats) & Full-Length Mirror
+      const closetX = mainCenterX - 3.6;
+      const closetZ = 2.8;
+      const wardrobeFrame = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.35, 0.75), darkWoodMat);
+      wardrobeFrame.position.set(closetX, f2Y + 1.18, closetZ);
+      const clothesRod = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 2.2, 8), applianceSteel);
+      clothesRod.rotation.z = Math.PI / 2;
+      clothesRod.position.set(closetX, f2Y + 2.02, closetZ - 0.1);
+      group.add(wardrobeFrame, clothesRod);
+      const garmentColors = ['#2563eb', '#dc2626', '#f8fafc', '#0f766e', '#d97706', '#4f46e5', '#1e293b'];
+      for (let g = 0; g < 7; g++) {
+        const garment = new THREE.Mesh(
+          new THREE.BoxGeometry(0.18, 0.92, 0.48),
+          new THREE.MeshStandardMaterial({ color: garmentColors[(g + uniqueSeed) % garmentColors.length], roughness: 0.78 })
+        );
+        garment.position.set(closetX - 0.84 + g * 0.28, f2Y + 1.48, closetZ - 0.12);
+        group.add(garment);
+      }
+      const fullMirror = new THREE.Mesh(
+        new THREE.BoxGeometry(0.75, 1.95, 0.08),
+        new THREE.MeshStandardMaterial({ color: '#e0f2fe', roughness: 0.06, metalness: 0.92 })
+      );
+      fullMirror.position.set(closetX + 1.65, f2Y + 0.98, closetZ);
+      group.add(fullMirror);
+
+      // Dual-Monitor PC Gaming & Home Office Desk + Glowing RGB Tower
+      const deskX = mainCenterX + 2.1;
+      const deskZ = -2.8;
+      const desk = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.08, 1.0), darkWoodMat);
+      desk.position.set(deskX, f2Y + 0.76, deskZ);
+      const monMat = new THREE.MeshStandardMaterial({ color: '#0f172a', emissive: '#38bdf8', emissiveIntensity: 0.95 });
+      const mon1 = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.46, 0.05), monMat);
+      mon1.position.set(deskX - 0.42, f2Y + 1.12, deskZ - 0.22);
+      mon1.rotation.y = 0.18;
+      const mon2 = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.46, 0.05), monMat);
+      mon2.position.set(deskX + 0.42, f2Y + 1.12, deskZ - 0.22);
+      mon2.rotation.y = -0.18;
+      const pcTower = new THREE.Mesh(
+        new THREE.BoxGeometry(0.26, 0.52, 0.5),
+        new THREE.MeshStandardMaterial({ color: '#111827', emissive: '#a855f7', emissiveIntensity: 0.8, roughness: 0.2 })
+      );
+      pcTower.position.set(deskX + 0.88, f2Y + 1.06, deskZ - 0.12);
+      const keyboard = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.025, 0.16), matteBlack);
+      keyboard.position.set(deskX, f2Y + 0.815, deskZ + 0.14);
+      group.add(desk, mon1, mon2, pcTower, keyboard);
+      spawnNpc(deskX, f2Y, deskZ + 0.75, Math.PI, true, 'type');
+
+      // En-Suite Vanity Sink & Front-Loading Washer/Dryer Laundry Nook
+      const laundryX = mainCenterX + 2.2;
+      const laundryZ = 2.8;
+      const washer = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.98, 0.82), ceramicWhite);
+      washer.position.set(laundryX - 0.46, f2Y + 0.49, laundryZ);
+      const dryer = washer.clone();
+      dryer.position.x = laundryX + 0.46;
+      const porthole1 = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.06, 14), matteBlack);
+      porthole1.rotation.x = Math.PI / 2;
+      porthole1.position.set(laundryX - 0.46, f2Y + 0.52, laundryZ - 0.41);
+      const porthole2 = porthole1.clone();
+      porthole2.position.x = laundryX + 0.46;
+      const vanity = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.88, 0.65), darkWoodMat);
+      vanity.position.set(laundryX - 1.65, f2Y + 0.44, laundryZ);
+      const vanityBasin = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.18, 0.14, 12), ceramicWhite);
+      vanityBasin.position.set(laundryX - 1.65, f2Y + 0.95, laundryZ);
+      group.add(washer, dryer, porthole1, porthole2, vanity, vanityBasin);
     }
 
-    spawnNpc(mainCenterX - 1.2, 0, livingZ - 1.25, 0, true, 'talk');
-    spawnNpc(mainCenterX + 1.4, 0, kitchenZ + 1.2, Math.PI, false, 'wave');
+    spawnNpc(sofaX, 0, sofaZ + 0.15, 0, true, 'talk');
+    spawnNpc(kCenterX, 0, kitchenZ + 1.15, Math.PI, false, 'wave');
   } else if (type === 'museum') {
     const plinthCoords: Array<[number, number, number]> = [
       [mainCenterX - 3.5, 0, -2.5], [mainCenterX + 2.2, 0, -2.5],
@@ -1592,8 +2138,13 @@ function buildProceduralUniqueInterior(
     spawnNpc(mainCenterX + 1.2, 0, -1.2, -0.6, false, 'wave', '#b45309');
   }
 
-  // Add lush corner indoor botanical plants (except cinema/garage/pyramid)
-  if (type !== 'pyramid' && venueTheme !== 'cinema' && venueTheme !== 'garage') {
+  // Add lush corner indoor botanical plants (except cinema/garage/pyramid/desert-hut)
+  if (
+    type !== 'pyramid' &&
+    venueTheme !== 'cinema' &&
+    venueTheme !== 'garage' &&
+    venueTheme !== 'desert-hut'
+  ) {
     const plantCorners: Array<[number, number, number]> = [
       [mainCenterX - mainSpanW * 0.42, 0, D * 0.36],
       [mainCenterX + mainSpanW * 0.38, 0, D * 0.36],

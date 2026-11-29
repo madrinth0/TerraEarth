@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getDestinationById } from '../data/destinations';
 import type { CrowdMoodCounts, DestinationId, InteriorArchetype } from '../types';
 import {
   addWaterfrontSeawalls,
@@ -25,6 +26,7 @@ import {
 import {
   createRealLifeBeach,
   createRealWorldVenue,
+  type RealWorldVenueKind,
   type RealWorldVenuePlacement,
 } from './realWorldPlaces';
 import {
@@ -87,8 +89,8 @@ function makeUrbanMat(
   const mat = new THREE.MeshStandardMaterial({
     color,
     map: opts?.map ?? null,
-    roughness: opts?.roughness ?? 0.62,
-    metalness: opts?.metalness ?? 0.18,
+    roughness: opts?.roughness ?? 0.84,
+    metalness: opts?.metalness ?? 0.14,
   });
   return applyUrbanFidelityShader(mat, uniforms, {
     isPhotogrammetryTile: false,
@@ -157,33 +159,54 @@ function addGrassPark(
     Math.max(4, Math.round(opts.depth / 20))
   );
 
-  // Flush stone perimeter walkway slightly below lawn to eliminate Z-fighting
+  // Layer 1: Flush stone perimeter walkway top at y = 0.02m (+0.02m step above base slab)
   const border = new THREE.Mesh(
-    new THREE.BoxGeometry(opts.width + 6, 0.11, opts.depth + 6),
-    new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#9ca3af', roughness: 0.86 })
+    new THREE.BoxGeometry(opts.width + 6, 0.04, opts.depth + 6),
+    new THREE.MeshStandardMaterial({
+      map: textures.concrete,
+      color: '#9ca3af',
+      roughness: 0.88,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    })
   );
-  border.position.set(opts.x, 0.055, opts.z);
+  border.position.set(opts.x, 0.0, opts.z);
   parent.add(border);
 
+  // Layer 2: Park grass lawn top at y = 0.04m (+0.02m step above stone border)
   const lawn = new THREE.Mesh(
-    new THREE.BoxGeometry(opts.width, 0.16, opts.depth),
-    new THREE.MeshStandardMaterial({ map: grassTex, roughness: 0.92, metalness: 0.02 })
+    new THREE.BoxGeometry(opts.width, 0.08, opts.depth),
+    new THREE.MeshStandardMaterial({
+      map: grassTex,
+      roughness: 0.92,
+      metalness: 0.02,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    })
   );
-  lawn.position.set(opts.x, 0.08, opts.z);
+  lawn.position.set(opts.x, 0.0, opts.z);
   lawn.receiveShadow = true;
   parent.add(lawn);
 
-  // Packed dirt jogging & walking footpath winding cleanly above lawn (zero Z-fighting!)
+  // Layer 6: Packed dirt jogging & walking footpath top at y = 0.12m (strict +0.02m steps, zero Z-fighting!)
   const dirtPathTex = textures.dirt.clone();
   dirtPathTex.needsUpdate = true;
   dirtPathTex.repeat.set(2, Math.max(6, Math.round(opts.depth / 18)));
-  const dirtPathMat = new THREE.MeshStandardMaterial({ map: dirtPathTex, roughness: 0.95 });
+  const dirtPathMat = new THREE.MeshStandardMaterial({
+    map: dirtPathTex,
+    roughness: 0.94,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+  });
   const pathX = opts.x - opts.width * 0.12;
   const pathZ = opts.z + opts.depth * 0.12;
   const pathNS = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.04, opts.depth - 14), dirtPathMat);
-  pathNS.position.set(pathX, 0.175, opts.z);
+  pathNS.position.set(pathX, 0.10, opts.z);
   const pathEW = new THREE.Mesh(new THREE.BoxGeometry(opts.width - 14, 0.04, 4.8), dirtPathMat);
-  pathEW.position.set(opts.x, 0.17, pathZ);
+  pathEW.position.set(opts.x, 0.12, pathZ);
   parent.add(pathNS, pathEW);
 
   const pondX = opts.x + opts.width * 0.15;
@@ -311,6 +334,91 @@ function addGrassPark(
   trunks.computeBoundingSphere();
   canopies.computeBoundingSphere();
   parent.add(trunks, canopies);
+
+  // Botanical Park Undergrowth: Lush Fern/Shrub Clusters, Wildflower Beds & Shaded Woodland Mushroom/Fungi Colonies
+  const shrubCount = Math.max(18, Math.round(opts.treeCount * 0.45));
+  const shrubs = new THREE.InstancedMesh(
+    orgTrees.fernShrubCluster,
+    new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#3f8a42', roughness: 0.86 }),
+    shrubCount
+  );
+  const flowers = new THREE.InstancedMesh(
+    orgTrees.wildflowerPatch,
+    new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#ffffff', roughness: 0.82 }),
+    shrubCount
+  );
+  const fungiCount = Math.max(12, Math.round(opts.treeCount * 0.25));
+  const fungi = new THREE.InstancedMesh(
+    orgTrees.fungiMushroomCluster,
+    new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#ffffff', roughness: 0.78 }),
+    fungiCount
+  );
+  const bloomColors = ['#f472b6', '#facc15', '#c084fc', '#fb7185', '#60a5fa', '#fb923c'];
+  const fungiColors = ['#d93829', '#e59e24', '#9c623c', '#a855f7', '#e07a5f'];
+
+  let sPlaced = 0;
+  let flPlaced = 0;
+  let fnPlaced = 0;
+  for (let i = 0; i < shrubCount * 3; i++) {
+    const bx = opts.x + (rand() - 0.5) * (opts.width - 14);
+    const bz = opts.z + (rand() - 0.5) * (opts.depth - 14);
+    if (opts.hasPond && Math.hypot(bx - pondX, bz - pondZ) < pondR + 4.2) continue;
+    if (Math.abs(bx - pathX) < 4.5 || Math.abs(bz - pathZ) < 4.2) continue;
+
+    if (sPlaced < shrubCount) {
+      const ss = 0.65 + rand() * 0.65;
+      dummy.position.set(bx, 0.08, bz);
+      dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+      dummy.scale.setScalar(ss);
+      dummy.updateMatrix();
+      shrubs.setMatrixAt(sPlaced, dummy.matrix);
+      col.set('#448f42').offsetHSL((rand() - 0.5) * 0.06, 0, (rand() - 0.5) * 0.14);
+      shrubs.setColorAt(sPlaced, col);
+      sPlaced++;
+    } else if (flPlaced < shrubCount) {
+      const fs = 0.7 + rand() * 0.75;
+      dummy.position.set(bx, 0.08, bz);
+      dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+      dummy.scale.setScalar(fs);
+      dummy.updateMatrix();
+      flowers.setMatrixAt(flPlaced, dummy.matrix);
+      col.set(bloomColors[flPlaced % bloomColors.length]).offsetHSL((rand() - 0.5) * 0.04, 0, (rand() - 0.5) * 0.1);
+      flowers.setColorAt(flPlaced, col);
+      flPlaced++;
+    } else if (fnPlaced < fungiCount) {
+      const ms = 0.65 + rand() * 0.75;
+      dummy.position.set(bx, 0.08, bz);
+      dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+      dummy.scale.setScalar(ms);
+      dummy.updateMatrix();
+      fungi.setMatrixAt(fnPlaced, dummy.matrix);
+      col.set(fungiColors[fnPlaced % fungiColors.length]).offsetHSL((rand() - 0.5) * 0.04, 0, (rand() - 0.5) * 0.1);
+      fungi.setColorAt(fnPlaced, col);
+      fnPlaced++;
+    }
+    if (sPlaced >= shrubCount && flPlaced >= shrubCount && fnPlaced >= fungiCount) break;
+  }
+  if (sPlaced > 0) {
+    shrubs.count = sPlaced;
+    shrubs.instanceMatrix.needsUpdate = true;
+    if (shrubs.instanceColor) shrubs.instanceColor.needsUpdate = true;
+    shrubs.computeBoundingSphere();
+    parent.add(shrubs);
+  }
+  if (flPlaced > 0) {
+    flowers.count = flPlaced;
+    flowers.instanceMatrix.needsUpdate = true;
+    if (flowers.instanceColor) flowers.instanceColor.needsUpdate = true;
+    flowers.computeBoundingSphere();
+    parent.add(flowers);
+  }
+  if (fnPlaced > 0) {
+    fungi.count = fnPlaced;
+    fungi.instanceMatrix.needsUpdate = true;
+    if (fungi.instanceColor) fungi.instanceColor.needsUpdate = true;
+    fungi.computeBoundingSphere();
+    parent.add(fungi);
+  }
 }
 
 /**
@@ -430,7 +538,13 @@ function addUrbanGritAlleywaysAndLitter(
   };
 
   // 1. Cobble Service Alleyways branching off main avenues with detailed corrugated Dumpsters, Slatted Crates & Hydrants!
-  const alleyMat = new THREE.MeshStandardMaterial({ map: textures.alleyCobble, roughness: 0.88 });
+  const alleyMat = new THREE.MeshStandardMaterial({
+    map: textures.alleyCobble,
+    roughness: 0.90,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
   const dumpsterMat = new THREE.MeshStandardMaterial({
     map: textures.metal,
     color: '#1e4a3b',
@@ -460,11 +574,12 @@ function addUrbanGritAlleywaysAndLitter(
     const az = r.axis === 'z' ? along : r.center + side * 24;
     if (isBlockedSpot(ax, az, 18)) continue;
 
+    // Layer 2: Alleyway cobble top at y = 0.04m
     const alley = new THREE.Mesh(
-      r.axis === 'z' ? new THREE.BoxGeometry(26, 0.1, 8.2) : new THREE.BoxGeometry(8.2, 0.1, 26),
+      r.axis === 'z' ? new THREE.BoxGeometry(26, 0.08, 8.2) : new THREE.BoxGeometry(8.2, 0.08, 26),
       alleyMat
     );
-    alley.position.set(ax, 0.06, az);
+    alley.position.set(ax, 0.0, az);
     alley.receiveShadow = true;
     parent.add(alley);
 
@@ -472,14 +587,14 @@ function addUrbanGritAlleywaysAndLitter(
     const dz = az + (rand() - 0.5) * 2.2;
     const dRot = r.axis === 'z' ? 0 : Math.PI / 2;
     const dump = new THREE.Mesh(dumpsterGeo, dumpsterMat);
-    dump.position.set(dx, 0.11, dz);
+    dump.position.set(dx, 0.06, dz);
     dump.rotation.y = dRot;
     const lid = new THREE.Mesh(new THREE.BoxGeometry(2.44, 0.12, 1.62), lidMat);
-    lid.position.set(dx, 1.72, dz);
+    lid.position.set(dx, 1.67, dz);
     lid.rotation.y = dRot;
     lid.rotation.x = 0.06;
     const crate = new THREE.Mesh(crateGeo, crateMat);
-    crate.position.set(dx + (r.axis === 'z' ? 1.95 : 0), 0.11, dz + (r.axis === 'z' ? 0 : 1.95));
+    crate.position.set(dx + (r.axis === 'z' ? 1.95 : 0), 0.06, dz + (r.axis === 'z' ? 0 : 1.95));
     crate.rotation.y = (rand() - 0.5) * 0.45;
     parent.add(dump, lid, crate);
 
@@ -495,7 +610,7 @@ function addUrbanGritAlleywaysAndLitter(
     const hydInst = new THREE.InstancedMesh(hydrantGeo, hydrantMat, hydrantPositions.length);
     const hDummy = new THREE.Object3D();
     hydrantPositions.forEach((hp, idx) => {
-      hDummy.position.set(hp.x, 0.14, hp.z);
+      hDummy.position.set(hp.x, 0.16, hp.z);
       hDummy.rotation.set(0, idx * 1.1, 0);
       hDummy.scale.setScalar(1.0);
       hDummy.updateMatrix();
@@ -506,7 +621,7 @@ function addUrbanGritAlleywaysAndLitter(
     parent.add(hydInst);
   }
 
-  // 2. Instanced Dirt Marks & Oil Grime Decals along roads, gutters, & alleyways
+  // 2. Layer 6: Instanced Dirt Marks & Oil Grime Decals at y = 0.12m with polygonOffsetFactor -5
   const grimeCount = 190;
   const grimeGeo = new THREE.PlaneGeometry(1, 1);
   grimeGeo.rotateX(-Math.PI / 2);
@@ -515,10 +630,10 @@ function addUrbanGritAlleywaysAndLitter(
     transparent: true,
     opacity: 0.62,
     depthWrite: false,
-    roughness: 0.95,
+    roughness: 0.94,
     polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
+    polygonOffsetFactor: -5,
+    polygonOffsetUnits: -5,
   });
   const grimeInst = new THREE.InstancedMesh(grimeGeo, grimeMat, grimeCount);
   const dummy = new THREE.Object3D();
@@ -538,7 +653,7 @@ function addUrbanGritAlleywaysAndLitter(
       gz = r.axis === 'z' ? along : r.center + gutterOff;
     }
     const sz = 2.4 + rand() * 5.2;
-    dummy.position.set(gx, 0.155, gz);
+    dummy.position.set(gx, 0.12, gz);
     dummy.rotation.set(0, rand() * Math.PI * 2, 0);
     dummy.scale.set(sz, 1, sz * (0.65 + rand() * 0.65));
     dummy.updateMatrix();
@@ -656,26 +771,32 @@ function addAvenueRoadGrid(
   baseY = 0
 ): void {
   const groundRoads = roads.filter((r) => (r.y ?? 0) < 2);
+  // Layer 7: Raised sidewalks top at y = baseY + 0.16m
   const sidewalkMat = new THREE.MeshStandardMaterial({
     map: textures.concrete,
     color: '#88909a',
-    roughness: 0.86,
-    metalness: 0.05,
-  });
-  const ixCapMat = new THREE.MeshStandardMaterial({
-    color: '#2b313a',
-    roughness: 0.8,
-    metalness: 0.08,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
-  });
-  const crosswalkMat = new THREE.MeshStandardMaterial({
-    color: '#f1f5f9',
-    roughness: 0.72,
+    roughness: 0.88,
+    metalness: 0.04,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
+  });
+  // Layer 5: Intersection caps top at y = baseY + 0.10m
+  const ixCapMat = new THREE.MeshStandardMaterial({
+    color: '#2b313a',
+    roughness: 0.86,
+    metalness: 0.05,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+  });
+  // Layer 6: Zebra crosswalks top at y = baseY + 0.12m
+  const crosswalkMat = new THREE.MeshStandardMaterial({
+    color: '#f1f5f9',
+    roughness: 0.84,
+    polygonOffset: true,
+    polygonOffsetFactor: -5,
+    polygonOffsetUnits: -5,
   });
   const planterGrassMat = new THREE.MeshStandardMaterial({
     map: textures.grass,
@@ -730,7 +851,7 @@ function addAvenueRoadGrid(
     }
   }
 
-  // Track open terminuses for clean circular cul-de-sac turnaround bulbs (ZERO raw box cutoffs!)
+  // Track open terminuses for clean road extensions
   const deadEnds: Array<{ x: number; z: number }> = [];
 
   for (const road of groundSegments) {
@@ -741,12 +862,22 @@ function addAvenueRoadGrid(
     roadTex.needsUpdate = true;
     roadTex.repeat.set(1, Math.max(4, Math.round(length / 26)));
 
-    const roadY = baseY + (road.axis === 'z' ? 0.045 : 0.035);
+    // Layer 3 (X-axis road): top at baseY + 0.06m (center baseY + 0.02, height 0.08, polygonOffsetFactor -2)
+    // Layer 4 (Z-axis road): top at baseY + 0.08m (center baseY + 0.04, height 0.08, polygonOffsetFactor -3)
+    const roadY = baseY + (road.axis === 'z' ? 0.04 : 0.02);
+    const polyFactor = road.axis === 'z' ? -3 : -2;
     const roadMesh = new THREE.Mesh(
       road.axis === 'z'
         ? new THREE.BoxGeometry(13.5, 0.08, length)
         : new THREE.BoxGeometry(length, 0.08, 13.5),
-      new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.76, metalness: 0.08 })
+      new THREE.MeshStandardMaterial({
+        map: roadTex,
+        roughness: 0.88,
+        metalness: 0.04,
+        polygonOffset: true,
+        polygonOffsetFactor: polyFactor,
+        polygonOffsetUnits: polyFactor,
+      })
     );
     if (road.axis === 'x') {
       roadTex.rotation = Math.PI / 2;
@@ -794,10 +925,11 @@ function addAvenueRoadGrid(
             : new THREE.BoxGeometry(extLen, 0.08, 12.2),
           new THREE.MeshStandardMaterial({
             map: extTex,
-            roughness: 0.78,
-            metalness: 0.06,
+            roughness: 0.88,
+            metalness: 0.04,
             polygonOffset: true,
-            polygonOffsetFactor: -1,
+            polygonOffsetFactor: polyFactor,
+            polygonOffsetUnits: polyFactor,
           })
         );
         extMesh.position.set(
@@ -832,10 +964,11 @@ function addAvenueRoadGrid(
       const segLen = seg.max - seg.min;
       if (segLen < 2) continue;
       const segMid = (seg.max + seg.min) * 0.5;
+      // Layer 7: Raised sidewalk top at baseY + 0.16m (height 0.16, center baseY + 0.08)
       const swGeo =
         road.axis === 'z'
-          ? new THREE.BoxGeometry(4.6, 0.14, segLen)
-          : new THREE.BoxGeometry(segLen, 0.14, 4.6);
+          ? new THREE.BoxGeometry(4.6, 0.16, segLen)
+          : new THREE.BoxGeometry(segLen, 0.16, 4.6);
       const uv = swGeo.attributes.uv as THREE.BufferAttribute;
       const repeatAlong = Math.max(1, segLen / 8.0);
       for (let u = 0; u < uv.count; u++) {
@@ -849,7 +982,7 @@ function addAvenueRoadGrid(
         const sw = new THREE.Mesh(swGeo, sidewalkMat);
         sw.position.set(
           road.axis === 'z' ? road.center + side * 9.0 : segMid,
-          baseY + 0.07,
+          baseY + 0.08,
           road.axis === 'z' ? segMid : road.center + side * 9.0
         );
         sw.receiveShadow = true;
@@ -862,9 +995,9 @@ function addAvenueRoadGrid(
   void deadEnds;
   void planterGrassMat;
 
-  // 3. Clean Flush Asphalt Intersection Caps + 4-Way Zebra Crosswalks!
+  // 3. Layer 5: Flush Asphalt Intersection Caps (top at baseY + 0.10m) + Layer 6: 4-Way Zebra Crosswalks (top at baseY + 0.12m)!
   if (intersections.length > 0) {
-    const capGeo = new THREE.BoxGeometry(14.4, 0.09, 14.4);
+    const capGeo = new THREE.BoxGeometry(14.4, 0.08, 14.4);
     const capInst = new THREE.InstancedMesh(capGeo, ixCapMat, intersections.length);
     const stripeGeo = new THREE.BoxGeometry(1, 0.02, 1);
     const stripeInst = new THREE.InstancedMesh(stripeGeo, crosswalkMat, intersections.length * 16);
@@ -872,7 +1005,7 @@ function addAvenueRoadGrid(
     let si = 0;
 
     intersections.forEach((ix, idx) => {
-      dummy.position.set(ix.x, baseY + 0.055, ix.z);
+      dummy.position.set(ix.x, baseY + 0.06, ix.z);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
@@ -1929,7 +2062,11 @@ function populateExpandedUrbanDistrict(
   const rand = mulberry32(config.seed);
   const clippedRoads = clipRoadSpecsOutsideParks(config.roads, config.parkZones);
 
+  // Layer 0: Urban base slab top at y = -0.02m (height 7.0, center -3.52) with positive polygonOffset so outer terrain chunks never Z-fight
   const landMat = makeUrbanMat('#2b313a', uniforms, { roughness: 0.9, metalness: 0.04, style: 0.0 });
+  landMat.polygonOffset = true;
+  landMat.polygonOffsetFactor = 1;
+  landMat.polygonOffsetUnits = 1;
 
   if (config.riverChannel) {
     const ch = config.riverChannel;
@@ -1938,8 +2075,8 @@ function populateExpandedUrbanDistrict(
     for (const side of [-1, 1]) {
       const bank = new THREE.Mesh(
         ch.axis === 'z'
-          ? new THREE.BoxGeometry(bankSpan, 7, crossSpan)
-          : new THREE.BoxGeometry(crossSpan, 7, bankSpan),
+          ? new THREE.BoxGeometry(bankSpan, 7, crossSpan, 12, 1, 24)
+          : new THREE.BoxGeometry(crossSpan, 7, bankSpan, 24, 1, 12),
         landMat
       );
       if (ch.axis === 'z') {
@@ -1952,7 +2089,7 @@ function populateExpandedUrbanDistrict(
     }
     addWaterfrontSeawalls(parent, textures, ch);
   } else {
-    const island = new THREE.Mesh(new THREE.BoxGeometry(2240, 7, 2240), landMat);
+    const island = new THREE.Mesh(new THREE.BoxGeometry(2240, 7, 2240, 24, 1, 24), landMat);
     island.position.y = -3.52;
     island.receiveShadow = true;
     parent.add(island);
@@ -2068,7 +2205,8 @@ function populateExpandedUrbanDistrict(
         if ((r.y ?? 0) > 2) continue;
         const coord = r.axis === 'z' ? x : z;
         const along = r.axis === 'z' ? z : x;
-        if (Math.abs(coord - r.center) < 22 && along >= r.min - 14 && along <= r.max + 14) {
+        // 30m lateral clearance guarantees even wide podiums/warehouses never touch roads or sidewalks!
+        if (Math.abs(coord - r.center) < 30 && along >= r.min - 24 && along <= r.max + 24) {
           blocked = true;
           break;
         }
@@ -2374,15 +2512,21 @@ export function buildHeroCity(
     placeVenues(
       [
         { kind: 'starbucks', x: 118, z: 42, rotY: 0, roadAxis: 'x', roadCoord: 70, seed: 9101, cityTag: 'Midtown' },
+        { kind: 'apple-store', x: -55, z: 112, rotY: Math.PI, roadAxis: 'x', roadCoord: 70, seed: 9111, cityTag: '5th Ave' },
         { kind: 'parking-garage', x: -128, z: 116, rotY: Math.PI, roadAxis: 'x', roadCoord: 70, seed: 9102, cityTag: 'Midtown' },
         { kind: 'gym', x: -34, z: 224, rotY: 0, roadAxis: 'x', roadCoord: 265, seed: 9103, cityTag: 'SoHo' },
+        { kind: 'mcdonalds', x: 75, z: 224, rotY: 0, roadAxis: 'x', roadCoord: 265, seed: 9112, cityTag: 'Broadway' },
+        { kind: 'food-truck-meetup', x: -165, z: 224, rotY: 0, roadAxis: 'x', roadCoord: 265, seed: 9113, cityTag: 'SoHo' },
         { kind: 'shopping-centre', x: -310, z: 120, rotY: Math.PI, roadAxis: 'x', roadCoord: 70, seed: 9104, cityTag: 'Manhattan' },
         { kind: 'cinema', x: -310, z: -195, rotY: Math.PI, roadAxis: 'x', roadCoord: -235, seed: 9105, cityTag: 'Times Sq' },
         { kind: 'hospital', x: -460, z: -188, rotY: Math.PI, roadAxis: 'x', roadCoord: -235, seed: 9106, cityTag: 'NYC' },
         { kind: 'ikea', x: 705, z: 240, rotY: -Math.PI / 2, roadAxis: 'z', roadCoord: 660, seed: 9107, cityTag: 'Brooklyn' },
         { kind: 'costco', x: 705, z: -180, rotY: -Math.PI / 2, roadAxis: 'z', roadCoord: 660, seed: 9108, cityTag: 'Brooklyn' },
+        { kind: 'target', x: 705, z: 420, rotY: -Math.PI / 2, roadAxis: 'z', roadCoord: 660, seed: 9114, cityTag: 'Brooklyn' },
+        { kind: 'skatepark-meetup', x: 618, z: 185, rotY: Math.PI / 2, roadAxis: 'z', roadCoord: 660, seed: 9115, cityTag: 'DUMBO' },
         { kind: 'petrol-station', x: 618, z: -340, rotY: Math.PI / 2, roadAxis: 'z', roadCoord: 660, seed: 9109, cityTag: 'Brooklyn' },
         { kind: 'diner', x: -520, z: 112, rotY: Math.PI, roadAxis: 'x', roadCoord: 70, seed: 9110, cityTag: 'Chelsea' },
+        { kind: 'transit-hub', x: -415, z: 114, rotY: Math.PI, roadAxis: 'x', roadCoord: 70, seed: 9116, cityTag: 'Penn' },
       ],
       nycClear
     );
@@ -2462,12 +2606,15 @@ export function buildHeroCity(
       [
         { kind: 'tesco', x: -85, z: 268, rotY: Math.PI, roadAxis: 'x', roadCoord: 225, seed: 9201, cityTag: 'Southwark' },
         { kind: 'starbucks', x: 78, z: 260, rotY: Math.PI, roadAxis: 'x', roadCoord: 225, seed: 9202, cityTag: 'Thames' },
+        { kind: 'farmers-market', x: 155, z: 266, rotY: Math.PI, roadAxis: 'x', roadCoord: 225, seed: 9209, cityTag: 'Borough' },
+        { kind: 'apple-store', x: -120, z: -188, rotY: 0, roadAxis: 'x', roadCoord: -150, seed: 9210, cityTag: 'Regent St' },
         { kind: 'parking-garage', x: -185, z: 268, rotY: Math.PI, roadAxis: 'x', roadCoord: 225, seed: 9203, cityTag: 'London' },
         { kind: 'ikea', x: 340, z: -195, rotY: 0, roadAxis: 'x', roadCoord: -150, seed: 9204, cityTag: 'Greenwich' },
         { kind: 'shopping-centre', x: -340, z: 274, rotY: Math.PI, roadAxis: 'x', roadCoord: 225, seed: 9205, cityTag: 'Westfield' },
         { kind: 'gym', x: 245, z: -190, rotY: 0, roadAxis: 'x', roadCoord: -150, seed: 9206, cityTag: 'Canary' },
         { kind: 'hospital', x: -490, z: 272, rotY: Math.PI, roadAxis: 'x', roadCoord: 225, seed: 9207, cityTag: 'St Thomas' },
         { kind: 'petrol-station', x: 440, z: 262, rotY: Math.PI, roadAxis: 'x', roadCoord: 225, seed: 9208, cityTag: 'London' },
+        { kind: 'transit-hub', x: 465, z: -190, rotY: 0, roadAxis: 'x', roadCoord: -150, seed: 9211, cityTag: 'Waterloo' },
       ],
       londonClear
     );
@@ -2580,12 +2727,15 @@ export function buildHeroCity(
     placeVenues(
       [
         { kind: 'starbucks', x: 45, z: 130, rotY: Math.PI, roadAxis: 'x', roadCoord: 95, seed: 9301, cityTag: 'Shibuya' },
-        { kind: 'shopping-centre', x: -30, z: 146, rotY: Math.PI, roadAxis: 'x', roadCoord: 95, seed: 9302, cityTag: 'Ginza' },
+        { kind: 'uniqlo', x: -30, z: 146, rotY: Math.PI, roadAxis: 'x', roadCoord: 95, seed: 9302, cityTag: 'Ginza' },
+        { kind: '7-eleven', x: -95, z: 130, rotY: Math.PI, roadAxis: 'x', roadCoord: 95, seed: 9308, cityTag: 'Akihabara' },
+        { kind: 'apple-store', x: -45, z: -192, rotY: 0, roadAxis: 'x', roadCoord: -155, seed: 9309, cityTag: 'Omotesando' },
         { kind: 'parking-garage', x: 132, z: 165, rotY: -Math.PI / 2, roadAxis: 'z', roadCoord: 85, seed: 9303, cityTag: 'Minato' },
         { kind: 'ikea', x: -245, z: 146, rotY: Math.PI, roadAxis: 'x', roadCoord: 95, seed: 9304, cityTag: 'Harajuku' },
         { kind: 'costco', x: -380, z: 146, rotY: Math.PI, roadAxis: 'x', roadCoord: 95, seed: 9305, cityTag: 'Tokyo' },
         { kind: 'cinema', x: 130, z: -45, rotY: -Math.PI / 2, roadAxis: 'z', roadCoord: 85, seed: 9306, cityTag: 'Shinjuku' },
         { kind: 'gym', x: -182, z: 220, rotY: Math.PI / 2, roadAxis: 'z', roadCoord: -135, seed: 9307, cityTag: 'Roppongi' },
+        { kind: 'transit-hub', x: -182, z: 320, rotY: Math.PI / 2, roadAxis: 'z', roadCoord: -135, seed: 9310, cityTag: 'Tokyo Stn' },
       ],
       tokyoClear
     );
@@ -2670,6 +2820,8 @@ export function buildHeroCity(
       [
         { kind: 'starbucks', x: 65, z: 256, rotY: Math.PI, roadAxis: 'x', roadCoord: 220, seed: 9401, cityTag: 'Seine' },
         { kind: 'shopping-centre', x: -45, z: 270, rotY: Math.PI, roadAxis: 'x', roadCoord: 220, seed: 9402, cityTag: 'Galeries' },
+        { kind: 'farmers-market', x: 185, z: 262, rotY: Math.PI, roadAxis: 'x', roadCoord: 220, seed: 9407, cityTag: 'Bastille' },
+        { kind: 'street-concert', x: -115, z: -185, rotY: 0, roadAxis: 'x', roadCoord: -145, seed: 9408, cityTag: 'Montmartre' },
         { kind: 'parking-garage', x: 265, z: 265, rotY: Math.PI, roadAxis: 'x', roadCoord: 220, seed: 9403, cityTag: 'Paris' },
         { kind: 'ikea', x: -340, z: 270, rotY: Math.PI, roadAxis: 'x', roadCoord: 220, seed: 9404, cityTag: 'Paris' },
         { kind: 'gym', x: -265, z: -185, rotY: 0, roadAxis: 'x', roadCoord: -145, seed: 9405, cityTag: 'Élysées' },
@@ -2773,7 +2925,9 @@ export function buildHeroCity(
     placeVenues(
       [
         { kind: 'costco', x: 260, z: -378, rotY: 0, roadAxis: 'x', roadCoord: -330, seed: 9501, cityTag: 'SoMa' },
+        { kind: 'apple-store', x: 45, z: -368, rotY: 0, roadAxis: 'x', roadCoord: -330, seed: 9508, cityTag: 'Union Sq' },
         { kind: 'starbucks', x: -85, z: -368, rotY: 0, roadAxis: 'x', roadCoord: -330, seed: 9502, cityTag: 'Marina' },
+        { kind: 'food-truck-meetup', x: -345, z: -372, rotY: 0, roadAxis: 'x', roadCoord: -330, seed: 9509, cityTag: 'Presidio' },
         { kind: 'parking-garage', x: 360, z: -375, rotY: 0, roadAxis: 'x', roadCoord: -330, seed: 9503, cityTag: 'SF' },
         { kind: 'gym', x: -165, z: -372, rotY: 0, roadAxis: 'x', roadCoord: -330, seed: 9504, cityTag: 'Bay' },
         { kind: 'diner', x: -255, z: -368, rotY: 0, roadAxis: 'x', roadCoord: -330, seed: 9505, cityTag: 'SF' },
@@ -3112,42 +3266,240 @@ export function buildHeroCity(
       createLandmarkDoorPortal('temple', 'Hallgrímskirkja Cathedral Nave', 0, 0, -18, 8883, 0)
     );
   } else {
-    activeParks = [{ x: -160, z: -160, w: 180, d: 180 }];
+    const destCfg = getDestinationById(destinationId);
+    let cityHash = 0;
+    for (let i = 0; i < destinationId.length; i++) {
+      cityHash = (cityHash * 31 + destinationId.charCodeAt(i)) >>> 0;
+    }
+    const citySeed = 1100 + (cityHash % 8800);
+    const theme = destCfg.archTheme ?? 'glass-metropolis';
+
+    // 1. Signature Regional Central Landmark Monument at (0, 0) tailored to the city's architectural theme
+    const monument = new THREE.Group();
+    if (theme === 'european-heritage' || theme === 'mediterranean' || theme === 'alpine-valley') {
+      const stoneMat = makeUrbanMat(
+        theme === 'mediterranean' ? '#e8dcc8' : theme === 'alpine-valley' ? '#dfc39d' : '#d5cab8',
+        uniforms,
+        { roughness: 0.86, map: textures.sandstone }
+      );
+      const domeMat = new THREE.MeshStandardMaterial({
+        map: textures.metal,
+        color: theme === 'mediterranean' ? '#2563eb' : '#4a7c66',
+        roughness: 0.42,
+        metalness: 0.58,
+      });
+      const podium = new THREE.Mesh(new THREE.BoxGeometry(58, 16, 58), stoneMat);
+      podium.position.y = 8;
+      const drum = new THREE.Mesh(new THREE.CylinderGeometry(20, 22, 24, 16), stoneMat);
+      drum.position.y = 28;
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(20, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.52), domeMat);
+      dome.position.y = 40;
+      const lantern = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 4.2, 12, 10), stoneMat);
+      lantern.position.y = 63;
+      monument.add(podium, drum, dome, lantern);
+      for (const cx of [-24, 24]) {
+        for (const cz of [-24, 24]) {
+          const belfry = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 4.4, 46, 10), stoneMat);
+          belfry.position.set(cx, 23, cz);
+          const cap = new THREE.Mesh(new THREE.ConeGeometry(4.6, 11, 10), domeMat);
+          cap.position.set(cx, 51.5, cz);
+          monument.add(belfry, cap);
+        }
+      }
+    } else if (theme === 'desert-modern' || theme === 'asian-neon' || theme === 'glass-metropolis') {
+      const glassColor =
+        theme === 'desert-modern' ? '#d8c39e' : theme === 'asian-neon' ? '#7dd3fc' : '#93c5fd';
+      const towerMat = makeUrbanMat(glassColor, uniforms, {
+        roughness: 0.24,
+        metalness: 0.72,
+        style: 0.65,
+      });
+      const accentMat = new THREE.MeshStandardMaterial({
+        color: theme === 'asian-neon' ? '#38bdf8' : '#fbbf24',
+        emissive: theme === 'asian-neon' ? '#0284c7' : '#d97706',
+        emissiveIntensity: 1.6,
+        roughness: 0.3,
+      });
+      const baseH = 145 + (cityHash % 75);
+      const t1 = new THREE.Mesh(new THREE.CylinderGeometry(18, 26, baseH * 0.55, 8), towerMat);
+      t1.position.y = baseH * 0.275;
+      const t2 = new THREE.Mesh(new THREE.CylinderGeometry(11, 17, baseH * 0.35, 8), towerMat);
+      t2.position.y = baseH * 0.725;
+      const obsRing = new THREE.Mesh(new THREE.CylinderGeometry(16.5, 16.5, 4.2, 16), accentMat);
+      obsRing.position.y = baseH * 0.86;
+      const spire = new THREE.Mesh(new THREE.ConeGeometry(3.2, 44, 8), accentMat);
+      spire.position.y = baseH * 0.9 + 22;
+      monument.add(t1, t2, obsRing, spire);
+    } else {
+      // 'nordic-harbor' | 'tropical-coastal'
+      const stoneMat = makeUrbanMat('#e2e8f0', uniforms, { roughness: 0.82, map: textures.concrete });
+      const sail1 = new THREE.Mesh(new THREE.ConeGeometry(24, 58, 5), stoneMat);
+      sail1.position.set(-10, 29, 0);
+      sail1.rotation.z = -0.18;
+      const sail2 = new THREE.Mesh(new THREE.ConeGeometry(20, 48, 5), stoneMat);
+      sail2.position.set(12, 24, 6);
+      sail2.rotation.z = 0.16;
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(56, 8, 44), stoneMat);
+      plinth.position.y = 4;
+      monument.add(plinth, sail1, sail2);
+    }
+    group.add(monument);
+
+    activeParks = [{ x: -195, z: -185, w: 185, d: 185 }];
     const customClear: Array<{ x: number; z: number; r: number }> = [
-      { x: 0, z: 0, r: 52 },
-      { x: 48, z: 48, r: 24 },
-      { x: -48, z: 48, r: 26 },
+      { x: 0, z: 0, r: 58 },
+      { x: 54, z: 48, r: 24 },
+      { x: -54, z: 48, r: 26 },
     ];
+
+    const rawRoads: RoadLaneSpec[] = [
+      { axis: 'x', center: 60, min: -780, max: 780 },
+      { axis: 'x', center: -135, min: -780, max: 780 },
+    ];
+
+    // If coastal or river city, add a harbor/river channel, drivable bridge with ramps, and waterfront beach!
+    let riverChannelSpec: { axis: 'x' | 'z'; center: number; halfWidth: number } | undefined;
+    const clearCorridors: Array<{ xMin: number; xMax: number; zMin: number; zMax: number }> = [];
+    if (destCfg.hasWater) {
+      riverChannelSpec = { axis: 'x', center: 225, halfWidth: 64 };
+      const harborBridge = createStoneArchBridge({
+        spanLength: 136,
+        width: 19,
+        deckY: 6.4,
+        rampLength: 32,
+        archCount: 4,
+        textures,
+      });
+      harborBridge.position.set(60, 0, 225);
+      group.add(harborBridge);
+
+      rawRoads.push(
+        {
+          axis: 'z',
+          center: 60,
+          min: -780,
+          max: 760,
+          bridgeProfile: { deckY: 6.7, spanMin: 157, spanMax: 293, rampLen: 32 },
+        },
+        { axis: 'z', center: -140, min: -780, max: 130 }
+      );
+      clearCorridors.push({ xMin: 38, xMax: 82, zMin: 120, zMax: 330 });
+
+      placeBeach(
+        {
+          x: -165,
+          z: 142,
+          length: 210,
+          depth: 36,
+          rotY: 0,
+          tropical: theme === 'tropical-coastal' || theme === 'desert-modern' || theme === 'mediterranean',
+          seed: citySeed + 90,
+        },
+        customClear
+      );
+    } else {
+      rawRoads.push(
+        { axis: 'z', center: 60, min: -780, max: 780 },
+        { axis: 'z', center: -140, min: -780, max: 780 }
+      );
+    }
+
+    // Deterministically select 8 diverse real-world brand stores, supermarkets, & social meetup plazas for this city!
+    const allVenuesPool: RealWorldVenueKind[] = [
+      'apple-store',
+      'mcdonalds',
+      'starbucks',
+      'ikea',
+      'costco',
+      'tesco',
+      'walmart',
+      'target',
+      '7-eleven',
+      'uniqlo',
+      'food-truck-meetup',
+      'farmers-market',
+      'skatepark-meetup',
+      'street-concert',
+      'transit-hub',
+      'shopping-centre',
+      'gym',
+      'cinema',
+      'hospital',
+      'diner',
+      'petrol-station',
+    ];
+    const pickV = (offset: number): RealWorldVenueKind =>
+      allVenuesPool[(cityHash + offset * 5) % allVenuesPool.length];
+
     placeVenues(
       [
-        { kind: 'ikea', x: 240, z: 108, rotY: Math.PI, roadAxis: 'x', roadCoord: 60, seed: 7081, cityTag: 'Metro' },
-        { kind: 'tesco', x: -240, z: 105, rotY: Math.PI, roadAxis: 'x', roadCoord: 60, seed: 7082, cityTag: 'Metro' },
-        { kind: 'starbucks', x: 140, z: 98, rotY: Math.PI, roadAxis: 'x', roadCoord: 60, seed: 7083, cityTag: 'Metro' },
-        { kind: 'parking-garage', x: 105, z: -220, rotY: -Math.PI / 2, roadAxis: 'z', roadCoord: 60, seed: 7084, cityTag: 'Metro' },
-        { kind: 'gym', x: -120, z: 100, rotY: Math.PI, roadAxis: 'x', roadCoord: 60, seed: 7085, cityTag: 'Metro' },
+        { kind: pickV(0), x: 255, z: 108, rotY: Math.PI, roadAxis: 'x', roadCoord: 60, seed: citySeed + 1, cityTag: destCfg.name },
+        { kind: pickV(1), x: -245, z: 105, rotY: Math.PI, roadAxis: 'x', roadCoord: 60, seed: citySeed + 2, cityTag: destCfg.name },
+        { kind: pickV(2), x: 148, z: 98, rotY: Math.PI, roadAxis: 'x', roadCoord: 60, seed: citySeed + 3, cityTag: destCfg.name },
+        { kind: 'parking-garage', x: 105, z: -225, rotY: -Math.PI / 2, roadAxis: 'z', roadCoord: 60, seed: citySeed + 4, cityTag: destCfg.name },
+        { kind: pickV(3), x: -115, z: 100, rotY: Math.PI, roadAxis: 'x', roadCoord: 60, seed: citySeed + 5, cityTag: destCfg.name },
+        { kind: pickV(4), x: 245, z: -178, rotY: 0, roadAxis: 'x', roadCoord: -135, seed: citySeed + 6, cityTag: destCfg.name },
+        { kind: pickV(5), x: -355, z: -178, rotY: 0, roadAxis: 'x', roadCoord: -135, seed: citySeed + 7, cityTag: destCfg.name },
+        { kind: pickV(6), x: 385, z: 108, rotY: Math.PI, roadAxis: 'x', roadCoord: 60, seed: citySeed + 8, cityTag: destCfg.name },
       ],
       customClear
     );
+
+    const isHaussmann =
+      theme === 'european-heritage' || theme === 'mediterranean' || theme === 'alpine-valley' || theme === 'nordic-harbor';
+    const maxH =
+      theme === 'desert-modern' || theme === 'asian-neon'
+        ? 185
+        : theme === 'glass-metropolis'
+          ? 155
+          : theme === 'tropical-coastal'
+            ? 98
+            : 42;
+    const themePalettes: Record<string, { base: string; pal: string[] }> = {
+      'european-heritage': { base: '#d2c6b2', pal: ['#dfd5c4', '#c8bba6', '#b89f88', '#8e9eab', '#cfc2ae'] },
+      mediterranean: { base: '#e5dac6', pal: ['#f1eadc', '#d8c3a5', '#c89d7c', '#7fa6c4', '#e0cfb6'] },
+      'alpine-valley': { base: '#d9c2a3', pal: ['#e6cfa8', '#c99372', '#d4a86a', '#9ab0bf', '#d2b89a'] },
+      'nordic-harbor': { base: '#9aa8b8', pal: ['#c85a48', '#4b7b9c', '#d8a64e', '#e2e8f0', '#5c8268'] },
+      'desert-modern': { base: '#d6c3a5', pal: ['#e2d2b8', '#c4b092', '#93b4c8', '#b8a282', '#d0c4b0'] },
+      'asian-neon': { base: '#98a6b8', pal: ['#a6b4c6', '#8898ad', '#c2cad4', '#7a8ea6', '#b4b2ac'] },
+      'tropical-coastal': { base: '#d4cab8', pal: ['#e2d8c5', '#b8c8d4', '#c9b8a2', '#8fb0c4', '#d8c4a8'] },
+      'glass-metropolis': { base: '#a8b2be', pal: ['#b8c2ce', '#98a4b2', '#c8c2b6', '#8898ab', '#7c8c9e'] },
+    };
+    const chosenPal = themePalettes[theme] ?? themePalettes['glass-metropolis'];
+
     finalRoads = populateExpandedUrbanDistrict(group, uniforms, textures, {
-      seed: 707,
-      cityLabel: 'Metro',
-      buildingCount: 480,
-      maxHeight: 125,
-      spreadRadius: 1080,
+      seed: citySeed,
+      cityLabel: destCfg.name,
+      buildingCount: 520,
+      maxHeight: maxH,
+      haussmannMode: isHaussmann,
+      spreadRadius: 1120,
       clearCenters: customClear,
+      clearCorridors,
       parkZones: activeParks,
-      farmPos: { x: 540, z: -520 },
-      roads: [
-        { axis: 'z', center: 60, min: -760, max: 760 },
-        { axis: 'x', center: 60, min: -760, max: 760 },
-      ],
-      baseColor: '#adb5bf',
-      palette: ['#b5bec8', '#9ea8b4', '#c9c2b6', '#8a9aad'],
+      farmPos: { x: 640, z: -540 },
+      riverChannel: riverChannelSpec,
+      roads: rawRoads,
+      baseColor: chosenPal.base,
+      palette: chosenPal.pal,
       outPortals: portals,
     });
+
+    const lm0 = destCfg.heroLandmarks[0] ?? `${destCfg.name} Grand Monument`;
+    const lm1 = destCfg.heroLandmarks[1] ?? `${destCfg.name} Cultural Quarter`;
+    const lm2 = destCfg.heroLandmarks[2] ?? `${destCfg.name} Sky Tower`;
     portals.push(
-      createGroundedPortalBuilding('shop', 'Local Market & Café', 48, 0, 48, textures, uniforms, 7071),
-      createGroundedPortalBuilding('office', 'Downtown Office Tower (3 Floors)', -48, 0, 48, textures, uniforms, 7072)
+      createLandmarkDoorPortal(
+        isHaussmann ? 'museum' : 'observatory',
+        `${lm0} — Main Hall`,
+        0,
+        0,
+        26,
+        citySeed + 71,
+        0
+      ),
+      createGroundedPortalBuilding('cafe', `${lm1} Café & Market`, 54, 0, 48, textures, uniforms, citySeed + 72),
+      createGroundedPortalBuilding('office', `${lm2} Executive Tower`, -54, 0, 48, textures, uniforms, citySeed + 73)
     );
   }
 

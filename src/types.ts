@@ -1,4 +1,4 @@
-export type DestinationId =
+export type HeroDestinationId =
   | 'new-york'
   | 'london'
   | 'giza'
@@ -16,6 +16,26 @@ export type DestinationId =
   | 'sydney'
   | 'reykjavik'
   | 'custom';
+
+export type DestinationId = HeroDestinationId | (string & {});
+
+export type WorldContinent =
+  | 'North America'
+  | 'South America'
+  | 'Europe'
+  | 'Middle East & Africa'
+  | 'Asia'
+  | 'Oceania';
+
+export type CityArchTheme =
+  | 'glass-metropolis'
+  | 'european-heritage'
+  | 'mediterranean'
+  | 'asian-neon'
+  | 'desert-modern'
+  | 'tropical-coastal'
+  | 'nordic-harbor'
+  | 'alpine-valley';
 
 export type ActiveInterior =
   | 'none'
@@ -114,6 +134,8 @@ export interface DestinationConfig {
   name: string;
   region: string;
   country: string;
+  continent?: WorldContinent;
+  archTheme?: CityArchTheme;
   lat: number;
   lng: number;
   groundElevation: number;

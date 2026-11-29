@@ -37,9 +37,30 @@ import type {
   TimeOfDayPreset,
   VrPerformanceConfig,
   WeatherPreset,
+  WorldContinent,
 } from '../types';
 
 type DockTab = 'controls' | 'cosmos' | 'shader' | 'atmosphere';
+type ContinentFilter = 'featured' | 'all' | WorldContinent;
+
+const FEATURED_HERO_IDS = new Set<string>([
+  'new-york',
+  'san-francisco',
+  'grand-canyon',
+  'london',
+  'paris',
+  'swiss-alps',
+  'rome',
+  'athens',
+  'giza',
+  'dubai',
+  'taj-mahal',
+  'great-wall',
+  'tokyo',
+  'sydney',
+  'rio',
+  'reykjavik',
+]);
 
 interface FlightHUDProps {
   destination: DestinationConfig;
@@ -108,6 +129,23 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
   const [dockOpen, setDockOpen] = useState(true);
   const [activeTab, setActiveTab] = useState<DockTab>('controls');
   const [draggingSplit, setDraggingSplit] = useState(false);
+  const [continentFilter, setContinentFilter] = useState<ContinentFilter>('featured');
+  const [citySearch, setCitySearch] = useState('');
+
+  const filteredDestinations = React.useMemo(() => {
+    const q = citySearch.trim().toLowerCase();
+    return DESTINATIONS.filter((d) => {
+      if (q.length > 0) {
+        const matchName = d.name.toLowerCase().includes(q);
+        const matchCountry = d.country.toLowerCase().includes(q);
+        const matchLandmark = d.heroLandmarks?.some((l) => l.toLowerCase().includes(q)) ?? false;
+        return matchName || matchCountry || matchLandmark;
+      }
+      if (continentFilter === 'featured') return FEATURED_HERO_IDS.has(d.id) || d.id === destination.id;
+      if (continentFilter === 'all') return true;
+      return d.continent === continentFilter;
+    });
+  }, [citySearch, continentFilter, destination.id]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -665,10 +703,66 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                     </label>
                   </div>
 
-                  {/* 16 Continuous World Countries & Regions + Fly-to-Door Shortcuts */}
+                  {/* 124 Real-World Cities Across 6 Continents + Search & Continent Filter */}
                   <div className="flex flex-col gap-2 border-t border-white/10 pt-2.5">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {DESTINATIONS.map((d) => {
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1">
+                        {(
+                          [
+                            { id: 'featured', label: 'Iconic 16' },
+                            { id: 'all', label: `All (${DESTINATIONS.length})` },
+                            { id: 'North America', label: 'N. America' },
+                            { id: 'South America', label: 'S. America' },
+                            { id: 'Europe', label: 'Europe' },
+                            { id: 'Middle East & Africa', label: 'ME & Africa' },
+                            { id: 'Asia', label: 'Asia' },
+                            { id: 'Oceania', label: 'Oceania' },
+                          ] as { id: ContinentFilter; label: string }[]
+                        ).map((tab) => {
+                          const active = continentFilter === tab.id && citySearch.trim().length === 0;
+                          return (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              onClick={() => {
+                                setContinentFilter(tab.id);
+                                setCitySearch('');
+                              }}
+                              className={`rounded border px-2 py-0.5 text-[10px] font-semibold transition-colors whitespace-nowrap ${
+                                active
+                                  ? 'border-sky-400/70 bg-sky-500/20 text-sky-200'
+                                  : 'border-white/10 bg-white/5 text-slate-400 hover:border-white/20 hover:text-slate-200'
+                              }`}
+                            >
+                              {tab.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={citySearch}
+                          onChange={(e) => setCitySearch(e.target.value)}
+                          placeholder="Search 124 cities, countries or landmarks..."
+                          aria-label="Search 124 global cities"
+                          className="w-56 rounded-md border border-white/15 bg-slate-900/90 px-2.5 py-1 text-[11px] text-slate-100 placeholder-slate-500 focus:border-sky-400 focus:outline-none"
+                        />
+                        {citySearch.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setCitySearch('')}
+                            className="rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-300 hover:text-white"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex max-h-24 flex-wrap items-center gap-1.5 overflow-y-auto pr-1">
+                      {filteredDestinations.map((d) => {
                         const selected =
                           destination.id === d.id &&
                           activeInterior === 'none' &&
@@ -678,7 +772,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                           <button
                             key={d.id}
                             type="button"
-                            title={`${d.name} · ${d.country}`}
+                            title={`${d.name} · ${d.country}${d.heroLandmarks ? ` (${d.heroLandmarks.join(', ')})` : ''}`}
                             onClick={() => onSelectDestination(d)}
                             className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                               selected
@@ -694,7 +788,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
 
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[11px] text-slate-400">
-                        16 iconic countries across 1 continuous world — fly in any direction across 12 biomes to explore endlessly
+                        124 real-world cities · 18 biomes · 30 wildlife species · 22 real-life brands & social meetups across 1 continuous globe
                       </span>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button
@@ -1116,22 +1210,6 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                     </div>
 
                     <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onChangeVrConfig({
-                            ...vrConfig,
-                            comfortVignette: !vrConfig.comfortVignette,
-                          })
-                        }
-                        className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
-                          vrConfig.comfortVignette
-                            ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
-                            : 'border-white/10 bg-white/5 text-slate-400'
-                        }`}
-                      >
-                        VR Vignette: {vrConfig.comfortVignette ? 'On' : 'Off'}
-                      </button>
                       <button
                         type="button"
                         onClick={() =>

@@ -84,6 +84,14 @@ interface PlanetTransitionState {
   startY: number;
 }
 
+interface SpatialPortalDissolveState {
+  progress: number;
+  duration: number;
+  swapped: boolean;
+  tintHex: string;
+  onSwap: () => void;
+}
+
 const PLANET_TRANSITION_META: Record<
   PlanetId,
   { name: string; tintHex: string }
@@ -232,8 +240,7 @@ export class TerraFlightEngine {
   private wristCtx: CanvasRenderingContext2D;
   private wristTexture: THREE.CanvasTexture;
   private wristPanel: THREE.Mesh;
-  private vignetteMesh: THREE.Mesh;
-  private vignetteUniforms: { uIntensity: { value: number } };
+  private portalDissolve: SpatialPortalDissolveState | null = null;
   private xrSession: XRSession | null = null;
   private xrSupported = false;
   private snapTurnCooldown = 0;
@@ -333,7 +340,7 @@ export class TerraFlightEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.05;
     const cap = PROFILE_SETTINGS[initialVr.profile].pixelRatioCap;
     this.renderer.setPixelRatio(
       this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, cap)
@@ -342,8 +349,7 @@ export class TerraFlightEngine {
       Math.max(1, container.clientWidth),
       Math.max(1, container.clientHeight)
     );
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.enabled = false;
     this.renderer.xr.enabled = true;
     this.renderer.xr.setReferenceSpaceType('local-floor');
 
@@ -445,11 +451,6 @@ export class TerraFlightEngine {
     this.wristPanel = wrist.mesh;
     this.updateWristHudCanvas(0, 0, 0);
     this.controller0.add(this.wristPanel);
-
-    const vig = this.buildComfortVignette();
-    this.vignetteMesh = vig.mesh;
-    this.vignetteUniforms = vig.uniforms;
-    this.camera.add(this.vignetteMesh);
 
     this.mountHeroHubAtWorldOrigin(this.destination);
     this.buildCourseRings(this.destination);
@@ -593,38 +594,38 @@ export class TerraFlightEngine {
     this.wristTexture.needsUpdate = true;
   }
 
-  private buildComfortVignette(): {
-    mesh: THREE.Mesh;
-    uniforms: { uIntensity: { value: number } };
-  } {
-    const uniforms = { uIntensity: { value: 0.0 } };
-    const mat = new THREE.ShaderMaterial({
-      uniforms,
-      vertexShader: /* glsl */ `
-        varying vec2 vUv;
-        void main() {
-          vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        uniform float uIntensity;
-        varying vec2 vUv;
-        void main() {
-          float dist = length(vUv - vec2(0.5)) * 2.0;
-          float alpha = smoothstep(0.55 - uIntensity * 0.25, 1.05, dist) * uIntensity * 0.85;
-          gl_FragColor = vec4(0.02, 0.03, 0.06, clamp(alpha, 0.0, 0.85));
-        }
-      `,
-      transparent: true,
-      depthTest: false,
-      depthWrite: false,
-    });
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 2.2), mat);
-    mesh.position.set(0, 0, -0.65);
-    mesh.renderOrder = 999;
-    mesh.visible = false;
-    return { mesh, uniforms };
+  private startSpatialPortalDissolve(tintHex: string, onSwap: () => void, duration = 0.48): void {
+    if (this.portalDissolve && !this.portalDissolve.swapped) {
+      this.portalDissolve.onSwap();
+    }
+    this.portalDissolve = {
+      progress: 0,
+      duration,
+      swapped: false,
+      tintHex,
+      onSwap,
+    };
+  }
+
+  private updateSpatialPortalDissolve(dt: number): void {
+    const pd = this.portalDissolve;
+    if (!pd) return;
+    pd.progress = Math.min(1, pd.progress + dt / pd.duration);
+    const p = pd.progress;
+
+    if (p >= 0.48 && !pd.swapped) {
+      pd.swapped = true;
+      pd.onSwap();
+    }
+
+    // Smooth camera-near spatial portal dissolve curve + exterior/interior lighting probe cross-fade
+    const dissolveCurve = Math.sin(p * Math.PI);
+    this.atmosphere.setAtmosphereVeil(dissolveCurve * 0.92, pd.tintHex);
+
+    if (p >= 1) {
+      this.atmosphere.setAtmosphereVeil(0);
+      this.portalDissolve = null;
+    }
   }
 
   private mountHeroHubAtWorldOrigin(dest: DestinationConfig): void {
@@ -779,11 +780,8 @@ export class TerraFlightEngine {
 
   // ==================== FLY-TO-DOOR BUILDING ENTRY & MULTI-FLOOR TRAVERSAL ====================
 
-  public enterInterior(type: InteriorArchetype, seed = 1, label?: string): void {
+  private applyEnterInteriorImmediate(type: InteriorArchetype, seed = 1, label?: string): void {
     const nextLabel = label ?? null;
-    if (this.activeInterior === type && this.activeBuildingLabel === nextLabel) return;
-    this.closeDialogue();
-
     if (this.activeInterior === 'none') {
       this.savedOutdoorPos.copy(this.flightRig.position);
       this.savedOutdoorYaw = this.yaw;
@@ -813,16 +811,11 @@ export class TerraFlightEngine {
     this.targetPitch = -0.04;
     this.roll = 0;
     this.manualOverride = true;
-    this.doorCooldown = 1.6;
     this.vrMenu.markDirty();
-
-    this.audio.playTeleportWhoosh();
     this.callbacks.onInteriorChange(type);
   }
 
-  public exitInterior(): void {
-    if (this.activeInterior === 'none') return;
-
+  private applyExitInteriorImmediate(): void {
     if (this.activeInteriorHandle) {
       this.interiorRoot.remove(this.activeInteriorHandle.group);
       this.activeInteriorHandle.dispose();
@@ -831,7 +824,6 @@ export class TerraFlightEngine {
     this.interiorRoot.visible = false;
     this.activeInterior = 'none';
     this.activeBuildingLabel = null;
-    this.doorCooldown = 3.8;
 
     this.flightRig.position.copy(this.savedOutdoorPos);
     this.flightRig.position.z += 16;
@@ -844,9 +836,27 @@ export class TerraFlightEngine {
     this.targetPitch = -0.08;
     this.velocity.set(0, 0, 0);
     this.vrMenu.markDirty();
-
-    this.audio.playTeleportWhoosh();
     this.callbacks.onInteriorChange('none');
+  }
+
+  public enterInterior(type: InteriorArchetype, seed = 1, label?: string): void {
+    const nextLabel = label ?? null;
+    if (this.activeInterior === type && this.activeBuildingLabel === nextLabel) return;
+    this.closeDialogue();
+    this.doorCooldown = 2.0;
+    this.audio.playTeleportWhoosh();
+    this.startSpatialPortalDissolve('#fff5e4', () => {
+      this.applyEnterInteriorImmediate(type, seed, label);
+    });
+  }
+
+  public exitInterior(): void {
+    if (this.activeInterior === 'none') return;
+    this.doorCooldown = 3.8;
+    this.audio.playTeleportWhoosh();
+    this.startSpatialPortalDissolve('#9ecdf7', () => {
+      this.applyExitInteriorImmediate();
+    });
   }
 
   public teleportToFloor(floorNumber: number): void {
@@ -863,7 +873,7 @@ export class TerraFlightEngine {
 
   public flyToBuildingDoor(type: InteriorArchetype): void {
     if (this.activeInterior !== 'none') {
-      this.exitInterior();
+      this.applyExitInteriorImmediate();
     }
     if (this.landedPlanet !== 'earth') {
       this.returnToEarth();
@@ -1368,26 +1378,28 @@ export class TerraFlightEngine {
   }
 
   public setDestination(dest: DestinationConfig): void {
-    if (this.activeInterior !== 'none') this.exitInterior();
-    if (this.activePlanetSurface) {
-      this.planetRoot.remove(this.activePlanetSurface.group);
-      this.activePlanetSurface.dispose();
-      this.activePlanetSurface = null;
-      this.landedPlanet = 'earth';
-      this.planetRoot.visible = false;
-      this.atmosphere.setPlanetOverride(null);
-    }
-
-    this.destination = dest;
     this.audio.playTeleportWhoosh();
-    this.mountHeroHubAtWorldOrigin(dest);
-    this.buildCourseRings(dest);
-    this.resetCameraToDestination(dest);
-    this.vrMenu.markDirty();
+    this.startSpatialPortalDissolve('#9ecdf7', () => {
+      if (this.activeInterior !== 'none') this.applyExitInteriorImmediate();
+      if (this.activePlanetSurface) {
+        this.planetRoot.remove(this.activePlanetSurface.group);
+        this.activePlanetSurface.dispose();
+        this.activePlanetSurface = null;
+        this.landedPlanet = 'earth';
+        this.planetRoot.visible = false;
+        this.atmosphere.setPlanetOverride(null);
+      }
+
+      this.destination = dest;
+      this.mountHeroHubAtWorldOrigin(dest);
+      this.buildCourseRings(dest);
+      this.resetCameraToDestination(dest);
+      this.vrMenu.markDirty();
+    });
   }
 
   public resetCameraToDestination(dest: DestinationConfig): void {
-    if (this.activeInterior !== 'none') this.exitInterior();
+    if (this.activeInterior !== 'none') this.applyExitInteriorImmediate();
     const ox = dest.worldOrigin[0];
     const oz = dest.worldOrigin[1];
     this.flightRig.position.set(ox + dest.spawnPos[0], dest.spawnPos[1], oz + dest.spawnPos[2]);
@@ -1533,7 +1545,6 @@ export class TerraFlightEngine {
       this.xrSession = session;
       this.manualOverride = true;
       this.wristPanel.visible = true;
-      this.vignetteMesh.visible = this.vrConfig.comfortVignette;
       this.flightRig.scale.setScalar(this.vrConfig.playerScale);
 
       cancelAnimationFrame(this.frameId);
@@ -1542,7 +1553,6 @@ export class TerraFlightEngine {
       session.addEventListener('end', () => {
         this.xrSession = null;
         this.wristPanel.visible = false;
-        this.vignetteMesh.visible = false;
         this.vrMenu.close();
         this.vrDialoguePanel.close();
         this.flightRig.scale.setScalar(1);
@@ -1937,7 +1947,6 @@ export class TerraFlightEngine {
 
     this.snapTurnCooldown = Math.max(0, this.snapTurnCooldown - dt);
     this.targetVelocity.set(0, 0, 0);
-    let turningIntensity = 0;
 
     if (!menuPointing) {
       for (const source of session.inputSources) {
@@ -1958,11 +1967,9 @@ export class TerraFlightEngine {
               if (this.snapTurnCooldown <= 0) {
                 this.flightRig.rotation.y -= Math.sign(axisX) * THREE.MathUtils.degToRad(30);
                 this.snapTurnCooldown = 0.28;
-                turningIntensity = 1.0;
               }
             } else {
               this.flightRig.rotation.y -= axisX * dt * 1.35;
-              turningIntensity = Math.abs(axisX);
             }
           }
           if (Math.abs(axisY) > 0.18 && !isWalking) {
@@ -1995,19 +2002,6 @@ export class TerraFlightEngine {
     } else {
       // ZERO ceiling in VR too!
       this.flightRig.position.y = Math.max(groundY, this.flightRig.position.y);
-    }
-
-    if (this.vrConfig.comfortVignette) {
-      this.vignetteMesh.visible = true;
-      const speedNorm = Math.min(1, this.velocity.length() / 220);
-      this.vignetteUniforms.uIntensity.value = THREE.MathUtils.damp(
-        this.vignetteUniforms.uIntensity.value,
-        Math.max(speedNorm * 0.55, turningIntensity * 0.75),
-        8,
-        dt
-      );
-    } else {
-      this.vignetteMesh.visible = false;
     }
   }
 
@@ -2170,6 +2164,9 @@ export class TerraFlightEngine {
     const menuPointing = this.pollVrMenuAndWristInteraction(elapsed, dt);
 
     this.urbanUniforms.uUfTime.value = elapsed;
+    if (this.portalDissolve) {
+      this.updateSpatialPortalDissolve(dt);
+    }
     if (this.planetTransition) {
       this.updatePlanetTransition(dt);
       // Keep camera smoothly aligned during atmospheric entry/exit
@@ -2207,7 +2204,9 @@ export class TerraFlightEngine {
       this.wildlifeCtx.hasWater = false;
       this.wildlifeCtx.visible = false;
       this.wildlife.update(this.wildlifeCtx);
-      this.atmosphere.setAtmosphereVeil(0);
+      if (!this.portalDissolve) {
+        this.atmosphere.setAtmosphereVeil(0);
+      }
       this.atmosphere.updateFrame(elapsed, dt, this._worldPos, this.velocity, -50, false, 0, -50);
     } else {
       this.interiorRoot.visible = false;
@@ -2254,7 +2253,7 @@ export class TerraFlightEngine {
         this.wildlifeCtx.visible = false;
         this.wildlife.update(this.wildlifeCtx);
 
-        if (!this.planetTransition) {
+        if (!this.planetTransition && !this.portalDissolve) {
           const climbVeil = THREE.MathUtils.smoothstep(this._worldPos.y, 1350, 2150) * 0.72;
           const planetTint =
             this.landedPlanet === 'procedural' && this.activeProceduralSpec
@@ -2284,7 +2283,7 @@ export class TerraFlightEngine {
         this.planetRoot.visible = false;
         this.ringsGroup.visible = this.gameMode === 'ring-run' && !inSpace && this.heroCity !== null;
 
-        if (!this.planetTransition) {
+        if (!this.planetTransition && !this.portalDissolve) {
           const stratT = THREE.MathUtils.clamp((this._worldPos.y - 1250) / 1150, 0, 1);
           const stratVeil = Math.sin(stratT * Math.PI) * 0.36;
           this.atmosphere.setAtmosphereVeil(stratVeil, '#8ec5f5');
@@ -2427,15 +2426,17 @@ export class TerraFlightEngine {
             this.oceanProgress = 0;
           }
 
-          // 5. Biome-Accurate Water Level & Dynamic Particle Weather
+          // 5. Biome-Accurate Water Level & Dynamic Particle Weather (strictly prevent any city or landmark flooding!)
+          const inHeroHubZone = nearest.distance < 1950;
+          const isGrandCanyonZone =
+            nearest.dest.id === 'grand-canyon' && nearest.distance < 2100;
           const isDesert =
             currentBiomeKind === 'desert' ||
-            (this.loadedHubId === 'giza' && nearest.distance < 1900);
-          const isCanyon =
-            currentBiomeKind === 'canyon' ||
-            (this.loadedHubId === 'grand-canyon' && nearest.distance < 1900);
-          const effectiveHasWater = !isDesert;
-          const effectiveWaterY = isCanyon ? 12.0 : -2.0;
+            (nearest.dest.id === 'giza' && nearest.distance < 2100);
+          const effectiveHasWater = inHeroHubZone
+            ? nearest.dest.hasWater && !isDesert
+            : !isDesert && currentBiomeKind !== 'canyon' && currentBiomeKind !== 'badlands-mesa';
+          const effectiveWaterY = isGrandCanyonZone ? 5.2 : -2.2;
 
           const resolved = this.resolveEffectiveWeather(currentBiomeKind, nearest.distance);
           this.atmosphere.setEffectiveWeather(resolved.weather, resolved.targets);
