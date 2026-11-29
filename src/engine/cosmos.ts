@@ -1259,18 +1259,18 @@ export function createCosmicSystem(): CosmicSystemHandle {
     pg.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
 
     const body = new THREE.Mesh(
-      new THREE.SphereGeometry(spec.radius, 40, 28),
+      new THREE.SphereGeometry(spec.radius, 48, 34),
       new THREE.MeshStandardMaterial({
         map: tex,
-        roughness: spec.id === 'europa' ? 0.34 : 0.68,
-        metalness: 0.1,
-        emissive: spec.accent,
-        emissiveIntensity: 0.06,
+        bumpMap: tex,
+        bumpScale: spec.radius * 0.024,
+        roughness: spec.id === 'europa' ? 0.32 : 0.78,
+        metalness: 0.06,
       })
     );
     const halo = new THREE.Mesh(
-      new THREE.SphereGeometry(spec.radius * 1.07, 32, 22),
-      createAtmosphereShaderMaterial(spec.accent, 3.1, 0.92)
+      new THREE.SphereGeometry(spec.radius * 1.055, 34, 24),
+      createAtmosphereShaderMaterial(spec.accent, 3.6, 0.48)
     );
     pg.add(body, halo);
 
@@ -1563,17 +1563,25 @@ export function createCosmicSystem(): CosmicSystemHandle {
         ? THREE.MathUtils.clamp(Math.pow(THREE.MathUtils.clamp(logAlt, 0, 1), 1.35), 0, 1)
         : THREE.MathUtils.clamp(Math.pow(THREE.MathUtils.clamp(logAlt, 0, 1), 1.45), 0, 1);
 
-    group.visible = spaceFactor > 0.015;
+    group.visible = y > 650 || landedPlanet !== 'earth';
     starField.position.copy(cameraPos);
-    starMat.opacity = spaceFactor * 0.94;
+    starMat.opacity = THREE.MathUtils.smoothstep(y, 650, 3800) * 0.94;
 
-    earthGlobe.visible = landedPlanet === 'earth' && y > 1800 && y < 120000;
+    const showOrbitalSpace = y > 2400 || landedPlanet !== 'earth';
+    const showGalaxies = y > 14000;
+    const showMultiverse = y > 55000;
+
+    earthGlobe.visible = landedPlanet === 'earth' && y > 2200 && y < 120000;
     earthGlobe.position.x = cameraPos.x * 0.85;
     earthGlobe.position.z = cameraPos.z * 0.85;
     earthSphere.rotation.y = elapsed * 0.015;
+    station.visible = showOrbitalSpace;
     centrifugeRing.rotation.x = elapsed * 0.35;
     station.rotation.y = elapsed * 0.032;
+    asteroidBelt.visible = showOrbitalSpace;
     asteroidBelt.rotation.y = elapsed * 0.008;
+    galaxiesGroup.visible = showGalaxies;
+    multiverseGroup.visible = showMultiverse;
 
     for (const cs of rotatingCloudSpheres) {
       cs.rotation.y = elapsed * 0.024;
@@ -1584,22 +1592,29 @@ export function createCosmicSystem(): CosmicSystemHandle {
 
     let nearPlanet: SpacePlanetInfo | null = null;
     for (const p of planets) {
+      p.mesh.visible = showOrbitalSpace;
       p.mesh.rotation.y = elapsed * 0.026;
-      const dist = cameraPos.distanceTo(p.position);
-      if (dist < p.radius * 2.35) {
-        nearPlanet = p;
+      if (showOrbitalSpace) {
+        const dist = cameraPos.distanceTo(p.position);
+        if (dist < p.radius * 2.35) {
+          nearPlanet = p;
+        }
       }
     }
 
-    for (let i = 0; i < galaxyMeshes.length; i++) {
-      galaxyMeshes[i].rotation.y = elapsed * (0.012 + i * 0.004);
+    if (showGalaxies) {
+      for (let i = 0; i < galaxyMeshes.length; i++) {
+        galaxyMeshes[i].rotation.y = elapsed * (0.012 + i * 0.004);
+      }
     }
 
     let enteredUniverse: UniverseBubbleInfo | null = null;
-    for (const u of universes) {
-      u.mesh.rotation.y = elapsed * 0.018 * (u.index % 2 === 0 ? 1 : -1);
-      if (cameraPos.distanceTo(u.position) < u.radius * 1.15) {
-        enteredUniverse = u;
+    if (showMultiverse) {
+      for (const u of universes) {
+        u.mesh.rotation.y = elapsed * 0.018 * (u.index % 2 === 0 ? 1 : -1);
+        if (cameraPos.distanceTo(u.position) < u.radius * 1.15) {
+          enteredUniverse = u;
+        }
       }
     }
 

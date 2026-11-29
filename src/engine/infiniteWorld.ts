@@ -8,8 +8,10 @@ import {
   buildSculptedChassisGeo,
 } from './livingCity';
 import {
+  createFireHydrantGeo,
   createImperfectBuildingArchetypes,
   createOrganicTreeGeometries,
+  createParkBenchGeo,
   perturbGeometryWatertight,
 } from './organicGeometry';
 import type { ProceduralTextureBundle } from './proceduralTextures';
@@ -249,6 +251,10 @@ const BIOME_LABELS: Record<InfiniteBiomeKind, string> = {
   'alpine-meadow': 'Highland Wildflower Meadows',
   'badlands-mesa': 'Terracotta Badlands & Hoodoo Mesas',
 };
+
+export function getInfiniteBiomeName(biome: InfiniteBiomeKind): string {
+  return BIOME_LABELS[biome];
+}
 
 /**
  * Classifies any (worldX, worldZ) across the infinite continuous Earth into 18 rich biomes!
@@ -1095,6 +1101,38 @@ export function createInfiniteWorld(
     opacity: 0.72,
   });
 
+  // Shared Quest 3–optimized NYC-level urban detail & wilderness vernacular assets (zero per-chunk geo bloat)
+  const parkBenchGeo = createParkBenchGeo();
+  const hydrantGeo = createFireHydrantGeo();
+  const lampPoleGeo = new THREE.CylinderGeometry(0.11, 0.16, 6.4, 6);
+  lampPoleGeo.translate(0, 3.2, 0);
+  const lampBulbGeo = new THREE.BoxGeometry(0.95, 0.24, 0.42);
+  lampBulbGeo.translate(0.42, 6.25, 0);
+  const waterTowerGeo = new THREE.CylinderGeometry(1.7, 1.85, 3.4, 8);
+  waterTowerGeo.translate(0, 2.8, 0);
+  const spireGeo = new THREE.ConeGeometry(0.55, 11.0, 6);
+  spireGeo.translate(0, 5.5, 0);
+  const awningGeo = new THREE.BoxGeometry(4.4, 0.45, 2.2);
+  awningGeo.rotateX(0.24);
+  const neonSignGeo = new THREE.BoxGeometry(0.28, 3.4, 1.05);
+  const pedBodyGeo = new THREE.CylinderGeometry(0.22, 0.28, 1.32, 6);
+  pedBodyGeo.translate(0, 0.66, 0);
+  const pedHeadGeo = new THREE.SphereGeometry(0.19, 6, 5);
+  pedHeadGeo.translate(0, 1.52, 0);
+
+  const lampPoleMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.52, metalness: 0.68 });
+  const lampGlowMat = new THREE.MeshBasicMaterial({ color: '#fef08a' });
+  const hydrantMat = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.48, metalness: 0.22 });
+  const benchMat = new THREE.MeshStandardMaterial({ map: textures.bark, color: '#8d6442', roughness: 0.86 });
+  const waterTowerMat = new THREE.MeshStandardMaterial({ map: textures.bark, color: '#9c7856', roughness: 0.88 });
+  const awningMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.82 });
+  const neonSignMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+  const pedBodyMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.84 });
+  const pedHeadMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.82 });
+  const bambooHutMat = new THREE.MeshStandardMaterial({ map: textures.hay, color: '#c4a66a', roughness: 0.92 });
+  const timberCabinMat = new THREE.MeshStandardMaterial({ map: textures.bark, color: '#875c3c', roughness: 0.9 });
+  const geothermalOutpostMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#475569', roughness: 0.62, metalness: 0.45 });
+
   function buildChunk(cx: number, cz: number): StreamedChunk {
     const key = `${cx},${cz}`;
     const wx0 = cx * CHUNK_SIZE;
@@ -1591,6 +1629,124 @@ export function createInfiniteWorld(
           cg.add(hutDoors);
         }
       }
+
+      // Biome-native enterable wilderness Huts, Timber Hearth Cabins & Geothermal Industrial Outposts!
+      const isTropicalHutBiome = biome === 'rainforest';
+      const isTimberCabinBiome =
+        biome === 'forest' ||
+        biome === 'redwood-forest' ||
+        biome === 'cherry-blossom' ||
+        biome === 'tundra' ||
+        biome === 'alpine-meadow' ||
+        biome === 'mountains';
+      const isVolcanicOutpostBiome = biome === 'volcanic';
+
+      if ((isTropicalHutBiome || isTimberCabinBiome || isVolcanicOutpostBiome) && rand() < 0.42) {
+        const wCount = isVolcanicOutpostBiome ? 3 : 4;
+        const wGeo = isTropicalHutBiome
+          ? archetypes.desertAdobeHut
+          : isTimberCabinBiome
+            ? archetypes.gabledTownhouse
+            : archetypes.weatheredPodium;
+        const wMat = isTropicalHutBiome
+          ? bambooHutMat
+          : isTimberCabinBiome
+            ? timberCabinMat
+            : geothermalOutpostMat;
+        const wInst = new THREE.InstancedMesh(wGeo, wMat, wCount);
+        const wDoors: Array<{ x: number; y: number; z: number; rotY: number }> = [];
+        let wPlaced = 0;
+        for (let i = 0; i < wCount * 3 && wPlaced < wCount; i++) {
+          const bx = wx0 + (rand() - 0.5) * 195;
+          const bz = wz0 + (rand() - 0.5) * 195;
+          if (isNearGlobalHighway(bx, bz, 26)) continue;
+          const by = sampleInfiniteGroundHeight(bx, bz);
+          const minC = Math.min(
+            by,
+            sampleInfiniteGroundHeight(bx + 8, bz + 8),
+            sampleInfiniteGroundHeight(bx - 8, bz - 8),
+            sampleInfiniteGroundHeight(bx + 8, bz - 8),
+            sampleInfiniteGroundHeight(bx - 8, bz + 8)
+          );
+          const maxC = Math.max(
+            by,
+            sampleInfiniteGroundHeight(bx + 8, bz + 8),
+            sampleInfiniteGroundHeight(bx - 8, bz - 8)
+          );
+          if (minC < 1.8 || maxC - minC > 3.4) continue;
+          const rotY = rand() * Math.PI * 2;
+          const sw = isVolcanicOutpostBiome ? 11 + rand() * 5 : 8 + rand() * 4.5;
+          const sh = isTropicalHutBiome ? 4.6 + rand() * 1.8 : isTimberCabinBiome ? 6.5 + rand() * 3.0 : 5.8 + rand() * 2.4;
+          const sd = isVolcanicOutpostBiome ? 10 + rand() * 4 : 8 + rand() * 4.5;
+          dummy.position.set(bx, minC - 0.6, bz);
+          dummy.rotation.set(0, rotY, 0);
+          dummy.scale.set(sw, sh + 0.6, sd);
+          dummy.updateMatrix();
+          wInst.setMatrixAt(wPlaced, dummy.matrix);
+          if (wPlaced < 2) {
+            const doorX = bx + Math.sin(rotY) * (sd * 0.44);
+            const doorZ = bz + Math.cos(rotY) * (sd * 0.44);
+            wDoors.push({ x: doorX, y: by + 0.1, z: doorZ, rotY });
+            const archId: InteriorArchetype = isVolcanicOutpostBiome
+              ? wPlaced === 0
+                ? 'office'
+                : 'observatory'
+              : isTimberCabinBiome
+                ? wPlaced === 0
+                  ? 'chalet'
+                  : 'cafe'
+                : wPlaced === 0
+                  ? 'house'
+                  : 'cafe';
+            const placeName = isVolcanicOutpostBiome
+              ? wPlaced === 0
+                ? `Geothermal Field Lab #${chunkSeedBase % 99}`
+                : `Basalt Research Station`
+              : isTropicalHutBiome
+                ? wPlaced === 0
+                  ? `Rainforest Bamboo Hut #${chunkSeedBase % 99}`
+                  : `Jungle Thatch Tea Hut`
+                : biome === 'cherry-blossom'
+                  ? wPlaced === 0
+                    ? `Sakura Timber Pavilion #${chunkSeedBase % 99}`
+                    : `Blossom Tea House`
+                  : wPlaced === 0
+                    ? `Timber Hearth Cabin #${chunkSeedBase % 99}`
+                    : `Backcountry Hearth Café`;
+            portals.push({
+              id: archId,
+              label: placeName,
+              worldPos: new THREE.Vector3(
+                bx + Math.sin(rotY) * (sd * 0.58),
+                by + 1.6,
+                bz + Math.cos(rotY) * (sd * 0.58)
+              ),
+              triggerRadius: 8.5,
+              seed: chunkSeedBase + wPlaced * 41,
+            });
+          }
+          wPlaced++;
+        }
+        if (wPlaced > 0) {
+          wInst.count = wPlaced;
+          wInst.instanceMatrix.needsUpdate = true;
+          wInst.computeBoundingSphere();
+          cg.add(wInst);
+        }
+        if (wDoors.length > 0) {
+          const wDoorInst = new THREE.InstancedMesh(unitBox, doorGlowMat, wDoors.length);
+          wDoors.forEach((dm, idx) => {
+            dummy.position.set(dm.x, dm.y, dm.z);
+            dummy.rotation.set(0, dm.rotY, 0);
+            dummy.scale.set(1.7, 2.4, 0.32);
+            dummy.updateMatrix();
+            wDoorInst.setMatrixAt(idx, dummy.matrix);
+          });
+          wDoorInst.instanceMatrix.needsUpdate = true;
+          wDoorInst.computeBoundingSphere();
+          cg.add(wDoorInst);
+        }
+      }
     } else if (biome === 'ocean' || biome === 'coral-atoll') {
       const { mesh, geo } = buildHeightfieldMesh(wx0, wz0, 14, biome);
       disposableGeos.push(geo);
@@ -1623,6 +1779,33 @@ export function createInfiniteWorld(
           trunks.computeBoundingSphere();
           leaves.computeBoundingSphere();
           cg.add(trunks, leaves);
+        }
+        // Enterable Lagoon Bamboo Beach Hut on dry Coral Atoll islets!
+        for (let attempt = 0; attempt < 4; attempt++) {
+          const hx = wx0 + (rand() - 0.5) * 140;
+          const hz = wz0 + (rand() - 0.5) * 140;
+          const hy = sampleInfiniteGroundHeight(hx, hz);
+          if (hy >= 1.35) {
+            const hRot = rand() * Math.PI * 2;
+            const hutMesh = new THREE.Mesh(archetypes.desertAdobeHut, bambooHutMat);
+            hutMesh.position.set(hx, hy - 0.4, hz);
+            hutMesh.rotation.y = hRot;
+            hutMesh.scale.set(8.2, 4.8, 8.2);
+            cg.add(hutMesh);
+            const hDoor = new THREE.Mesh(unitBox, doorGlowMat);
+            hDoor.position.set(hx + Math.sin(hRot) * 3.8, hy + 0.1, hz + Math.cos(hRot) * 3.8);
+            hDoor.rotation.y = hRot;
+            hDoor.scale.set(1.6, 2.3, 0.3);
+            cg.add(hDoor);
+            portals.push({
+              id: 'house',
+              label: `Lagoon Bamboo Beach Hut #${chunkSeedBase % 99}`,
+              worldPos: new THREE.Vector3(hx + Math.sin(hRot) * 4.9, hy + 1.6, hz + Math.cos(hRot) * 4.9),
+              triggerRadius: 8.5,
+              seed: chunkSeedBase + 77,
+            });
+            break;
+          }
         }
       }
     } else if (biome === 'farmland') {
@@ -1800,11 +1983,17 @@ export function createInfiniteWorld(
       );
       const clutterInst = new THREE.InstancedMesh(archetypes.rooftopClutter, sharedMats.roofMetal, bldgTarget);
       const doorMarkerPositions: Array<{ x: number; y: number; z: number; rotY: number }> = [];
+      const waterTowerSpots: Array<{ x: number; y: number; z: number }> = [];
+      const spireSpots: Array<{ x: number; y: number; z: number; s: number }> = [];
+      const awningSpots: Array<{ x: number; y: number; z: number; rotY: number; color: string }> = [];
+      const neonSpots: Array<{ x: number; y: number; z: number; rotY: number; color: string }> = [];
 
       const megaArchetypes: InteriorArchetype[] = ['office', 'penthouse', 'cafe', 'shop', 'museum', 'apartment'];
       const suburbArchetypes: InteriorArchetype[] = ['house', 'apartment', 'cafe', 'shop', 'library'];
       const megaPalette = ['#9ab0c8', '#c8c1b4', '#7b8fa6', '#b8b2a6', '#899eb2', '#d2c8b8'];
       const suburbPalette = ['#b87660', '#cbbba2', '#9c6e58', '#a89f8c', '#c78c6a', '#8c9288'];
+      const awningColors = ['#b91c1c', '#0f766e', '#1d4ed8', '#b45309', '#15803d', '#4338ca'];
+      const neonColors = ['#38bdf8', '#f59e0b', '#fb7185', '#34d399', '#a78bfa', '#facc15'];
 
       let placed = 0;
       for (const qx of [-1, 1]) {
@@ -1836,6 +2025,7 @@ export function createInfiniteWorld(
             const rotY = Math.floor(rand() * 4) * (Math.PI / 2);
             const foundationBase = minCornerY - 2.2;
             const foundationExtra = gy - foundationBase;
+            const roofTopY = gy + env.podiumH + env.shaftH;
 
             dummy.position.set(gx, foundationBase, gz);
             dummy.rotation.set(0, rotY, 0);
@@ -1849,10 +2039,21 @@ export function createInfiniteWorld(
             shaftInst.setMatrixAt(placed, dummy.matrix);
 
             if (isMega) {
-              dummy.position.set(gx, gy + env.podiumH + env.shaftH, gz);
+              dummy.position.set(gx, roofTopY, gz);
               dummy.scale.set(env.mechW * 1.35, env.mechH * 1.05, env.mechD * 1.35);
               dummy.updateMatrix();
               clutterInst.setMatrixAt(placed, dummy.matrix);
+
+              // NYC-style rooftop wooden water towers on mid-rises & metallic crown spires on supertalls
+              if (rawH > 95) {
+                spireSpots.push({ x: gx, y: roofTopY + env.mechH, z: gz, s: 1.0 + rand() * 1.2 });
+              } else if (rand() < 0.65) {
+                waterTowerSpots.push({
+                  x: gx + (rand() - 0.5) * env.shaftW * 0.4,
+                  y: roofTopY,
+                  z: gz + (rand() - 0.5) * env.shaftD * 0.4,
+                });
+              }
             }
 
             const palArr = isMega ? megaPalette : suburbPalette;
@@ -1861,11 +2062,33 @@ export function createInfiniteWorld(
               .offsetHSL((rand() - 0.5) * 0.04, (rand() - 0.5) * 0.08, (rand() - 0.5) * 0.14);
             shaftInst.setColorAt(placed, col);
 
+            // Ground-floor NYC storefront awnings & vertical illuminated commercial signs on street-facing buildings
+            const faceAngle = qz > 0 ? Math.PI : 0;
+            if (isMega || j < 2) {
+              const frontDist = env.podiumD * 0.5 + 0.9;
+              awningSpots.push({
+                x: gx + Math.sin(faceAngle) * frontDist,
+                y: gy + 3.4,
+                z: gz + Math.cos(faceAngle) * frontDist,
+                rotY: faceAngle,
+                color: awningColors[(chunkSeedBase + placed) % awningColors.length],
+              });
+              if (isMega && rand() < 0.78) {
+                const sideOff = (placed % 2 === 0 ? 1 : -1) * (env.podiumW * 0.44);
+                neonSpots.push({
+                  x: gx + Math.cos(faceAngle) * sideOff + Math.sin(faceAngle) * (frontDist + 0.3),
+                  y: gy + 6.2 + rand() * 5.0,
+                  z: gz - Math.sin(faceAngle) * sideOff + Math.cos(faceAngle) * (frontDist + 0.3),
+                  rotY: faceAngle,
+                  color: neonColors[(chunkSeedBase + placed * 3) % neonColors.length],
+                });
+              }
+            }
+
             // Make front-row buildings along streets enterable (4 per chunk = hundreds across the world!)
             if (j === 0) {
               const pool = isMega ? megaArchetypes : suburbArchetypes;
               const arch = pool[(chunkSeedBase + placed) % pool.length];
-              const faceAngle = qz > 0 ? Math.PI : 0;
               const doorX = gx + Math.sin(faceAngle) * (env.podiumD * 0.5 + 0.35);
               const doorZ = gz + Math.cos(faceAngle) * (env.podiumD * 0.5 + 0.35);
               doorMarkerPositions.push({ x: doorX, y: gy + 0.15, z: doorZ, rotY: faceAngle });
@@ -1916,6 +2139,72 @@ export function createInfiniteWorld(
         cg.add(clutterInst);
       }
 
+      // NYC Rooftop Water Towers
+      if (waterTowerSpots.length > 0) {
+        const wtInst = new THREE.InstancedMesh(waterTowerGeo, waterTowerMat, waterTowerSpots.length);
+        waterTowerSpots.forEach((wt, idx) => {
+          dummy.position.set(wt.x, wt.y, wt.z);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.setScalar(1);
+          dummy.updateMatrix();
+          wtInst.setMatrixAt(idx, dummy.matrix);
+        });
+        wtInst.instanceMatrix.needsUpdate = true;
+        wtInst.computeBoundingSphere();
+        cg.add(wtInst);
+      }
+
+      // Megacity Supertall Crown Spires
+      if (spireSpots.length > 0) {
+        const spInst = new THREE.InstancedMesh(spireGeo, sharedMats.roofMetal, spireSpots.length);
+        spireSpots.forEach((sp, idx) => {
+          dummy.position.set(sp.x, sp.y, sp.z);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(1, sp.s, 1);
+          dummy.updateMatrix();
+          spInst.setMatrixAt(idx, dummy.matrix);
+        });
+        spInst.instanceMatrix.needsUpdate = true;
+        spInst.computeBoundingSphere();
+        cg.add(spInst);
+      }
+
+      // Ground-Floor Storefront Awnings
+      if (awningSpots.length > 0) {
+        const awnInst = new THREE.InstancedMesh(awningGeo, awningMat, awningSpots.length);
+        awningSpots.forEach((aw, idx) => {
+          dummy.position.set(aw.x, aw.y, aw.z);
+          dummy.rotation.set(0, aw.rotY, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          awnInst.setMatrixAt(idx, dummy.matrix);
+          col.set(aw.color);
+          awnInst.setColorAt(idx, col);
+        });
+        awnInst.instanceMatrix.needsUpdate = true;
+        if (awnInst.instanceColor) awnInst.instanceColor.needsUpdate = true;
+        awnInst.computeBoundingSphere();
+        cg.add(awnInst);
+      }
+
+      // Illuminated Vertical Neon Commercial Blade Signs
+      if (neonSpots.length > 0) {
+        const neonInst = new THREE.InstancedMesh(neonSignGeo, neonSignMat, neonSpots.length);
+        neonSpots.forEach((ns, idx) => {
+          dummy.position.set(ns.x, ns.y, ns.z);
+          dummy.rotation.set(0, ns.rotY, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          neonInst.setMatrixAt(idx, dummy.matrix);
+          col.set(ns.color);
+          neonInst.setColorAt(idx, col);
+        });
+        neonInst.instanceMatrix.needsUpdate = true;
+        if (neonInst.instanceColor) neonInst.instanceColor.needsUpdate = true;
+        neonInst.computeBoundingSphere();
+        cg.add(neonInst);
+      }
+
       if (doorMarkerPositions.length > 0) {
         const doorInst = new THREE.InstancedMesh(unitBox, doorGlowMat, doorMarkerPositions.length);
         doorMarkerPositions.forEach((dm, idx) => {
@@ -1930,8 +2219,205 @@ export function createInfiniteWorld(
         cg.add(doorInst);
       }
 
-      if (!isMega) {
-        const tCount = 34;
+      // NYC-Level Street Infrastructure along chunk avenues: Streetlamps, Parked Cars, Benches, Hydrants & Sidewalk Crowds!
+      if (centerY > 1.2) {
+        const lampList: Array<{ x: number; y: number; z: number; rotY: number }> = [];
+        const parkedList: Array<{ x: number; y: number; z: number; rotY: number; color: string }> = [];
+        const benchList: Array<{ x: number; y: number; z: number; rotY: number }> = [];
+        const hydrantList: Array<{ x: number; y: number; z: number }> = [];
+        const pedList: Array<{ x: number; y: number; z: number; rotY: number; shirt: string; skin: string }> = [];
+
+        const pedShirts = ['#2563eb', '#dc2626', '#16a34a', '#f59e0b', '#7c3aed', '#0ea5e9', '#e2e8f0', '#334155', '#ec4899'];
+        const pedSkins = ['#f5d0b5', '#e4b38c', '#c68d63', '#8d5524', '#f1c29b'];
+
+        for (let step = -120; step <= 120; step += 40) {
+          if (Math.abs(step) < 22) continue; // keep intersections clear
+          for (const side of [-1, 1]) {
+            // Along Z corridor
+            const rz = wz0 + step;
+            const roadCenterX = wx0 + getGlobalCorridorOffset(rz, cx);
+            const lx = roadCenterX + side * 8.4;
+            const ly = sampleInfiniteGroundHeight(lx, rz);
+            if (ly > 1.4 && (!venueClear || Math.hypot(lx - venueClear.x, rz - venueClear.z) > venueClear.r)) {
+              lampList.push({ x: lx, y: ly + 0.15, z: rz, rotY: side === 1 ? Math.PI : 0 });
+              if (Math.abs(step) % 80 === 40 && side === 1) {
+                hydrantList.push({ x: lx + 0.7, y: ly + 0.18, z: rz + 3.5 });
+              } else if (Math.abs(step) % 80 === 0 && side === -1) {
+                benchList.push({ x: lx - 1.6, y: ly + 0.18, z: rz + 4.5, rotY: Math.PI * 0.5 });
+              }
+              // Curbside parked cars
+              if (rand() < (isMega ? 0.62 : 0.42)) {
+                const px = roadCenterX + side * 6.4;
+                const pz = rz + 12;
+                const py = sampleInfiniteGroundHeight(px, pz);
+                if (py > 1.4) {
+                  parkedList.push({
+                    x: px,
+                    y: py + 0.42,
+                    z: pz,
+                    rotY: side === 1 ? 0 : Math.PI,
+                    color: wildPalette[Math.floor(rand() * wildPalette.length)],
+                  });
+                }
+              }
+              // Sidewalk pedestrians strolling in lively pairs
+              const pCountHere = isMega ? 2 : 1;
+              for (let k = 0; k < pCountHere; k++) {
+                const ppx = lx + side * (1.8 + rand() * 1.4);
+                const ppz = rz + (rand() - 0.5) * 18;
+                const ppy = sampleInfiniteGroundHeight(ppx, ppz);
+                if (ppy > 1.4) {
+                  pedList.push({
+                    x: ppx,
+                    y: ppy + 0.15,
+                    z: ppz,
+                    rotY: rand() * Math.PI * 2,
+                    shirt: pedShirts[Math.floor(rand() * pedShirts.length)],
+                    skin: pedSkins[Math.floor(rand() * pedSkins.length)],
+                  });
+                }
+              }
+            }
+
+            // Along X corridor
+            const rx = wx0 + step;
+            const roadCenterZ = wz0 + getGlobalCorridorOffset(rx, cz);
+            const lz = roadCenterZ + side * 8.4;
+            const lzy = sampleInfiniteGroundHeight(rx, lz);
+            if (lzy > 1.4 && (!venueClear || Math.hypot(rx - venueClear.x, lz - venueClear.z) > venueClear.r)) {
+              lampList.push({ x: rx, y: lzy + 0.15, z: lz, rotY: side === 1 ? -Math.PI * 0.5 : Math.PI * 0.5 });
+              if (rand() < (isMega ? 0.55 : 0.36)) {
+                const px = rx + 12;
+                const pz = roadCenterZ + side * 6.4;
+                const py = sampleInfiniteGroundHeight(px, pz);
+                if (py > 1.4) {
+                  parkedList.push({
+                    x: px,
+                    y: py + 0.42,
+                    z: pz,
+                    rotY: side === 1 ? Math.PI * 0.5 : -Math.PI * 0.5,
+                    color: wildPalette[Math.floor(rand() * wildPalette.length)],
+                  });
+                }
+              }
+              if (isMega && rand() < 0.72) {
+                const ppx = rx + (rand() - 0.5) * 16;
+                const ppz = lz + side * (1.8 + rand() * 1.3);
+                const ppy = sampleInfiniteGroundHeight(ppx, ppz);
+                if (ppy > 1.4) {
+                  pedList.push({
+                    x: ppx,
+                    y: ppy + 0.15,
+                    z: ppz,
+                    rotY: rand() * Math.PI * 2,
+                    shirt: pedShirts[Math.floor(rand() * pedShirts.length)],
+                    skin: pedSkins[Math.floor(rand() * pedSkins.length)],
+                  });
+                }
+              }
+            }
+          }
+        }
+
+        if (lampList.length > 0) {
+          const poles = new THREE.InstancedMesh(lampPoleGeo, lampPoleMat, lampList.length);
+          const bulbs = new THREE.InstancedMesh(lampBulbGeo, lampGlowMat, lampList.length);
+          lampList.forEach((lp, idx) => {
+            dummy.position.set(lp.x, lp.y, lp.z);
+            dummy.rotation.set(0, lp.rotY, 0);
+            dummy.scale.setScalar(1);
+            dummy.updateMatrix();
+            poles.setMatrixAt(idx, dummy.matrix);
+            bulbs.setMatrixAt(idx, dummy.matrix);
+          });
+          poles.instanceMatrix.needsUpdate = true;
+          bulbs.instanceMatrix.needsUpdate = true;
+          poles.computeBoundingSphere();
+          bulbs.computeBoundingSphere();
+          cg.add(poles, bulbs);
+        }
+
+        if (parkedList.length > 0) {
+          const pkChassis = new THREE.InstancedMesh(wChassisGeo, wChassisMat, parkedList.length);
+          const pkCabin = new THREE.InstancedMesh(wCabinGeo, wCabinMat, parkedList.length);
+          parkedList.forEach((pk, idx) => {
+            dummy.position.set(pk.x, pk.y, pk.z);
+            dummy.rotation.set(0, pk.rotY, 0);
+            dummy.scale.set(1.9, 1.12, 4.4);
+            dummy.updateMatrix();
+            pkChassis.setMatrixAt(idx, dummy.matrix);
+            col.set(pk.color);
+            pkChassis.setColorAt(idx, col);
+
+            dummy.position.set(pk.x, pk.y + 0.8, pk.z);
+            dummy.scale.set(1.62, 0.72, 2.35);
+            dummy.updateMatrix();
+            pkCabin.setMatrixAt(idx, dummy.matrix);
+          });
+          pkChassis.instanceMatrix.needsUpdate = true;
+          pkCabin.instanceMatrix.needsUpdate = true;
+          if (pkChassis.instanceColor) pkChassis.instanceColor.needsUpdate = true;
+          pkChassis.computeBoundingSphere();
+          pkCabin.computeBoundingSphere();
+          cg.add(pkChassis, pkCabin);
+        }
+
+        if (benchList.length > 0) {
+          const bnInst = new THREE.InstancedMesh(parkBenchGeo, benchMat, benchList.length);
+          benchList.forEach((bn, idx) => {
+            dummy.position.set(bn.x, bn.y, bn.z);
+            dummy.rotation.set(0, bn.rotY, 0);
+            dummy.scale.setScalar(1.0);
+            dummy.updateMatrix();
+            bnInst.setMatrixAt(idx, dummy.matrix);
+          });
+          bnInst.instanceMatrix.needsUpdate = true;
+          bnInst.computeBoundingSphere();
+          cg.add(bnInst);
+        }
+
+        if (hydrantList.length > 0) {
+          const hyInst = new THREE.InstancedMesh(hydrantGeo, hydrantMat, hydrantList.length);
+          hydrantList.forEach((hy, idx) => {
+            dummy.position.set(hy.x, hy.y, hy.z);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.setScalar(1.1);
+            dummy.updateMatrix();
+            hyInst.setMatrixAt(idx, dummy.matrix);
+          });
+          hyInst.instanceMatrix.needsUpdate = true;
+          hyInst.computeBoundingSphere();
+          cg.add(hyInst);
+        }
+
+        if (pedList.length > 0) {
+          const pBodies = new THREE.InstancedMesh(pedBodyGeo, pedBodyMat, pedList.length);
+          const pHeads = new THREE.InstancedMesh(pedHeadGeo, pedHeadMat, pedList.length);
+          pedList.forEach((pd, idx) => {
+            dummy.position.set(pd.x, pd.y, pd.z);
+            dummy.rotation.set(0, pd.rotY, 0);
+            dummy.scale.setScalar(0.95 + (idx % 3) * 0.06);
+            dummy.updateMatrix();
+            pBodies.setMatrixAt(idx, dummy.matrix);
+            pHeads.setMatrixAt(idx, dummy.matrix);
+            col.set(pd.shirt);
+            pBodies.setColorAt(idx, col);
+            col.set(pd.skin);
+            pHeads.setColorAt(idx, col);
+          });
+          pBodies.instanceMatrix.needsUpdate = true;
+          pHeads.instanceMatrix.needsUpdate = true;
+          if (pBodies.instanceColor) pBodies.instanceColor.needsUpdate = true;
+          if (pHeads.instanceColor) pHeads.instanceColor.needsUpdate = true;
+          pBodies.computeBoundingSphere();
+          pHeads.computeBoundingSphere();
+          cg.add(pBodies, pHeads);
+        }
+      }
+
+      // Street & Park Trees in BOTH Suburbs (34) AND Megacity (18 NYC boulevard trees!)
+      {
+        const tCount = isMega ? 18 : 34;
         const trunks = new THREE.InstancedMesh(organicTrees.trunk, sharedMats.trunk, tCount);
         const leaves = new THREE.InstancedMesh(organicTrees.broadCanopy, sharedMats.foliage, tCount);
         let tPlaced = 0;
@@ -1946,7 +2432,7 @@ export function createInfiniteWorld(
           if (ty < 0.8) continue;
           dummy.position.set(tx, ty - 0.25, tz);
           dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-          dummy.scale.setScalar(0.85 + rand() * 0.55);
+          dummy.scale.setScalar(isMega ? 0.68 + rand() * 0.35 : 0.85 + rand() * 0.55);
           dummy.updateMatrix();
           trunks.setMatrixAt(tPlaced, dummy.matrix);
           leaves.setMatrixAt(tPlaced, dummy.matrix);
@@ -1954,41 +2440,45 @@ export function createInfiniteWorld(
           leaves.setColorAt(tPlaced, col);
           tPlaced++;
         }
-        trunks.count = tPlaced;
-        leaves.count = tPlaced;
-        trunks.instanceMatrix.needsUpdate = true;
-        leaves.instanceMatrix.needsUpdate = true;
-        if (leaves.instanceColor) leaves.instanceColor.needsUpdate = true;
-        trunks.computeBoundingSphere();
-        leaves.computeBoundingSphere();
-        cg.add(trunks, leaves);
-
-        // Suburban garden shrubs & flower beds
-        const subShrubCount = 24;
-        const subShrubs = new THREE.InstancedMesh(organicTrees.fernShrubCluster, sharedMats.fernFoliage, subShrubCount);
-        let sPlaced = 0;
-        for (let i = 0; i < subShrubCount * 2 && sPlaced < subShrubCount; i++) {
-          const sx = wx0 + (rand() - 0.5) * (CHUNK_SIZE - 30);
-          const sz = wz0 + (rand() - 0.5) * (CHUNK_SIZE - 30);
-          if (venueClear && Math.hypot(sx - venueClear.x, sz - venueClear.z) < venueClear.r) continue;
-          if (isNearAnyRoadInChunk(sx, sz, cx, cz, true, 15)) continue;
-          const sy = sampleInfiniteGroundHeight(sx, sz);
-          if (sy < 1.2) continue;
-          dummy.position.set(sx, sy - 0.05, sz);
-          dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-          dummy.scale.setScalar(0.7 + rand() * 0.65);
-          dummy.updateMatrix();
-          subShrubs.setMatrixAt(sPlaced, dummy.matrix);
-          col.set('#4c9442').offsetHSL((rand() - 0.5) * 0.06, 0, (rand() - 0.5) * 0.12);
-          subShrubs.setColorAt(sPlaced, col);
-          sPlaced++;
+        if (tPlaced > 0) {
+          trunks.count = tPlaced;
+          leaves.count = tPlaced;
+          trunks.instanceMatrix.needsUpdate = true;
+          leaves.instanceMatrix.needsUpdate = true;
+          if (leaves.instanceColor) leaves.instanceColor.needsUpdate = true;
+          trunks.computeBoundingSphere();
+          leaves.computeBoundingSphere();
+          cg.add(trunks, leaves);
         }
-        if (sPlaced > 0) {
-          subShrubs.count = sPlaced;
-          subShrubs.instanceMatrix.needsUpdate = true;
-          if (subShrubs.instanceColor) subShrubs.instanceColor.needsUpdate = true;
-          subShrubs.computeBoundingSphere();
-          cg.add(subShrubs);
+
+        if (!isMega) {
+          // Suburban garden shrubs & flower beds
+          const subShrubCount = 24;
+          const subShrubs = new THREE.InstancedMesh(organicTrees.fernShrubCluster, sharedMats.fernFoliage, subShrubCount);
+          let sPlaced = 0;
+          for (let i = 0; i < subShrubCount * 2 && sPlaced < subShrubCount; i++) {
+            const sx = wx0 + (rand() - 0.5) * (CHUNK_SIZE - 30);
+            const sz = wz0 + (rand() - 0.5) * (CHUNK_SIZE - 30);
+            if (venueClear && Math.hypot(sx - venueClear.x, sz - venueClear.z) < venueClear.r) continue;
+            if (isNearAnyRoadInChunk(sx, sz, cx, cz, true, 15)) continue;
+            const sy = sampleInfiniteGroundHeight(sx, sz);
+            if (sy < 1.2) continue;
+            dummy.position.set(sx, sy - 0.05, sz);
+            dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+            dummy.scale.setScalar(0.7 + rand() * 0.65);
+            dummy.updateMatrix();
+            subShrubs.setMatrixAt(sPlaced, dummy.matrix);
+            col.set('#4c9442').offsetHSL((rand() - 0.5) * 0.06, 0, (rand() - 0.5) * 0.12);
+            subShrubs.setColorAt(sPlaced, col);
+            sPlaced++;
+          }
+          if (sPlaced > 0) {
+            subShrubs.count = sPlaced;
+            subShrubs.instanceMatrix.needsUpdate = true;
+            if (subShrubs.instanceColor) subShrubs.instanceColor.needsUpdate = true;
+            subShrubs.computeBoundingSphere();
+            cg.add(subShrubs);
+          }
         }
       }
     }
@@ -2064,7 +2554,8 @@ export function createInfiniteWorld(
         if (!activeHubOrigin || isNaturalTerrainHub) return false;
         const dx = Math.abs(cx * CHUNK_SIZE - activeHubOrigin[0]);
         const dz = Math.abs(cz * CHUNK_SIZE - activeHubOrigin[1]);
-        return dx < 1160 && dz < 1160;
+        // Hero city slabs extend to ±1360m so tightening chunk exclusion to 1040m seals every edge with zero blue water seams!
+        return dx < 1040 && dz < 1040;
       };
 
       for (const [key, ch] of chunks.entries()) {
@@ -2315,6 +2806,28 @@ export function createInfiniteWorld(
     wHeadMat.dispose();
     wTailMat.dispose();
     wWheelMat.dispose();
+    parkBenchGeo.dispose();
+    hydrantGeo.dispose();
+    lampPoleGeo.dispose();
+    lampBulbGeo.dispose();
+    waterTowerGeo.dispose();
+    spireGeo.dispose();
+    awningGeo.dispose();
+    neonSignGeo.dispose();
+    pedBodyGeo.dispose();
+    pedHeadGeo.dispose();
+    lampPoleMat.dispose();
+    lampGlowMat.dispose();
+    hydrantMat.dispose();
+    benchMat.dispose();
+    waterTowerMat.dispose();
+    awningMat.dispose();
+    neonSignMat.dispose();
+    pedBodyMat.dispose();
+    pedHeadMat.dispose();
+    bambooHutMat.dispose();
+    timberCabinMat.dispose();
+    geothermalOutpostMat.dispose();
     Object.values(sharedMats).forEach((m) => m.dispose());
     regionBeacons.traverse((o) => {
       const m = o as THREE.Mesh;

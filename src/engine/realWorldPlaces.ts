@@ -1513,7 +1513,12 @@ export function createRealWorldVenue(
     // ACTIVE SOCIAL MEETUP: Outdoor Amphitheatre & Live Street Concert Stage
     clearR = 30;
     const stageDeckMat = new THREE.MeshStandardMaterial({ map: textures.woodFloor, color: '#3f2e21', roughness: 0.82 });
-    const shellMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.65 });
+    const shellMat = new THREE.MeshStandardMaterial({
+      map: textures.stuccoWall,
+      color: '#f8fafc',
+      roughness: 0.65,
+      side: THREE.DoubleSide,
+    });
     const stageGlow = new THREE.MeshStandardMaterial({
       color: '#a855f7',
       emissive: '#9333ea',
@@ -1522,15 +1527,19 @@ export function createRealWorldVenue(
 
     const stageBase = new THREE.Mesh(new THREE.BoxGeometry(16, 1.2, 8), stageDeckMat);
     stageBase.position.set(0, 0.6, -5.0);
+    // Curve the acoustic bandshell cleanly BEHIND the stage (-Z) opening toward the audience (+Z) so it never blocks the sign!
     const acousticShell = new THREE.Mesh(
-      new THREE.CylinderGeometry(8.2, 8.8, 8.5, 16, 1, false, 0, Math.PI),
+      new THREE.CylinderGeometry(7.8, 8.2, 8.2, 18, 1, true, Math.PI * 0.5, Math.PI),
       shellMat
     );
-    acousticShell.rotation.y = Math.PI;
-    acousticShell.position.set(0, 4.2, -6.5);
-    const lightTruss = new THREE.Mesh(new THREE.BoxGeometry(14, 0.45, 0.45), stageGlow);
-    lightTruss.position.set(0, 6.8, -2.2);
-    root.add(stageBase, acousticShell, lightTruss);
+    acousticShell.position.set(0, 4.4, -3.2);
+    const lightTruss = new THREE.Mesh(new THREE.BoxGeometry(15.2, 0.48, 0.48), stageGlow);
+    lightTruss.position.set(0, 7.1, -1.35);
+    const trussPostL = new THREE.Mesh(new THREE.BoxGeometry(0.45, 7.2, 0.45), stageDeckMat);
+    trussPostL.position.set(-7.4, 3.6, -1.35);
+    const trussPostR = trussPostL.clone();
+    trussPostR.position.x = 7.4;
+    root.add(stageBase, acousticShell, lightTruss, trussPostL, trussPostR);
 
     // Audience amphitheatre benches facing the stage
     for (const bz of [0.5, 3.2, 5.8]) {
@@ -1553,8 +1562,8 @@ export function createRealWorldVenue(
       emissive: '#ffffff',
       emissiveIntensity: 0.58,
     });
-    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(10.5, 2.5, 0.35), signMat);
-    signBoard.position.set(0, 7.8, -1.8);
+    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(10.8, 2.4, 0.35), signMat);
+    signBoard.position.set(0, 8.45, -1.25);
     root.add(signBoard);
 
     addSurfaceParkingLot(root, placement, textures, {

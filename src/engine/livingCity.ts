@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { CrowdMoodCounts, DestinationId } from '../types';
 import { type BridgeElevationProfile, evaluateBridgeElevation } from './architecture';
 import { safeMergeGeometries } from './organicGeometry';
+import type { CrowdAgentView, CrowdSocialState } from './proceduralCrowdBehavior';
 
 export interface NearestNpcSnapshot {
   npcId: number;
@@ -19,10 +20,17 @@ export interface LivingCityHandle {
   carCount: number;
   pedestrianCount: number;
   moodCounts: CrowdMoodCounts;
-  update: (elapsed: number, dt: number, playerLocalPos?: THREE.Vector3) => void;
+  crowdAgents: CrowdAgentView[];
+  update: (
+    elapsed: number,
+    dt: number,
+    playerLocalPos?: THREE.Vector3,
+    crowdDriven?: boolean
+  ) => void;
   getNearestNpc: (playerLocalPos: THREE.Vector3, maxDist?: number) => NearestNpcSnapshot | null;
   setConversingNpc: (npcId: number | null, playerLocalPos?: THREE.Vector3) => void;
   setNpcMood: (npcId: number, mood: 'calm' | 'chatting' | 'nervous' | 'angry' | 'interacting') => void;
+  syncPedMoodVisual: (npcId: number, mood: 'calm' | 'chatting' | 'nervous' | 'angry' | 'interacting') => void;
   dispose: () => void;
 }
 
@@ -115,7 +123,8 @@ interface VehicleAgent {
   braking: boolean;
 }
 
-interface PedestrianAgent {
+interface PedestrianAgent extends CrowdAgentView {
+  id: number;
   mode: PedMode;
   baseMood: PedMood;
   archetype: PedArchetype;
@@ -144,6 +153,13 @@ interface PedestrianAgent {
   bumpPartnerIdx: number;
   targetCarIdx: number;
   isBeachgoer?: boolean;
+  crowdState?: CrowdSocialState;
+  crowdGroupId?: number;
+  crowdMoving?: boolean;
+  crowdLookX?: number;
+  crowdLookZ?: number;
+  crowdSpeaking?: boolean;
+  crowdDensityPace?: number;
 }
 
 function seededRand(seed: number): () => number {
@@ -523,6 +539,8 @@ export function createLivingCity(
       carCount: 0,
       pedestrianCount: 0,
       moodCounts: emptyMoods,
+      crowdAgents: [],
+      syncPedMoodVisual: () => {},
       update: () => {},
       getNearestNpc: () => null,
       setConversingNpc: () => {},
@@ -844,6 +862,7 @@ export function createLivingCity(
           : -Math.PI / 2;
 
     pedestrians.push({
+      id: pedestrians.length,
       mode: 'walk',
       baseMood: mood,
       archetype,
@@ -915,6 +934,7 @@ export function createLivingCity(
       moodCounts[assignedMood]++;
 
       pedestrians.push({
+        id: pedestrians.length,
         mode: 'stationary',
         baseMood: assignedMood,
         archetype: inPark || onBeach ? 'leisure' : member === 0 ? 'business' : 'leisure',
@@ -1311,7 +1331,12 @@ export function createLivingCity(
 
   let moodColorDirty = false;
 
-  const update = (elapsed: number, dt: number, playerLocalPos?: THREE.Vector3) => {
+  const update = (
+    elapsed: number,
+    dt: number,
+    playerLocalPos?: THREE.Vector3,
+    crowdDriven = false
+  ) => {
     const safeDt = Math.min(dt, 0.05);
     const zAxisGreen = Math.floor(elapsed / 9.0) % 2 === 0;
     moodColorDirty = false;
@@ -1788,37 +1813,39 @@ export function createLivingCity(
           }
         }
       } else if (p.mode === 'walk') {
-        let pausedForInteraction = false;
-        if (playerNearGround && playerLocalPos) {
-          const pdx = playerLocalPos.x - p.x;
-          const pdz = playerLocalPos.z - p.z;
-          const pDistSq = pdx * pdx + pdz * pdz;
-          if (pDistSq < 110 && p.archetype === 'leisure' && p.mood !== 'angry') {
-            pausedForInteraction = pDistSq < 64;
+        if (!crowdDriven) {
+          let pausedForInteraction = false;
+          if (playerNearGround && playerLocalPos) {
+            const pdx = playerLocalPos.x - p.x;
+            const pdz = playerLocalPos.z - p.z;
+            const pDistSq = pdx * pdx + pdz * pdz;
+            if (pDistSq < 110 && p.archetype === 'leisure' && p.mood !== 'angry') {
+              pausedForInteraction = pDistSq < 64;
+            }
           }
-        }
 
-        const landmarkPause =
-          p.archetype === 'leisure' && Math.sin(elapsed * 0.42 + p.landmarkLookPhase) > 0.84;
-        const pauseWave = p.mood === 'interacting' ? Math.sin(elapsed * 0.55 + p.phase) : 1;
-        if (!pausedForInteraction && !landmarkPause && pauseWave > -0.15) {
-          p.pos += p.speed * p.dir * safeDt;
-          if (p.dir === 1 && p.pos > p.maxBound) p.dir = -1;
-          if (p.dir === -1 && p.pos < p.minBound) p.dir = 1;
+          const landmarkPause =
+            p.archetype === 'leisure' && Math.sin(elapsed * 0.42 + p.landmarkLookPhase) > 0.84;
+          const pauseWave = p.mood === 'interacting' ? Math.sin(elapsed * 0.55 + p.phase) : 1;
+          if (!pausedForInteraction && !landmarkPause && pauseWave > -0.15) {
+            p.pos += p.speed * p.dir * safeDt;
+            if (p.dir === 1 && p.pos > p.maxBound) p.dir = -1;
+            if (p.dir === -1 && p.pos < p.minBound) p.dir = 1;
+          }
+          const meanderTarget = p.archetype === 'leisure' ? Math.sin(elapsed * 0.6 + p.phase) * 0.45 : 0;
+          p.lateralOffset = THREE.MathUtils.damp(p.lateralOffset, meanderTarget, 1.8, safeDt);
+          p.x = p.axis === 'x' ? p.pos : p.sidewalkCoord + p.lateralOffset;
+          p.z = p.axis === 'z' ? p.pos : p.sidewalkCoord + p.lateralOffset;
+          p.yaw =
+            p.axis === 'z'
+              ? p.dir === 1
+                ? 0
+                : Math.PI
+              : p.dir === 1
+                ? Math.PI / 2
+                : -Math.PI / 2;
+          steerAroundObstacles(p, safeDt);
         }
-        const meanderTarget = p.archetype === 'leisure' ? Math.sin(elapsed * 0.6 + p.phase) * 0.45 : 0;
-        p.lateralOffset = THREE.MathUtils.damp(p.lateralOffset, meanderTarget, 1.8, safeDt);
-        p.x = p.axis === 'x' ? p.pos : p.sidewalkCoord + p.lateralOffset;
-        p.z = p.axis === 'z' ? p.pos : p.sidewalkCoord + p.lateralOffset;
-        p.yaw =
-          p.axis === 'z'
-            ? p.dir === 1
-              ? 0
-              : Math.PI
-            : p.dir === 1
-              ? Math.PI / 2
-              : -Math.PI / 2;
-        steerAroundObstacles(p, safeDt);
       } else {
         p.x = p.fixedX;
         p.z = p.fixedZ;
@@ -1897,16 +1924,18 @@ export function createLivingCity(
                 break;
               }
 
-              const push = (minPedDist - d) * 0.58;
-              if (p.axis === 'z') {
-                p.lateralOffset = THREE.MathUtils.clamp(p.lateralOffset + nx * push * 1.4, -2.1, 2.1);
-                p.pos += nz * push * 0.45;
-              } else {
-                p.lateralOffset = THREE.MathUtils.clamp(p.lateralOffset + nz * push * 1.4, -2.1, 2.1);
-                p.pos += nx * push * 0.45;
+              if (!crowdDriven) {
+                const push = (minPedDist - d) * 0.58;
+                if (p.axis === 'z') {
+                  p.lateralOffset = THREE.MathUtils.clamp(p.lateralOffset + nx * push * 1.4, -2.1, 2.1);
+                  p.pos += nz * push * 0.45;
+                } else {
+                  p.lateralOffset = THREE.MathUtils.clamp(p.lateralOffset + nz * push * 1.4, -2.1, 2.1);
+                  p.pos += nx * push * 0.45;
+                }
+                p.x = p.axis === 'x' ? p.pos : p.sidewalkCoord + p.lateralOffset;
+                p.z = p.axis === 'z' ? p.pos : p.sidewalkCoord + p.lateralOffset;
               }
-              p.x = p.axis === 'x' ? p.pos : p.sidewalkCoord + p.lateralOffset;
-              p.z = p.axis === 'z' ? p.pos : p.sidewalkCoord + p.lateralOffset;
             }
           }
           if (p.mode !== 'walk') break;
@@ -1914,7 +1943,7 @@ export function createLivingCity(
         if (p.mode !== 'walk') break;
       }
 
-      if (p.mode === 'walk' && playerNearGround && playerLocalPos) {
+      if (!crowdDriven && p.mode === 'walk' && playerNearGround && playerLocalPos) {
         const dx = p.x - playerLocalPos.x;
         const dz = p.z - playerLocalPos.z;
         const dSq = dx * dx + dz * dz;
@@ -1970,12 +1999,21 @@ export function createLivingCity(
       if (isConversing) {
         stride = 0;
       } else if (p.mode === 'walk') {
-        const landmarkPause =
-          p.archetype === 'leisure' && Math.sin(elapsed * 0.42 + p.landmarkLookPhase) > 0.84;
-        const pauseWave = p.mood === 'interacting' ? Math.sin(elapsed * 0.55 + p.phase) : 1;
-        isGazingLandmark = landmarkPause;
-        if (!landmarkPause && pauseWave > -0.15) {
-          stride = elapsed * p.speed * 4.5 + p.phase;
+        if (crowdDriven && p.crowdState) {
+          if (p.crowdMoving) {
+            const pace = p.crowdDensityPace ?? 1.0;
+            stride = elapsed * p.speed * pace * 4.5 + p.phase;
+          } else {
+            stride = 0;
+          }
+        } else {
+          const landmarkPause =
+            p.archetype === 'leisure' && Math.sin(elapsed * 0.42 + p.landmarkLookPhase) > 0.84;
+          const pauseWave = p.mood === 'interacting' ? Math.sin(elapsed * 0.55 + p.phase) : 1;
+          isGazingLandmark = landmarkPause;
+          if (!landmarkPause && pauseWave > -0.15) {
+            stride = elapsed * p.speed * 4.5 + p.phase;
+          }
         }
       } else if (p.mode === 'walking-to-car') {
         stride = elapsed * 2.25 * 4.6 + p.phase;
@@ -2056,6 +2094,26 @@ export function createLivingCity(
         armRPitch = -1.62 + Math.cos(elapsed * 9.2 + p.phase) * 0.68;
         armLRoll = 0.24;
         armRRoll = -0.24;
+      } else if (p.crowdState === 'reacting-cheer') {
+        headPitch = -0.45;
+        armLPitch = -2.55 + Math.sin(elapsed * 8.5 + p.phase) * 0.25;
+        armRPitch = -2.6 + Math.cos(elapsed * 8.8 + p.phase) * 0.25;
+        armLRoll = 0.32;
+        armRRoll = -0.32;
+      } else if (p.crowdState === 'in-group') {
+        if (p.crowdSpeaking) {
+          headPitch += Math.sin(elapsed * 4.2 + p.phase) * 0.14;
+          headYawOff += Math.sin(elapsed * 2.2 + p.phase) * 0.18;
+          armLPitch = -0.92 + Math.sin(elapsed * 4.6 + p.phase) * 0.36;
+          armRPitch = -1.05 + Math.cos(elapsed * 5.0 + p.phase) * 0.42;
+          armLRoll = 0.18;
+          armRRoll = -0.18;
+        } else {
+          // Attentive group listener: periodic nodding & relaxed posture
+          headPitch += Math.sin(elapsed * 2.6 + p.phase) * 0.12;
+          armLPitch = -0.28;
+          armRPitch = -0.35 + Math.sin(elapsed * 1.5 + p.phase) * 0.08;
+        }
       } else if (p.mood === 'chatting') {
         headPitch += Math.sin(elapsed * 3.4 + p.phase) * 0.16;
         headYawOff += Math.sin(elapsed * 1.4 + p.phase) * 0.14;
@@ -2229,6 +2287,12 @@ export function createLivingCity(
     if (moodInst.instanceColor) moodInst.instanceColor.needsUpdate = true;
   };
 
+  const syncPedMoodVisual = (npcId: number, mood: PedMood) => {
+    if (npcId < 0 || npcId >= pedN) return;
+    setPedMoodColor(npcId, mood);
+    if (moodInst.instanceColor) moodInst.instanceColor.needsUpdate = true;
+  };
+
   const dispose = () => {
     chassisGeo.dispose();
     chassisMat.dispose();
@@ -2266,10 +2330,12 @@ export function createLivingCity(
     carCount: carN,
     pedestrianCount: pedN,
     moodCounts,
+    crowdAgents: pedestrians,
     update,
     getNearestNpc,
     setConversingNpc,
     setNpcMood,
+    syncPedMoodVisual,
     dispose,
   };
 }

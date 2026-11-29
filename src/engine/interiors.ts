@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import type { InteriorArchetype } from '../types';
+import {
+  buildStyleArchitecturalDetails,
+  populateProceduralStyleInterior,
+  resolveProceduralInteriorBlueprint,
+  type GeographicInteriorContext,
+} from './proceduralInteriorGen';
 import type { ProceduralTextureBundle } from './proceduralTextures';
 
 export interface InteriorSceneHandle {
@@ -423,6 +429,12 @@ function addWalkableStaircase(
   const pitch = Math.atan2(rise, Math.abs(run)) * (run < 0 ? 1 : -1);
   const railHeight = 0.96;
 
+  // Solid architectural under-stair soffit slab so looking up from below shows clean solid finish instead of hollow step gaps
+  const soffit = new THREE.Mesh(new THREE.BoxGeometry(width - 0.08, 0.16, len - 0.15), railMat);
+  soffit.position.set(xCenter, baseY + rise * 0.5 - 0.24, (zStart + zEnd) * 0.5);
+  soffit.rotation.x = pitch;
+  parent.add(soffit);
+
   for (const sx of [-width * 0.48, width * 0.48]) {
     const stringer = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.28, len), railMat);
     stringer.position.set(xCenter + sx, baseY + rise * 0.5 - 0.06, (zStart + zEnd) * 0.5);
@@ -613,15 +625,33 @@ function buildProceduralUniqueInterior(
   type: InteriorArchetype,
   textures: ProceduralTextureBundle,
   seed: number,
-  customLabel?: string
+  customLabel?: string,
+  geoContext?: GeographicInteriorContext
 ): InteriorSceneHandle {
   const labelHash = (customLabel || '').split('').reduce((acc, ch) => (Math.imul(acc, 31) + ch.charCodeAt(0)) | 0, 0);
   const uniqueSeed = (seed * 97 + type.length * 41 + labelHash) >>> 0;
   const rand = seededRand(uniqueSeed);
   const venueTheme = detectSpecializedVenueTheme(customLabel);
 
+  // Coordinate- & Biome-Driven Procedural Interior Blueprint (Hut, Industrial, Minimalist)
+  const blueprint = resolveProceduralInteriorBlueprint(type, seed, geoContext, customLabel);
+  const isNamedBrandChain =
+    venueTheme === 'ikea' ||
+    venueTheme === 'supermarket' ||
+    venueTheme === 'coffee-chain' ||
+    venueTheme === 'diner' ||
+    venueTheme === 'gym' ||
+    venueTheme === 'cinema' ||
+    venueTheme === 'mall' ||
+    venueTheme === 'garage' ||
+    venueTheme === 'petrol';
+  const isMonumentLandmark =
+    type === 'pyramid' || type === 'temple' || type === 'observatory' || type === 'museum' || type === 'library';
+  // Activate full geographic procedural style generator for ALL non-chain, non-monument buildings (and any desert-hut portal)!
+  const useGeoProceduralStyle = (!isNamedBrandChain && !isMonumentLandmark) || venueTheme === 'desert-hut';
+
   const group = new THREE.Group();
-  group.name = `Interior_${type}_${uniqueSeed}`;
+  group.name = `Interior_${type}_${blueprint.styleFamily}_${uniqueSeed}`;
 
   const isGrand =
     type === 'museum' ||
@@ -635,29 +665,25 @@ function buildProceduralUniqueInterior(
     venueTheme === 'supermarket' ||
     venueTheme === 'cinema';
 
-  // Unique seeded dimensions & floor count so EVERY building feels distinct!
-  // Desert huts are authentic cozy single-story earthen dwellings (floorCount = 1)
-  const floorCount =
-    venueTheme === 'desert-hut' || venueTheme === 'cinema' || venueTheme === 'petrol'
+  const floorCount = useGeoProceduralStyle
+    ? blueprint.floorCount
+    : venueTheme === 'cinema' || venueTheme === 'petrol'
       ? 1
       : type === 'office' || venueTheme === 'mall' || (type === 'penthouse' && rand() > 0.5)
         ? 3
         : 2;
 
-  const W =
-    venueTheme === 'desert-hut'
-      ? 12.0
-      : Math.round((isGrand ? 22 + rand() * 6 : 16 + rand() * 5) * 2) / 2;
-  const D =
-    venueTheme === 'desert-hut'
-      ? 11.0
-      : Math.round((isGrand ? 18 + rand() * 6 : 14 + rand() * 5) * 2) / 2;
-  const FH =
-    venueTheme === 'desert-hut'
-      ? 3.6
-      : isGrand
-        ? 4.5 + Math.round(rand() * 5) * 0.1
-        : 4.0 + Math.round(rand() * 5) * 0.1;
+  const W = useGeoProceduralStyle
+    ? blueprint.width
+    : Math.round((isGrand ? 22 + rand() * 6 : 16 + rand() * 5) * 2) / 2;
+  const D = useGeoProceduralStyle
+    ? blueprint.depth
+    : Math.round((isGrand ? 18 + rand() * 6 : 14 + rand() * 5) * 2) / 2;
+  const FH = useGeoProceduralStyle
+    ? blueprint.floorHeight
+    : isGrand
+      ? 4.5 + Math.round(rand() * 5) * 0.1
+      : 4.0 + Math.round(rand() * 5) * 0.1;
   const totalH = FH * floorCount;
 
   // Seeded architectural variations: staircase side (+1 East OR -1 West), floorplan style (0..3)
@@ -715,11 +741,27 @@ function buildProceduralUniqueInterior(
   let accentWallMat: THREE.MeshStandardMaterial;
   let accentHex = pal.accentHex;
 
-  if (venueTheme === 'desert-hut') {
-    floorMat = new THREE.MeshStandardMaterial({ map: textures.sand, color: '#c8a675', roughness: 0.96, metalness: 0.01 });
-    wallMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#c49566', roughness: 0.94, metalness: 0.02 });
-    accentWallMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#b07e52', roughness: 0.94, metalness: 0.02 });
-    accentHex = '#f59e0b';
+  if (useGeoProceduralStyle) {
+    const bp = blueprint.palette;
+    floorMat = new THREE.MeshStandardMaterial({
+      map: textures[bp.floorKey] as THREE.Texture,
+      color: bp.floorColor,
+      roughness: bp.floorRoughness,
+      metalness: blueprint.styleFamily === 'industrial' ? 0.14 : 0.04,
+    });
+    wallMat = new THREE.MeshStandardMaterial({
+      map: textures[bp.wallKey] as THREE.Texture,
+      color: bp.wallColor,
+      roughness: bp.wallRoughness,
+      metalness: blueprint.styleFamily === 'industrial' ? 0.22 : 0.03,
+    });
+    accentWallMat = new THREE.MeshStandardMaterial({
+      map: textures[bp.accentWallKey] as THREE.Texture,
+      color: bp.accentWallColor,
+      roughness: bp.wallRoughness,
+      metalness: blueprint.styleFamily === 'industrial' ? 0.28 : 0.05,
+    });
+    accentHex = bp.accentHex;
   } else if (venueTheme === 'ikea') {
     floorMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#cbd5e1', roughness: 0.55 });
     wallMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#1d4ed8', roughness: 0.48, metalness: 0.25 });
@@ -838,41 +880,63 @@ function buildProceduralUniqueInterior(
       group.add(gp);
     }
 
-    // Walkable Staircase (alternates Z direction on 3-floor buildings!)
-    const zStart = fi % 2 === 1 ? 3.5 : -3.5;
-    const zEnd = fi % 2 === 1 ? -3.5 : 3.5;
+    // Walkable Staircase (cleanly separated Z-flight bounds so multi-floor flights never clip each other!)
+    const zStart = fi % 2 === 1 ? 3.2 : -3.2;
+    const zEnd = fi % 2 === 1 ? -3.2 : 3.2;
+    const stairRunX = fi % 2 === 1 ? stairX : stairX - stairSide * 0.25;
     addWalkableStaircase(
       group,
-      stairX,
+      stairRunX,
       zStart,
       zEnd,
       (fi - 1) * FH + (fi > 1 ? 0.13 : 0),
       FH,
-      stairWidth,
-      type === 'office' || venueTheme === 'garage' ? metalMat : floorMat,
-      type === 'office' || type === 'observatory' || venueTheme === 'ikea' ? metalMat : darkWoodMat
+      stairWidth - 0.15,
+      type === 'office' || venueTheme === 'garage' || (useGeoProceduralStyle && blueprint.styleFamily === 'industrial') ? metalMat : floorMat,
+      type === 'office' || type === 'observatory' || venueTheme === 'ikea' || (useGeoProceduralStyle && blueprint.styleFamily === 'industrial') ? metalMat : darkWoodMat
     );
   }
 
-  // Solid architectural ceiling + skylight glow or exposed loft trusses (or woven reed thatch & timber vigas in desert-hut!)
-  const ceilMat =
-    venueTheme === 'desert-hut'
-      ? new THREE.MeshStandardMaterial({ map: textures.hay, color: '#9c7a48', roughness: 0.95 })
-      : new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: pal.ceilCol, roughness: 0.85 });
+  // Solid architectural ceiling tailored to coordinate-selected style (Hut thatch/vigas, Industrial trusses/HVAC, Minimalist coves)
+  const ceilMat = useGeoProceduralStyle
+    ? new THREE.MeshStandardMaterial({
+        map: textures[blueprint.palette.ceilingKey] as THREE.Texture,
+        color: blueprint.palette.ceilingColor,
+        roughness: blueprint.styleFamily === 'hut' ? 0.95 : 0.82,
+      })
+    : new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: pal.ceilCol, roughness: 0.85 });
   const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W, D), ceilMat);
   ceil.rotation.x = Math.PI / 2;
   ceil.position.y = totalH;
   group.add(ceil);
 
-  if (venueTheme === 'desert-hut') {
-    // Round bark-wrapped timber viga roof beams & transverse latilla poles across the hut ceiling
-    const vigaMat = new THREE.MeshStandardMaterial({ map: textures.bark, color: '#5c3c24', roughness: 0.92 });
-    for (let bz = -D * 0.38; bz <= D * 0.38; bz += 2.2) {
-      const viga = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.15, W - 0.3, 8), vigaMat);
-      viga.rotation.z = Math.PI / 2;
-      viga.position.set(0, totalH - 0.16, bz);
-      group.add(viga);
-    }
+  if (useGeoProceduralStyle) {
+    buildStyleArchitecturalDetails({
+      group,
+      textures,
+      blueprint,
+      type,
+      W,
+      D,
+      FH,
+      totalH,
+      floorCount,
+      f2Y: fHeights[1] ?? 0,
+      f3Y: fHeights[2] ?? (fHeights[1] ?? 0),
+      stairSide,
+      mainCenterX,
+      mainSpanW,
+      darkWoodMat,
+      stoneMat,
+      metalMat,
+      goldMat,
+      glassMat,
+      disposableTextures,
+      flickeringLights,
+      rotatingMeshes,
+      spawnNpc: () => {},
+      makeArtworkTexture,
+    });
   } else if (layoutStyle === 2 || type === 'chalet' || type === 'barn' || venueTheme === 'ikea') {
     const beamMat = venueTheme === 'ikea' || venueTheme === 'supermarket' ? metalMat : darkWoodMat;
     for (let bz = -D * 0.35; bz <= D * 0.35; bz += 3.8) {
@@ -903,14 +967,17 @@ function buildProceduralUniqueInterior(
   frontWall.position.set(0, totalH / 2, D / 2);
   group.add(backWall, leftWall, rightWall, frontWall);
 
-  // Architectural framed backlit windows with drapes/blinds (skipped in pyramid/cinema/garage/desert-hut)
-  if (
-    type !== 'pyramid' &&
-    type !== 'barn' &&
-    venueTheme !== 'cinema' &&
-    venueTheme !== 'garage' &&
-    venueTheme !== 'desert-hut'
-  ) {
+  // Architectural framed backlit windows with drapes/blinds (skipped in museum/library so ZERO paintings or bookcases ever clip a window, and skipped in huts/cinemas/pyramids/garages!)
+  const hideSideWindows =
+    type === 'pyramid' ||
+    type === 'barn' ||
+    type === 'museum' ||
+    type === 'library' ||
+    venueTheme === 'cinema' ||
+    venueTheme === 'garage' ||
+    venueTheme === 'desert-hut' ||
+    (useGeoProceduralStyle && blueprint.styleFamily === 'hut');
+  if (!hideSideWindows) {
     const dayViewMat = new THREE.MeshStandardMaterial({
       color: type === 'observatory' ? '#1e3a5f' : '#e0f2fe',
       emissive: type === 'observatory' ? '#38bdf8' : '#fef3c7',
@@ -945,25 +1012,27 @@ function buildProceduralUniqueInterior(
   }
 
   // Lighting + Seeded Ceiling Pendant Chandeliers per floor
-  const lightHex =
-    venueTheme === 'cinema'
+  const lightHex = useGeoProceduralStyle
+    ? blueprint.palette.lightHex
+    : venueTheme === 'cinema'
       ? '#6366f1'
       : venueTheme === 'gym' || venueTheme === 'supermarket' || type === 'office'
         ? '#f0f9ff'
-        : venueTheme === 'desert-hut' || type === 'pyramid' || type === 'chalet' || type === 'barn'
+        : type === 'pyramid' || type === 'chalet' || type === 'barn'
           ? '#ffbe6b'
           : '#fff4e0';
 
   for (let fi = 0; fi < floorCount; fi++) {
+    const isHutLit = (useGeoProceduralStyle && blueprint.styleFamily === 'hut') || venueTheme === 'desert-hut';
     const pt = new THREE.PointLight(
       lightHex,
-      venueTheme === 'cinema' ? 16 : venueTheme === 'desert-hut' ? 22 : 32,
+      venueTheme === 'cinema' ? 16 : isHutLit ? 22 : 32,
       34,
       1.2
     );
-    pt.position.set(venueTheme === 'desert-hut' ? 0 : mainCenterX * 0.6, fi * FH + FH - 0.7, 0);
+    pt.position.set(isHutLit ? 0 : mainCenterX * 0.6, fi * FH + FH - 0.7, 0);
     group.add(pt);
-    if (venueTheme !== 'cinema' && venueTheme !== 'desert-hut' && type !== 'pyramid') {
+    if (venueTheme !== 'cinema' && !isHutLit && type !== 'pyramid' && !(useGeoProceduralStyle && blueprint.styleFamily === 'minimalist')) {
       addCeilingPendant(group, mainCenterX * 0.6, (fi + 1) * FH, -D * 0.18, metalMat, lightHex, uniqueSeed + fi);
       addCeilingPendant(group, mainCenterX * 0.6, (fi + 1) * FH, D * 0.18, metalMat, lightHex, uniqueSeed + fi);
     }
@@ -1006,9 +1075,13 @@ function buildProceduralUniqueInterior(
     animatedPeople.push({ head: p.head, leftArm: p.leftArm, rightArm: p.rightArm, phase: rand() * 6, role });
   };
 
-  // Header Signboard (skipped in vernacular desert-hut so it has zero modern digital signs!)
-  if (venueTheme !== 'desert-hut') {
-    const mainTitle = (customLabel || `${type.toUpperCase()} · ${pal.name}`).toUpperCase();
+  // Header Signboard (skipped in vernacular huts so they have zero modern digital billboards!)
+  const hideBillboard = venueTheme === 'desert-hut' || (useGeoProceduralStyle && blueprint.isVernacularNoBillboard);
+  if (!hideBillboard) {
+    const mainTitle = (
+      customLabel ||
+      (useGeoProceduralStyle ? `${blueprint.styleDisplayName} · ${type}` : `${type.toUpperCase()} · ${pal.name}`)
+    ).toUpperCase();
     const subTitle =
       venueTheme === 'ikea'
         ? 'SHOWROOM VIGNETTES · MARKET HALL · SWEDISH BISTRO'
@@ -1026,7 +1099,9 @@ function buildProceduralUniqueInterior(
                     ? 'GRAND ATRIUM · BOUTIQUE GALLERIA · SKY BALCONY'
                     : venueTheme === 'garage'
                       ? 'MULTI-LEVEL STRUCTURAL PARKING DECK'
-                      : `${floorCount} FLOORS · ${pal.name.toUpperCase()}`;
+                      : useGeoProceduralStyle
+                        ? `${blueprint.styleDisplayName.toUpperCase()} · ${blueprint.biomeName.toUpperCase()}`
+                        : `${floorCount} FLOORS · ${pal.name.toUpperCase()}`;
 
     const signTex = makeSignTexture(mainTitle, subTitle, '#0f172a', accentHex);
     disposableTextures.push(signTex);
@@ -1041,180 +1116,34 @@ function buildProceduralUniqueInterior(
   const f2Y = fHeights[1] ?? 0;
   const f3Y = fHeights[2] ?? f2Y;
 
-  // ==================== SPECIALIZED REAL-WORLD VENUE & VERNACULAR HUT INTERIORS ====================
-  if (venueTheme === 'desert-hut') {
-    // Authentic Vernacular Desert Adobe & Thatch Hut Interior (earthen floor, fire pit, tea kettle tripod, Berber rugs, Majlis cushions, clay amphorae, spice sacks, sleeping cot, oud lute)
-    const clayMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#b85d38', roughness: 0.88 });
-    const terracottaMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#9c4221', roughness: 0.85 });
-    const burlapMat = new THREE.MeshStandardMaterial({ map: textures.hay, color: '#a88454', roughness: 0.94 });
-    const ironMat = new THREE.MeshStandardMaterial({ color: '#1f2937', roughness: 0.65, metalness: 0.72 });
-    const emberMat = new THREE.MeshStandardMaterial({ color: '#ea580c', emissive: '#f97316', emissiveIntensity: 2.2, roughness: 0.4 });
-    const kilimRed = new THREE.MeshStandardMaterial({ map: textures.officeCarpet, color: '#881337', roughness: 0.92 });
-    const kilimOchre = new THREE.MeshStandardMaterial({ map: textures.officeCarpet, color: '#b45309', roughness: 0.92 });
-    const kilimIndigo = new THREE.MeshStandardMaterial({ map: textures.officeCarpet, color: '#1e3a8a', roughness: 0.92 });
-    const timberMat = new THREE.MeshStandardMaterial({ map: textures.bark, color: '#5c3c24', roughness: 0.9 });
-
-    // 1. Central Sunken Stone Fire Hearth with Tripod & Suspended Brass/Iron Tea Kettle
-    for (let s = 0; s < 12; s++) {
-      const ang = (s / 12) * Math.PI * 2;
-      const hearthStone = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24, 0), stoneMat);
-      hearthStone.scale.set(1.2, 0.7, 1.0);
-      hearthStone.position.set(Math.cos(ang) * 0.92, 0.12, -0.4 + Math.sin(ang) * 0.92);
-      hearthStone.rotation.y = ang;
-      group.add(hearthStone);
-    }
-    const emberBed = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.78, 0.09, 12), emberMat);
-    emberBed.position.set(0, 0.05, -0.4);
-    const flameCone = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.55, 7), new THREE.MeshBasicMaterial({ color: '#fb923c' }));
-    flameCone.position.set(0, 0.34, -0.4);
-    const hearthLight = new THREE.PointLight('#fb923c', 18, 13, 1.4);
-    hearthLight.position.set(0, 0.75, -0.4);
-    group.add(emberBed, flameCone, hearthLight);
-    flickeringLights.push({ light: hearthLight, baseIntensity: 18, phase: 1.3 });
-
-    // 3 Forged Iron Tripod Legs + Hanging Tea Kettle over the fire
-    for (let l = 0; l < 3; l++) {
-      const a = (l / 3) * Math.PI * 2 + 0.3;
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.032, 1.55, 6), ironMat);
-      leg.position.set(Math.cos(a) * 0.48, 0.72, -0.4 + Math.sin(a) * 0.48);
-      leg.rotation.z = Math.cos(a) * 0.36;
-      leg.rotation.x = -Math.sin(a) * 0.36;
-      group.add(leg);
-    }
-    const kettleChain = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.48, 6), ironMat);
-    kettleChain.position.set(0, 1.15, -0.4);
-    const kettleBody = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), goldMat);
-    kettleBody.scale.set(1.1, 0.85, 1.1);
-    kettleBody.position.set(0, 0.82, -0.4);
-    group.add(kettleChain, kettleBody);
-
-    // 2. Layered Hand-Woven Berber & Kilim Carpets + Low Majlis Floor Cushions & Brass Tea Tray
-    const rugMain = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.03, 3.4), kilimRed);
-    rugMain.position.set(-2.2, 0.015, -1.6);
-    const rugBorder = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.035, 3.0), kilimOchre);
-    rugBorder.position.set(-2.2, 0.02, -1.6);
-    const rugSide = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.03, 2.6), kilimIndigo);
-    rugSide.position.set(2.5, 0.015, -1.8);
-    rugSide.rotation.y = 0.18;
-    group.add(rugMain, rugBorder, rugSide);
-
-    const cushionMats = [kilimRed, kilimOchre, kilimIndigo];
-    const cushionCoords: Array<[number, number, number]> = [
-      [-3.5, -2.5, 0.3],
-      [-2.2, -2.8, 0.0],
-      [-0.9, -2.5, -0.3],
-      [-3.6, -1.1, 1.4],
-      [2.6, -2.5, -0.2],
-      [3.5, -1.4, -1.2],
-    ];
-    cushionCoords.forEach(([cx, cz, rot], idx) => {
-      const cush = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.22, 0.82), cushionMats[idx % cushionMats.length]);
-      cush.position.set(cx, 0.12, cz);
-      cush.rotation.y = rot;
-      const bolster = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.78, 8), cushionMats[(idx + 1) % cushionMats.length]);
-      bolster.rotation.z = Math.PI / 2;
-      bolster.position.set(cx, 0.28, cz - 0.24);
-      bolster.rotation.y = rot;
-      group.add(cush, bolster);
+  // ==================== COORDINATE- & BIOME-DRIVEN PROCEDURAL INTERIOR SYSTEM (HUT / INDUSTRIAL / MINIMALIST) ====================
+  if (useGeoProceduralStyle) {
+    populateProceduralStyleInterior({
+      group,
+      textures,
+      blueprint,
+      type,
+      W,
+      D,
+      FH,
+      totalH,
+      floorCount,
+      f2Y,
+      f3Y,
+      stairSide,
+      mainCenterX,
+      mainSpanW,
+      darkWoodMat,
+      stoneMat,
+      metalMat,
+      goldMat,
+      glassMat,
+      disposableTextures,
+      flickeringLights,
+      rotatingMeshes,
+      spawnNpc,
+      makeArtworkTexture,
     });
-
-    // Hammered Brass Tea Tray & Clay Mint-Tea Cups
-    const brassTray = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.52, 0.05, 16), goldMat);
-    brassTray.position.set(-2.2, 0.06, -1.5);
-    const teapot = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.14, 0.28, 10), goldMat);
-    teapot.position.set(-2.2, 0.22, -1.5);
-    group.add(brassTray, teapot);
-    for (let c = 0; c < 4; c++) {
-      const a = (c / 4) * Math.PI * 2 + 0.4;
-      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.036, 0.09, 8), clayMat);
-      cup.position.set(-2.2 + Math.cos(a) * 0.32, 0.12, -1.5 + Math.sin(a) * 0.32);
-      group.add(cup);
-    }
-
-    // 3. Terracotta Water Amphorae, Woven Reed Baskets & Open Spice Sacks (Saffron, Cumin, Paprika)
-    const amphoraCoords: Array<[number, number, number]> = [
-      [4.4, -3.8, 1.0],
-      [4.9, -3.2, 0.82],
-      [4.1, -3.1, 0.72],
-      [-4.6, 2.8, 0.95],
-      [-4.9, 2.0, 0.78],
-    ];
-    for (const [ax, az, as] of amphoraCoords) {
-      const belly = new THREE.Mesh(new THREE.SphereGeometry(0.34 * as, 10, 8), clayMat);
-      belly.scale.set(1, 1.35, 1);
-      belly.position.set(ax, 0.42 * as, az);
-      const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.14 * as, 0.18 * as, 0.38 * as, 10), terracottaMat);
-      neck.position.set(ax, 0.88 * as, az);
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.15 * as, 0.03 * as, 6, 12), terracottaMat);
-      rim.rotation.x = Math.PI / 2;
-      rim.position.set(ax, 1.06 * as, az);
-      group.add(belly, neck, rim);
-    }
-
-    // Burlap Spice & Date Sacks with colorful spice mounds
-    const spiceColors = ['#d97706', '#dc2626', '#ca8a04', '#7c2d12', '#15803d'];
-    for (let sp = 0; sp < 5; sp++) {
-      const sx = 2.2 + (sp % 3) * 0.82;
-      const sz = 1.8 + Math.floor(sp / 3) * 0.85;
-      const sack = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.56, 10), burlapMat);
-      sack.position.set(sx, 0.28, sz);
-      const mound = new THREE.Mesh(
-        new THREE.ConeGeometry(0.28, 0.18, 10),
-        new THREE.MeshStandardMaterial({ color: spiceColors[sp], roughness: 0.9 })
-      );
-      mound.position.set(sx, 0.64, sz);
-      group.add(sack, mound);
-    }
-
-    // 4. Rustic Timber & Woven Rope Sleeping Cot in Rear Corner
-    const cotFrame = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.12, 1.15), timberMat);
-    cotFrame.position.set(-4.1, 0.38, -3.9);
-    const cotBlanket = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.14, 1.05), kilimOchre);
-    cotBlanket.position.set(-4.1, 0.48, -3.9);
-    const cotPillow = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.88, 8), kilimRed);
-    cotPillow.position.set(-4.85, 0.58, -3.9);
-    group.add(cotFrame, cotBlanket, cotPillow);
-    for (const lx of [-5.0, -3.2]) {
-      for (const lz of [-4.4, -3.4]) {
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.045, 0.38, 6), timberMat);
-        leg.position.set(lx, 0.19, lz);
-        group.add(leg);
-      }
-    }
-
-    // 5. Recessed Adobe Wall Niches with Clay Oil Lamps + Wall-Hung Wooden Oud (Desert Lute)
-    for (const nx of [-2.4, 2.2]) {
-      const nicheVoid = new THREE.Mesh(
-        new THREE.BoxGeometry(1.1, 0.85, 0.18),
-        new THREE.MeshStandardMaterial({ color: '#5c3c24', roughness: 0.95 })
-      );
-      nicheVoid.position.set(nx, 1.75, -D / 2 + 0.22);
-      const nichePot = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 7), terracottaMat);
-      nichePot.scale.set(1, 1.3, 1);
-      nichePot.position.set(nx - 0.2, 1.6, -D / 2 + 0.26);
-      const oilFlame = new THREE.Mesh(new THREE.SphereGeometry(0.07, 6, 6), emberMat);
-      oilFlame.position.set(nx + 0.22, 1.52, -D / 2 + 0.26);
-      group.add(nicheVoid, nichePot, oilFlame);
-    }
-    // Traditional Wooden Oud / Lute on back wall
-    const oudBody = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 8), timberMat);
-    oudBody.scale.set(0.95, 1.25, 0.38);
-    oudBody.position.set(0, 2.05, -D / 2 + 0.25);
-    const oudNeck = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.72, 0.06), darkWoodMat);
-    oudNeck.position.set(0, 2.58, -D / 2 + 0.26);
-    group.add(oudBody, oudNeck);
-
-    // 6. Hanging Wrought-Iron & Amber Oil Lanterns
-    for (const [lx, lz] of [[-2.4, -1.6], [2.4, -1.6]]) {
-      const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.95, 6), ironMat);
-      chain.position.set(lx, totalH - 0.55, lz);
-      const lantern = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.12, 0.36, 6), emberMat);
-      lantern.position.set(lx, totalH - 1.15, lz);
-      group.add(chain, lantern);
-    }
-
-    spawnNpc(-2.2, 0, -2.55, 0, true, 'talk', '#b45309');
-    spawnNpc(1.6, 0, -0.8, -0.7, false, 'wave', '#92400e');
   } else if (venueTheme === 'ikea') {
     // Winding Showroom Room Pods (Living Room, Bedroom, Kitchen) + Warehouse Flat-Pack Racks!
     const yellowMat = new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.4 });
@@ -2214,13 +2143,14 @@ function buildProceduralUniqueInterior(
   };
 
   const floorLabels: string[] = [];
+  const styleTag = useGeoProceduralStyle ? `${blueprint.styleDisplayName} · ${blueprint.biomeName}` : pal.name;
   for (let fi = 0; fi < floorCount; fi++) {
     floorLabels.push(
       fi === 0
-        ? `Floor 1 · ${customLabel || type.charAt(0).toUpperCase() + type.slice(1)} Main Hall`
+        ? `Floor 1 · ${customLabel || type.charAt(0).toUpperCase() + type.slice(1)} (${styleTag})`
         : fi === 1
-          ? `Floor 2 · Upper Gallery (${pal.name})`
-          : `Floor 3 · Penthouse & Hydro-Cooling Deck`
+          ? `Floor 2 · Upper Level (${styleTag})`
+          : `Floor 3 · Penthouse & Mezzanine (${styleTag})`
     );
   }
 
@@ -2247,9 +2177,10 @@ export function createInteriorScene(
   type: InteriorArchetype,
   textures: ProceduralTextureBundle,
   seed = 1,
-  customLabel?: string
+  customLabel?: string,
+  geoContext?: GeographicInteriorContext
 ): InteriorSceneHandle {
-  return buildProceduralUniqueInterior(type, textures, seed, customLabel);
+  return buildProceduralUniqueInterior(type, textures, seed, customLabel, geoContext);
 }
 
 /**

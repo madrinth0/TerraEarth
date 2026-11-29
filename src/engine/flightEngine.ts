@@ -39,6 +39,7 @@ import {
 import { buildHeroCity, type HeroCityHandle } from './heroCities';
 import {
   createInfiniteWorld,
+  getInfiniteBiomeName,
   sampleInfiniteBiome,
   type InfiniteBiomeKind,
   type InfiniteWorldHandle,
@@ -51,6 +52,12 @@ import {
   getNpcPersona,
   type NpcDialogueRuntimeState,
 } from './npcDialogue';
+import {
+  ProceduralCrowdBehavior,
+  type BuildingDensitySample,
+  type CrowdBehaviorStats,
+} from './proceduralCrowdBehavior';
+import type { GeographicInteriorContext } from './proceduralInteriorGen';
 import {
   createProceduralTextureBundle,
   type ProceduralTextureBundle,
@@ -68,6 +75,10 @@ import {
   type WildlifeSystemHandle,
   type WildlifeUpdateContext,
 } from './wildlife';
+import {
+  createWorldEventsSystem,
+  type WorldEventsHandle,
+} from './worldEvents';
 import type { BiomeWeatherTargets } from './weatherParticles';
 
 interface PlanetTransitionState {
@@ -179,6 +190,8 @@ export class TerraFlightEngine {
   private activeProceduralReturnPos = new THREE.Vector3();
   private cosmos: CosmicSystemHandle;
   private wildlife: WildlifeSystemHandle;
+  private worldEvents: WorldEventsHandle;
+  private crowdBehavior = new ProceduralCrowdBehavior();
   private readonly sampleGroundHeightBound = (x: number, z: number) =>
     this.infiniteWorld.getGroundHeightAt(x, z);
   private readonly wildlifeCtx: WildlifeUpdateContext = {
@@ -390,6 +403,9 @@ export class TerraFlightEngine {
     this.wildlife = createWildlifeSystem(this.textures);
     this.scene.add(this.wildlife.group);
 
+    this.worldEvents = createWorldEventsSystem(this.textures);
+    this.scene.add(this.worldEvents.group);
+
     this.interiorRoot = new THREE.Group();
     this.interiorRoot.name = 'WalkableInteriorRoot';
     this.interiorRoot.visible = false;
@@ -399,7 +415,7 @@ export class TerraFlightEngine {
     this.ringsGroup.name = 'SkylineRingsGroup';
     this.scene.add(this.ringsGroup);
 
-    // 3. WebXR Controllers + Full Interactive 3D In-VR Menu + Wrist HUD + Comfort Vignette
+    // 3. WebXR Controllers + Full Interactive 3D In-VR Menu + Wrist HUD (zero comfort vignettes!)
     this.controller0 = this.buildVrController(0, '#38bdf8');
     this.controller1 = this.buildVrController(1, '#f59e0b');
     this.flightRig.add(this.controller0, this.controller1);
@@ -637,10 +653,17 @@ export class TerraFlightEngine {
     this.loadedHubOrigin = [dest.worldOrigin[0], dest.worldOrigin[1]];
     this.heroRoot.position.set(dest.worldOrigin[0], 0, dest.worldOrigin[1]);
     this.heroRoot.add(this.heroCity.group);
+    this.crowdBehavior.bindCity(
+      this.heroCity.crowdMetadata,
+      this.heroCity.crowdAgents,
+      this.heroCity.moodCounts,
+      (npcId, mood) => this.heroCity?.syncPedMoodVisual(npcId, mood)
+    );
   }
 
   private unmountHeroHub(): void {
     this.closeDialogue();
+    this.crowdBehavior.unbindCity();
     this.nearNpcSnapshot = null;
     this.nearNpcInfo = null;
     if (this.heroCity) {
@@ -794,7 +817,29 @@ export class TerraFlightEngine {
       this.activeInteriorHandle = null;
     }
 
-    const handle = createInteriorScene(type, this.textures, seed, label);
+    const wx = this.savedOutdoorPos.x;
+    const wz = this.savedOutdoorPos.z;
+    const ox = this.destination.worldOrigin[0];
+    const oz = this.destination.worldOrigin[1];
+    const lat = this.destination.lat - (wz - oz) / 111320;
+    const lng =
+      this.destination.lng +
+      (wx - ox) / (111320 * Math.max(0.15, Math.cos(THREE.MathUtils.degToRad(this.destination.lat))));
+    const biomeKind = sampleInfiniteBiome(wx, wz);
+    const nearest = findNearestWorldDestination(wx, wz);
+    const geoContext: GeographicInteriorContext = {
+      worldX: wx,
+      worldZ: wz,
+      lat,
+      lng,
+      biomeKind,
+      biomeName: getInfiniteBiomeName(biomeKind),
+      nearestCityName: nearest.dest.name,
+      nearestCityTheme: nearest.dest.archTheme,
+      distanceToCity: nearest.distance,
+    };
+
+    const handle = createInteriorScene(type, this.textures, seed, label, geoContext);
     this.activeInteriorHandle = handle;
     this.activeInterior = type;
     this.activeBuildingLabel = nextLabel;
@@ -2190,6 +2235,7 @@ export class TerraFlightEngine {
       this.planetRoot.visible = false;
       this.cosmos.group.visible = false;
       this.ringsGroup.visible = false;
+      this.worldEvents.group.visible = false;
       this.interiorRoot.visible = true;
       this.activeInteriorHandle?.update(elapsed);
       this.nearPortal = null;
@@ -2233,6 +2279,7 @@ export class TerraFlightEngine {
         this.heroRoot.visible = false;
         this.infiniteWorld.group.visible = false;
         this.ringsGroup.visible = false;
+        this.worldEvents.group.visible = false;
         this.nearPortal = null;
         this.nearNpcSnapshot = null;
         this.nearNpcInfo = null;
@@ -2282,6 +2329,7 @@ export class TerraFlightEngine {
         this.infiniteWorld.group.visible = !inSpace;
         this.planetRoot.visible = false;
         this.ringsGroup.visible = this.gameMode === 'ring-run' && !inSpace && this.heroCity !== null;
+        this.worldEvents.group.visible = !inSpace;
 
         if (!this.planetTransition && !this.portalDissolve) {
           const stratT = THREE.MathUtils.clamp((this._worldPos.y - 1250) / 1150, 0, 1);
@@ -2318,6 +2366,8 @@ export class TerraFlightEngine {
           );
           const inHeroCore = nearest.distance < 1280;
           this.currentBiomeName = inHeroCore ? nearest.dest.name : chunkInfo.biomeName;
+          const currentBiomeKind =
+            chunkInfo.biomeKind ?? sampleInfiniteBiome(this._worldPos.x, this._worldPos.z);
 
           // 3. Scan BOTH Hero City Portals AND Infinite Procedural World Portals (100s of Enterable Buildings!)
           let bestPortal: NearPortalInfo | null = null;
@@ -2329,7 +2379,14 @@ export class TerraFlightEngine {
               this._worldPos.y,
               this._worldPos.z - this.loadedHubOrigin[1]
             );
-            this.heroCity.update(elapsed, dt, this._localHeroPos);
+            this.crowdBehavior.update(
+              elapsed,
+              dt,
+              this._localHeroPos,
+              this.activeDialogueSession?.npcId ?? null,
+              currentBiomeKind
+            );
+            this.heroCity.update(elapsed, dt, this._localHeroPos, true);
 
             // Detect nearest walkable pedestrian NPC for interactive dialogue!
             const snap = this.heroCity.getNearestNpc(this._localHeroPos, 6.2);
@@ -2377,6 +2434,7 @@ export class TerraFlightEngine {
               }
             }
           } else {
+            this.crowdBehavior.update(elapsed, dt, this._worldPos, null, currentBiomeKind);
             this.nearNpcSnapshot = null;
             this.nearNpcInfo = null;
             if (this.activeDialogueSession) this.closeDialogue();
@@ -2401,7 +2459,6 @@ export class TerraFlightEngine {
           }
 
           // 4. Horizon Guide Compass
-          const currentBiomeKind = chunkInfo.biomeKind ?? sampleInfiniteBiome(this._worldPos.x, this._worldPos.z);
           if (!inHeroCore) {
             this.currentRealm = currentBiomeKind === 'ocean' ? 'ocean' : 'city';
             this.camera.getWorldDirection(this._forward);
@@ -2451,6 +2508,32 @@ export class TerraFlightEngine {
           this.wildlifeCtx.hasWater = effectiveHasWater;
           this.wildlifeCtx.visible = true;
           this.wildlife.update(this.wildlifeCtx);
+
+          // 7. Dynamic World Events (Hot Air Balloons, Blimps, Airliners, Slewing Cranes, Fireworks & Flyby Crowd Reactions)
+          const inUrbanZone =
+            inHeroCore || currentBiomeKind === 'megacity' || currentBiomeKind === 'suburbs';
+          const worldReaction = this.worldEvents.update(
+            elapsed,
+            dt,
+            this._worldPos.x,
+            this._worldPos.y,
+            this._worldPos.z,
+            this.velocity.length() * 3.6,
+            this.atmosphereConfig.preset,
+            this.sampleGroundHeightBound,
+            inUrbanZone
+          );
+          if (worldReaction && this.heroCity && this.loadedHubOrigin) {
+            this.crowdBehavior.applyExternalStimulus(this._localHeroPos, worldReaction);
+            const reactNpc = this.heroCity.getNearestNpc(this._localHeroPos, 28);
+            if (reactNpc) {
+              if (worldReaction === 'duck') {
+                this.heroCity.setNpcMood(reactNpc.npcId, 'nervous');
+              } else if (worldReaction === 'cheer' || worldReaction === 'wave') {
+                this.heroCity.setNpcMood(reactNpc.npcId, 'chatting');
+              }
+            }
+          }
 
           const groundFloorY = this.getOutdoorGroundHeight(this._worldPos.x, this._worldPos.z);
           this.atmosphere.updateFrame(
@@ -2636,6 +2719,22 @@ export class TerraFlightEngine {
     return this.wildlife.getStats();
   }
 
+  public getCrowdBehaviorStats(): CrowdBehaviorStats {
+    return this.crowdBehavior.getStats();
+  }
+
+  public sampleBuildingDensityAt(worldX: number, worldZ: number): BuildingDensitySample {
+    const biome = sampleInfiniteBiome(worldX, worldZ);
+    if (this.heroCity && this.loadedHubOrigin) {
+      return this.crowdBehavior.sampleBuildingDensityAt(
+        worldX - this.loadedHubOrigin[0],
+        worldZ - this.loadedHubOrigin[1],
+        biome
+      );
+    }
+    return this.crowdBehavior.sampleBuildingDensityAt(worldX, worldZ, biome);
+  }
+
   public dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
@@ -2664,6 +2763,7 @@ export class TerraFlightEngine {
     this.activePlanetSurface?.dispose();
     this.cosmos.dispose();
     this.wildlife.dispose();
+    this.worldEvents.dispose();
     this.activeInteriorHandle?.dispose();
     this.vrMenu.dispose();
     this.vrDialoguePanel.dispose();

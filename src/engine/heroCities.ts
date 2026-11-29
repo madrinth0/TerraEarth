@@ -57,18 +57,34 @@ import {
   createTajMahalLandmarks,
 } from './worldLandmarks';
 
+import type {
+  BuildingFootprintMeta,
+  CrowdAgentView,
+  CrowdCityMetadata,
+} from './proceduralCrowdBehavior';
+
 export interface HeroCityHandle {
   group: THREE.Group;
   portals: StreetPortal[];
   carCount: number;
   pedestrianCount: number;
   moodCounts: CrowdMoodCounts;
-  update: (elapsed: number, dt: number, playerLocalPos?: THREE.Vector3) => void;
+  crowdMetadata: CrowdCityMetadata;
+  crowdAgents: CrowdAgentView[];
+  update: (
+    elapsed: number,
+    dt: number,
+    playerLocalPos?: THREE.Vector3,
+    crowdDriven?: boolean
+  ) => void;
   getNearestNpc: (playerLocalPos: THREE.Vector3, maxDist?: number) => NearestNpcSnapshot | null;
   setConversingNpc: (npcId: number | null, playerLocalPos?: THREE.Vector3) => void;
   setNpcMood: (npcId: number, mood: 'calm' | 'chatting' | 'nervous' | 'angry' | 'interacting') => void;
+  syncPedMoodVisual: (npcId: number, mood: 'calm' | 'chatting' | 'nervous' | 'angry' | 'interacting') => void;
   dispose: () => void;
 }
+
+let activeBuildingCollector: BuildingFootprintMeta[] | null = null;
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -2070,13 +2086,14 @@ function populateExpandedUrbanDistrict(
 
   if (config.riverChannel) {
     const ch = config.riverChannel;
-    const bankSpan = 1090;
-    const crossSpan = 2240;
+    // Extend river banks generously to +-1360m so ZERO blue water seam ever appears between hero cities and infinite terrain!
+    const bankSpan = 1650;
+    const crossSpan = 2720;
     for (const side of [-1, 1]) {
       const bank = new THREE.Mesh(
         ch.axis === 'z'
-          ? new THREE.BoxGeometry(bankSpan, 7, crossSpan, 12, 1, 24)
-          : new THREE.BoxGeometry(crossSpan, 7, bankSpan, 24, 1, 12),
+          ? new THREE.BoxGeometry(bankSpan, 7, crossSpan, 14, 1, 24)
+          : new THREE.BoxGeometry(crossSpan, 7, bankSpan, 24, 1, 14),
         landMat
       );
       if (ch.axis === 'z') {
@@ -2089,7 +2106,7 @@ function populateExpandedUrbanDistrict(
     }
     addWaterfrontSeawalls(parent, textures, ch);
   } else {
-    const island = new THREE.Mesh(new THREE.BoxGeometry(2240, 7, 2240, 24, 1, 24), landMat);
+    const island = new THREE.Mesh(new THREE.BoxGeometry(2720, 7, 2720, 24, 1, 24), landMat);
     island.position.y = -3.52;
     island.receiveShadow = true;
     parent.add(island);
@@ -2227,6 +2244,7 @@ function populateExpandedUrbanDistrict(
       dummy.scale.set(ww, wh, wd);
       dummy.updateMatrix();
       warehouseInst.setMatrixAt(wPlaced++, dummy.matrix);
+      activeBuildingCollector?.push({ x, z, width: ww, depth: wd, height: wh, kind: 'warehouse' });
       continue;
     }
 
@@ -2241,6 +2259,7 @@ function populateExpandedUrbanDistrict(
       brickInst.setMatrixAt(bPlaced, dummy.matrix);
       col.set('#b87058').offsetHSL((rand() - 0.5) * 0.05, 0, (rand() - 0.5) * 0.14);
       brickInst.setColorAt(bPlaced, col);
+      activeBuildingCollector?.push({ x, z, width: bw, depth: bd, height: bh, kind: 'residential' });
 
       // Register enterable townhouses, cafés, shops & libraries directly on real city blocks!
       if (config.outPortals && config.outPortals.length < 36 && bPlaced % 4 === 0) {
@@ -2314,6 +2333,14 @@ function populateExpandedUrbanDistrict(
     dummy.scale.set(env.mechW, env.mechH, env.mechD);
     dummy.updateMatrix();
     mechInst.setMatrixAt(tPlaced, dummy.matrix);
+    activeBuildingCollector?.push({
+      x,
+      z,
+      width: env.podiumW,
+      depth: env.podiumD,
+      height: roofY + env.mechH,
+      kind: roofY > 42 ? 'tower' : 'commercial',
+    });
 
     // Register enterable skyscraper lobbies, sky penthouses, offices, museums & cafés!
     if (config.outPortals && config.outPortals.length < 36 && tPlaced % 14 === 2) {
@@ -2411,6 +2438,8 @@ export function buildHeroCity(
   const cityObstacles: ObstacleRect[] = [];
   const cityParkingSpots: ParkingSpotSpec[] = [];
   const cityBeachZones: Array<{ x: number; z: number; w: number; d: number }> = [];
+  const cityBuildings: BuildingFootprintMeta[] = [];
+  activeBuildingCollector = cityBuildings;
 
   // Mount recognizable real-world places (IKEA, Tesco, Costco, Starbucks, Malls, Gyms, Parking Garages, etc.)
   const placeVenues = (
@@ -2423,7 +2452,17 @@ export function buildHeroCity(
       clearCenters.push(built.clearCenter);
       for (const p of built.portals) portals.push(p);
       for (const sp of built.parkingSpots) cityParkingSpots.push(sp);
-      for (const ob of built.obstacles) cityObstacles.push(ob);
+      for (const ob of built.obstacles) {
+        cityObstacles.push(ob);
+        cityBuildings.push({
+          x: (ob.minX + ob.maxX) * 0.5,
+          z: (ob.minZ + ob.maxZ) * 0.5,
+          width: Math.max(8, ob.maxX - ob.minX),
+          depth: Math.max(8, ob.maxZ - ob.minZ),
+          height: 16,
+          kind: 'commercial',
+        });
+      }
     }
   };
 
@@ -2442,7 +2481,8 @@ export function buildHeroCity(
   if (destinationId === 'new-york') {
     const empire = createEmpireStateBuilding(uniforms, textures);
     const owtc = createOneWTC(uniforms, textures);
-    owtc.position.set(-185, 0, 165);
+    // Positioned cleanly inside the West Midtown block (-262, 165) — 90m clear of Central Park West (x=-172)!
+    owtc.position.set(-262, 0, 165);
     const chrysler = createChryslerBuilding(uniforms, textures);
     chrysler.position.set(150, 0, -130);
     const liberty = createStatueOfLiberty(textures);
@@ -2479,7 +2519,7 @@ export function buildHeroCity(
       { x: -245, z: 18, w: 95, d: 115 },
     ];
 
-    // Complete connected road grid + ONE continuous Brooklyn Bridge Expressway (cars drive UP the ramp and cross!)
+    // Complete closed road loops — ZERO abrupt dead-ends in open gray pavement!
     const rawRoads: RoadLaneSpec[] = [
       { axis: 'z', center: 156, min: -705, max: 660 }, // 5th Ave
       { axis: 'z', center: -172, min: -705, max: 660 }, // Central Park West
@@ -2487,6 +2527,7 @@ export function buildHeroCity(
       { axis: 'z', center: -92, min: -235, max: 660 },
       { axis: 'z', center: -660, min: -705, max: 660 }, // West Side Highway closing loop
       { axis: 'z', center: 660, min: -680, max: 660 }, // Brooklyn Boulevard connecting east ramp!
+      { axis: 'z', center: 840, min: -680, max: 660 }, // East Brooklyn Connector closing the loop
       {
         axis: 'x',
         center: 70,
@@ -2498,35 +2539,37 @@ export function buildHeroCity(
       { axis: 'x', center: -705, min: -660, max: 156 }, // Central Park North (110th St)
       { axis: 'x', center: 265, min: -660, max: 156 }, // Downtown Cross Street
       { axis: 'x', center: 660, min: -660, max: 156 }, // Battery Park Perimeter Loop
+      { axis: 'x', center: -680, min: 660, max: 840 }, // North Brooklyn Cross Link
+      { axis: 'x', center: 660, min: 660, max: 840 }, // South Brooklyn Cross Link
     ];
 
     const nycClear: Array<{ x: number; z: number; r: number }> = [
       { x: 0, z: 0, r: 64 },
-      { x: -185, z: 165, r: 58 },
+      { x: -262, z: 165, r: 62 },
       { x: 150, z: -130, r: 48 },
       { x: -345, z: 415, r: 95 },
-      { x: 62, z: 48, r: 24 },
-      { x: -42, z: 48, r: 26 },
+      { x: 24, z: 118, r: 24 },
+      { x: -38, z: 18, r: 26 },
     ];
 
     placeVenues(
       [
-        { kind: 'starbucks', x: 118, z: 42, rotY: 0, roadAxis: 'x', roadCoord: 70, seed: 9101, cityTag: 'Midtown' },
-        { kind: 'apple-store', x: -55, z: 112, rotY: Math.PI, roadAxis: 'x', roadCoord: 70, seed: 9111, cityTag: '5th Ave' },
-        { kind: 'parking-garage', x: -128, z: 116, rotY: Math.PI, roadAxis: 'x', roadCoord: 70, seed: 9102, cityTag: 'Midtown' },
-        { kind: 'gym', x: -34, z: 224, rotY: 0, roadAxis: 'x', roadCoord: 265, seed: 9103, cityTag: 'SoHo' },
-        { kind: 'mcdonalds', x: 75, z: 224, rotY: 0, roadAxis: 'x', roadCoord: 265, seed: 9112, cityTag: 'Broadway' },
-        { kind: 'food-truck-meetup', x: -165, z: 224, rotY: 0, roadAxis: 'x', roadCoord: 265, seed: 9113, cityTag: 'SoHo' },
-        { kind: 'shopping-centre', x: -310, z: 120, rotY: Math.PI, roadAxis: 'x', roadCoord: 70, seed: 9104, cityTag: 'Manhattan' },
-        { kind: 'cinema', x: -310, z: -195, rotY: Math.PI, roadAxis: 'x', roadCoord: -235, seed: 9105, cityTag: 'Times Sq' },
+        { kind: 'starbucks', x: 118, z: 32, rotY: 0, roadAxis: 'x', roadCoord: 70, seed: 9101, cityTag: 'Midtown' },
+        { kind: 'apple-store', x: -45, z: 112, rotY: Math.PI, roadAxis: 'x', roadCoord: 70, seed: 9111, cityTag: '5th Ave' },
+        { kind: 'parking-garage', x: -128, z: 118, rotY: Math.PI, roadAxis: 'x', roadCoord: 70, seed: 9102, cityTag: 'Midtown' },
+        { kind: 'gym', x: -34, z: 220, rotY: 0, roadAxis: 'x', roadCoord: 265, seed: 9103, cityTag: 'SoHo' },
+        { kind: 'mcdonalds', x: 114, z: 220, rotY: 0, roadAxis: 'x', roadCoord: 265, seed: 9112, cityTag: 'Broadway' },
+        { kind: 'food-truck-meetup', x: -252, z: 220, rotY: 0, roadAxis: 'x', roadCoord: 265, seed: 9113, cityTag: 'SoHo' },
+        { kind: 'shopping-centre', x: -340, z: 120, rotY: Math.PI, roadAxis: 'x', roadCoord: 70, seed: 9104, cityTag: 'Manhattan' },
+        { kind: 'cinema', x: -310, z: -190, rotY: Math.PI, roadAxis: 'x', roadCoord: -235, seed: 9105, cityTag: 'Times Sq' },
         { kind: 'hospital', x: -460, z: -188, rotY: Math.PI, roadAxis: 'x', roadCoord: -235, seed: 9106, cityTag: 'NYC' },
-        { kind: 'ikea', x: 705, z: 240, rotY: -Math.PI / 2, roadAxis: 'z', roadCoord: 660, seed: 9107, cityTag: 'Brooklyn' },
-        { kind: 'costco', x: 705, z: -180, rotY: -Math.PI / 2, roadAxis: 'z', roadCoord: 660, seed: 9108, cityTag: 'Brooklyn' },
-        { kind: 'target', x: 705, z: 420, rotY: -Math.PI / 2, roadAxis: 'z', roadCoord: 660, seed: 9114, cityTag: 'Brooklyn' },
-        { kind: 'skatepark-meetup', x: 618, z: 185, rotY: Math.PI / 2, roadAxis: 'z', roadCoord: 660, seed: 9115, cityTag: 'DUMBO' },
-        { kind: 'petrol-station', x: 618, z: -340, rotY: Math.PI / 2, roadAxis: 'z', roadCoord: 660, seed: 9109, cityTag: 'Brooklyn' },
+        { kind: 'ikea', x: 708, z: 240, rotY: -Math.PI / 2, roadAxis: 'z', roadCoord: 660, seed: 9107, cityTag: 'Brooklyn' },
+        { kind: 'costco', x: 708, z: -180, rotY: -Math.PI / 2, roadAxis: 'z', roadCoord: 660, seed: 9108, cityTag: 'Brooklyn' },
+        { kind: 'target', x: 708, z: 420, rotY: -Math.PI / 2, roadAxis: 'z', roadCoord: 660, seed: 9114, cityTag: 'Brooklyn' },
+        { kind: 'skatepark-meetup', x: 616, z: 185, rotY: Math.PI / 2, roadAxis: 'z', roadCoord: 660, seed: 9115, cityTag: 'DUMBO' },
+        { kind: 'petrol-station', x: 616, z: -340, rotY: Math.PI / 2, roadAxis: 'z', roadCoord: 660, seed: 9109, cityTag: 'Brooklyn' },
         { kind: 'diner', x: -520, z: 112, rotY: Math.PI, roadAxis: 'x', roadCoord: 70, seed: 9110, cityTag: 'Chelsea' },
-        { kind: 'transit-hub', x: -415, z: 114, rotY: Math.PI, roadAxis: 'x', roadCoord: 70, seed: 9116, cityTag: 'Penn' },
+        { kind: 'transit-hub', x: -425, z: 114, rotY: Math.PI, roadAxis: 'x', roadCoord: 70, seed: 9116, cityTag: 'Penn' },
       ],
       nycClear
     );
@@ -2552,10 +2595,10 @@ export function buildHeroCity(
     });
 
     portals.push(
-      createGroundedPortalBuilding('shop', 'Metro Market & Café (5th Ave)', 62, 0, 48, textures, uniforms, 1011),
-      createGroundedPortalBuilding('office', 'Skyline Tower Office (3 Floors)', -42, 0, 48, textures, uniforms, 1012),
+      createGroundedPortalBuilding('shop', 'Metro Market & Café (5th Ave)', 24, 0, 118, textures, uniforms, 1011),
+      createGroundedPortalBuilding('office', 'Skyline Tower Office (3 Floors)', -38, 0, 18, textures, uniforms, 1012),
       createLandmarkDoorPortal('observatory', 'Empire State Building Lobby & Observatory', 0, 0, 27.5, 1013, 0),
-      createLandmarkDoorPortal('penthouse', 'One World Trade Sky Observatory', -185, 0, 191, 1014, 0),
+      createLandmarkDoorPortal('penthouse', 'One World Trade Sky Observatory', -262, 0, 191, 1014, 0),
       createLandmarkDoorPortal('museum', 'Chrysler Building Art Deco Lobby', 150, 0, -106, 1015, 0),
       createLandmarkDoorPortal('barn', 'Hudson Valley Farm Barn', 818, 0, -542, 1016, 0)
     );
@@ -3544,6 +3587,8 @@ export function buildHeroCity(
   // Silence unused import warning if any helper is only referenced indirectly
   void evaluateBridgeElevation;
 
+  activeBuildingCollector = null;
+
   livingCity = createLivingCity(destinationId, finalRoads, activeParks, {
     obstacles: cityObstacles,
     parkingSpots: cityParkingSpots,
@@ -3554,11 +3599,25 @@ export function buildHeroCity(
   }
   group.add(livingCity.group);
 
-  const update = (elapsed: number, dt: number, playerLocalPos?: THREE.Vector3) => {
+  const crowdMetadata: CrowdCityMetadata = {
+    cityId: destinationId,
+    buildings: cityBuildings,
+    roads: finalRoads,
+    parks: activeParks,
+    portals,
+    obstacles: cityObstacles,
+  };
+
+  const update = (
+    elapsed: number,
+    dt: number,
+    playerLocalPos?: THREE.Vector3,
+    crowdDriven = false
+  ) => {
     if (londonEyeWheel) {
       londonEyeWheel.rotation.z = elapsed * 0.08;
     }
-    livingCity?.update(elapsed, dt, playerLocalPos);
+    livingCity?.update(elapsed, dt, playerLocalPos, crowdDriven);
   };
 
   const dispose = () => {
@@ -3582,10 +3641,13 @@ export function buildHeroCity(
     carCount: livingCity.carCount,
     pedestrianCount: livingCity.pedestrianCount,
     moodCounts: livingCity.moodCounts,
+    crowdMetadata,
+    crowdAgents: livingCity.crowdAgents,
     update,
     getNearestNpc: (pos, maxDist) => livingCity?.getNearestNpc(pos, maxDist) ?? null,
     setConversingNpc: (npcId, pos) => livingCity?.setConversingNpc(npcId, pos),
     setNpcMood: (npcId, mood) => livingCity?.setNpcMood(npcId, mood),
+    syncPedMoodVisual: (npcId, mood) => livingCity?.syncPedMoodVisual(npcId, mood),
     dispose,
   };
 }
