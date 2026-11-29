@@ -9,6 +9,7 @@ import {
   Footprints,
   Glasses,
   Globe,
+  MessageCircle,
   Orbit,
   Plane,
   RotateCcw,
@@ -19,6 +20,7 @@ import {
   Trophy,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { DESTINATIONS } from '../data/destinations';
 import { TIME_OF_DAY_PRESETS } from '../engine/atmosphere';
@@ -62,6 +64,9 @@ interface FlightHUDProps {
   onToggleVR: () => void;
   onResetCamera: () => void;
   onDismissVrNotice: () => void;
+  onTalkToNearestNpc: () => void;
+  onSelectDialogueChoice: (choiceId: string) => void;
+  onCloseDialogue: () => void;
 }
 
 function formatAltitude(m: number): string {
@@ -96,6 +101,9 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
   onToggleVR,
   onResetCamera,
   onDismissVrNotice,
+  onTalkToNearestNpc,
+  onSelectDialogueChoice,
+  onCloseDialogue,
 }) => {
   const [dockOpen, setDockOpen] = useState(true);
   const [activeTab, setActiveTab] = useState<DockTab>('controls');
@@ -322,6 +330,33 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
           </div>
         )}
 
+        {activeInterior === 'none' && telemetry.nearNpc && !telemetry.activeDialogue && (
+          <button
+            type="button"
+            onClick={onTalkToNearestNpc}
+            className={`pointer-events-auto flex items-center gap-2.5 rounded-lg border px-4 py-2 text-xs font-medium shadow-xl transition-colors ${
+              telemetry.nearNpc.wasBumped || telemetry.nearNpc.mood === 'angry'
+                ? 'border-orange-400/80 bg-[#1a0d07]/95 text-orange-100 hover:bg-orange-500/20'
+                : 'border-sky-400/75 bg-[#070d18]/94 text-sky-100 hover:bg-sky-500/20'
+            }`}
+          >
+            <MessageCircle
+              className={`h-4 w-4 shrink-0 ${
+                telemetry.nearNpc.wasBumped || telemetry.nearNpc.mood === 'angry'
+                  ? 'text-orange-400'
+                  : 'text-sky-400'
+              }`}
+            />
+            <span>
+              Talk to <strong className="text-white">{telemetry.nearNpc.name}</strong> ·{' '}
+              <span className="text-slate-300">{telemetry.nearNpc.occupation}</span> ({telemetry.nearNpc.distance}m)
+            </span>
+            <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-300">
+              {vrConfig.movementMode === 'walk' ? 'Press T / E' : 'Press T'}
+            </span>
+          </button>
+        )}
+
         {activeInterior === 'none' && telemetry.oceanHeadingCountry && (
           <div className="pointer-events-auto flex items-center gap-3 rounded-lg border border-sky-400/50 bg-[#070b14]/92 px-4 py-1.5 text-xs text-sky-100">
             <Globe className="h-4 w-4 text-sky-400" />
@@ -396,8 +431,85 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
         )}
       </div>
 
-      {/* Unified Collapsible Bottom Control Dock (100% Unobstructed Center Viewport) */}
+      {/* Unified Collapsible Bottom Control Dock + Active NPC Dialogue Card */}
       <div className="pointer-events-none mt-auto flex flex-col items-center px-3 pb-3">
+        {telemetry.activeDialogue && (
+          <section
+            aria-label={`Conversation with ${telemetry.activeDialogue.name}`}
+            className="pointer-events-auto mb-2.5 w-full max-w-[680px] rounded-xl border border-sky-400/45 bg-[#070b14]/96 p-4 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-2.5">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-sky-400/40 bg-sky-500/15 text-sky-300">
+                  <MessageCircle className="h-4 w-4" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="font-display text-sm font-semibold text-white">
+                      {telemetry.activeDialogue.name}
+                    </h2>
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                        telemetry.activeDialogue.mood === 'angry'
+                          ? 'bg-orange-500/20 text-orange-300'
+                          : telemetry.activeDialogue.mood === 'chatting'
+                            ? 'bg-sky-500/20 text-sky-300'
+                            : telemetry.activeDialogue.mood === 'nervous'
+                              ? 'bg-amber-500/20 text-amber-300'
+                              : 'bg-emerald-500/15 text-emerald-300'
+                      }`}
+                    >
+                      {telemetry.activeDialogue.mood === 'angry'
+                        ? 'Irritated'
+                        : telemetry.activeDialogue.mood === 'chatting'
+                          ? 'Friendly'
+                          : telemetry.activeDialogue.mood === 'nervous'
+                            ? 'Hurried'
+                            : 'Relaxed'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    {telemetry.activeDialogue.occupation} · {telemetry.activeDialogue.cityLabel}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={onCloseDialogue}
+                className="flex items-center gap-1 rounded-md border border-white/15 bg-white/5 px-2 py-1 text-[11px] font-medium text-slate-300 transition-colors hover:border-white/30 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>End (Esc)</span>
+              </button>
+            </div>
+
+            <div className="my-3 rounded-lg border border-white/10 bg-[#0d1424] px-3.5 py-2.5 text-sm leading-relaxed text-slate-100">
+              “{telemetry.activeDialogue.line}”
+            </div>
+
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              {telemetry.activeDialogue.choices.map((choice, idx) => (
+                <button
+                  key={choice.id}
+                  type="button"
+                  onClick={() => onSelectDialogueChoice(choice.id)}
+                  className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-xs font-medium transition-colors ${
+                    choice.tone === 'apologize'
+                      ? 'border-amber-400/55 bg-amber-500/12 text-amber-100 hover:bg-amber-500/25'
+                      : choice.tone === 'goodbye'
+                        ? 'border-white/12 bg-white/5 text-slate-300 hover:border-white/25 hover:text-white'
+                        : 'border-sky-400/30 bg-sky-500/10 text-slate-100 hover:border-sky-400/65 hover:bg-sky-500/20'
+                  }`}
+                >
+                  <span className="font-mono text-[10px] font-bold text-amber-300">[{idx + 1}]</span>
+                  <span>{choice.label}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
         <button
           type="button"
           onClick={() => setDockOpen((prev) => !prev)}
@@ -445,11 +557,11 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
               <div className="hidden items-center gap-2.5 text-[11px] text-slate-400 lg:flex">
                 <span>WASD Move</span>
                 <span aria-hidden="true">·</span>
+                <span>T Talk to NPC</span>
+                <span aria-hidden="true">·</span>
                 <span>E/Q Ascend Forever</span>
                 <span aria-hidden="true">·</span>
                 <span>M / VR X-Button: 3D Menu</span>
-                <span aria-hidden="true">·</span>
-                <span>Fly Far: No Teleport</span>
               </div>
             </div>
 

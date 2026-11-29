@@ -761,8 +761,14 @@ export function applyWeatherSurfaceShader(
       float wsCamDist = length(wsToCam);
       vec3 wsView = wsToCam / max(wsCamDist, 0.001);
 
-      float wsMacroDetail = (ufFbm2(vUfWorldPos.xz * 0.011) - 0.5) * 0.16 + (ufNoise(vUfWorldPos.xz * 0.045) - 0.5) * 0.08;
-      diffuseColor.rgb *= clamp(1.0 + wsMacroDetail * (1.0 - uWsIsRoad * 0.7), 0.82, 1.18);
+      float wsDetailClose = smoothstep(260.0, 28.0, wsCamDist);
+      vec2 wsDiag = vec2(vUfWorldPos.x * 0.866 + vUfWorldPos.z * 0.5, -vUfWorldPos.x * 0.5 + vUfWorldPos.z * 0.866);
+      float wsMacroField = (ufFbm2(vUfWorldPos.xz * 0.0042) - 0.5) * 0.20;
+      float wsMidMottle = (ufNoise(wsDiag * 0.029) - 0.5) * 0.12;
+      float wsCloseGrain = wsDetailClose > 0.01 ? (ufNoise(wsDiag * 0.24) - 0.5) * 0.10 * wsDetailClose : 0.0;
+      float wsSlopeAccent = (1.0 - wsUp) * (ufNoise(vUfWorldPos.xz * 0.07 + vUfWorldPos.y * 0.05) - 0.45) * 0.14;
+      float wsMacroDetail = wsMacroField + wsMidMottle + wsCloseGrain + wsSlopeAccent;
+      diffuseColor.rgb *= clamp(1.0 + wsMacroDetail * (1.0 - uWsIsRoad * 0.72), 0.78, 1.22);
 
       float wsWetDistFade = smoothstep(720.0, 340.0, wsCamDist);
       if (uUfWetness > 0.01 && wsWetDistFade > 0.005) {

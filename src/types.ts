@@ -178,6 +178,40 @@ export interface CrowdMoodCounts {
   interacting: number;
 }
 
+export type NpcMood = 'calm' | 'chatting' | 'nervous' | 'angry' | 'interacting';
+
+export interface NearNpcInfo {
+  npcId: number;
+  name: string;
+  occupation: string;
+  distance: number;
+  mood: NpcMood;
+  wasBumped: boolean;
+}
+
+export interface NpcDialogueChoice {
+  id: string;
+  label: string;
+  tone: 'friendly' | 'curious' | 'apologize' | 'goodbye';
+}
+
+export interface NpcDialogueMessage {
+  speaker: 'npc' | 'player';
+  text: string;
+}
+
+export interface NpcDialogueSession {
+  npcId: number;
+  name: string;
+  occupation: string;
+  mood: NpcMood;
+  cityLabel: string;
+  line: string;
+  history: NpcDialogueMessage[];
+  choices: NpcDialogueChoice[];
+  canEnd: boolean;
+}
+
 export interface FlightTelemetry {
   altitudeMeters: number;
   speedKmh: number;
@@ -194,6 +228,8 @@ export interface FlightTelemetry {
   totalFloors: number;
   floorLabel: string;
   nearPortal: NearPortalInfo | null;
+  nearNpc: NearNpcInfo | null;
+  activeDialogue: NpcDialogueSession | null;
   realm: CosmicRealm;
   infiniteBiome: string;
   activeWeather: string;

@@ -3,12 +3,26 @@ import type { CrowdMoodCounts, DestinationId } from '../types';
 import { type BridgeElevationProfile, evaluateBridgeElevation } from './architecture';
 import { safeMergeGeometries } from './organicGeometry';
 
+export interface NearestNpcSnapshot {
+  npcId: number;
+  localX: number;
+  localY: number;
+  localZ: number;
+  distance: number;
+  mood: 'calm' | 'chatting' | 'nervous' | 'angry' | 'interacting';
+  archetype: 'business' | 'leisure';
+  wasBumped: boolean;
+}
+
 export interface LivingCityHandle {
   group: THREE.Group;
   carCount: number;
   pedestrianCount: number;
   moodCounts: CrowdMoodCounts;
   update: (elapsed: number, dt: number, playerLocalPos?: THREE.Vector3) => void;
+  getNearestNpc: (playerLocalPos: THREE.Vector3, maxDist?: number) => NearestNpcSnapshot | null;
+  setConversingNpc: (npcId: number | null, playerLocalPos?: THREE.Vector3) => void;
+  setNpcMood: (npcId: number, mood: 'calm' | 'chatting' | 'nervous' | 'angry' | 'interacting') => void;
   dispose: () => void;
 }
 
@@ -211,48 +225,47 @@ export function clipRoadSpecsOutsideParks(
 }
 
 /**
- * Builds sleek aerodynamic multi-part vehicle chassis geometry using a beveled side profile
- * (curved hood, sculpted front/rear bumpers, recessed grille, fender flares & side skirts)
- * normalized to unit [-0.5..0.5] dimensions so per-instance scale produces crisp sedans, SUVs, trucks & buses.
+ * Builds sleek aerodynamic multi-part vehicle chassis geometry normalized to exact Y in [0..1]
+ * (y = 0 bottom of rocker skirts/bumpers, y = 1.0 top of beltline) so cabins seat 100% flush with ZERO floating gap!
  */
 export function buildSculptedChassisGeo(): THREE.BufferGeometry {
-  // Side profile in (z, y) extruded along X width with smooth aerodynamic bevels
   const profile = new THREE.Shape();
-  profile.moveTo(-0.48, -0.38);
-  profile.lineTo(0.47, -0.38);
-  profile.lineTo(0.50, -0.22);
-  profile.lineTo(0.47, -0.02);
-  profile.lineTo(0.32, 0.08);
-  profile.lineTo(0.18, 0.14);
-  profile.lineTo(-0.26, 0.16);
-  profile.lineTo(-0.44, 0.10);
-  profile.lineTo(-0.50, -0.06);
-  profile.lineTo(-0.50, -0.30);
+  // Exact bottom at y = 0.0, top of beltline at y = 0.92..1.0
+  profile.moveTo(-0.48, 0.02);
+  profile.lineTo(0.47, 0.02);
+  profile.lineTo(0.5, 0.24);
+  profile.lineTo(0.47, 0.62);
+  profile.lineTo(0.32, 0.84);
+  profile.lineTo(0.16, 0.98);
+  profile.lineTo(-0.28, 1.0);
+  profile.lineTo(-0.45, 0.88);
+  profile.lineTo(-0.5, 0.58);
+  profile.lineTo(-0.5, 0.16);
   profile.closePath();
 
   const body = new THREE.ExtrudeGeometry(profile, {
-    depth: 0.86,
+    depth: 0.84,
     bevelEnabled: true,
     bevelThickness: 0.055,
-    bevelSize: 0.038,
+    bevelSize: 0.035,
     bevelSegments: 2,
     curveSegments: 4,
   });
-  body.translate(0, 0, -0.43);
+  body.translate(0, 0, -0.42);
   // Rotate so profile X (length) aligns with +Z forward and extrude depth aligns with X width
   body.rotateY(-Math.PI / 2);
 
-  // Sculpted front chin splitter + rear bumper valance + flared side rocker skirts
-  const frontLip = new THREE.BoxGeometry(0.96, 0.16, 0.12);
-  frontLip.translate(0, -0.33, 0.46);
+  // Sculpted front bumper splitter, recessed radiator grille bar, rear bumper & flared wheel-arch skirts
+  const frontLip = new THREE.BoxGeometry(0.95, 0.24, 0.12);
+  frontLip.translate(0, 0.14, 0.46);
 
-  const rearDiffuser = new THREE.BoxGeometry(0.96, 0.18, 0.10);
-  rearDiffuser.translate(0, -0.32, -0.47);
+  const rearDiffuser = new THREE.BoxGeometry(0.95, 0.28, 0.11);
+  rearDiffuser.translate(0, 0.16, -0.47);
 
-  const leftFender = new THREE.BoxGeometry(0.08, 0.24, 0.88);
-  leftFender.translate(-0.46, -0.18, 0);
-  const rightFender = new THREE.BoxGeometry(0.08, 0.24, 0.88);
-  rightFender.translate(0.46, -0.18, 0);
+  const leftFender = new THREE.BoxGeometry(0.08, 0.34, 0.88);
+  leftFender.translate(-0.46, 0.38, 0);
+  const rightFender = new THREE.BoxGeometry(0.08, 0.34, 0.88);
+  rightFender.translate(0.46, 0.38, 0);
 
   const merged = safeMergeGeometries([body, frontLip, rearDiffuser, leftFender, rightFender]);
   [body, frontLip, rearDiffuser, leftFender, rightFender].forEach((p) => p.dispose());
@@ -260,31 +273,32 @@ export function buildSculptedChassisGeo(): THREE.BufferGeometry {
 }
 
 /**
- * Builds aerodynamic sloped greenhouse cabin with beveled roofline, A/C pillars & side mirrors (normalized [-0.5..0.5]).
+ * Builds aerodynamic sloped greenhouse cabin normalized to Y in [-0.08..0.96] so its base tucks
+ * seamlessly INSIDE the chassis beltline (ZERO floating air gap from screenshot 194655!).
  */
 export function buildSculptedCabinGeo(): THREE.BufferGeometry {
   const roofProfile = new THREE.Shape();
-  roofProfile.moveTo(-0.48, -0.44);
-  roofProfile.lineTo(0.46, -0.44);
-  roofProfile.lineTo(0.24, 0.44);
-  roofProfile.lineTo(-0.28, 0.44);
+  roofProfile.moveTo(-0.48, -0.08);
+  roofProfile.lineTo(0.47, -0.08);
+  roofProfile.lineTo(0.24, 0.94);
+  roofProfile.lineTo(-0.28, 0.94);
   roofProfile.closePath();
 
   const greenhouse = new THREE.ExtrudeGeometry(roofProfile, {
     depth: 0.78,
     bevelEnabled: true,
-    bevelThickness: 0.06,
-    bevelSize: 0.04,
+    bevelThickness: 0.055,
+    bevelSize: 0.038,
     bevelSegments: 2,
   });
   greenhouse.translate(0, 0, -0.39);
   greenhouse.rotateY(-Math.PI / 2);
 
-  // Side wing mirrors for realistic close-up & VR silhouette
-  const mirrorL = new THREE.BoxGeometry(0.14, 0.12, 0.09);
-  mirrorL.translate(-0.52, -0.26, 0.28);
-  const mirrorR = new THREE.BoxGeometry(0.14, 0.12, 0.09);
-  mirrorR.translate(0.52, -0.26, 0.28);
+  // Side wing mirrors tucked right along the A-pillar door beltline
+  const mirrorL = new THREE.BoxGeometry(0.14, 0.14, 0.09);
+  mirrorL.translate(-0.52, 0.14, 0.3);
+  const mirrorR = new THREE.BoxGeometry(0.14, 0.14, 0.09);
+  mirrorR.translate(0.52, 0.14, 0.3);
 
   const merged = safeMergeGeometries([greenhouse, mirrorL, mirrorR]);
   [greenhouse, mirrorL, mirrorR].forEach((p) => p.dispose());
@@ -406,9 +420,32 @@ export function createLivingCity(
       pedestrianCount: 0,
       moodCounts: emptyMoods,
       update: () => {},
+      getNearestNpc: () => null,
+      setConversingNpc: () => {},
+      setNpcMood: () => {},
       dispose: () => {},
     };
   }
+
+  let conversingNpcIdx: number | null = null;
+  let conversingPlayerX = 0;
+  let conversingPlayerZ = 0;
+  let nearestTalkableNpcIdx = -1;
+
+  // Subtle grounded sidewalk halo ring around whichever NPC you are closest to / talking with
+  const focusRingGeo = new THREE.RingGeometry(0.58, 0.74, 28);
+  focusRingGeo.rotateX(-Math.PI / 2);
+  const focusRingMat = new THREE.MeshBasicMaterial({
+    color: '#fbbf24',
+    transparent: true,
+    opacity: 0.75,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const focusRingMesh = new THREE.Mesh(focusRingGeo, focusRingMat);
+  focusRingMesh.visible = false;
+  focusRingMesh.renderOrder = 4;
+  group.add(focusRingMesh);
 
   const rand = seededRand(destinationId.length * 919 + 42);
   const vehicles: VehicleAgent[] = [];
@@ -1431,23 +1468,24 @@ export function createLivingCity(
       const rightX = cosY;
       const rightZ = -sinY;
 
-      const chassisUp = 0.36 + v.height * 0.48;
-      dummy.position.set(cx + upX * chassisUp, cy + upY * chassisUp, cz + upZ * chassisUp);
+      // Exact flush-seated chassis (Y: 0..1) and greenhouse cabin (Y: -0.08..0.94) -> ZERO floating roof gap!
+      const chassisBaseY = 0.24;
+      dummy.position.set(cx + upX * chassisBaseY, cy + upY * chassisBaseY, cz + upZ * chassisBaseY);
       dummy.rotation.set(v.pitch, v.yaw, 0, 'YXZ');
       dummy.scale.set(v.width, v.height, v.length);
       dummy.updateMatrix();
       chassisInst.setMatrixAt(i, dummy.matrix);
 
       const isTallCab = v.kind === 'bus' || v.kind === 'truck';
-      const cabH = isTallCab ? v.height * 0.34 : v.height * 0.64;
+      const cabH = isTallCab ? v.height * 0.32 : v.height * 0.64;
       const cabL = v.kind === 'bus' ? v.length * 0.92 : v.kind === 'truck' ? v.length * 0.34 : v.length * 0.54;
-      const cabUp = 0.36 + v.height * 0.92 + cabH * 0.42;
-      const cabFwd = v.kind === 'truck' ? v.length * 0.28 : -v.length * 0.04;
+      const cabBaseY = chassisBaseY + v.height * (isTallCab ? 0.86 : 0.72);
+      const cabFwd = v.kind === 'truck' ? v.length * 0.28 : -v.length * 0.05;
 
       dummy.position.set(
-        cx + upX * cabUp + fwdX * cabFwd,
-        cy + upY * cabUp + fwdY * cabFwd,
-        cz + upZ * cabUp + fwdZ * cabFwd
+        cx + upX * cabBaseY + fwdX * cabFwd,
+        cy + upY * cabBaseY + fwdY * cabFwd,
+        cz + upZ * cabBaseY + fwdZ * cabFwd
       );
       dummy.rotation.set(v.pitch, v.yaw, 0, 'YXZ');
       dummy.scale.set(v.width * 0.88, cabH, cabL);
@@ -1512,6 +1550,13 @@ export function createLivingCity(
       if (p.bumpCooldown > 0) p.bumpCooldown -= safeDt;
 
       if (p.mode === 'in-car') {
+        continue;
+      }
+
+      // If the player is actively talking to this NPC, halt smoothly and face the player!
+      if (conversingNpcIdx === i) {
+        const targetYaw = Math.atan2(conversingPlayerX - p.x, conversingPlayerZ - p.z);
+        p.yaw = lerpAngle(p.yaw, targetYaw, Math.min(1, safeDt * 7.5));
         continue;
       }
 
@@ -1750,7 +1795,10 @@ export function createLivingCity(
       let isWavingAtPlayer = false;
       let isGazingLandmark = false;
 
-      if (p.mode === 'walk') {
+      const isConversing = conversingNpcIdx === i;
+      if (isConversing) {
+        stride = 0;
+      } else if (p.mode === 'walk') {
         const landmarkPause =
           p.archetype === 'leisure' && Math.sin(elapsed * 0.42 + p.landmarkLookPhase) > 0.84;
         const pauseWave = p.mood === 'interacting' ? Math.sin(elapsed * 0.55 + p.phase) : 1;
@@ -1802,7 +1850,15 @@ export function createLivingCity(
       let armRRoll = -0.05;
       let torsoLean = 0;
 
-      if (p.mode === 'angry-bump') {
+      if (isConversing) {
+        // Expressive natural conversation gestures: gentle nodding, eye contact & animated hand motions!
+        headPitch = Math.sin(elapsed * 3.1 + p.phase) * 0.1;
+        headYawOff = Math.sin(elapsed * 1.4 + p.phase) * 0.08;
+        armLPitch = -0.68 + Math.sin(elapsed * 3.6 + p.phase) * 0.24;
+        armRPitch = -0.82 + Math.cos(elapsed * 4.1 + p.phase) * 0.28;
+        armLRoll = 0.14;
+        armRRoll = -0.14;
+      } else if (p.mode === 'angry-bump') {
         // Heated shoulder-bump argument: lean forward, shake head rapidly, throw both arms in frustration!
         torsoLean = 0.16;
         headYawOff += Math.sin(elapsed * 12.5 + p.phase) * 0.36;
@@ -1883,17 +1939,35 @@ export function createLivingCity(
       dummy.updateMatrix();
       legRInst.setMatrixAt(i, dummy.matrix);
 
-      if (p.mood === 'calm' && !isWavingAtPlayer && p.mode !== 'angry-bump') {
+      // Remove gamey always-on floating diamonds (fixes screenshot 194655!):
+      // Only show a compact floating marker during active heated shoulder-bump arguments!
+      if (p.mode === 'angry-bump') {
+        const hover = Math.sin(elapsed * 6.0 + p.phase) * 0.06;
+        dummy.position.set(x, y0 + 2.02 * s + hover, z);
+        dummy.rotation.set(0, elapsed * 3.0 + p.phase, 0);
+        dummy.scale.setScalar(s * 0.9);
+      } else {
         dummy.scale.setScalar(0.0001);
         dummy.position.set(x, -10, z);
-      } else {
-        const hover = Math.sin(elapsed * 4.0 + p.phase) * 0.07;
-        dummy.position.set(x, y0 + 2.02 * s + hover, z);
-        dummy.rotation.set(0, elapsed * 2.2 + p.phase, 0);
-        dummy.scale.setScalar(s * (p.mode === 'angry-bump' ? 1.45 : p.mood === 'angry' ? 1.15 : 0.85));
       }
       dummy.updateMatrix();
       moodInst.setMatrixAt(i, dummy.matrix);
+    }
+
+    // Update subtle grounded focus ring under active/nearest talkable NPC
+    const ringTargetIdx =
+      conversingNpcIdx !== null && conversingNpcIdx >= 0 && conversingNpcIdx < pedN
+        ? conversingNpcIdx
+        : nearestTalkableNpcIdx;
+    if (ringTargetIdx >= 0 && ringTargetIdx < pedN && pedestrians[ringTargetIdx].mode !== 'in-car') {
+      const rp = pedestrians[ringTargetIdx];
+      focusRingMesh.visible = true;
+      focusRingMesh.position.set(rp.x, (rp.y || PED_GROUND_Y) + 0.04, rp.z);
+      const pulse = 1.0 + Math.sin(elapsed * 4.2) * 0.06;
+      focusRingMesh.scale.setScalar(pulse);
+      focusRingMat.color.set(conversingNpcIdx === ringTargetIdx ? '#38bdf8' : '#fbbf24');
+    } else {
+      focusRingMesh.visible = false;
     }
 
     if (pedN > 0) {
@@ -1909,6 +1983,58 @@ export function createLivingCity(
         moodInst.instanceColor.needsUpdate = true;
       }
     }
+  };
+
+  const getNearestNpc = (playerLocalPos: THREE.Vector3, maxDist = 5.8): NearestNpcSnapshot | null => {
+    let bestIdx = -1;
+    let bestDistSq = maxDist * maxDist;
+    for (let i = 0; i < pedN; i++) {
+      const p = pedestrians[i];
+      if (p.mode === 'in-car') continue;
+      const pedY = p.y || PED_GROUND_Y;
+      if (Math.abs(playerLocalPos.y - pedY) > 7.5) continue;
+      const dx = p.x - playerLocalPos.x;
+      const dz = p.z - playerLocalPos.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestIdx = i;
+      }
+    }
+    nearestTalkableNpcIdx = bestIdx;
+    if (bestIdx < 0) return null;
+    const bp = pedestrians[bestIdx];
+    return {
+      npcId: bestIdx,
+      localX: bp.x,
+      localY: bp.y || PED_GROUND_Y,
+      localZ: bp.z,
+      distance: Math.sqrt(bestDistSq),
+      mood: bp.mood,
+      archetype: bp.archetype,
+      wasBumped: bp.mode === 'angry-bump' || bp.bumpCooldown > 6,
+    };
+  };
+
+  const setConversingNpc = (npcId: number | null, playerLocalPos?: THREE.Vector3) => {
+    conversingNpcIdx = npcId;
+    if (playerLocalPos) {
+      conversingPlayerX = playerLocalPos.x;
+      conversingPlayerZ = playerLocalPos.z;
+    }
+  };
+
+  const setNpcMood = (npcId: number, mood: PedMood) => {
+    if (npcId < 0 || npcId >= pedN) return;
+    const p = pedestrians[npcId];
+    p.mood = mood;
+    p.baseMood = mood;
+    if (mood !== 'angry' && p.mode === 'angry-bump') {
+      p.mode = 'walk';
+      p.bumpTimer = 0;
+    }
+    setPedMoodColor(npcId, mood);
+    if (moodInst.instanceColor) moodInst.instanceColor.needsUpdate = true;
   };
 
   const dispose = () => {
@@ -1934,6 +2060,8 @@ export function createLivingCity(
     legMat.dispose();
     moodGeo.dispose();
     moodMat.dispose();
+    focusRingGeo.dispose();
+    focusRingMat.dispose();
   };
 
   return {
@@ -1942,6 +2070,9 @@ export function createLivingCity(
     pedestrianCount: pedN,
     moodCounts,
     update,
+    getNearestNpc,
+    setConversingNpc,
+    setNpcMood,
     dispose,
   };
 }

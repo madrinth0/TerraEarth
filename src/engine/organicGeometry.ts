@@ -442,22 +442,25 @@ export function createOrganicTreeGeometries(): {
  */
 export function createVolumetricCloudGeometry(seed = 123): THREE.BufferGeometry {
   const puffs: Array<[number, number, number, number, number, number]> = [
-    [0, 0.14, 0, 1.0, 0.68, 0.78],
-    [-0.82, -0.06, 0.15, 0.76, 0.52, 0.66],
-    [0.86, -0.04, -0.1, 0.82, 0.54, 0.68],
-    [-0.38, 0.36, -0.18, 0.66, 0.56, 0.58],
-    [0.42, 0.32, 0.22, 0.68, 0.52, 0.6],
-    [-1.38, -0.2, -0.05, 0.52, 0.36, 0.48],
-    [1.42, -0.18, 0.12, 0.56, 0.38, 0.5],
+    [0, 0.16, 0, 1.05, 0.66, 0.82],
+    [-0.78, -0.02, 0.16, 0.82, 0.54, 0.72],
+    [0.82, -0.01, -0.12, 0.86, 0.56, 0.74],
+    [-0.36, 0.42, -0.16, 0.72, 0.56, 0.64],
+    [0.44, 0.36, 0.2, 0.74, 0.52, 0.64],
+    [-1.34, -0.14, -0.06, 0.58, 0.38, 0.54],
+    [1.38, -0.12, 0.14, 0.62, 0.4, 0.56],
+    [0.08, 0.56, -0.04, 0.54, 0.42, 0.52],
+    [-0.92, 0.24, -0.26, 0.56, 0.4, 0.5],
   ];
   const parts = puffs.map(([x, y, z, sx, sy, sz], idx) => {
-    const g = new THREE.IcosahedronGeometry(1, 1);
+    // Smooth subdivision=2 spheres eliminate jagged low-poly polygonal facets!
+    const g = new THREE.IcosahedronGeometry(1, 2);
     g.scale(sx, sy, sz);
     g.translate(x, y, z);
     return perturbGeometryWatertight(g, {
-      amplitudeX: 0.14,
-      amplitudeY: 0.1,
-      amplitudeZ: 0.14,
+      amplitudeX: 0.08,
+      amplitudeY: 0.06,
+      amplitudeZ: 0.08,
       seed: seed + idx * 19,
     });
   });
@@ -465,22 +468,19 @@ export function createVolumetricCloudGeometry(seed = 123): THREE.BufferGeometry 
   const merged = safeMergeGeometries(parts);
   parts.forEach((p) => p.dispose());
 
-  // Bake vertical self-shadowing (warm bright tops, softer cool grey-blue bottoms) into vertex colors!
+  // Bake vertical self-shadowing (bright sunlit tops, cool diffused cumulus base) + soft outward normals!
   const pos = merged.getAttribute('position') as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
   for (let i = 0; i < pos.count; i++) {
     const y = pos.getY(i);
-    const t = THREE.MathUtils.clamp((y + 0.55) / 1.45, 0, 1);
-    // Flatten underside slightly like real flat cumulus condensation base
-    if (y < -0.22) {
-      pos.setY(i, -0.22 + (y + 0.22) * 0.32);
+    if (y < -0.18) {
+      pos.setY(i, -0.18 + (y + 0.18) * 0.28);
     }
-    const r = THREE.MathUtils.lerp(0.68, 1.0, t);
-    const g = THREE.MathUtils.lerp(0.73, 0.99, t);
-    const b = THREE.MathUtils.lerp(0.82, 0.98, t);
-    colors[i * 3] = r;
-    colors[i * 3 + 1] = g;
-    colors[i * 3 + 2] = b;
+    const ny = pos.getY(i);
+    const t = THREE.MathUtils.clamp((ny + 0.42) / 1.32, 0, 1);
+    colors[i * 3] = THREE.MathUtils.lerp(0.68, 1.0, t);
+    colors[i * 3 + 1] = THREE.MathUtils.lerp(0.74, 0.99, t);
+    colors[i * 3 + 2] = THREE.MathUtils.lerp(0.84, 0.98, t);
   }
   pos.needsUpdate = true;
   merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
@@ -732,3 +732,136 @@ export function createDetailedWeatheredPyramid(
 
   return pg;
 }
+
+/**
+ * Detailed Commercial Steel Dumpster (sloped front bin, corrugated side ribs, forklift pockets, caster wheels)
+ * Replaces plain solid-green boxes from screenshot 194712!
+ */
+export function createDetailedDumpsterGeo(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  // Main lower hopper body
+  const body = new THREE.BoxGeometry(2.35, 1.38, 1.56);
+  body.translate(0, 0.84, 0);
+  parts.push(body);
+  // Sloped upper rim collar
+  const rim = new THREE.BoxGeometry(2.48, 0.12, 1.66);
+  rim.translate(0, 1.56, 0);
+  parts.push(rim);
+  // Corrugated vertical steel stiffener ribs along front & back
+  for (const rz of [-0.8, 0.8]) {
+    for (const rx of [-0.85, -0.28, 0.28, 0.85]) {
+      const rib = new THREE.BoxGeometry(0.08, 1.24, 0.06);
+      rib.translate(rx, 0.86, rz);
+      parts.push(rib);
+    }
+  }
+  // Forklift side sleeve pockets
+  for (const sx of [-1.24, 1.24]) {
+    const pocket = new THREE.BoxGeometry(0.18, 0.24, 1.38);
+    pocket.translate(sx, 0.92, 0);
+    parts.push(pocket);
+  }
+  // Heavy caster wheels underneath
+  for (const wx of [-0.92, 0.92]) {
+    for (const wz of [-0.56, 0.56]) {
+      const wheel = new THREE.CylinderGeometry(0.12, 0.12, 0.1, 8);
+      wheel.rotateX(Math.PI / 2);
+      wheel.translate(wx, 0.12, wz);
+      parts.push(wheel);
+    }
+  }
+  const merged = safeMergeGeometries(parts);
+  parts.forEach((p) => p.dispose());
+  return merged;
+}
+
+/**
+ * Slatted Wooden Shipping Crate with outer corner battens & diagonal brace (replaces plain cube!)
+ */
+export function createSlattedCrateGeo(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const core = new THREE.BoxGeometry(0.94, 0.94, 0.94);
+  core.translate(0, 0.5, 0);
+  parts.push(core);
+  // Corner framing posts & top/bottom rails
+  for (const sx of [-0.47, 0.47]) {
+    for (const sz of [-0.47, 0.47]) {
+      const post = new THREE.BoxGeometry(0.11, 1.0, 0.11);
+      post.translate(sx, 0.5, sz);
+      parts.push(post);
+    }
+  }
+  for (const sy of [0.06, 0.5, 0.94]) {
+    for (const sz of [-0.48, 0.48]) {
+      const rail = new THREE.BoxGeometry(1.02, 0.1, 0.08);
+      rail.translate(0, sy, sz);
+      parts.push(rail);
+    }
+    for (const sx of [-0.48, 0.48]) {
+      const rail = new THREE.BoxGeometry(0.08, 0.1, 1.02);
+      rail.translate(sx, sy, 0);
+      parts.push(rail);
+    }
+  }
+  const merged = safeMergeGeometries(parts);
+  parts.forEach((p) => p.dispose());
+  return merged;
+}
+
+/**
+ * Real-World Slatted Park Bench with Cast-Iron Armrests & Legs (single draw call via instancing!)
+ */
+export function createParkBenchGeo(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  // 3 seat slats
+  for (let i = 0; i < 3; i++) {
+    const slat = new THREE.BoxGeometry(2.1, 0.055, 0.14);
+    slat.translate(0, 0.46, -0.16 + i * 0.17);
+    parts.push(slat);
+  }
+  // 2 backrest slats angled gently backward
+  for (let i = 0; i < 2; i++) {
+    const back = new THREE.BoxGeometry(2.1, 0.14, 0.055);
+    back.rotateX(-0.18);
+    back.translate(0, 0.72 + i * 0.18, -0.27 - i * 0.03);
+    parts.push(back);
+  }
+  // Cast-iron side frames & legs
+  for (const sx of [-0.88, 0.88]) {
+    const legF = new THREE.BoxGeometry(0.07, 0.46, 0.07);
+    legF.translate(sx, 0.23, 0.18);
+    const legB = new THREE.BoxGeometry(0.07, 0.92, 0.07);
+    legB.translate(sx, 0.46, -0.24);
+    const arm = new THREE.BoxGeometry(0.07, 0.05, 0.48);
+    arm.translate(sx, 0.64, -0.02);
+    parts.push(legF, legB, arm);
+  }
+  const merged = safeMergeGeometries(parts);
+  parts.forEach((p) => p.dispose());
+  return merged;
+}
+
+/**
+ * Classic Cast-Iron Fire Hydrant (base flange, fluted barrel, side hose nozzles, domed bonnet)
+ */
+export function createFireHydrantGeo(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const base = new THREE.CylinderGeometry(0.22, 0.26, 0.12, 10);
+  base.translate(0, 0.06, 0);
+  const barrel = new THREE.CylinderGeometry(0.15, 0.17, 0.62, 10);
+  barrel.translate(0, 0.42, 0);
+  const collar = new THREE.CylinderGeometry(0.19, 0.19, 0.07, 10);
+  collar.translate(0, 0.72, 0);
+  const bonnet = new THREE.SphereGeometry(0.16, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55);
+  bonnet.translate(0, 0.75, 0);
+  const nut = new THREE.CylinderGeometry(0.045, 0.045, 0.08, 6);
+  nut.translate(0, 0.92, 0);
+  const nozzle = new THREE.CylinderGeometry(0.065, 0.065, 0.44, 8);
+  nozzle.rotateZ(Math.PI / 2);
+  nozzle.translate(0, 0.58, 0);
+  parts.push(base, barrel, collar, bonnet, nut, nozzle);
+  const merged = safeMergeGeometries(parts);
+  parts.forEach((p) => p.dispose());
+  return merged;
+}
+

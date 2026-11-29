@@ -16,6 +16,7 @@ import {
   clipRoadSpecsOutsideParks,
   createLivingCity,
   type LivingCityHandle,
+  type NearestNpcSnapshot,
   type ObstacleRect,
   type ParkingSpotSpec,
   type ParkZoneRect,
@@ -27,9 +28,13 @@ import {
   type RealWorldVenuePlacement,
 } from './realWorldPlaces';
 import {
+  createDetailedDumpsterGeo,
   createDetailedWeatheredPyramid,
+  createFireHydrantGeo,
   createImperfectBuildingArchetypes,
   createOrganicTreeGeometries,
+  createParkBenchGeo,
+  createSlattedCrateGeo,
   perturbGeometryWatertight,
 } from './organicGeometry';
 import type { ProceduralTextureBundle } from './proceduralTextures';
@@ -57,6 +62,9 @@ export interface HeroCityHandle {
   pedestrianCount: number;
   moodCounts: CrowdMoodCounts;
   update: (elapsed: number, dt: number, playerLocalPos?: THREE.Vector3) => void;
+  getNearestNpc: (playerLocalPos: THREE.Vector3, maxDist?: number) => NearestNpcSnapshot | null;
+  setConversingNpc: (npcId: number | null, playerLocalPos?: THREE.Vector3) => void;
+  setNpcMood: (npcId: number, mood: 'calm' | 'chatting' | 'nervous' | 'angry' | 'interacting') => void;
   dispose: () => void;
 }
 
@@ -182,17 +190,80 @@ function addGrassPark(
   const pondZ = opts.z - opts.depth * 0.12;
   const pondR = opts.width * 0.16;
   if (opts.hasPond) {
+    // Hollow stone coping curb around the pond (ZERO overlapping cylinder Z-fighting from screenshot 194903!)
+    const rimCurbGeo = new THREE.TorusGeometry(pondR + 0.65, 0.72, 8, 36);
+    rimCurbGeo.rotateX(Math.PI / 2);
+    rimCurbGeo.scale(1, 0.42, 1);
     const pondRim = new THREE.Mesh(
-      new THREE.CylinderGeometry(pondR + 1.4, pondR + 1.8, 0.09, 24),
-      new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#a8a29e', roughness: 0.88 })
+      rimCurbGeo,
+      new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#9c968d', roughness: 0.9 })
     );
-    pondRim.position.set(pondX, 0.165, pondZ);
-    const pond = new THREE.Mesh(
-      new THREE.CylinderGeometry(pondR, pondR, 0.08, 24),
-      new THREE.MeshPhysicalMaterial({ color: '#1e5b7a', roughness: 0.08, metalness: 0.25, clearcoat: 1 })
-    );
-    pond.position.set(pondX, 0.185, pondZ);
+    pondRim.position.set(pondX, 0.24, pondZ);
+
+    // Realistic rippled pond water shader (eliminates fake 3-dot plastic clearcoat blobs from screenshot 194807!)
+    const pondGeo = new THREE.CircleGeometry(pondR + 0.2, 36);
+    pondGeo.rotateX(-Math.PI / 2);
+    const pondMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uCenter: { value: new THREE.Vector2(pondX, pondZ) },
+        uRadius: { value: pondR },
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vWorldPos;
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec2 uCenter;
+        uniform float uRadius;
+        varying vec3 vWorldPos;
+        varying vec2 vUv;
+        void main() {
+          vec2 d = vWorldPos.xz - uCenter;
+          float rNorm = clamp(length(d) / max(uRadius, 1.0), 0.0, 1.0);
+          float rip1 = sin(vWorldPos.x * 1.15 + vWorldPos.z * 0.85) * 0.5 + 0.5;
+          float rip2 = cos(vWorldPos.x * 0.65 - vWorldPos.z * 1.45) * 0.5 + 0.5;
+          float rip = rip1 * 0.55 + rip2 * 0.45;
+          vec3 deepPond = vec3(0.08, 0.24, 0.29);
+          vec3 shorePond = vec3(0.16, 0.36, 0.34);
+          vec3 skyTint = vec3(0.46, 0.66, 0.80);
+          vec3 toCam = normalize(cameraPosition - vWorldPos);
+          float fres = pow(1.0 - max(toCam.y, 0.0), 3.2);
+          vec3 col = mix(deepPond, shorePond, smoothstep(0.55, 1.0, rNorm));
+          col = mix(col, skyTint, clamp(0.14 + fres * 0.52 + rip * 0.08, 0.0, 0.72));
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const pond = new THREE.Mesh(pondGeo, pondMat);
+    pond.position.set(pondX, 0.26, pondZ);
     parent.add(pondRim, pond);
+
+    // Park benches & rustic stone/timber viewing deck facing the pond
+    const benchGeo = createParkBenchGeo();
+    const benchMat = new THREE.MeshStandardMaterial({ map: textures.bark, color: '#785138', roughness: 0.86 });
+    const benchInst = new THREE.InstancedMesh(benchGeo, benchMat, 6);
+    const bDummy = new THREE.Object3D();
+    for (let bi = 0; bi < 6; bi++) {
+      const ang = (bi / 6) * Math.PI * 2 + 0.35;
+      const br = pondR + 3.4;
+      bDummy.position.set(pondX + Math.cos(ang) * br, 0.16, pondZ + Math.sin(ang) * br);
+      bDummy.rotation.set(0, -ang - Math.PI * 0.5, 0);
+      bDummy.scale.setScalar(1.05);
+      bDummy.updateMatrix();
+      benchInst.setMatrixAt(bi, bDummy.matrix);
+    }
+    benchInst.instanceMatrix.needsUpdate = true;
+    benchInst.computeBoundingSphere();
+    parent.add(benchInst);
   }
 
   // Multi-part Organic Imperfect Instanced Trees — strictly excluded from pond & walking paths!
@@ -358,11 +429,20 @@ function addUrbanGritAlleywaysAndLitter(
     return false;
   };
 
-  // 1. Cobble Service Alleyways branching off main avenues (strictly outside parks & portal entrances!)
+  // 1. Cobble Service Alleyways branching off main avenues with detailed corrugated Dumpsters, Slatted Crates & Hydrants!
   const alleyMat = new THREE.MeshStandardMaterial({ map: textures.alleyCobble, roughness: 0.88 });
-  const dumpsterMat = new THREE.MeshStandardMaterial({ color: '#1f4e3d', roughness: 0.65, metalness: 0.45 });
-  const lidMat = new THREE.MeshStandardMaterial({ color: '#27272a', roughness: 0.78 });
-  const crateMat = new THREE.MeshStandardMaterial({ color: '#8f6b47', roughness: 0.9 });
+  const dumpsterMat = new THREE.MeshStandardMaterial({
+    map: textures.metal,
+    color: '#1e4a3b',
+    roughness: 0.56,
+    metalness: 0.52,
+  });
+  const lidMat = new THREE.MeshStandardMaterial({ map: textures.metal, color: '#24272c', roughness: 0.72, metalness: 0.35 });
+  const crateMat = new THREE.MeshStandardMaterial({ map: textures.bark, color: '#a88154', roughness: 0.88 });
+  const hydrantMat = new THREE.MeshStandardMaterial({ map: textures.metal, color: '#b91c1c', roughness: 0.42, metalness: 0.55 });
+  const dumpsterGeo = createDetailedDumpsterGeo();
+  const crateGeo = createSlattedCrateGeo();
+  const hydrantGeo = createFireHydrantGeo();
   const poleMat = makeMetalMat(textures, '#334155', 0.42, 0.78);
   const lampGlow = new THREE.MeshStandardMaterial({
     color: '#fef3c7',
@@ -371,6 +451,7 @@ function addUrbanGritAlleywaysAndLitter(
   });
 
   const alleyAnchors: Array<{ x: number; z: number }> = [];
+  const hydrantPositions: Array<{ x: number; z: number }> = [];
   for (let i = 0; i < Math.min(18, groundRoads.length * 3); i++) {
     const r = groundRoads[i % groundRoads.length];
     const along = THREE.MathUtils.lerp(r.min * 0.65, r.max * 0.65, rand());
@@ -387,15 +468,42 @@ function addUrbanGritAlleywaysAndLitter(
     alley.receiveShadow = true;
     parent.add(alley);
 
-    const dump = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.75, 1.7), dumpsterMat);
-    dump.position.set(ax + (rand() - 0.5) * 5, 0.94, az + (rand() - 0.5) * 2.5);
-    const lid = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.18, 1.8), lidMat);
-    lid.position.set(dump.position.x, 1.88, dump.position.z);
-    const crate = new THREE.Mesh(new THREE.BoxGeometry(1.05, 1.05, 1.05), crateMat);
-    crate.position.set(dump.position.x + 2.0, 0.6, dump.position.z);
+    const dx = ax + (rand() - 0.5) * 4.5;
+    const dz = az + (rand() - 0.5) * 2.2;
+    const dRot = r.axis === 'z' ? 0 : Math.PI / 2;
+    const dump = new THREE.Mesh(dumpsterGeo, dumpsterMat);
+    dump.position.set(dx, 0.11, dz);
+    dump.rotation.y = dRot;
+    const lid = new THREE.Mesh(new THREE.BoxGeometry(2.44, 0.12, 1.62), lidMat);
+    lid.position.set(dx, 1.72, dz);
+    lid.rotation.y = dRot;
+    lid.rotation.x = 0.06;
+    const crate = new THREE.Mesh(crateGeo, crateMat);
+    crate.position.set(dx + (r.axis === 'z' ? 1.95 : 0), 0.11, dz + (r.axis === 'z' ? 0 : 1.95));
+    crate.rotation.y = (rand() - 0.5) * 0.45;
     parent.add(dump, lid, crate);
 
+    // Curbside cast-iron fire hydrant near the avenue mouth
+    const hx = r.axis === 'x' ? along + 6.5 : r.center + side * 10.6;
+    const hz = r.axis === 'z' ? along + 6.5 : r.center + side * 10.6;
+    hydrantPositions.push({ x: hx, z: hz });
+
     alleyAnchors.push({ x: ax, z: az });
+  }
+
+  if (hydrantPositions.length > 0) {
+    const hydInst = new THREE.InstancedMesh(hydrantGeo, hydrantMat, hydrantPositions.length);
+    const hDummy = new THREE.Object3D();
+    hydrantPositions.forEach((hp, idx) => {
+      hDummy.position.set(hp.x, 0.14, hp.z);
+      hDummy.rotation.set(0, idx * 1.1, 0);
+      hDummy.scale.setScalar(1.0);
+      hDummy.updateMatrix();
+      hydInst.setMatrixAt(idx, hDummy.matrix);
+    });
+    hydInst.instanceMatrix.needsUpdate = true;
+    hydInst.computeBoundingSphere();
+    parent.add(hydInst);
   }
 
   // 2. Instanced Dirt Marks & Oil Grime Decals along roads, gutters, & alleyways
@@ -3123,6 +3231,9 @@ export function buildHeroCity(
     pedestrianCount: livingCity.pedestrianCount,
     moodCounts: livingCity.moodCounts,
     update,
+    getNearestNpc: (pos, maxDist) => livingCity?.getNearestNpc(pos, maxDist) ?? null,
+    setConversingNpc: (npcId, pos) => livingCity?.setConversingNpc(npcId, pos),
+    setNpcMood: (npcId, mood) => livingCity?.setNpcMood(npcId, mood),
     dispose,
   };
 }

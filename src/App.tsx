@@ -63,6 +63,8 @@ const INITIAL_TELEMETRY: FlightTelemetry = {
   totalFloors: 1,
   floorLabel: '',
   nearPortal: null,
+  nearNpc: null,
+  activeDialogue: null,
   realm: 'city',
   infiniteBiome: 'Manhattan Core',
   cosmicLayer: 1,
@@ -205,6 +207,18 @@ export default function App() {
     engineRef.current?.resetCameraToDestination(destination);
   }, [destination]);
 
+  const handleTalkToNearestNpc = useCallback(() => {
+    engineRef.current?.startDialogueWithNearestNpc();
+  }, []);
+
+  const handleSelectDialogueChoice = useCallback((choiceId: string) => {
+    engineRef.current?.selectDialogueChoice(choiceId);
+  }, []);
+
+  const handleCloseDialogue = useCallback(() => {
+    engineRef.current?.closeDialogue();
+  }, []);
+
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#070b14]">
       <div
@@ -235,6 +249,9 @@ export default function App() {
         onToggleVR={handleToggleVR}
         onResetCamera={handleResetCamera}
         onDismissVrNotice={() => setVrNotice(null)}
+        onTalkToNearestNpc={handleTalkToNearestNpc}
+        onSelectDialogueChoice={handleSelectDialogueChoice}
+        onCloseDialogue={handleCloseDialogue}
       />
     </main>
   );

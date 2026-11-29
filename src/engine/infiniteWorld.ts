@@ -567,8 +567,9 @@ export function createInfiniteWorld(
     const halfW = width * 0.5;
     const skirtW = halfW + 3.2;
     const postPositions: Array<{ x: number; y: number; z: number }> = [];
-    let shorelineHit: { x: number; y: number; z: number } | null = null;
+    const pierPositions: Array<{ x: number; yTop: number; z: number }> = [];
     let validRunVerts = 0;
+    let prevDeckY = 0;
 
     for (let s = 0; s <= segs; s++) {
       const t = s / segs;
@@ -579,10 +580,22 @@ export function createInfiniteWorld(
       const czWorld = axis === 'z' ? wz0 + alongLocal : wz0 + lat;
 
       const hCenterRaw = sampleInfiniteGroundHeight(cxWorld, czWorld);
-      if (hCenterRaw < 0.34) {
-        if (validRunVerts >= 2 && !shorelineHit) {
-          shorelineHit = { x: cxWorld, y: Math.max(0.4, hCenterRaw), z: czWorld };
-        }
+      const localBiome = sampleInfiniteBiome(cxWorld, czWorld);
+
+      // True open ocean check (water level is -2.0; urban hubs sit at 0.0..0.3m dry land!)
+      // Never stop abruptly on dry plains, and NEVER drape vertical roads down sheer Grand Canyon gorge cliffs!
+      const isDeepOcean = hCenterRaw < -1.25;
+      const isCanyonCliff = localBiome === 'canyon' && hCenterRaw < 162;
+
+      const stepCheck = (endAlong - startAlong) / segs;
+      const aheadAlong = worldAlong + Math.max(8, stepCheck * 0.5);
+      const latAhead = getGlobalCorridorOffset(aheadAlong, corridorIdx);
+      const axCheck = axis === 'z' ? wx0 + latAhead : aheadAlong;
+      const azCheck = axis === 'z' ? aheadAlong : wz0 + latAhead;
+      const hAheadRaw = sampleInfiniteGroundHeight(axCheck, azCheck);
+      const slopeRatio = Math.abs(hAheadRaw - hCenterRaw) / Math.max(6, Math.abs(aheadAlong - worldAlong));
+
+      if (isDeepOcean || isCanyonCliff || slopeRatio > 0.42) {
         validRunVerts = 0;
         continue;
       }
@@ -604,9 +617,23 @@ export function createInfiniteWorld(
       const rx = cxWorld + perpX * halfW;
       const rz = czWorld + perpZ * halfW;
 
-      const hDeckCenter = sampleRoadDeckHeight(cxWorld, czWorld, worldAlong, corridorIdx);
-      const hL = Math.max(hDeckCenter - 0.12, sampleInfiniteGroundHeight(lx, lz) + 0.58);
-      const hR = Math.max(hDeckCenter - 0.12, sampleInfiniteGroundHeight(rx, rz) + 0.58);
+      // Cross narrow shallow inlets cleanly on an elevated causeway deck (min deck Y = 1.4m above water)
+      const isBridgeSpan = hCenterRaw < 0.05;
+      const rawDeck = isBridgeSpan
+        ? Math.max(1.65, sampleRoadDeckHeight(cxWorld, czWorld, worldAlong, corridorIdx))
+        : sampleRoadDeckHeight(cxWorld, czWorld, worldAlong, corridorIdx);
+      // Smooth maximum grade change per segment so roads never form jagged spikes
+      const hDeckCenter = validRunVerts > 0
+        ? THREE.MathUtils.clamp(rawDeck, prevDeckY - 6.5, prevDeckY + 6.5)
+        : rawDeck;
+      prevDeckY = hDeckCenter;
+
+      const hL = isBridgeSpan
+        ? hDeckCenter
+        : Math.max(hDeckCenter - 0.12, sampleInfiniteGroundHeight(lx, lz) + 0.56);
+      const hR = isBridgeSpan
+        ? hDeckCenter
+        : Math.max(hDeckCenter - 0.12, sampleInfiniteGroundHeight(rx, rz) + 0.56);
       // Slight elevation bias between N-S and E-W decks prevents intersection Z-fighting
       const axisLift = axis === 'z' ? 0.05 : 0.0;
       const yL = hL + axisLift;
@@ -624,11 +651,12 @@ export function createInfiniteWorld(
       const srx = cxWorld + perpX * skirtW;
       const srz = czWorld + perpZ * skirtW;
       const sBase = skirtPos.length / 3;
+      const skirtDrop = isBridgeSpan ? 1.15 : 2.8;
       skirtPos.push(
-        slx, yL - 2.6, slz,
+        slx, yL - skirtDrop, slz,
         lx, yL - 0.02, lz,
         rx, yR - 0.02, rz,
-        srx, yR - 2.6, srz
+        srx, yR - skirtDrop, srz
       );
       skirtNorm.push(-perpX, 0.5, -perpZ, 0, 1, 0, 0, 1, 0, perpX, 0.5, perpZ);
       skirtUv.push(0, vCoord, 0.25, vCoord, 0.75, vCoord, 1, vCoord);
@@ -644,11 +672,14 @@ export function createInfiniteWorld(
       }
       validRunVerts++;
 
-      if (isMountainPath && s % 2 === 0) {
+      if ((isMountainPath || isBridgeSpan) && s % 2 === 0) {
         postPositions.push(
           { x: lx - perpX * 0.45, y: yL, z: lz - perpZ * 0.45 },
           { x: rx + perpX * 0.45, y: yR, z: rz + perpZ * 0.45 }
         );
+      }
+      if (isBridgeSpan && s % 3 === 0) {
+        pierPositions.push({ x: cxWorld, yTop: (yL + yR) * 0.5, z: czWorld });
       }
     }
 
@@ -690,23 +721,19 @@ export function createInfiniteWorld(
       cg.add(posts);
     }
 
-    // Coastal Sandy Beach & Overlook wherever a highway reaches the ocean shore!
-    if (shorelineHit) {
-      const beachGeo = new THREE.CylinderGeometry(24, 28, 0.45, 14);
-      disposableGeos.push(beachGeo);
-      const beachPad = new THREE.Mesh(beachGeo, beachSandMat);
-      beachPad.position.set(shorelineHit.x, shorelineHit.y + 0.04, shorelineHit.z);
-      cg.add(beachPad);
-
-      for (const ang of [-1.2, 0.4, 1.9]) {
-        const umb = new THREE.Mesh(new THREE.ConeGeometry(1.8, 0.7, 7), beachUmbMat);
-        umb.position.set(
-          shorelineHit.x + Math.cos(ang) * 16,
-          shorelineHit.y + 2.1,
-          shorelineHit.z + Math.sin(ang) * 16
-        );
-        cg.add(umb);
-      }
+    if (pierPositions.length > 0) {
+      const piers = new THREE.InstancedMesh(unitBox, embankmentMat, pierPositions.length);
+      pierPositions.forEach((pp, idx) => {
+        const pierH = Math.max(3.5, pp.yTop + 4.5);
+        dummy.position.set(pp.x, pp.yTop - pierH * 0.5 - 0.5, pp.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(2.4, pierH, 2.4);
+        dummy.updateMatrix();
+        piers.setMatrixAt(idx, dummy.matrix);
+      });
+      piers.instanceMatrix.needsUpdate = true;
+      piers.computeBoundingSphere();
+      cg.add(piers);
     }
   };
 
@@ -819,31 +846,36 @@ export function createInfiniteWorld(
     } else if (b === 'tundra') {
       out.set('#dce7f2').lerp(_tmpColA.set('#b8c7d8'), micro * 0.55);
     } else if (b === 'farmland') {
-      // Aerial patchwork crop field strips so flying fast & high looks like real agricultural country!
-      const plotHash = hash2(Math.floor(gx / 78), Math.floor(gz / 78));
-      const rowStripe = Math.sin((plotHash > 0.5 ? gx : gz) * 0.42) * 0.06;
-      if (plotHash < 0.32) out.set('#8c7a48');
-      else if (plotHash < 0.65) out.set('#58823c');
-      else out.set('#b59c54');
+      // Rich aerial patchwork crop fields (emerald pasture, golden wheat, plowed dark earth, clover!)
+      const plotHash = hash2(Math.floor(gx / 86), Math.floor(gz / 86));
+      const rowStripe = Math.sin((plotHash > 0.5 ? gx : gz) * 0.34) * 0.055;
+      if (plotHash < 0.26) out.set('#4c7c34');       // lush green pasture
+      else if (plotHash < 0.52) out.set('#668c3e');  // young meadow grass
+      else if (plotHash < 0.74) out.set('#b89a48');  // sunlit golden wheat field
+      else if (plotHash < 0.88) out.set('#6e553b');  // rich plowed loam soil
+      else out.set('#3d6b30');                       // deep clover hedgerow field
       out.offsetHSL(0, 0, rowStripe);
     } else if (b === 'megacity') {
-      out.set('#58606c').lerp(_tmpColA.set('#68707c'), micro * 0.45);
+      out.set('#535d6a').lerp(_tmpColA.set('#667280'), micro * 0.45);
     } else if (b === 'suburbs') {
-      out.set('#528044').lerp(_tmpColA.set('#6e8c52'), micro * 0.5);
+      out.set('#4b7b3e').lerp(_tmpColA.set('#648c4a'), micro * 0.55);
     } else if (b === 'forest') {
-      out.set('#3a6d36').lerp(_tmpColA.set('#4f8240'), micro * 0.65);
+      out.set('#356832').lerp(_tmpColA.set('#4b7e3c'), micro * 0.65);
     } else {
-      // Coastal sand transition near sea level
-      out.set('#d2bd92');
+      // Coastal sand & shallow shoal transition right at sea level
+      out.set('#cbb78d');
     }
 
-    // Smooth coastal shoreline sand blend near y = 0..4m everywhere
-    if (y < 3.6 && b !== 'megacity' && b !== 'tundra') {
-      const sandT = THREE.MathUtils.clamp((3.6 - y) / 4.2, 0, 1);
-      out.lerp(_tmpColB.set('#dec696'), sandT * 0.72);
+    // True coastal beach sand ONLY right at ocean shoreline (y < 0.55m, NEVER over dry inland plains or farmland!)
+    if (y < 0.55 && b !== 'megacity' && b !== 'tundra' && b !== 'farmland' && b !== 'suburbs') {
+      const sandT = THREE.MathUtils.clamp((0.55 - y) / 1.45, 0, 1);
+      out.lerp(_tmpColB.set('#d8c294'), sandT * 0.72);
+    } else if (y < -0.5 && b !== 'tundra') {
+      const shoalT = THREE.MathUtils.clamp((-0.5 - y) / 1.2, 0, 1);
+      out.lerp(_tmpColB.set('#c4b082'), shoalT * 0.8);
     }
-    // Natural aerial variation so NO flat solid-color patches exist anywhere!
-    out.offsetHSL((fine - 0.5) * 0.02, (micro - 0.5) * 0.06, (fine - 0.5) * 0.12);
+    // Natural multi-scale aerial variation so NO flat solid-color patches exist anywhere!
+    out.offsetHSL((fine - 0.5) * 0.025, (micro - 0.5) * 0.08, (fine - 0.5) * 0.14);
   };
 
   function buildHeightfieldMesh(
@@ -1194,44 +1226,60 @@ export function createInfiniteWorld(
         const bx = wx0 - 65 + (rand() - 0.5) * 40;
         const bz = wz0 + (rand() - 0.5) * 90;
         const by = sampleInfiniteGroundHeight(bx, bz);
-        const barnRot = (rand() - 0.5) * 0.35;
-        const barn = new THREE.Mesh(archetypes.gabledTownhouse, sharedMats.barnWood);
-        barn.position.set(bx, by - 0.3, bz);
-        barn.rotation.y = barnRot;
-        barn.scale.set(22, 13.5, 16);
-        cg.add(barn);
+        // Strictly verify 4-corner DRY solid farmland (fixes barns spawning submerged in ocean from screenshot 194726!)
+        const bc1 = sampleInfiniteGroundHeight(bx - 12, bz - 9);
+        const bc2 = sampleInfiniteGroundHeight(bx + 12, bz - 9);
+        const bc3 = sampleInfiniteGroundHeight(bx - 12, bz + 9);
+        const bc4 = sampleInfiniteGroundHeight(bx + 12, bz + 9);
+        const minBarnY = Math.min(by, bc1, bc2, bc3, bc4);
+        const maxBarnY = Math.max(by, bc1, bc2, bc3, bc4);
+        if (minBarnY >= 2.2 && maxBarnY - minBarnY < 3.2 && !isNearGlobalHighway(bx, bz, 22)) {
+          const barnRot = (rand() - 0.5) * 0.35;
+          const barn = new THREE.Mesh(archetypes.gabledTownhouse, sharedMats.barnWood);
+          barn.position.set(bx, minBarnY - 0.35, bz);
+          barn.rotation.y = barnRot;
+          barn.scale.set(22, 13.5, 16);
+          cg.add(barn);
 
-        // Warm lit doorway marker & enterable Barn / Farmhouse portal!
-        const doorMesh = new THREE.Mesh(unitBox, doorGlowMat);
-        doorMesh.position.set(bx + Math.sin(barnRot) * 8.1, by + 0.1, bz + Math.cos(barnRot) * 8.1);
-        doorMesh.rotation.y = barnRot;
-        doorMesh.scale.set(2.8, 3.2, 0.35);
-        cg.add(doorMesh);
+          // Warm lit doorway marker & enterable Barn / Farmhouse portal!
+          const doorMesh = new THREE.Mesh(unitBox, doorGlowMat);
+          doorMesh.position.set(bx + Math.sin(barnRot) * 8.1, minBarnY + 0.1, bz + Math.cos(barnRot) * 8.1);
+          doorMesh.rotation.y = barnRot;
+          doorMesh.scale.set(2.8, 3.2, 0.35);
+          cg.add(doorMesh);
 
-        portals.push({
-          id: 'barn',
-          label: `Timber Barn & Farmhouse #${(chunkSeedBase % 400) + 1}`,
-          worldPos: new THREE.Vector3(bx + Math.sin(barnRot) * 9.5, by + 1.8, bz + Math.cos(barnRot) * 9.5),
-          triggerRadius: 9.5,
-          seed: chunkSeedBase + 7,
-        });
+          portals.push({
+            id: 'barn',
+            label: `Timber Barn & Farmhouse #${(chunkSeedBase % 400) + 1}`,
+            worldPos: new THREE.Vector3(bx + Math.sin(barnRot) * 9.5, minBarnY + 1.8, bz + Math.cos(barnRot) * 9.5),
+            triggerRadius: 9.5,
+            seed: chunkSeedBase + 7,
+          });
+        }
       }
 
       const hayCount = 14;
       const hays = new THREE.InstancedMesh(hayCylGeo, sharedMats.hay, hayCount);
+      let hayPlaced = 0;
       for (let i = 0; i < hayCount; i++) {
         const hx = wx0 + (rand() - 0.5) * (CHUNK_SIZE - 45);
         const hz = wz0 + (rand() - 0.5) * (CHUNK_SIZE - 45);
         const hy = sampleInfiniteGroundHeight(hx, hz);
-        dummy.position.set(hx, hy + 1.35, hz);
+        // Never spawn hay bales floating in ocean water or on highways!
+        if (hy < 2.0 || isNearGlobalHighway(hx, hz, 14)) continue;
+        dummy.position.set(hx, hy + 1.32, hz);
         dummy.rotation.set(0, rand() * Math.PI, 0);
         dummy.scale.setScalar(0.9 + rand() * 0.25);
         dummy.updateMatrix();
-        hays.setMatrixAt(i, dummy.matrix);
+        hays.setMatrixAt(hayPlaced, dummy.matrix);
+        hayPlaced++;
       }
-      hays.instanceMatrix.needsUpdate = true;
-      hays.computeBoundingSphere();
-      cg.add(hays);
+      if (hayPlaced > 0) {
+        hays.count = hayPlaced;
+        hays.instanceMatrix.needsUpdate = true;
+        hays.computeBoundingSphere();
+        cg.add(hays);
+      }
     } else {
       // 'suburbs' or 'megacity' — Continuous stitched terrain mesh + crisp streets + enterable houses/offices!
       const isMega = biome === 'megacity';
@@ -1241,13 +1289,13 @@ export function createInfiniteWorld(
 
       const centerY = sampleInfiniteGroundHeight(wx0, wz0);
 
-      // Continuous connecting suburban avenues across EVERY urban chunk edge — ZERO abrupt cul-de-sac dead-ends!
+      // Continuous connecting suburban avenues across EVERY dry urban chunk edge — ZERO abrupt cul-de-sac dead-ends!
       const isGlobalZ = Math.abs(cx) % 2 === 0;
       const isGlobalX = Math.abs(cz) % 2 === 0;
-      if (!isGlobalZ && centerY > 0.35) {
+      if (!isGlobalZ && centerY > -0.6) {
         buildTerrainRoadRibbon(cg, disposableGeos, 'z', wx0, wz0, cx, 10.6, false, -CHUNK_SIZE * 0.5, CHUNK_SIZE * 0.5);
       }
-      if (!isGlobalX && centerY > 0.35) {
+      if (!isGlobalX && centerY > -0.6) {
         buildTerrainRoadRibbon(cg, disposableGeos, 'x', wx0, wz0, cz, 10.6, false, -CHUNK_SIZE * 0.5, CHUNK_SIZE * 0.5);
       }
 
@@ -1724,18 +1772,24 @@ export function createInfiniteWorld(
       const rightX = cosY;
       const rightZ = -sinY;
 
-      const chassisUp = 0.36 + c.height * 0.48;
-      dummy.position.set(wx + upX * chassisUp, cy + upY * chassisUp, wz + upZ * chassisUp);
+      // Exact flush-seated chassis & greenhouse cabin (chassis profile Y: 0..1, cabin Y: -0.04..0.96 -> ZERO gap!)
+      const chassisBaseY = 0.24;
+      dummy.position.set(wx + upX * chassisBaseY, cy + upY * chassisBaseY, wz + upZ * chassisBaseY);
       dummy.rotation.set(pitch, yaw, 0, 'YXZ');
       dummy.scale.set(c.width, c.height, c.length);
       dummy.updateMatrix();
       wChassisInst.setMatrixAt(i, dummy.matrix);
 
-      const cabH = c.height * 0.62;
-      const cabUp = 0.36 + c.height * 0.92 + cabH * 0.42;
-      dummy.position.set(wx + upX * cabUp, cy + upY * cabUp, wz + upZ * cabUp);
+      const cabH = c.height * 0.64;
+      const cabBaseY = chassisBaseY + c.height * 0.72;
+      const cabBack = -c.length * 0.05;
+      dummy.position.set(
+        wx + upX * cabBaseY + fwdX * cabBack,
+        cy + upY * cabBaseY + fwdY * cabBack,
+        wz + upZ * cabBaseY + fwdZ * cabBack
+      );
       dummy.rotation.set(pitch, yaw, 0, 'YXZ');
-      dummy.scale.set(c.width * 0.86, cabH, c.length * 0.52);
+      dummy.scale.set(c.width * 0.86, cabH, c.length * 0.54);
       dummy.updateMatrix();
       wCabinInst.setMatrixAt(i, dummy.matrix);
 

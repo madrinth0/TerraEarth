@@ -367,26 +367,68 @@ function createAlienOceanMaterial(
       uniform float uIsLava;
       uniform float uIsBio;
       varying vec3 vWorldPos;
-      void main() {
-        vec2 p = vWorldPos.xz * 0.025;
-        float w1 = sin(p.x * 1.7 + uTime * 1.1 + cos(p.y * 1.3 - uTime * 0.7));
-        float w2 = cos(p.y * 2.3 - uTime * 0.9 + sin(p.x * 2.1 + uTime * 0.6));
-        float wave = (w1 + w2) * 0.5;
-        float ripple = sin(p.x * 6.5 + p.y * 5.2 + uTime * 2.4) * 0.5 + 0.5;
 
-        vec3 viewDir = normalize(cameraPosition - vWorldPos);
-        float fresnel = pow(1.0 - max(viewDir.y, 0.0), 3.0);
-
-        vec3 col = uBaseColor * (0.78 + wave * 0.22);
-        if (uIsLava > 0.5) {
-          float crust = smoothstep(-0.15, 0.55, wave);
-          col = mix(vec3(0.12, 0.08, 0.07), mix(uBaseColor, vec3(1.0, 0.78, 0.25), ripple * 0.7), crust);
-        } else {
-          col = mix(col, uAccentColor * 1.15, fresnel * 0.55 + ripple * 0.14 * (0.4 + uIsBio));
-          float glint = pow(max(0.0, wave * 0.5 + 0.5) * ripple, 6.0);
-          col += vec3(0.95, 0.98, 1.0) * glint * (0.42 + uIsBio * 0.35);
+      float aoHash(vec2 p) {
+        p = fract(p * vec2(127.1, 311.7));
+        p += dot(p, p + 34.23);
+        return fract(p.x * p.y);
+      }
+      float aoNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(aoHash(i), aoHash(i + vec2(1.0, 0.0)), u.x),
+          mix(aoHash(i + vec2(0.0, 1.0)), aoHash(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+      float aoFbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.5;
+        mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+        for (int i = 0; i < 3; i++) {
+          v += a * aoNoise(p);
+          p = rot * p * 2.08 + vec2(11.3, 7.1);
+          a *= 0.5;
         }
-        float alpha = uIsLava > 0.5 ? 1.0 : clamp(0.82 + fresnel * 0.16, 0.8, 0.98);
+        return v;
+      }
+
+      void main() {
+        vec2 p = vWorldPos.xz * 0.018;
+        vec2 warp = vec2(
+          aoFbm(p + vec2(uTime * 0.04, -uTime * 0.03)),
+          aoFbm(p * 1.2 + vec2(-uTime * 0.035, uTime * 0.045) + 5.2)
+        );
+        float flow = aoFbm(p * 1.4 + warp * 2.1);
+        float fine = aoNoise(p * 5.2 + warp * 3.4 - uTime * 0.18);
+
+        vec3 toCam = cameraPosition - vWorldPos;
+        float dist = length(toCam);
+        vec3 viewDir = toCam / max(dist, 0.001);
+        float fresnel = pow(1.0 - max(viewDir.y, 0.0), 3.4);
+
+        vec3 col;
+        if (uIsLava > 0.5) {
+          // Organic domain-warped cooling basalt crust plates with incandescent glowing magma veins (ZERO checkerboard!)
+          float crack = 1.0 - abs(flow * 2.0 - 1.0);
+          float vein = smoothstep(0.58, 0.94, crack + (fine - 0.5) * 0.28);
+          float hotCore = smoothstep(0.82, 0.99, crack + fine * 0.22);
+          vec3 basaltCrust = vec3(0.08, 0.06, 0.065) * (0.72 + 0.55 * fine);
+          vec3 magmaRed = mix(vec3(0.75, 0.14, 0.03), uBaseColor * 1.2, 0.55);
+          vec3 magmaHot = vec3(1.0, 0.84, 0.34);
+          col = mix(basaltCrust, magmaRed, vein);
+          col = mix(col, magmaHot, hotCore);
+          // Distance atmospheric attenuation so far horizons blend cleanly
+          col = mix(col, vec3(0.28, 0.14, 0.10), smoothstep(900.0, 3400.0, dist) * 0.65);
+        } else {
+          vec3 deepCol = uBaseColor * (0.68 + flow * 0.42);
+          col = mix(deepCol, uAccentColor * 1.12, clamp(fresnel * 0.58 + fine * 0.14 * (0.4 + uIsBio), 0.0, 0.88));
+          float glint = pow(max(0.0, flow * fine), 4.5);
+          col += vec3(0.92, 0.97, 1.0) * glint * (0.36 + uIsBio * 0.42);
+        }
+        float alpha = uIsLava > 0.5 ? 1.0 : clamp(0.84 + fresnel * 0.14, 0.82, 0.98);
         gl_FragColor = vec4(col, alpha);
       }
     `,
@@ -2084,11 +2126,11 @@ export function createProceduralPlanetarySurface(
   const tmpC = new THREE.Color();
   const dummy = new THREE.Object3D();
 
-  // Seamless planetary surface textures — NEVER textures.concrete (fixes grid seams from screenshot 185927!)
+  // Seamless planetary surface textures + richer multi-scale world-space breakup (fixes white tiled ground in 194613!)
   const surfaceTex =
-    spec.biome === 'terrestrial' || spec.biome === 'bioluminescent'
+    spec.biome === 'terrestrial'
       ? textures.grass
-      : spec.biome === 'cryo' || spec.biome === 'crystalline'
+      : spec.biome === 'cryo' || spec.biome === 'crystalline' || spec.biome === 'bioluminescent'
         ? textures.mountainRock
         : textures.planetRegolith;
 
@@ -2099,26 +2141,42 @@ export function createProceduralPlanetarySurface(
     metalness: spec.biome === 'crystalline' ? 0.32 : 0.06,
   });
 
-  // Sculpted Multi-Part Biome Formations (Crystal Spire Clusters, Branching Alien Trees, Basalt Outcrops!)
-  const propGeo =
+  // Dual-archetype Alien Flora & Geology so exoplanets NEVER look like cloned identical mushrooms!
+  const propGeoA =
     spec.biome === 'crystalline' || spec.biome === 'cryo'
       ? buildCrystalClusterGeo()
       : spec.biome === 'bioluminescent' || spec.biome === 'terrestrial' || spec.biome === 'oceanic'
         ? buildAlienTreeGeo()
         : buildBasaltOutcropGeo();
 
+  const propGeoB =
+    spec.biome === 'bioluminescent'
+      ? buildCrystalClusterGeo()
+      : spec.biome === 'volcanic'
+        ? buildCrystalClusterGeo()
+        : buildBasaltOutcropGeo();
+
   const glowingProp = spec.biome === 'crystalline' || spec.biome === 'bioluminescent' || spec.biome === 'volcanic';
-  const propMat = new THREE.MeshStandardMaterial({
+  const propMatA = new THREE.MeshStandardMaterial({
     map:
       spec.biome === 'bioluminescent' || spec.biome === 'terrestrial' || spec.biome === 'oceanic'
         ? textures.foliage
         : textures.mountainRock,
-    color: spec.biome === 'volcanic' ? '#4a3a37' : spec.surfaceAccentHex,
+    color: spec.biome === 'volcanic' ? '#3d302d' : spec.surfaceAccentHex,
     emissive: glowingProp ? spec.surfaceAccentHex : '#000000',
     emissiveIntensity:
-      spec.biome === 'bioluminescent' ? 0.72 : spec.biome === 'crystalline' ? 0.48 : spec.biome === 'volcanic' ? 0.25 : 0,
-    roughness: spec.biome === 'crystalline' || spec.biome === 'cryo' ? 0.2 : 0.78,
-    metalness: spec.biome === 'crystalline' ? 0.48 : 0.1,
+      spec.biome === 'bioluminescent' ? 0.62 : spec.biome === 'crystalline' ? 0.44 : spec.biome === 'volcanic' ? 0.16 : 0,
+    roughness: spec.biome === 'crystalline' || spec.biome === 'cryo' ? 0.22 : 0.8,
+    metalness: spec.biome === 'crystalline' ? 0.45 : 0.1,
+  });
+
+  const propMatB = new THREE.MeshStandardMaterial({
+    map: textures.mountainRock,
+    color: spec.biome === 'bioluminescent' ? '#3b2459' : spec.biome === 'volcanic' ? '#241d1c' : spec.surfaceSecondaryHex,
+    emissive: spec.biome === 'bioluminescent' ? '#a855f7' : spec.biome === 'volcanic' ? '#ea580c' : '#000000',
+    emissiveIntensity: spec.biome === 'bioluminescent' ? 0.38 : spec.biome === 'volcanic' ? 0.22 : 0,
+    roughness: 0.72,
+    metalness: 0.18,
   });
 
   const alienObsidianMat = new THREE.MeshStandardMaterial({
@@ -2155,7 +2213,7 @@ export function createProceduralPlanetarySurface(
     const wx0 = cx * CHUNK_SIZE;
     const wz0 = cz * CHUNK_SIZE;
 
-    const geo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, 24, 24);
+    const geo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, 28, 28);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position as THREE.BufferAttribute;
     const uv = geo.attributes.uv as THREE.BufferAttribute;
@@ -2166,20 +2224,35 @@ export function createProceduralPlanetarySurface(
       const gz = wz0 + pos.getZ(i);
       const y = sampleHeight(gx, gz);
       pos.setY(i, y);
-      // Continuous world-space UVs => ZERO grid seams across chunk boundaries!
-      uv.setXY(i, gx * 0.016, gz * 0.016);
+      // Continuous non-repeating world-space UVs with subtle diagonal scale => ZERO grid seams!
+      uv.setXY(i, gx * 0.0085 + gz * 0.002, gz * 0.0085 - gx * 0.002);
 
-      const moisture = planetFbm(gx * 0.0009 + 19.4, gz * 0.0009 - 11.2, spec.seed + 313, 2);
+      const moisture = planetFbm(gx * 0.0014 + 19.4, gz * 0.0014 - 11.2, spec.seed + 313, 3);
+      const vein = planetFbm(gx * 0.0045 - 7.1, gz * 0.0045 + 3.8, spec.seed + 419, 2);
       const hT = THREE.MathUtils.clamp((y + 14) / 68, 0, 1);
-      tmpC.copy(cPrim).lerp(cSec, THREE.MathUtils.clamp(hT * 0.78 + (1 - moisture) * 0.35, 0, 1));
-      if (spec.hasWater && y < spec.waterLevel + 3.8) {
-        tmpC.lerp(cBeach, 0.65);
-      } else if (y > 42) {
-        tmpC.lerp(
-          spec.biome === 'terrestrial' || spec.biome === 'cryo' ? cSnow : cAcc,
-          THREE.MathUtils.clamp((y - 42) / 38, 0, 0.72)
-        );
+
+      if (spec.biome === 'bioluminescent') {
+        // Rich dark alien moss, violet-indigo basalt soil, and glowing turquoise spore veins (NOT flat white!)
+        tmpC.set('#1a243b').lerp(cSec, THREE.MathUtils.clamp(hT * 0.65 + (1 - moisture) * 0.35, 0, 1));
+        if (vein > 0.58) tmpC.lerp(cAcc, (vein - 0.58) * 1.45);
+      } else if (spec.biome === 'volcanic') {
+        // Stratified dark charcoal basalt & rust-ash plains with glowing sulfur/ember ridges
+        tmpC.set('#282220').lerp(cPrim, THREE.MathUtils.clamp(hT * 0.72 + vein * 0.32, 0, 1));
+        if (spec.hasWater && y < spec.waterLevel + 3.2) {
+          tmpC.lerp(new THREE.Color('#4a1f14'), 0.65);
+        }
+      } else {
+        tmpC.copy(cPrim).lerp(cSec, THREE.MathUtils.clamp(hT * 0.75 + (1 - moisture) * 0.35, 0, 1));
+        if (spec.hasWater && y < spec.waterLevel + 3.5) {
+          tmpC.lerp(cBeach, 0.58);
+        } else if (y > 42) {
+          tmpC.lerp(
+            spec.biome === 'terrestrial' || spec.biome === 'cryo' ? cSnow : cAcc,
+            THREE.MathUtils.clamp((y - 42) / 38, 0, 0.72)
+          );
+        }
       }
+      tmpC.offsetHSL((vein - 0.5) * 0.04, 0, (vein - 0.5) * 0.16);
       colArr[i * 3] = tmpC.r;
       colArr[i * 3 + 1] = tmpC.g;
       colArr[i * 3 + 2] = tmpC.b;
@@ -2193,30 +2266,56 @@ export function createProceduralPlanetarySurface(
     cg.add(terrain);
 
     const cRand = seededRand((Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663) ^ spec.seed) >>> 0);
-    const propCount = Math.round(14 + spec.floraDensity * 18);
-    const inst = new THREE.InstancedMesh(propGeo, propMat, propCount);
-    let placed = 0;
-    for (let i = 0; i < propCount; i++) {
+    const propCountA = Math.round(11 + spec.floraDensity * 14);
+    const propCountB = Math.round(8 + spec.floraDensity * 9);
+    const instA = new THREE.InstancedMesh(propGeoA, propMatA, propCountA);
+    const instB = new THREE.InstancedMesh(propGeoB, propMatB, propCountB);
+
+    let placedA = 0;
+    for (let i = 0; i < propCountA; i++) {
       const px = wx0 + (cRand() - 0.5) * (CHUNK_SIZE - 24);
       const pz = wz0 + (cRand() - 0.5) * (CHUNK_SIZE - 24);
       if (Math.hypot(px, pz) < 84) continue;
       const py = sampleHeight(px, pz);
-      if (spec.hasWater && py < spec.waterLevel + 1.2) continue;
-      const s = 0.55 + cRand() * 1.4;
-      dummy.position.set(px, py - 0.55, pz);
-      dummy.rotation.set((cRand() - 0.5) * 0.16, cRand() * Math.PI * 2, (cRand() - 0.5) * 0.16);
-      dummy.scale.set(s, s * (0.85 + cRand() * 0.55), s);
+      if (spec.hasWater && py < spec.waterLevel + 1.4) continue;
+      const s = 0.52 + cRand() * 1.45;
+      dummy.position.set(px, py - 0.65, pz);
+      dummy.rotation.set((cRand() - 0.5) * 0.22, cRand() * Math.PI * 2, (cRand() - 0.5) * 0.22);
+      dummy.scale.set(s * (0.75 + cRand() * 0.5), s * (0.75 + cRand() * 0.72), s * (0.75 + cRand() * 0.5));
       dummy.updateMatrix();
-      inst.setMatrixAt(placed, dummy.matrix);
-      tmpC.set('#ffffff').offsetHSL((cRand() - 0.5) * 0.08, (cRand() - 0.5) * 0.1, (cRand() - 0.5) * 0.2);
-      inst.setColorAt(placed, tmpC);
-      placed++;
+      instA.setMatrixAt(placedA, dummy.matrix);
+      tmpC.set('#ffffff').offsetHSL((cRand() - 0.5) * 0.14, (cRand() - 0.5) * 0.14, (cRand() - 0.5) * 0.24);
+      instA.setColorAt(placedA, tmpC);
+      placedA++;
     }
-    inst.count = placed;
-    inst.instanceMatrix.needsUpdate = true;
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-    inst.computeBoundingSphere();
-    cg.add(inst);
+    instA.count = placedA;
+    instA.instanceMatrix.needsUpdate = true;
+    if (instA.instanceColor) instA.instanceColor.needsUpdate = true;
+    instA.computeBoundingSphere();
+    cg.add(instA);
+
+    let placedB = 0;
+    for (let i = 0; i < propCountB; i++) {
+      const px = wx0 + (cRand() - 0.5) * (CHUNK_SIZE - 26);
+      const pz = wz0 + (cRand() - 0.5) * (CHUNK_SIZE - 26);
+      if (Math.hypot(px, pz) < 86) continue;
+      const py = sampleHeight(px, pz);
+      if (spec.hasWater && py < spec.waterLevel + 1.4) continue;
+      const s = 0.48 + cRand() * 1.35;
+      dummy.position.set(px, py - 0.55, pz);
+      dummy.rotation.set((cRand() - 0.5) * 0.24, cRand() * Math.PI * 2, (cRand() - 0.5) * 0.24);
+      dummy.scale.set(s * (0.8 + cRand() * 0.45), s * (0.7 + cRand() * 0.85), s * (0.8 + cRand() * 0.45));
+      dummy.updateMatrix();
+      instB.setMatrixAt(placedB, dummy.matrix);
+      tmpC.set('#ffffff').offsetHSL((cRand() - 0.5) * 0.12, 0, (cRand() - 0.5) * 0.22);
+      instB.setColorAt(placedB, tmpC);
+      placedB++;
+    }
+    instB.count = placedB;
+    instB.instanceMatrix.needsUpdate = true;
+    if (instB.instanceColor) instB.instanceColor.needsUpdate = true;
+    instB.computeBoundingSphere();
+    cg.add(instB);
 
     if (hasAliens && cRand() < 0.38) {
       const ax = wx0 + (cRand() - 0.5) * 160;
@@ -2507,8 +2606,10 @@ export function createProceduralPlanetarySurface(
         ch.geo.dispose();
       }
       chunks.clear();
-      propGeo.dispose();
-      propMat.dispose();
+      propGeoA.dispose();
+      propGeoB.dispose();
+      propMatA.dispose();
+      propMatB.dispose();
       terrainMat.dispose();
       alienObsidianMat.dispose();
       alienGlowMat.dispose();

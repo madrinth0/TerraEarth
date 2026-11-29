@@ -401,14 +401,104 @@ export function createAtmosphereSystem(
   waterMesh.renderOrder = 1;
   group.add(waterMesh);
 
-  // ==================== REALISTIC VOLUMETRIC 3D MULTI-LAYER CLOUD SYSTEM ====================
+  // ==================== REALISTIC SOFT VOLUMETRIC 3D MULTI-LAYER CLOUD SYSTEM ====================
   const MAX_CLOUDS = 165;
   const cloudGeo = createVolumetricCloudGeometry(314);
-  const cloudMat = new THREE.MeshLambertMaterial({
-    vertexColors: true,
+  const cloudUniforms = {
+    uSunDir: { value: new THREE.Vector3(0.6, 0.22, 0.75).normalize() },
+    uCloudTopColor: { value: new THREE.Color('#fffaf2') },
+    uCloudBaseColor: { value: new THREE.Color('#7f94b2') },
+    uFogColor: { value: new THREE.Color('#c89c7e') },
+    uOpacity: { value: 0.84 },
+    uNightFactor: { value: 0.1 },
+  };
+  const cloudMat = new THREE.ShaderMaterial({
+    uniforms: cloudUniforms,
+    vertexShader: /* glsl */ `
+      attribute vec3 color;
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      varying vec3 vColor;
+      varying float vLocalY;
+      void main() {
+        vColor = color;
+        vLocalY = position.y;
+        vec4 wp = vec4(position, 1.0);
+        vec3 wn = normal;
+        #ifdef USE_INSTANCING
+          wp = instanceMatrix * wp;
+          wn = mat3(instanceMatrix) * wn;
+        #endif
+        wp = modelMatrix * wp;
+        vWorldPos = wp.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * wn);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uSunDir;
+      uniform vec3 uCloudTopColor;
+      uniform vec3 uCloudBaseColor;
+      uniform vec3 uFogColor;
+      uniform float uOpacity;
+      uniform float uNightFactor;
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      varying vec3 vColor;
+      varying float vLocalY;
+
+      float cHash(vec3 p) {
+        p = fract(p * 0.3183099 + 0.1);
+        p *= 17.0;
+        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+      }
+      float cNoise(vec3 x) {
+        vec3 i = floor(x);
+        vec3 f = fract(x);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(mix(cHash(i), cHash(i + vec3(1,0,0)), f.x),
+              mix(cHash(i + vec3(0,1,0)), cHash(i + vec3(1,1,0)), f.x), f.y),
+          mix(mix(cHash(i + vec3(0,0,1)), cHash(i + vec3(1,0,1)), f.x),
+              mix(cHash(i + vec3(0,1,1)), cHash(i + vec3(1,1,1)), f.x), f.y),
+          f.z
+        );
+      }
+
+      void main() {
+        vec3 N = normalize(vWorldNormal);
+        vec3 toCam = cameraPosition - vWorldPos;
+        float dist = length(toCam);
+        vec3 V = toCam / max(dist, 0.001);
+        vec3 L = normalize(uSunDir);
+
+        // Soft wispy 3D noise puff breakup so clouds never look like hard clay rocks!
+        float wisp = cNoise(vWorldPos * 0.014) * 0.65 + cNoise(vWorldPos * 0.036) * 0.35;
+        float ndotv = abs(dot(N, V));
+        float softEdge = smoothstep(0.06, 0.68, ndotv + (wisp - 0.5) * 0.36);
+
+        // Wrapped solar lighting + forward-scattering silver lining
+        float sunWrap = clamp(dot(N, L) * 0.55 + 0.55, 0.0, 1.0);
+        float forwardScatter = pow(clamp(dot(-V, L), 0.0, 1.0), 5.0) * (1.0 - uNightFactor * 0.9) * 0.55;
+        float heightGrad = clamp((vLocalY + 0.35) * 0.85, 0.0, 1.0);
+
+        vec3 baseShade = mix(uCloudBaseColor, uCloudTopColor, clamp(heightGrad * 0.62 + sunWrap * 0.48, 0.0, 1.0));
+        baseShade *= mix(0.86, 1.08, vColor.r * 0.6 + wisp * 0.4);
+        baseShade += uCloudTopColor * forwardScatter * (0.45 + 0.55 * (1.0 - ndotv));
+
+        // Seamless distance horizon dissolve
+        float distFade = smoothstep(2850.0, 1550.0, dist) * smoothstep(25.0, 95.0, dist);
+        float fogMix = smoothstep(750.0, 2650.0, dist) * 0.72;
+        vec3 col = mix(baseShade, uFogColor, fogMix);
+
+        float alpha = uOpacity * softEdge * distFade;
+        if (alpha < 0.015) discard;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
     transparent: true,
-    opacity: 0.88,
-    depthWrite: true,
+    depthWrite: false,
+    fog: false,
   });
   const cloudGroup = new THREE.InstancedMesh(cloudGeo, cloudMat, MAX_CLOUDS);
   cloudGroup.frustumCulled = false;
@@ -572,23 +662,38 @@ export function createAtmosphereSystem(
     waterUniforms.uWaveScale.value = isStorm ? 2.15 : isRain ? 1.48 : isOvercast ? 1.2 : 1.0;
 
     const nightF = skyUniforms.uNightFactor.value;
+    cloudUniforms.uNightFactor.value = nightF;
+    cloudUniforms.uSunDir.value.copy(_sunVec);
+    cloudUniforms.uFogColor.value.copy(_fogCol);
     if (isStorm) {
-      _cloudTint.set('#475569').lerp(new THREE.Color('#1e293b'), nightF);
-      cloudMat.opacity = 0.95;
+      _cloudTint.set('#5b6a80').lerp(new THREE.Color('#1e293b'), nightF);
+      cloudUniforms.uCloudTopColor.value.copy(_cloudTint).multiplyScalar(1.12);
+      cloudUniforms.uCloudBaseColor.value.set('#283344').lerp(new THREE.Color('#0f172a'), nightF);
+      cloudUniforms.uOpacity.value = 0.9;
     } else if (isRain || isOvercast) {
-      _cloudTint.set('#8492a6').lerp(new THREE.Color('#283344'), nightF);
-      cloudMat.opacity = 0.92;
+      _cloudTint.set('#9aa8bc').lerp(new THREE.Color('#283344'), nightF);
+      cloudUniforms.uCloudTopColor.value.copy(_cloudTint).multiplyScalar(1.08);
+      cloudUniforms.uCloudBaseColor.value.set('#55657c').lerp(new THREE.Color('#151f30'), nightF);
+      cloudUniforms.uOpacity.value = 0.84;
     } else if (isFog) {
-      _cloudTint.set('#cbd5e1').lerp(new THREE.Color('#334155'), nightF);
-      cloudMat.opacity = 0.84;
+      _cloudTint.set('#dce5f0').lerp(new THREE.Color('#334155'), nightF);
+      cloudUniforms.uCloudTopColor.value.copy(_cloudTint);
+      cloudUniforms.uCloudBaseColor.value.set('#9bb0c7').lerp(new THREE.Color('#1e293b'), nightF);
+      cloudUniforms.uOpacity.value = 0.74;
     } else if (isSand) {
-      _cloudTint.set('#d9b582').lerp(new THREE.Color('#4a3c28'), nightF);
-      cloudMat.opacity = 0.78;
+      _cloudTint.set('#e5c393').lerp(new THREE.Color('#4a3c28'), nightF);
+      cloudUniforms.uCloudTopColor.value.copy(_cloudTint);
+      cloudUniforms.uCloudBaseColor.value.set('#a8865c').lerp(new THREE.Color('#292014'), nightF);
+      cloudUniforms.uOpacity.value = 0.7;
     } else {
-      _cloudTint.copy(_horizon).lerp(new THREE.Color('#ffffff'), 0.62 * (1 - nightF));
-      cloudMat.opacity = THREE.MathUtils.lerp(0.88, 0.36, nightF);
+      _cloudTint.copy(_horizon).lerp(new THREE.Color('#ffffff'), 0.72 * (1 - nightF));
+      cloudUniforms.uCloudTopColor.value.copy(_cloudTint);
+      cloudUniforms.uCloudBaseColor.value
+        .copy(_zenith)
+        .lerp(new THREE.Color('#8ea5c4'), 0.62 * (1 - nightF))
+        .lerp(new THREE.Color('#10192b'), nightF);
+      cloudUniforms.uOpacity.value = THREE.MathUtils.lerp(0.82, 0.34, nightF);
     }
-    cloudMat.color.copy(_cloudTint);
   };
 
   const updateConfig = (config: AtmosphereConfig, urbanUniforms: UrbanShaderUniforms) => {

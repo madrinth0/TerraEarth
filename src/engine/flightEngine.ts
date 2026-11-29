@@ -13,7 +13,9 @@ import type {
   FlightTelemetry,
   GameMode,
   InteriorArchetype,
+  NearNpcInfo,
   NearPortalInfo,
+  NpcDialogueSession,
   PerformanceProfile,
   PlanetId,
   ProceduralPlanetSpec,
@@ -42,6 +44,13 @@ import {
   type InfiniteWorldHandle,
 } from './infiniteWorld';
 import { createInteriorScene, type InteriorSceneHandle } from './interiors';
+import type { NearestNpcSnapshot } from './livingCity';
+import {
+  advanceNpcDialogue,
+  createNpcDialogueRuntime,
+  getNpcPersona,
+  type NpcDialogueRuntimeState,
+} from './npcDialogue';
 import {
   createProceduralTextureBundle,
   type ProceduralTextureBundle,
@@ -51,6 +60,7 @@ import {
   syncUrbanShaderUniforms,
   type UrbanShaderUniforms,
 } from './urbanShader';
+import { VrDialoguePanel } from './vrDialoguePanel';
 import { VrInteractiveMenu } from './vrMenu';
 import {
   createWildlifeSystem,
@@ -209,10 +219,16 @@ export class TerraFlightEngine {
     collected: boolean;
   }> = [];
 
-  // WebXR Controllers, Interactive 3D In-VR Menu, Wrist HUD & Comfort Vignette
+  // WebXR Controllers, Interactive 3D In-VR Menu, VR Dialogue Panel, Wrist HUD & Comfort Vignette
   private controller0: THREE.Group;
   private controller1: THREE.Group;
   private vrMenu: VrInteractiveMenu;
+  private vrDialoguePanel: VrDialoguePanel;
+  private nearNpcSnapshot: NearestNpcSnapshot | null = null;
+  private nearNpcInfo: NearNpcInfo | null = null;
+  private activeDialogueRuntime: NpcDialogueRuntimeState | null = null;
+  private activeDialogueSession: NpcDialogueSession | null = null;
+  private dialogueToggleCooldown = 0;
   private wristCtx: CanvasRenderingContext2D;
   private wristTexture: THREE.CanvasTexture;
   private wristPanel: THREE.Mesh;
@@ -416,6 +432,13 @@ export class TerraFlightEngine {
     });
     this.flightRig.add(this.vrMenu.group);
 
+    this.vrDialoguePanel = new VrDialoguePanel(
+      this.renderer.capabilities.getMaxAnisotropy(),
+      (choiceId) => this.selectDialogueChoice(choiceId),
+      () => this.closeDialogue()
+    );
+    this.flightRig.add(this.vrDialoguePanel.group);
+
     const wrist = this.buildWristHud();
     this.wristCtx = wrist.ctx;
     this.wristTexture = wrist.texture;
@@ -541,9 +564,15 @@ export class TerraFlightEngine {
     ctx.fillText(`ALT ${Math.round(alt)}m`, 20, 74);
     ctx.fillText(`SPD ${Math.round(spd)}km/h`, 204, 74);
 
-    ctx.fillStyle = '#94a3b8';
+    ctx.fillStyle = this.nearNpcInfo && !this.activeDialogueSession ? '#38bdf8' : '#94a3b8';
     ctx.font = '500 17px monospace';
-    ctx.fillText(`HDG ${Math.round(hdg)}° · SIZE ${this.vrConfig.playerScale.toFixed(1)}x`, 20, 112);
+    ctx.fillText(
+      this.nearNpcInfo && !this.activeDialogueSession
+        ? `A-BTN: TALK TO ${this.nearNpcInfo.name.split(' ')[0].toUpperCase()}`
+        : `HDG ${Math.round(hdg)}° · SIZE ${this.vrConfig.playerScale.toFixed(1)}x`,
+      20,
+      112
+    );
 
     // Interactive Clickable Wrist Button Badge ("OPEN FULL VR MENU" — click with Right laser or press X/Y/Grip!)
     ctx.fillStyle = this.vrMenu.isOpen ? '#38bdf8' : '#f59e0b';
@@ -610,6 +639,9 @@ export class TerraFlightEngine {
   }
 
   private unmountHeroHub(): void {
+    this.closeDialogue();
+    this.nearNpcSnapshot = null;
+    this.nearNpcInfo = null;
     if (this.heroCity) {
       this.heroRoot.remove(this.heroCity.group);
       this.heroCity.dispose();
@@ -677,7 +709,72 @@ export class TerraFlightEngine {
   }
 
   public toggleVrMenu(): void {
+    if (!this.vrMenu.isOpen && this.vrDialoguePanel.isOpen) {
+      this.vrDialoguePanel.close();
+    }
     this.vrMenu.toggle(this.camera, this.flightRig);
+  }
+
+  // ==================== WALKABLE NPC DIALOGUE SYSTEM (DESKTOP + QUEST 3 VR) ====================
+
+  public startDialogueWithNearestNpc(): boolean {
+    if (this.activeInterior !== 'none' || !this.heroCity || !this.nearNpcSnapshot) {
+      return false;
+    }
+    const snap = this.nearNpcSnapshot;
+    const destId = this.loadedHubId ?? this.destination.id;
+    const { runtime, session } = createNpcDialogueRuntime({
+      destinationId: destId,
+      cityLabel: this.destination.name,
+      npcId: snap.npcId,
+      archetype: snap.archetype,
+      mood: snap.mood,
+      wasBumped: snap.wasBumped,
+      weatherLabel: this.activeWeatherLabel,
+      timeOfDay: this.atmosphereConfig.preset,
+    });
+
+    this.activeDialogueRuntime = runtime;
+    this.activeDialogueSession = session;
+    this.heroCity.setConversingNpc(snap.npcId, this._localHeroPos);
+
+    if (this.xrSession) {
+      if (this.vrMenu.isOpen) this.vrMenu.close();
+      this.vrDialoguePanel.open(this.camera, this.flightRig, session);
+    }
+
+    this.telemetryAccum = 1.0;
+    return true;
+  }
+
+  public selectDialogueChoice(choiceId: string): void {
+    if (!this.activeDialogueRuntime || !this.activeDialogueSession) return;
+    const npcId = this.activeDialogueSession.npcId;
+    const { session, moodChange } = advanceNpcDialogue(this.activeDialogueRuntime, choiceId);
+
+    if (moodChange && this.heroCity) {
+      this.heroCity.setNpcMood(npcId, moodChange);
+    }
+
+    if (!session) {
+      this.closeDialogue();
+      return;
+    }
+
+    this.activeDialogueSession = session;
+    this.vrDialoguePanel.syncSession(session);
+    this.telemetryAccum = 1.0;
+  }
+
+  public closeDialogue(): void {
+    if (!this.activeDialogueSession && !this.activeDialogueRuntime && !this.vrDialoguePanel.isOpen) {
+      return;
+    }
+    this.activeDialogueRuntime = null;
+    this.activeDialogueSession = null;
+    this.heroCity?.setConversingNpc(null);
+    this.vrDialoguePanel.close();
+    this.telemetryAccum = 1.0;
   }
 
   // ==================== FLY-TO-DOOR BUILDING ENTRY & MULTI-FLOOR TRAVERSAL ====================
@@ -685,6 +782,7 @@ export class TerraFlightEngine {
   public enterInterior(type: InteriorArchetype, seed = 1, label?: string): void {
     const nextLabel = label ?? null;
     if (this.activeInterior === type && this.activeBuildingLabel === nextLabel) return;
+    this.closeDialogue();
 
     if (this.activeInterior === 'none') {
       this.savedOutdoorPos.copy(this.flightRig.position);
@@ -1446,6 +1544,7 @@ export class TerraFlightEngine {
         this.wristPanel.visible = false;
         this.vignetteMesh.visible = false;
         this.vrMenu.close();
+        this.vrDialoguePanel.close();
         this.flightRig.scale.setScalar(1);
         this.renderer.setAnimationLoop(null);
         if (!this.disposed) this.startDesktopLoop();
@@ -1506,6 +1605,21 @@ export class TerraFlightEngine {
       return;
     }
 
+    if (this.activeDialogueSession) {
+      if (code === 'Escape' || code === 'KeyT') {
+        this.closeDialogue();
+        return;
+      }
+      if (code === 'Digit1' || code === 'Digit2' || code === 'Digit3' || code === 'Digit4') {
+        const idx = Number(code.slice(5)) - 1;
+        const choice = this.activeDialogueSession.choices[idx];
+        if (choice) {
+          this.selectDialogueChoice(choice.id);
+          return;
+        }
+      }
+    }
+
     if (this.activeInterior !== 'none') {
       if (code === 'Digit1') this.teleportToFloor(1);
       if (code === 'Digit2') this.teleportToFloor(2);
@@ -1514,6 +1628,12 @@ export class TerraFlightEngine {
         this.exitInterior();
         return;
       }
+    } else if (
+      (code === 'KeyT' || (code === 'KeyE' && this.vrConfig.movementMode === 'walk')) &&
+      this.nearNpcSnapshot
+    ) {
+      this.startDialogueWithNearestNpc();
+      return;
     } else if (code === 'KeyF' && this.nearPortal) {
       this.enterInterior(this.nearPortal.id, this.nearPortal.seed ?? 1, this.nearPortal.label);
       return;
@@ -1893,6 +2013,7 @@ export class TerraFlightEngine {
 
   private pollVrMenuAndWristInteraction(elapsed: number, dt: number): boolean {
     this.menuToggleCooldown = Math.max(0, this.menuToggleCooldown - dt);
+    this.dialogueToggleCooldown = Math.max(0, this.dialogueToggleCooldown - dt);
     if (!this.xrSession) {
       return false;
     }
@@ -1900,6 +2021,7 @@ export class TerraFlightEngine {
     let leftTrig = false;
     let rightTrig = false;
     let togglePressed = false;
+    let rightTalkPressed = false;
 
     for (const source of this.xrSession.inputSources) {
       const gp = source.gamepad;
@@ -1914,6 +2036,17 @@ export class TerraFlightEngine {
         if (btnA || btnB || grip) togglePressed = true;
       } else if (source.handedness === 'right') {
         rightTrig = trig;
+        if (btnA) rightTalkPressed = true;
+      }
+    }
+
+    if (rightTalkPressed && this.dialogueToggleCooldown <= 0) {
+      if (this.activeDialogueSession) {
+        this.closeDialogue();
+        this.dialogueToggleCooldown = 0.45;
+      } else if (this.nearNpcSnapshot) {
+        this.startDialogueWithNearestNpc();
+        this.dialogueToggleCooldown = 0.45;
       }
     }
 
@@ -1932,7 +2065,7 @@ export class TerraFlightEngine {
     }
 
     if (togglePressed && this.menuToggleCooldown <= 0) {
-      this.vrMenu.toggle(this.camera, this.flightRig);
+      this.toggleVrMenu();
       this.menuToggleCooldown = 0.45;
     }
 
@@ -1940,7 +2073,7 @@ export class TerraFlightEngine {
       ? this.activeInteriorHandle.getFloorIndex(this.flightRig.position.y)
       : 1;
 
-    return this.vrMenu.updateInteraction(
+    const menuPointing = this.vrMenu.updateInteraction(
       elapsed,
       [this.controller0, this.controller1],
       [leftTrig, rightTrig],
@@ -1959,6 +2092,14 @@ export class TerraFlightEngine {
         alienCivilizationName: this.activePlanetSurface?.alienCivilizationName ?? null,
       }
     );
+
+    const dialoguePointing = this.vrDialoguePanel.updateInteraction(
+      [this.controller0, this.controller1],
+      [leftTrig, rightTrig],
+      this.activeDialogueSession
+    );
+
+    return menuPointing || dialoguePointing;
   }
 
   private updateRings(elapsed: number): number | null {
@@ -2055,6 +2196,9 @@ export class TerraFlightEngine {
       this.interiorRoot.visible = true;
       this.activeInteriorHandle?.update(elapsed);
       this.nearPortal = null;
+      this.nearNpcSnapshot = null;
+      this.nearNpcInfo = null;
+      if (this.activeDialogueSession) this.closeDialogue();
       this.wildlifeCtx.elapsed = elapsed;
       this.wildlifeCtx.dt = dt;
       this.wildlifeCtx.playerPos.copy(this._worldPos);
@@ -2091,6 +2235,9 @@ export class TerraFlightEngine {
         this.infiniteWorld.group.visible = false;
         this.ringsGroup.visible = false;
         this.nearPortal = null;
+        this.nearNpcSnapshot = null;
+        this.nearNpcInfo = null;
+        if (this.activeDialogueSession) this.closeDialogue();
         this.oceanHeadingCountry = null;
         this.oceanProgress = 0;
 
@@ -2185,6 +2332,39 @@ export class TerraFlightEngine {
             );
             this.heroCity.update(elapsed, dt, this._localHeroPos);
 
+            // Detect nearest walkable pedestrian NPC for interactive dialogue!
+            const snap = this.heroCity.getNearestNpc(this._localHeroPos, 6.2);
+            this.nearNpcSnapshot = snap;
+            if (snap) {
+              const persona = getNpcPersona(
+                this.loadedHubId ?? this.destination.id,
+                snap.npcId,
+                snap.archetype
+              );
+              this.nearNpcInfo = {
+                npcId: snap.npcId,
+                name: persona.name,
+                occupation: persona.occupation,
+                distance: Math.max(1, Math.round(snap.distance)),
+                mood: snap.mood,
+                wasBumped: snap.wasBumped,
+              };
+            } else {
+              this.nearNpcInfo = null;
+            }
+
+            if (this.activeDialogueSession) {
+              const stillClose = this.heroCity.getNearestNpc(this._localHeroPos, 16.0) !== null;
+              if (!stillClose) {
+                this.closeDialogue();
+              } else {
+                this.heroCity.setConversingNpc(
+                  this.activeDialogueSession.npcId,
+                  this._localHeroPos
+                );
+              }
+            }
+
             for (const p of this.heroCity.portals) {
               const dist = this._localHeroPos.distanceTo(p.position);
               if (dist < bestPortalDist) {
@@ -2197,6 +2377,10 @@ export class TerraFlightEngine {
                 };
               }
             }
+          } else {
+            this.nearNpcSnapshot = null;
+            this.nearNpcInfo = null;
+            if (this.activeDialogueSession) this.closeDialogue();
           }
 
           for (const wp of this.infiniteWorld.getActivePortals()) {
@@ -2294,6 +2478,9 @@ export class TerraFlightEngine {
           this.oceanHeadingCountry = null;
           this.oceanProgress = 0;
           this.nearPortal = null;
+          this.nearNpcSnapshot = null;
+          this.nearNpcInfo = null;
+          if (this.activeDialogueSession) this.closeDialogue();
           this.activeWeatherLabel = 'Orbital Vacuum';
 
           this.wildlifeCtx.elapsed = elapsed;
@@ -2407,6 +2594,8 @@ export class TerraFlightEngine {
         totalFloors: this.activeInteriorHandle?.floorHeights.length ?? 1,
         floorLabel,
         nearPortal: this.nearPortal,
+        nearNpc: this.nearNpcInfo,
+        activeDialogue: this.activeDialogueSession,
         realm: this.currentRealm,
         infiniteBiome: this.currentBiomeName,
         cosmicLayer: this.cosmicLayer,
@@ -2476,6 +2665,7 @@ export class TerraFlightEngine {
     this.wildlife.dispose();
     this.activeInteriorHandle?.dispose();
     this.vrMenu.dispose();
+    this.vrDialoguePanel.dispose();
     this.textures.dispose();
     this.atmosphere.dispose();
     this.audio.dispose();
