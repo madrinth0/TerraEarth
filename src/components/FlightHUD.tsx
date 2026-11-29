@@ -6,13 +6,17 @@ import {
   CloudRain,
   Compass,
   DoorOpen,
+  Flame,
   Footprints,
   Glasses,
   Globe,
+  Hand,
   MessageCircle,
   Orbit,
   Plane,
+  RefreshCw,
   RotateCcw,
+  Skull,
   SlidersHorizontal,
   Sparkles,
   Store,
@@ -20,7 +24,9 @@ import {
   Trophy,
   Volume2,
   VolumeX,
+  Waves,
   X,
+  Zap,
 } from 'lucide-react';
 import { DESTINATIONS } from '../data/destinations';
 import { TIME_OF_DAY_PRESETS } from '../engine/atmosphere';
@@ -31,6 +37,9 @@ import type {
   DestinationConfig,
   FlightTelemetry,
   GameMode,
+  GodModeConfig,
+  GodPowerMode,
+  GoreLevel,
   PerformanceProfile,
   PlanetId,
   ShaderEnhancementConfig,
@@ -66,6 +75,7 @@ interface FlightHUDProps {
   destination: DestinationConfig;
   telemetry: FlightTelemetry;
   gameMode: GameMode;
+  godConfig: GodModeConfig;
   activeInterior: ActiveInterior;
   shaderConfig: ShaderEnhancementConfig;
   atmosphereConfig: AtmosphereConfig;
@@ -73,6 +83,8 @@ interface FlightHUDProps {
   vrNotice: string | null;
   onSelectDestination: (dest: DestinationConfig) => void;
   onChangeGameMode: (mode: GameMode) => void;
+  onChangeGodConfig: (next: GodModeConfig) => void;
+  onRebuildWorld: () => void;
   onFlyToDoor: (type: Exclude<ActiveInterior, 'none'>) => void;
   onExitInterior: () => void;
   onSelectFloor: (floor: number) => void;
@@ -103,6 +115,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
   destination,
   telemetry,
   gameMode,
+  godConfig,
   activeInterior,
   shaderConfig,
   atmosphereConfig,
@@ -110,6 +123,8 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
   vrNotice,
   onSelectDestination,
   onChangeGameMode,
+  onChangeGodConfig,
+  onRebuildWorld,
   onFlyToDoor,
   onExitInterior,
   onSelectFloor,
@@ -455,6 +470,37 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
           </div>
         )}
 
+        {activeInterior === 'none' && gameMode === 'god-mode' && telemetry.landedPlanet === 'earth' && (
+          <div className="font-mono-tabular pointer-events-auto flex flex-wrap items-center gap-3.5 rounded-lg border border-red-500/45 bg-[#120709]/92 px-4 py-1.5 text-xs text-slate-100 shadow-lg">
+            <span className="flex items-center gap-1.5 font-sans font-semibold text-red-400">
+              <Flame className="h-3.5 w-3.5" />
+              God Mode Sandbox
+            </span>
+            <span className="text-amber-300">
+              Chaos {telemetry.godStats.chaosScore.toLocaleString()}
+              {telemetry.godStats.chaosCombo > 1 ? ` (x${telemetry.godStats.chaosCombo})` : ''}
+            </span>
+            <span className="text-slate-400">
+              Wrecked {telemetry.godStats.vehiclesWrecked} · Thrown {telemetry.godStats.objectsThrown}
+            </span>
+            {(telemetry.godStats.grabbedLeftLabel || telemetry.godStats.grabbedRightLabel) && (
+              <span className="rounded bg-red-500/20 px-2 py-0.5 font-sans font-medium text-red-200">
+                Holding: {[telemetry.godStats.grabbedLeftLabel, telemetry.godStats.grabbedRightLabel].filter(Boolean).join(' + ')}
+              </span>
+            )}
+            {godConfig.timeScale < 0.95 && (
+              <span className="rounded bg-sky-500/20 px-2 py-0.5 font-semibold text-sky-300">
+                Slow-Mo {godConfig.timeScale.toFixed(2)}x
+              </span>
+            )}
+            {telemetry.godStats.activeResponders > 0 && (
+              <span className="hidden text-red-300 md:inline">
+                Responders: {telemetry.godStats.activeResponders}
+              </span>
+            )}
+          </div>
+        )}
+
         {vrNotice && (
           <div className="pointer-events-auto flex items-center gap-3 rounded-lg border border-amber-400/35 bg-[#0b1120]/95 px-4 py-2 text-xs text-amber-100 shadow-lg">
             <span>{vrNotice}</span>
@@ -593,20 +639,210 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
               </div>
 
               <div className="hidden items-center gap-2.5 text-[11px] text-slate-400 lg:flex">
-                <span>WASD Move</span>
-                <span aria-hidden="true">·</span>
-                <span>T Talk to NPC</span>
-                <span aria-hidden="true">·</span>
-                <span>E/Q Ascend Forever</span>
-                <span aria-hidden="true">·</span>
-                <span>M / VR X-Button: 3D Menu</span>
+                {gameMode === 'god-mode' ? (
+                  <>
+                    <span>Click Grab/Power</span>
+                    <span aria-hidden="true">·</span>
+                    <span>Scroll Reel</span>
+                    <span aria-hidden="true">·</span>
+                    <span>E Crush</span>
+                    <span aria-hidden="true">·</span>
+                    <span>T Slow-Mo</span>
+                    <span aria-hidden="true">·</span>
+                    <span>Right-Drag Look</span>
+                    <span aria-hidden="true">·</span>
+                    <span>R Rebuild</span>
+                  </>
+                ) : (
+                  <>
+                    <span>WASD Move</span>
+                    <span aria-hidden="true">·</span>
+                    <span>G God Mode</span>
+                    <span aria-hidden="true">·</span>
+                    <span>T Talk to NPC</span>
+                    <span aria-hidden="true">·</span>
+                    <span>E/Q Ascend</span>
+                    <span aria-hidden="true">·</span>
+                    <span>VR X/Y: 3D Menu</span>
+                  </>
+                )}
               </div>
             </div>
 
             <div className="px-4 py-3">
-              {/* TAB 1: INTERACTIVE SPEED, SIZE, WALK/FLY & PROCEDURAL COUNTRIES */}
+              {/* TAB 1: GAME MODE SELECTOR, GOD MODE SANDBOX, SPEED, SIZE & 124 REAL CITIES */}
               {activeTab === 'controls' && (
                 <div className="flex flex-col gap-3">
+                  {/* Prominent Primary Game Mode Selector Bar */}
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => onChangeGameMode('free-flight')}
+                      className={`flex items-center justify-between rounded-lg border px-3.5 py-2 text-left transition-colors ${
+                        gameMode !== 'god-mode'
+                          ? 'border-sky-400 bg-sky-500/18 text-white'
+                          : 'border-white/10 bg-white/5 text-slate-300 hover:border-white/25 hover:text-white'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <Compass className={`h-4 w-4 ${gameMode !== 'god-mode' ? 'text-sky-300' : 'text-slate-400'}`} />
+                        <div>
+                          <div className="text-xs font-semibold">Mode 1 · Exploration & Flight</div>
+                          <div className="text-[10px] text-slate-400">
+                            Fly, Walk, Interiors, NPC Dialogue, Ring Run & Multiverse
+                          </div>
+                        </div>
+                      </div>
+                      {gameMode !== 'god-mode' && (
+                        <span className="rounded bg-sky-400 px-1.5 py-0.5 text-[10px] font-bold text-slate-950">
+                          ACTIVE
+                        </span>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onChangeGameMode('god-mode')}
+                      className={`flex items-center justify-between rounded-lg border px-3.5 py-2 text-left transition-colors ${
+                        gameMode === 'god-mode'
+                          ? 'border-red-500 bg-red-500/20 text-white'
+                          : 'border-white/10 bg-white/5 text-slate-300 hover:border-red-400/50 hover:text-white'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <Flame className={`h-4 w-4 ${gameMode === 'god-mode' ? 'text-red-400' : 'text-slate-400'}`} />
+                        <div>
+                          <div className="text-xs font-semibold">Mode 2 · God Mode (VR Sandbox & Destruction)</div>
+                          <div className="text-[10px] text-slate-400">
+                            Dual-Hand Grab, Ragdolls, Meteors, Lightning, Slow-Mo & Chaos (G)
+                          </div>
+                        </div>
+                      </div>
+                      {gameMode === 'god-mode' && (
+                        <span className="rounded bg-red-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                          ACTIVE
+                        </span>
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Dedicated God Mode Controls Panel when God Mode is active */}
+                  {gameMode === 'god-mode' && (
+                    <div className="flex flex-col gap-2.5 rounded-lg border border-red-500/35 bg-[#160a0d]/90 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {(
+                            [
+                              { id: 'grab-throw', label: '1 · Grab & Throw', icon: Hand },
+                              { id: 'meteor', label: '2 · Meteor Strike', icon: Flame },
+                              { id: 'lightning', label: '3 · Lightning', icon: Zap },
+                              { id: 'gravity-well', label: '4 · Gravity Well', icon: Orbit },
+                              { id: 'shockwave', label: '5 · Shockwave Slam', icon: Waves },
+                            ] as Array<{ id: GodPowerMode; label: string; icon: React.ComponentType<{ className?: string }> }>
+                          ).map((pow) => {
+                            const Icon = pow.icon;
+                            const active = godConfig.power === pow.id;
+                            return (
+                              <button
+                                key={pow.id}
+                                type="button"
+                                onClick={() => onChangeGodConfig({ ...godConfig, power: pow.id })}
+                                className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                                  active
+                                    ? 'border-red-400 bg-red-500 text-white'
+                                    : 'border-white/12 bg-white/5 text-slate-200 hover:border-red-400/50'
+                                }`}
+                              >
+                                <Icon className="h-3.5 w-3.5" />
+                                <span>{pow.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={onRebuildWorld}
+                          className="flex items-center gap-1.5 rounded-md border border-emerald-400/55 bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-500/25 whitespace-nowrap"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          <span>Reset / Rebuild City (R)</span>
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:grid-cols-12 lg:items-center">
+                        <label className="flex flex-col gap-1 lg:col-span-4">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="text-slate-300">Time Scale (Bullet Time · T)</span>
+                            <span className="font-mono-tabular text-sky-300">
+                              {godConfig.timeScale.toFixed(2)}x
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0.15}
+                            max={1.0}
+                            step={0.05}
+                            value={godConfig.timeScale}
+                            onChange={(e) =>
+                              onChangeGodConfig({ ...godConfig, timeScale: parseFloat(e.target.value) })
+                            }
+                            className="flight-slider w-full"
+                          />
+                        </label>
+
+                        <label className="flex flex-col gap-1 lg:col-span-4">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="text-slate-300">Throw Force Multiplier</span>
+                            <span className="font-mono-tabular text-amber-300">
+                              {godConfig.throwForce.toFixed(1)}x
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={1.0}
+                            max={5.0}
+                            step={0.2}
+                            value={godConfig.throwForce}
+                            onChange={(e) =>
+                              onChangeGodConfig({ ...godConfig, throwForce: parseFloat(e.target.value) })
+                            }
+                            className="flight-slider w-full"
+                          />
+                        </label>
+
+                        <div className="flex items-center justify-between gap-1.5 lg:col-span-4">
+                          <span className="flex items-center gap-1 text-[11px] text-slate-300 whitespace-nowrap">
+                            <Skull className="h-3.5 w-3.5 text-red-400" />
+                            Gore:
+                          </span>
+                          <div className="flex flex-1 items-center gap-1 rounded-md bg-white/5 p-0.5">
+                            {(
+                              [
+                                { id: 'off', label: 'Off' },
+                                { id: 'arcade', label: 'Arcade' },
+                                { id: 'max', label: 'Max' },
+                              ] as Array<{ id: GoreLevel; label: string }>
+                            ).map((g) => (
+                              <button
+                                key={g.id}
+                                type="button"
+                                onClick={() => onChangeGodConfig({ ...godConfig, goreLevel: g.id })}
+                                className={`flex-1 rounded px-2 py-1 text-[11px] font-semibold transition-colors ${
+                                  godConfig.goreLevel === g.id
+                                    ? 'bg-red-500 text-white'
+                                    : 'text-slate-300 hover:text-white'
+                                }`}
+                              >
+                                {g.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Interactive Speed, Player Size, and Fly vs Walk Controls */}
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 lg:grid-cols-12 lg:items-center">
                     {/* Fly vs Walk Toggle */}

@@ -5,12 +5,18 @@
 export class FlightAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private slowMoFilter: BiquadFilterNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
   private windGain: GainNode | null = null;
   private droneOsc: OscillatorNode | null = null;
   private droneGain: GainNode | null = null;
+  private tkOsc: OscillatorNode | null = null;
+  private tkGain: GainNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
   private enabled = false;
   private initialized = false;
+  private timeScale = 1.0;
+  private lastSfxTime = 0;
 
   public setEnabled(enabled: boolean): void {
     this.enabled = enabled;
@@ -23,7 +29,7 @@ export class FlightAudioEngine {
       }
       const now = this.ctx.currentTime;
       this.masterGain.gain.cancelScheduledValues(now);
-      this.masterGain.gain.setTargetAtTime(enabled ? 0.35 : 0.0, now, 0.12);
+      this.masterGain.gain.setTargetAtTime(enabled ? 0.38 : 0.0, now, 0.12);
     }
   }
 
@@ -37,11 +43,17 @@ export class FlightAudioEngine {
       if (!AudioCtx) return;
 
       const ctx = new AudioCtx();
+      const slowMoFilter = ctx.createBiquadFilter();
+      slowMoFilter.type = 'lowpass';
+      slowMoFilter.frequency.value = 18000;
+      slowMoFilter.Q.value = 0.7;
+
       const master = ctx.createGain();
       master.gain.value = 0.0;
+      slowMoFilter.connect(master);
       master.connect(ctx.destination);
 
-      // Procedural pink-ish noise buffer for aerodynamic airflow
+      // Procedural pink-ish noise buffer reused for airflow + all destruction SFX
       const bufferSize = ctx.sampleRate * 2;
       const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
       const output = noiseBuffer.getChannelData(0);
@@ -70,7 +82,7 @@ export class FlightAudioEngine {
 
       noiseSource.connect(windFilter);
       windFilter.connect(windGain);
-      windGain.connect(master);
+      windGain.connect(slowMoFilter);
       noiseSource.start();
 
       // Subtle atmospheric glide harmonic
@@ -82,19 +94,54 @@ export class FlightAudioEngine {
       droneGain.gain.value = 0.04;
 
       droneOsc.connect(droneGain);
-      droneGain.connect(master);
+      droneGain.connect(slowMoFilter);
       droneOsc.start();
+
+      // Telekinetic grab hum oscillator (muted until holding objects in God Mode)
+      const tkOsc = ctx.createOscillator();
+      tkOsc.type = 'sawtooth';
+      tkOsc.frequency.value = 88;
+      const tkFilter = ctx.createBiquadFilter();
+      tkFilter.type = 'bandpass';
+      tkFilter.frequency.value = 240;
+      tkFilter.Q.value = 2.6;
+      const tkGain = ctx.createGain();
+      tkGain.gain.value = 0.0;
+      tkOsc.connect(tkFilter);
+      tkFilter.connect(tkGain);
+      tkGain.connect(slowMoFilter);
+      tkOsc.start();
 
       this.ctx = ctx;
       this.masterGain = master;
+      this.slowMoFilter = slowMoFilter;
       this.windFilter = windFilter;
       this.windGain = windGain;
       this.droneOsc = droneOsc;
       this.droneGain = droneGain;
+      this.tkOsc = tkOsc;
+      this.tkGain = tkGain;
+      this.noiseBuffer = noiseBuffer;
       this.initialized = true;
     } catch {
       // Ignore audio initialization errors if blocked by browser autoplay policy
     }
+  }
+
+  public setTimeScale(scale: number): void {
+    this.timeScale = Math.max(0.15, Math.min(1.0, scale));
+    if (!this.enabled || !this.ctx || !this.slowMoFilter) return;
+    const now = this.ctx.currentTime;
+    const cutoff = this.timeScale < 0.92 ? 650 + this.timeScale * 5400 : 18000;
+    this.slowMoFilter.frequency.setTargetAtTime(cutoff, now, 0.08);
+  }
+
+  public updateTelekineticHum(active: boolean, intensity = 0.5): void {
+    if (!this.enabled || !this.ctx || !this.tkOsc || !this.tkGain) return;
+    const now = this.ctx.currentTime;
+    const pitchScale = 0.55 + this.timeScale * 0.45;
+    this.tkOsc.frequency.setTargetAtTime((78 + intensity * 72) * pitchScale, now, 0.06);
+    this.tkGain.gain.setTargetAtTime(active ? 0.045 + intensity * 0.065 : 0.0, now, 0.07);
   }
 
   public updateFlight(speedKmh: number, altitudeMeters: number): void {
@@ -104,23 +151,195 @@ export class FlightAudioEngine {
     const now = this.ctx.currentTime;
     const speedNorm = Math.min(1, speedKmh / 650);
     const altNorm = Math.min(1, Math.max(0, altitudeMeters / 900));
+    const pitchScale = 0.5 + this.timeScale * 0.5;
 
-    this.windFilter.frequency.setTargetAtTime(180 + speedNorm * 1400, now, 0.08);
+    this.windFilter.frequency.setTargetAtTime((180 + speedNorm * 1400) * pitchScale, now, 0.08);
     this.windFilter.Q.setTargetAtTime(0.8 + speedNorm * 2.2, now, 0.08);
     this.windGain.gain.setTargetAtTime(0.06 + speedNorm * 0.42, now, 0.08);
 
-    this.droneOsc.frequency.setTargetAtTime(62 + speedNorm * 58 + altNorm * 24, now, 0.1);
+    this.droneOsc.frequency.setTargetAtTime((62 + speedNorm * 58 + altNorm * 24) * pitchScale, now, 0.1);
     this.droneGain.gain.setTargetAtTime(0.02 + speedNorm * 0.055, now, 0.1);
   }
 
+  private canTriggerSfx(minGapSec = 0.045): boolean {
+    if (!this.enabled || !this.ctx || !this.slowMoFilter) return false;
+    const now = this.ctx.currentTime;
+    if (now - this.lastSfxTime < minGapSec) return false;
+    this.lastSfxTime = now;
+    return true;
+  }
+
+  private playNoiseBurst(
+    filterType: BiquadFilterType,
+    freqStart: number,
+    freqEnd: number,
+    duration: number,
+    volume: number,
+    q = 1.2
+  ): void {
+    if (!this.ctx || !this.slowMoFilter || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const pitchScale = 0.45 + this.timeScale * 0.55;
+    const dur = duration / Math.max(0.35, this.timeScale);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    src.playbackRate.value = pitchScale;
+
+    const filt = this.ctx.createBiquadFilter();
+    filt.type = filterType;
+    filt.Q.value = q;
+    filt.frequency.setValueAtTime(Math.max(40, freqStart * pitchScale), now);
+    filt.frequency.exponentialRampToValueAtTime(Math.max(30, freqEnd * pitchScale), now + dur);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(Math.min(0.65, volume), now + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    src.connect(filt);
+    filt.connect(g);
+    g.connect(this.slowMoFilter);
+    src.start(now, Math.random() * 0.8, dur + 0.05);
+  }
+
+  public playTreeUproot(): void {
+    if (!this.canTriggerSfx(0.06)) return;
+    this.playNoiseBurst('bandpass', 420, 120, 0.28, 0.34, 1.8);
+    if (!this.ctx || !this.slowMoFilter) return;
+    const now = this.ctx.currentTime;
+    const pitchScale = 0.5 + this.timeScale * 0.5;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(160 * pitchScale, now);
+    osc.frequency.exponentialRampToValueAtTime(52 * pitchScale, now + 0.16);
+    g.gain.setValueAtTime(0.18, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
+    osc.connect(g);
+    g.connect(this.slowMoFilter);
+    osc.start(now);
+    osc.stop(now + 0.22);
+  }
+
+  public playMetalCrunch(intensity = 0.8): void {
+    if (!this.canTriggerSfx(0.05)) return;
+    const v = Math.min(1, Math.max(0.25, intensity));
+    this.playNoiseBurst('bandpass', 1400, 260, 0.26, 0.32 * v, 2.2);
+    if (!this.ctx || !this.slowMoFilter) return;
+    const now = this.ctx.currentTime;
+    const pitchScale = 0.48 + this.timeScale * 0.52;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(240 * pitchScale, now);
+    osc.frequency.exponentialRampToValueAtTime(58 * pitchScale, now + 0.22);
+    g.gain.setValueAtTime(0.18 * v, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+    osc.connect(g);
+    g.connect(this.slowMoFilter);
+    osc.start(now);
+    osc.stop(now + 0.26);
+  }
+
+  public playExplosion(intensity = 1.0): void {
+    if (!this.canTriggerSfx(0.07)) return;
+    const v = Math.min(1.2, Math.max(0.35, intensity));
+    this.playNoiseBurst('lowpass', 620, 75, 0.85, 0.52 * v, 0.9);
+    if (!this.ctx || !this.slowMoFilter) return;
+    const now = this.ctx.currentTime;
+    const pitchScale = 0.45 + this.timeScale * 0.55;
+    const dur = 0.65 / Math.max(0.4, this.timeScale);
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(115 * pitchScale, now);
+    osc.frequency.exponentialRampToValueAtTime(26 * pitchScale, now + dur);
+    g.gain.setValueAtTime(0.42 * v, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    osc.connect(g);
+    g.connect(this.slowMoFilter);
+    osc.start(now);
+    osc.stop(now + dur + 0.05);
+  }
+
+  public playGlassShatter(): void {
+    if (!this.canTriggerSfx(0.06)) return;
+    this.playNoiseBurst('highpass', 3200, 1400, 0.22, 0.24, 1.4);
+  }
+
+  public playWetSplat(intensity = 0.8): void {
+    if (!this.canTriggerSfx(0.05)) return;
+    const v = Math.min(1, Math.max(0.3, intensity));
+    this.playNoiseBurst('bandpass', 580, 160, 0.16, 0.34 * v, 1.5);
+    if (!this.ctx || !this.slowMoFilter) return;
+    const now = this.ctx.currentTime;
+    const pitchScale = 0.5 + this.timeScale * 0.5;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(190 * pitchScale, now);
+    osc.frequency.exponentialRampToValueAtTime(48 * pitchScale, now + 0.12);
+    g.gain.setValueAtTime(0.22 * v, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+    osc.connect(g);
+    g.connect(this.slowMoFilter);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  }
+
+  public playLightningCrack(): void {
+    if (!this.canTriggerSfx(0.08)) return;
+    this.playNoiseBurst('highpass', 2400, 420, 0.22, 0.38, 1.1);
+    this.playNoiseBurst('lowpass', 320, 55, 0.72, 0.34, 0.8);
+  }
+
+  public playShockwaveSlam(): void {
+    if (!this.canTriggerSfx(0.1)) return;
+    this.playNoiseBurst('lowpass', 480, 60, 0.95, 0.55, 1.1);
+    if (!this.ctx || !this.slowMoFilter) return;
+    const now = this.ctx.currentTime;
+    const pitchScale = 0.45 + this.timeScale * 0.55;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(140 * pitchScale, now);
+    osc.frequency.exponentialRampToValueAtTime(22 * pitchScale, now + 0.75);
+    g.gain.setValueAtTime(0.48, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.8);
+    osc.connect(g);
+    g.connect(this.slowMoFilter);
+    osc.start(now);
+    osc.stop(now + 0.85);
+  }
+
+  public playPanicSiren(): void {
+    if (!this.canTriggerSfx(1.2) || !this.ctx || !this.slowMoFilter) return;
+    const now = this.ctx.currentTime;
+    const pitchScale = 0.55 + this.timeScale * 0.45;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(640 * pitchScale, now);
+    osc.frequency.linearRampToValueAtTime(980 * pitchScale, now + 0.32);
+    osc.frequency.linearRampToValueAtTime(640 * pitchScale, now + 0.64);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.075, now + 0.08);
+    g.gain.linearRampToValueAtTime(0.0001, now + 0.68);
+    osc.connect(g);
+    g.connect(this.slowMoFilter);
+    osc.start(now);
+    osc.stop(now + 0.72);
+  }
+
   public playRingChime(combo: number): void {
-    if (!this.enabled || !this.ctx || !this.masterGain) return;
+    if (!this.enabled || !this.ctx || !this.slowMoFilter) return;
     const now = this.ctx.currentTime;
     const baseFreq = 440 * Math.pow(1.05946, Math.min(combo * 2, 14));
     const notes = [baseFreq, baseFreq * 1.25, baseFreq * 1.5];
 
     notes.forEach((freq, idx) => {
-      if (!this.ctx || !this.masterGain) return;
+      if (!this.ctx || !this.slowMoFilter) return;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
       osc.type = 'triangle';
@@ -131,14 +350,14 @@ export class FlightAudioEngine {
       gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.045 + 0.45);
 
       osc.connect(gain);
-      gain.connect(this.masterGain);
+      gain.connect(this.slowMoFilter);
       osc.start(now + idx * 0.045);
       osc.stop(now + idx * 0.045 + 0.5);
     });
   }
 
   public playTeleportWhoosh(): void {
-    if (!this.enabled || !this.ctx || !this.masterGain) return;
+    if (!this.enabled || !this.ctx || !this.slowMoFilter) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -152,7 +371,7 @@ export class FlightAudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.48);
 
     osc.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(this.slowMoFilter);
     osc.start(now);
     osc.stop(now + 0.5);
   }

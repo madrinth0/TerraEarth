@@ -12,6 +12,8 @@ import type {
   DestinationId,
   FlightTelemetry,
   GameMode,
+  GodModeConfig,
+  GodModeStats,
   InteriorArchetype,
   NearNpcInfo,
   NearPortalInfo,
@@ -28,6 +30,7 @@ import {
   type ResolvedWeather,
 } from './atmosphere';
 import { FlightAudioEngine } from './audio';
+import { BuildingDestructionSystem } from './buildingDestruction';
 import {
   createCosmicSystem,
   createPlanetarySurface,
@@ -37,6 +40,8 @@ import {
   type PlanetarySurfaceHandle,
 } from './cosmos';
 import { buildHeroCity, type HeroCityHandle } from './heroCities';
+import type { GrabbableEntitySpec } from './godModeEffects';
+import { GodModePhysicsSystem, type GodModeWorldBridge } from './godModePhysics';
 import {
   createInfiniteWorld,
   getInfiniteBiomeName,
@@ -132,6 +137,7 @@ export interface FlightEngineCallbacks {
   onInteriorChange: (interior: ActiveInterior) => void;
   onSyncConfigs?: (sync: {
     gameMode?: GameMode;
+    godConfig?: GodModeConfig;
     shaderConfig?: ShaderEnhancementConfig;
     atmosphereConfig?: AtmosphereConfig;
     vrConfig?: VrPerformanceConfig;
@@ -142,7 +148,7 @@ const PROFILE_SETTINGS: Record<
   PerformanceProfile,
   { foveation: number; pixelRatioCap: number; cloudCount: number }
 > = {
-  'quest3-90hz': { foveation: 0.78, pixelRatioCap: 1.5, cloudCount: 72 },
+  'quest3-90hz': { foveation: 1.0, pixelRatioCap: 1.5, cloudCount: 72 },
   balanced: { foveation: 0.4, pixelRatioCap: 1.85, cloudCount: 115 },
   ultra: { foveation: 0.12, pixelRatioCap: 2.0, cloudCount: 160 },
 };
@@ -267,9 +273,54 @@ export class TerraFlightEngine {
   // Config State
   private destination: DestinationConfig;
   private gameMode: GameMode = 'free-flight';
+  private godConfig: GodModeConfig = {
+    power: 'grab-throw',
+    timeScale: 1.0,
+    throwForce: 2.0,
+    goreLevel: 'arcade',
+  };
   private shaderConfig: ShaderEnhancementConfig;
   private atmosphereConfig: AtmosphereConfig;
   private vrConfig: VrPerformanceConfig;
+
+  // God Mode Sandbox Physics, Procedural Building Destruction, VR Energy Gauntlets & Zero-GC Input Scratch
+  private godPhysics: GodModePhysicsSystem;
+  private buildingDestruction: BuildingDestructionSystem;
+  private godBridge: GodModeWorldBridge;
+  private godHand0: THREE.Group;
+  private godHand1: THREE.Group;
+  private readonly _xrControllers: [THREE.Group, THREE.Group];
+  private readonly _xrTriggers: [boolean, boolean] = [false, false];
+  private readonly _handPos0 = new THREE.Vector3();
+  private readonly _handDir0 = new THREE.Vector3();
+  private readonly _handPos1 = new THREE.Vector3();
+  private readonly _handDir1 = new THREE.Vector3();
+  private readonly _handQuat = new THREE.Quaternion();
+  private readonly _localGrabOrigin = new THREE.Vector3();
+  private readonly _wristCamPos = new THREE.Vector3();
+  private readonly _wristWorldPos = new THREE.Vector3();
+  private readonly _wristForward = new THREE.Vector3();
+  private readonly _desktopAimPos = new THREE.Vector3();
+  private readonly _desktopAimDir = new THREE.Vector3();
+  private readonly _desktopRaycaster = new THREE.Raycaster();
+  private readonly _desktopMouseNdc = new THREE.Vector2();
+  private readonly _waterStateCache = { hasWater: false, waterLevel: -2.2 };
+  private readonly _buildingBoundsCache: {
+    originX: number;
+    originZ: number;
+    obstacles: ReturnType<HeroCityHandle['crowdMetadata']['obstacles']['slice']>;
+    buildings: ReturnType<HeroCityHandle['crowdMetadata']['buildings']['slice']>;
+  } = { originX: 0, originZ: 0, obstacles: [], buildings: [] };
+  private xrGripPrev: [boolean, boolean] = [false, false];
+  private xrTrigPrev: [boolean, boolean] = [false, false];
+  private xrLeftGamepad: Gamepad | null = null;
+  private xrRightGamepad: Gamepad | null = null;
+  private godHand0Holding = false;
+  private godHand1Holding = false;
+  private desktopGodPointerDown = false;
+  private desktopGodJustPressed = false;
+  private desktopGodHoldingGrab = false;
+  private isRightDragging = false;
 
   // Kinematics
   private velocity = new THREE.Vector3();
@@ -406,6 +457,102 @@ export class TerraFlightEngine {
     this.worldEvents = createWorldEventsSystem(this.textures);
     this.scene.add(this.worldEvents.group);
 
+    this.godPhysics = new GodModePhysicsSystem(this.textures, this.audio);
+    this.scene.add(this.godPhysics.group);
+
+    this.buildingDestruction = new BuildingDestructionSystem(this.textures);
+    this.buildingDestruction.setDestructibleRoots([this.heroRoot, this.infiniteWorld.group]);
+    this.scene.add(this.buildingDestruction.group);
+
+    this.godBridge = {
+      getGroundHeightAt: (x: number, z: number) => this.getOutdoorGroundHeight(x, z),
+      getWaterState: () => this._waterStateCache,
+      getBuildingBounds: () => {
+        if (!this.heroCity || !this.loadedHubOrigin) return null;
+        this._buildingBoundsCache.originX = this.loadedHubOrigin[0];
+        this._buildingBoundsCache.originZ = this.loadedHubOrigin[1];
+        this._buildingBoundsCache.obstacles = this.heroCity.crowdMetadata.obstacles;
+        this._buildingBoundsCache.buildings = this.heroCity.crowdMetadata.buildings;
+        return this._buildingBoundsCache;
+      },
+      hijackNearestWorldEntity: (
+        origin: THREE.Vector3,
+        rayDir: THREE.Vector3 | null,
+        maxRange: number
+      ): GrabbableEntitySpec | null => {
+        const dir = rayDir ?? this._forward;
+        if (this.heroCity && this.loadedHubOrigin) {
+          this._localGrabOrigin.set(
+            origin.x - this.loadedHubOrigin[0],
+            origin.y,
+            origin.z - this.loadedHubOrigin[1]
+          );
+          const cityHit = this.heroCity.hijackNearestEntity(this._localGrabOrigin, rayDir, maxRange);
+          if (cityHit) {
+            cityHit.x += this.loadedHubOrigin[0];
+            cityHit.z += this.loadedHubOrigin[1];
+            return cityHit;
+          }
+        }
+        const wildAnimal = this.wildlife.hijackNearestWildlife(origin, rayDir, maxRange);
+        if (wildAnimal) return wildAnimal;
+        return this.infiniteWorld.hijackNearestWorldProp(origin, dir, maxRange);
+      },
+      carveAndGrabBuildingChunk: (origin: THREE.Vector3, dir: THREE.Vector3, maxRange: number) =>
+        this.buildingDestruction.grabChunkAlongRay(origin, dir, maxRange),
+      carveBuildingAtImpact: (
+        x: number,
+        y: number,
+        z: number,
+        blastRadius: number,
+        vx: number,
+        vy: number,
+        vz: number,
+        maxEjectChunks?: number
+      ) =>
+        this.buildingDestruction.carveAtImpact(
+          x,
+          y,
+          z,
+          blastRadius,
+          vx,
+          vy,
+          vz,
+          maxEjectChunks
+        ),
+      hitTestVoxelizedBuilding: (x: number, y: number, z: number, radius: number) =>
+        this.buildingDestruction.hitTestVoxelizedCell(x, y, z, radius),
+      triggerCityPanic: (worldX: number, worldZ: number, radius: number) => {
+        if (this.heroCity && this.loadedHubOrigin) {
+          this.heroCity.triggerPanic(
+            worldX - this.loadedHubOrigin[0],
+            worldZ - this.loadedHubOrigin[1],
+            radius
+          );
+        }
+        this.wildlife.scatterNearby(worldX, worldZ, radius * 1.15);
+      },
+      restoreAllWorldEntities: () => {
+        this.buildingDestruction.resetAll();
+        this.heroCity?.restoreAllHijacked();
+        this.wildlife.restoreAllHijacked();
+        this.infiniteWorld.restoreAllHijackedProps();
+      },
+      pulseHaptic: (handIdx: 0 | 1, intensity: number, durationMs: number) => {
+        const gp = handIdx === 0 ? this.xrLeftGamepad : this.xrRightGamepad;
+        const actuator = gp?.hapticActuators?.[0] as
+          | { pulse?: (value: number, duration: number) => Promise<boolean> }
+          | undefined;
+        if (actuator && typeof actuator.pulse === 'function') {
+          try {
+            void actuator.pulse(THREE.MathUtils.clamp(intensity, 0, 1), durationMs);
+          } catch {
+            // Ignore unsupported haptic actuator errors
+          }
+        }
+      },
+    };
+
     this.interiorRoot = new THREE.Group();
     this.interiorRoot.name = 'WalkableInteriorRoot';
     this.interiorRoot.visible = false;
@@ -415,10 +562,17 @@ export class TerraFlightEngine {
     this.ringsGroup.name = 'SkylineRingsGroup';
     this.scene.add(this.ringsGroup);
 
-    // 3. WebXR Controllers + Full Interactive 3D In-VR Menu + Wrist HUD (zero comfort vignettes!)
+    // 3. WebXR Controllers + Glowing God Mode Energy Gauntlets + Interactive 3D VR Menu + Wrist HUD
     this.controller0 = this.buildVrController(0, '#38bdf8');
     this.controller1 = this.buildVrController(1, '#f59e0b');
+    this.godHand0 = this.godPhysics.buildGodHandGauntlet('#38bdf8');
+    this.godHand1 = this.godPhysics.buildGodHandGauntlet('#ef4444');
+    this.godHand0.visible = false;
+    this.godHand1.visible = false;
+    this.controller0.add(this.godHand0);
+    this.controller1.add(this.godHand1);
     this.flightRig.add(this.controller0, this.controller1);
+    this._xrControllers = [this.controller0, this.controller1];
 
     this.vrMenu = new VrInteractiveMenu(this.renderer.capabilities.getMaxAnisotropy(), {
       onSelectDestination: (dest) => {
@@ -427,7 +581,14 @@ export class TerraFlightEngine {
       },
       onChangeGameMode: (mode) => {
         this.setGameMode(mode);
-        this.callbacks.onSyncConfigs?.({ gameMode: mode });
+        this.callbacks.onSyncConfigs?.({ gameMode: mode, vrConfig: { ...this.vrConfig } });
+      },
+      onChangeGodConfig: (next) => {
+        this.updateGodConfig(next);
+        this.callbacks.onSyncConfigs?.({ godConfig: next });
+      },
+      onRebuildWorld: () => {
+        this.rebuildWorld();
       },
       onFlyToDoor: (type) => this.flyToBuildingDoor(type),
       onExitInterior: () => this.exitInterior(),
@@ -535,20 +696,6 @@ export class TerraFlightEngine {
         toneMapped: false,
       })
     );
-    // Clean slate-rimmed back shell so looking at the back of the left wrist never shows a stark pitch-black rectangle
-    const backShell = new THREE.Mesh(
-      new THREE.BoxGeometry(0.204, 0.104, 0.006),
-      new THREE.MeshStandardMaterial({
-        color: '#1e293b',
-        emissive: '#0f172a',
-        emissiveIntensity: 0.45,
-        roughness: 0.48,
-        metalness: 0.4,
-        fog: false,
-      })
-    );
-    backShell.position.z = -0.004;
-    mesh.add(backShell);
     mesh.position.set(0.055, 0.08, -0.045);
     mesh.rotation.set(-0.45, 0.25, 0);
     mesh.visible = false;
@@ -557,42 +704,63 @@ export class TerraFlightEngine {
 
   private updateWristHudCanvas(alt: number, spd: number, hdg: number): void {
     const ctx = this.wristCtx;
+    const isGod = this.gameMode === 'god-mode';
+    const godStats = this.godPhysics.getStats();
+
     ctx.clearRect(0, 0, 400, 200);
-    ctx.fillStyle = 'rgba(7, 11, 20, 0.92)';
-    ctx.strokeStyle = 'rgba(245, 158, 11, 0.72)';
+    ctx.fillStyle = 'rgba(7, 11, 20, 0.94)';
+    ctx.strokeStyle = isGod ? 'rgba(239, 68, 68, 0.85)' : 'rgba(245, 158, 11, 0.72)';
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.roundRect(6, 6, 388, 188, 14);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = '#f59e0b';
-    ctx.font = '700 18px sans-serif';
-    const title =
-      this.activeInterior !== 'none'
+    ctx.fillStyle = isGod ? '#f87171' : '#f59e0b';
+    ctx.font = '700 17px sans-serif';
+    const title = isGod
+      ? `GOD MODE · ${this.godConfig.power.toUpperCase()} (${this.godConfig.timeScale.toFixed(2)}x)`
+      : this.activeInterior !== 'none'
         ? `INSIDE · FLOOR ${this.activeInteriorHandle?.getFloorIndex(this.flightRig.position.y) ?? 1}`
         : this.landedPlanet !== 'earth'
           ? `PLANET · ${this.activePlanetSurface?.name.toUpperCase() ?? ''}`
-          : `${this.currentRealm.toUpperCase()} · ${this.destination.name.toUpperCase()}`;
-    ctx.fillText(title, 20, 34);
+          : `EXPLORE · ${this.destination.name.toUpperCase()}`;
+    ctx.fillText(title, 20, 34, 360);
 
     ctx.fillStyle = '#f8fafc';
-    ctx.font = '600 24px monospace';
-    ctx.fillText(`ALT ${Math.round(alt)}m`, 20, 74);
-    ctx.fillText(`SPD ${Math.round(spd)}km/h`, 204, 74);
+    ctx.font = '600 22px monospace';
+    if (isGod) {
+      ctx.fillText(`CHAOS ${godStats.chaosScore.toLocaleString()}`, 20, 72);
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillText(`x${godStats.chaosCombo}`, 296, 72);
+    } else {
+      ctx.fillText(`ALT ${Math.round(alt)}m`, 20, 72);
+      ctx.fillText(`SPD ${Math.round(spd)}km/h`, 204, 72);
+    }
 
-    ctx.fillStyle = this.nearNpcInfo && !this.activeDialogueSession ? '#38bdf8' : '#94a3b8';
-    ctx.font = '500 17px monospace';
+    ctx.fillStyle = isGod
+      ? '#fca5a5'
+      : this.nearNpcInfo && !this.activeDialogueSession
+        ? '#38bdf8'
+        : '#94a3b8';
+    ctx.font = '500 16px monospace';
+    const heldTxt =
+      godStats.grabbedLeftLabel || godStats.grabbedRightLabel
+        ? `HELD: ${godStats.grabbedLeftLabel ?? godStats.grabbedRightLabel}`
+        : `GRIP: GRAB · TRIG: POWER · ${this.vrConfig.playerScale.toFixed(1)}x`;
     ctx.fillText(
-      this.nearNpcInfo && !this.activeDialogueSession
-        ? `A-BTN: TALK TO ${this.nearNpcInfo.name.split(' ')[0].toUpperCase()}`
-        : `HDG ${Math.round(hdg)}° · SIZE ${this.vrConfig.playerScale.toFixed(1)}x`,
+      isGod
+        ? heldTxt
+        : this.nearNpcInfo && !this.activeDialogueSession
+          ? `A-BTN: TALK TO ${this.nearNpcInfo.name.split(' ')[0].toUpperCase()}`
+          : `HDG ${Math.round(hdg)}° · SIZE ${this.vrConfig.playerScale.toFixed(1)}x`,
       20,
-      112
+      110,
+      360
     );
 
-    // Interactive Clickable Wrist Button Badge ("OPEN FULL VR MENU" — click with Right laser or press X/Y/Grip!)
-    ctx.fillStyle = this.vrMenu.isOpen ? '#38bdf8' : '#f59e0b';
+    // Interactive Clickable Wrist Button Badge ("OPEN VR MENU" — tap with Right laser or press Left X/Y!)
+    ctx.fillStyle = this.vrMenu.isOpen ? '#38bdf8' : isGod ? '#ef4444' : '#f59e0b';
     ctx.beginPath();
     ctx.roundRect(20, 132, 360, 48, 10);
     ctx.fill();
@@ -600,7 +768,7 @@ export class TerraFlightEngine {
     ctx.font = '700 18px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(
-      this.vrMenu.isOpen ? 'CLOSE VR MENU (X / Y / Grip)' : 'OPEN VR MENU (Trigger / X / Grip)',
+      this.vrMenu.isOpen ? 'CLOSE VR MENU (X / Y / Tap)' : 'OPEN VR MENU (X / Y / Tap)',
       200,
       163,
       344
@@ -662,6 +830,7 @@ export class TerraFlightEngine {
   }
 
   private unmountHeroHub(): void {
+    this.buildingDestruction.resetAll();
     this.closeDialogue();
     this.crowdBehavior.unbindCity();
     this.nearNpcSnapshot = null;
@@ -1549,13 +1718,57 @@ export class TerraFlightEngine {
   }
 
   public setGameMode(mode: GameMode): void {
+    const prevMode = this.gameMode;
     this.gameMode = mode;
-    if (mode === 'ring-run' && this.activeInterior !== 'none') this.exitInterior();
+    if ((mode === 'ring-run' || mode === 'god-mode') && this.activeInterior !== 'none') {
+      this.exitInterior();
+    }
     this.ringsGroup.visible = mode === 'ring-run' && this.activeInterior === 'none';
     if (mode === 'ring-run') {
       this.buildCourseRings(this.destination);
       this.manualOverride = true;
     }
+
+    if (mode === 'god-mode') {
+      this.manualOverride = true;
+      this.vrConfig.autopilotOrbit = false;
+      if (this.vrConfig.playerScale < 2.0) {
+        this.vrConfig.playerScale = 8.0;
+        if (this.xrSession) {
+          this.flightRig.scale.setScalar(this.vrConfig.playerScale);
+        }
+      }
+      this.godHand0.visible = true;
+      this.godHand1.visible = true;
+      this.audio.setTimeScale(this.godConfig.timeScale);
+    } else if (prevMode === 'god-mode') {
+      this.godHand0.visible = false;
+      this.godHand1.visible = false;
+      this.godPhysics.releaseGrab(0, this._handDir0, this.godConfig, this.godBridge);
+      this.godPhysics.releaseGrab(1, this._handDir1, this.godConfig, this.godBridge);
+      this.godPhysics.releaseGrab(2, this._desktopAimDir, this.godConfig, this.godBridge);
+      this.godPhysics.releaseGravityWell(this.godConfig, this.godBridge);
+      this.godHand0Holding = false;
+      this.godHand1Holding = false;
+      this.desktopGodHoldingGrab = false;
+      this.audio.setTimeScale(1.0);
+    }
+    this.vrMenu.markDirty();
+  }
+
+  public updateGodConfig(config: GodModeConfig): void {
+    this.godConfig = { ...config };
+    if (this.gameMode === 'god-mode') {
+      this.audio.setTimeScale(this.godConfig.timeScale);
+    }
+    this.vrMenu.markDirty();
+  }
+
+  public rebuildWorld(): void {
+    this.godPhysics.resetWorld(this.godBridge);
+    this.godHand0Holding = false;
+    this.godHand1Holding = false;
+    this.desktopGodHoldingGrab = false;
     this.vrMenu.markDirty();
   }
 
@@ -1589,7 +1802,7 @@ export class TerraFlightEngine {
       });
       this.xrSession = session;
       this.manualOverride = true;
-      this.wristPanel.visible = true;
+      this.wristPanel.visible = false;
       this.flightRig.scale.setScalar(this.vrConfig.playerScale);
 
       cancelAnimationFrame(this.frameId);
@@ -1631,12 +1844,19 @@ export class TerraFlightEngine {
 
     const dom = this.renderer.domElement;
     dom.addEventListener('pointerdown', this.handlePointerDown);
+    dom.addEventListener('contextmenu', this.handleContextMenu);
     window.addEventListener('pointermove', this.handlePointerMove);
     window.addEventListener('pointerup', this.handlePointerUp);
     dom.addEventListener('wheel', this.handleWheel, { passive: true });
     dom.addEventListener('webglcontextlost', this.handleContextLost);
     dom.addEventListener('webglcontextrestored', this.handleContextRestored);
   }
+
+  private handleContextMenu = (e: MouseEvent): void => {
+    if (this.gameMode === 'god-mode') {
+      e.preventDefault();
+    }
+  };
 
   private handleResize = (): void => {
     if (this.disposed) return;
@@ -1658,6 +1878,57 @@ export class TerraFlightEngine {
     if (code === 'KeyM') {
       this.toggleVrMenu();
       return;
+    }
+
+    if (code === 'KeyG') {
+      const nextMode: GameMode = this.gameMode === 'god-mode' ? 'free-flight' : 'god-mode';
+      this.setGameMode(nextMode);
+      this.callbacks.onSyncConfigs?.({ gameMode: nextMode, vrConfig: { ...this.vrConfig } });
+      return;
+    }
+
+    if (this.gameMode === 'god-mode') {
+      if (code === 'KeyR') {
+        this.rebuildWorld();
+        return;
+      }
+      if (code === 'KeyT') {
+        const nextScale = this.godConfig.timeScale < 0.7 ? 1.0 : 0.25;
+        const nextGod: GodModeConfig = { ...this.godConfig, timeScale: nextScale };
+        this.updateGodConfig(nextGod);
+        this.callbacks.onSyncConfigs?.({ godConfig: nextGod });
+        return;
+      }
+      if (code === 'Digit1') {
+        const nextGod: GodModeConfig = { ...this.godConfig, power: 'grab-throw' };
+        this.updateGodConfig(nextGod);
+        this.callbacks.onSyncConfigs?.({ godConfig: nextGod });
+        return;
+      }
+      if (code === 'Digit2') {
+        const nextGod: GodModeConfig = { ...this.godConfig, power: 'meteor' };
+        this.updateGodConfig(nextGod);
+        this.callbacks.onSyncConfigs?.({ godConfig: nextGod });
+        return;
+      }
+      if (code === 'Digit3') {
+        const nextGod: GodModeConfig = { ...this.godConfig, power: 'lightning' };
+        this.updateGodConfig(nextGod);
+        this.callbacks.onSyncConfigs?.({ godConfig: nextGod });
+        return;
+      }
+      if (code === 'Digit4') {
+        const nextGod: GodModeConfig = { ...this.godConfig, power: 'gravity-well' };
+        this.updateGodConfig(nextGod);
+        this.callbacks.onSyncConfigs?.({ godConfig: nextGod });
+        return;
+      }
+      if (code === 'Digit5') {
+        const nextGod: GodModeConfig = { ...this.godConfig, power: 'shockwave' };
+        this.updateGodConfig(nextGod);
+        this.callbacks.onSyncConfigs?.({ godConfig: nextGod });
+        return;
+      }
     }
 
     if (this.activeDialogueSession) {
@@ -1684,6 +1955,7 @@ export class TerraFlightEngine {
         return;
       }
     } else if (
+      this.gameMode !== 'god-mode' &&
       (code === 'KeyT' || (code === 'KeyE' && this.vrConfig.movementMode === 'walk')) &&
       this.nearNpcSnapshot
     ) {
@@ -1707,16 +1979,61 @@ export class TerraFlightEngine {
     this.keys.delete(e.code);
   };
 
+  private updateDesktopAimFromPointer(clientX: number, clientY: number): void {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const w = Math.max(1, rect.width);
+    const h = Math.max(1, rect.height);
+    this._desktopMouseNdc.set(
+      ((clientX - rect.left) / w) * 2 - 1,
+      -((clientY - rect.top) / h) * 2 + 1
+    );
+    this._desktopRaycaster.setFromCamera(this._desktopMouseNdc, this.camera);
+    this._desktopAimPos.copy(this._desktopRaycaster.ray.origin);
+    this._desktopAimDir.copy(this._desktopRaycaster.ray.direction).normalize();
+  }
+
   private handlePointerDown = (e: PointerEvent): void => {
-    if (e.button !== 0) return;
-    this.isDragging = true;
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
     this.manualOverride = true;
+
+    if (e.button === 2) {
+      this.isRightDragging = true;
+      return;
+    }
+    if (e.button !== 0) return;
+
+    if (this.gameMode === 'god-mode' && !this.xrSession && this.activeInterior === 'none') {
+      this.updateDesktopAimFromPointer(e.clientX, e.clientY);
+      this.desktopGodPointerDown = true;
+      this.desktopGodJustPressed = true;
+
+      if (this.godConfig.power === 'grab-throw') {
+        const grabbed = this.godPhysics.tryGrab(
+          2,
+          this._desktopAimPos,
+          this._desktopAimDir,
+          this.vrConfig.playerScale,
+          this.godBridge
+        );
+        this.desktopGodHoldingGrab = grabbed;
+        if (!grabbed) {
+          // Clicking empty sky/ground still lets the user look around effortlessly
+          this.isDragging = true;
+        }
+        return;
+      }
+      return;
+    }
+
+    this.isDragging = true;
   };
 
   private handlePointerMove = (e: PointerEvent): void => {
-    if (!this.isDragging) return;
+    if (this.gameMode === 'god-mode' && !this.xrSession) {
+      this.updateDesktopAimFromPointer(e.clientX, e.clientY);
+    }
+    if (!this.isDragging && !this.isRightDragging) return;
     const dx = e.clientX - this.lastPointerX;
     const dy = e.clientY - this.lastPointerY;
     this.lastPointerX = e.clientX;
@@ -1730,14 +2047,32 @@ export class TerraFlightEngine {
     );
   };
 
-  private handlePointerUp = (): void => {
+  private handlePointerUp = (e: PointerEvent): void => {
+    if (e.button === 2) {
+      this.isRightDragging = false;
+      return;
+    }
     this.isDragging = false;
+    if (this.desktopGodPointerDown) {
+      this.desktopGodPointerDown = false;
+      if (this.desktopGodHoldingGrab) {
+        this.godPhysics.releaseGrab(2, this._desktopAimDir, this.godConfig, this.godBridge);
+        this.desktopGodHoldingGrab = false;
+      }
+      if (this.godConfig.power === 'gravity-well') {
+        this.godPhysics.releaseGravityWell(this.godConfig, this.godBridge);
+      }
+    }
   };
 
   private handleWheel = (e: WheelEvent): void => {
     if (this.activeInterior !== 'none') return;
     this.manualOverride = true;
     const delta = -Math.sign(e.deltaY);
+    if (this.gameMode === 'god-mode' && this.desktopGodHoldingGrab) {
+      this.godPhysics.reelGrabDistance(2, delta * Math.max(2.5, 1.5 * this.vrConfig.playerScale), this.vrConfig.playerScale);
+      return;
+    }
     this.wheelBoost = THREE.MathUtils.clamp(this.wheelBoost + delta * 0.14, 0.25, 4.0);
   };
 
@@ -1994,6 +2329,7 @@ export class TerraFlightEngine {
     this.targetVelocity.set(0, 0, 0);
 
     if (!menuPointing) {
+      const isGodMode = this.gameMode === 'god-mode';
       for (const source of session.inputSources) {
         const gp = source.gamepad;
         if (!gp) continue;
@@ -2002,7 +2338,9 @@ export class TerraFlightEngine {
         const axisY = gp.axes[3] ?? gp.axes[1] ?? 0;
 
         if (source.handedness === 'right') {
-          if (trigger > 0.1 && !isWalking) {
+          const rightTriggerUsedByGod =
+            isGodMode && (this.godHand1Holding || this.godConfig.power !== 'grab-throw');
+          if (trigger > 0.1 && !isWalking && !rightTriggerUsedByGod) {
             this.controller1.getWorldQuaternion(this._ctrlQuat);
             this._ctrlDir.set(0, 0, -1).applyQuaternion(this._ctrlQuat).normalize();
             this.targetVelocity.addScaledVector(this._ctrlDir, effectiveSpeed * trigger * 1.45);
@@ -2017,19 +2355,20 @@ export class TerraFlightEngine {
               this.flightRig.rotation.y -= axisX * dt * 1.35;
             }
           }
-          if (Math.abs(axisY) > 0.18 && !isWalking) {
+          if (Math.abs(axisY) > 0.18 && !isWalking && !this.godHand1Holding) {
             this.targetVelocity.y -= axisY * effectiveSpeed * 0.85;
           }
         } else if (source.handedness === 'left') {
-          if (Math.abs(axisX) > 0.15 || Math.abs(axisY) > 0.15) {
+          const leftYForMove = this.godHand0Holding ? 0 : axisY;
+          if (Math.abs(axisX) > 0.15 || Math.abs(leftYForMove) > 0.15) {
             this.camera.getWorldDirection(this._forward);
             this._forward.y = 0;
             this._forward.normalize();
             this._right.crossVectors(this._forward, this._up).normalize();
-            this.targetVelocity.addScaledVector(this._forward, -axisY * effectiveSpeed);
+            this.targetVelocity.addScaledVector(this._forward, -leftYForMove * effectiveSpeed);
             this.targetVelocity.addScaledVector(this._right, axisX * effectiveSpeed * 0.85);
           }
-          if (trigger > 0.25) {
+          if (trigger > 0.25 && !isGodMode) {
             this.targetVelocity.multiplyScalar(1.0 + trigger * 1.6);
           }
         }
@@ -2054,6 +2393,8 @@ export class TerraFlightEngine {
     this.menuToggleCooldown = Math.max(0, this.menuToggleCooldown - dt);
     this.dialogueToggleCooldown = Math.max(0, this.dialogueToggleCooldown - dt);
     if (!this.xrSession) {
+      this.xrLeftGamepad = null;
+      this.xrRightGamepad = null;
       return false;
     }
 
@@ -2061,21 +2402,25 @@ export class TerraFlightEngine {
     let rightTrig = false;
     let togglePressed = false;
     let rightTalkPressed = false;
+    this.xrLeftGamepad = null;
+    this.xrRightGamepad = null;
 
     for (const source of this.xrSession.inputSources) {
       const gp = source.gamepad;
       if (!gp) continue;
       const trig = (gp.buttons[0]?.value ?? 0) > 0.55;
-      const grip = gp.buttons[1]?.pressed ?? false;
       const btnA = gp.buttons[4]?.pressed ?? false; // Quest 3 X / A button
       const btnB = gp.buttons[5]?.pressed ?? false; // Quest 3 Y / B button
 
+      // IMPORTANT: Left Grip (buttons[1]) is intentionally FREED for Left-Hand God Mode grabbing!
       if (source.handedness === 'left') {
+        this.xrLeftGamepad = gp;
         leftTrig = trig;
-        if (btnA || btnB || grip) togglePressed = true;
+        if (btnA || btnB) togglePressed = true;
       } else if (source.handedness === 'right') {
+        this.xrRightGamepad = gp;
         rightTrig = trig;
-        if (btnA) rightTalkPressed = true;
+        if (btnA && this.gameMode !== 'god-mode') rightTalkPressed = true;
       }
     }
 
@@ -2089,7 +2434,18 @@ export class TerraFlightEngine {
       }
     }
 
-    // Check clicking the Wrist "OPEN FULL VR MENU" badge with the right controller laser!
+    // Only display the left-wrist HUD when the user intentionally turns their left wrist toward their face!
+    // Eliminates the floating black/dark rectangle in lower-left peripheral vision both indoors & outdoors.
+    this.wristPanel.getWorldPosition(this._wristWorldPos);
+    this.wristPanel.getWorldQuaternion(this._wristQuat);
+    this._wristForward.set(0, 0, 1).applyQuaternion(this._wristQuat).normalize();
+    this.camera.getWorldPosition(this._wristCamPos);
+    this._wristDir.subVectors(this._wristCamPos, this._wristWorldPos).normalize();
+    const wristDist = this._wristCamPos.distanceTo(this._wristWorldPos);
+    const wristFacing = this._wristForward.dot(this._wristDir);
+    this.wristPanel.visible = wristFacing > 0.36 && wristDist < 1.35 * this.vrConfig.playerScale;
+
+    // Check clicking the Wrist "OPEN VR MENU" badge with the right controller laser!
     const rightJustPressed = rightTrig && !this.rightTriggerPrevForWrist;
     this.rightTriggerPrevForWrist = rightTrig;
     if (rightJustPressed && this.wristPanel.visible) {
@@ -2112,10 +2468,13 @@ export class TerraFlightEngine {
       ? this.activeInteriorHandle.getFloorIndex(this.flightRig.position.y)
       : 1;
 
+    this._xrTriggers[0] = leftTrig;
+    this._xrTriggers[1] = rightTrig;
+
     const menuPointing = this.vrMenu.updateInteraction(
       elapsed,
-      [this.controller0, this.controller1],
-      [leftTrig, rightTrig],
+      this._xrControllers,
+      this._xrTriggers,
       {
         destination: this.destination,
         gameMode: this.gameMode,
@@ -2127,18 +2486,143 @@ export class TerraFlightEngine {
         shaderConfig: this.shaderConfig,
         atmosphereConfig: this.atmosphereConfig,
         vrConfig: this.vrConfig,
+        godConfig: this.godConfig,
+        godStats: this.godPhysics.getStats(),
         biomeName: this.currentBiomeName,
         alienCivilizationName: this.activePlanetSurface?.alienCivilizationName ?? null,
       }
     );
 
     const dialoguePointing = this.vrDialoguePanel.updateInteraction(
-      [this.controller0, this.controller1],
-      [leftTrig, rightTrig],
+      this._xrControllers,
+      this._xrTriggers,
       this.activeDialogueSession
     );
 
     return menuPointing || dialoguePointing;
+  }
+
+  private updateGodModeControls(rawDt: number, elapsed: number, menuPointing: boolean): void {
+    const activeEarthGod =
+      this.gameMode === 'god-mode' &&
+      this.activeInterior === 'none' &&
+      this.landedPlanet === 'earth' &&
+      this._worldPos.y < 1850;
+
+    this.godHand0.visible = activeEarthGod && Boolean(this.xrSession);
+    this.godHand1.visible = activeEarthGod && Boolean(this.xrSession);
+
+    if (!activeEarthGod || menuPointing) {
+      this.godPhysics.effects.setLightningBeam(0, false, 0, 0, 0, 0, 0, 0);
+      this.godPhysics.effects.setLightningBeam(1, false, 0, 0, 0, 0, 0, 0);
+      this.godPhysics.updateTargetHighlight(false, this._worldPos, this._forward, this.godBridge, elapsed);
+      this.desktopGodJustPressed = false;
+      return;
+    }
+
+    if (this.xrSession) {
+      // Dual-Hand WebXR Telekinetic Grab, Reel, Crush, Throw & God Powers (zero-GC loop)
+      let anyGravityWellHeld = false;
+
+      for (let h = 0; h < 2; h++) {
+        const idx: 0 | 1 = h === 0 ? 0 : 1;
+        const ctrl = idx === 0 ? this.controller0 : this.controller1;
+        const gp = idx === 0 ? this.xrLeftGamepad : this.xrRightGamepad;
+        const pos = idx === 0 ? this._handPos0 : this._handPos1;
+        const dir = idx === 0 ? this._handDir0 : this._handDir1;
+
+        ctrl.getWorldPosition(pos);
+        ctrl.getWorldQuaternion(this._handQuat);
+        dir.set(0, 0, -1).applyQuaternion(this._handQuat).normalize();
+        this.godPhysics.updateHandPose(idx, pos, dir, rawDt);
+
+        const gripDown = (gp?.buttons[1]?.value ?? 0) > 0.55 || Boolean(gp?.buttons[1]?.pressed);
+        const trigDown = (gp?.buttons[0]?.value ?? 0) > 0.55 || Boolean(gp?.buttons[0]?.pressed);
+        const gripJustPressed = gripDown && !this.xrGripPrev[idx];
+        const gripJustReleased = !gripDown && this.xrGripPrev[idx];
+        const trigJustPressed = trigDown && !this.xrTrigPrev[idx];
+        this.xrGripPrev[idx] = gripDown;
+        this.xrTrigPrev[idx] = trigDown;
+
+        if (gripJustPressed) {
+          const grabbed = this.godPhysics.tryGrab(idx, pos, dir, this.vrConfig.playerScale, this.godBridge);
+          if (idx === 0) this.godHand0Holding = grabbed;
+          else this.godHand1Holding = grabbed;
+        } else if (gripJustReleased) {
+          this.godPhysics.releaseGrab(idx, dir, this.godConfig, this.godBridge);
+          if (idx === 0) this.godHand0Holding = false;
+          else this.godHand1Holding = false;
+        }
+
+        const isHolding = idx === 0 ? this.godHand0Holding : this.godHand1Holding;
+        if (isHolding) {
+          const axisY = gp?.axes[3] ?? gp?.axes[1] ?? 0;
+          if (Math.abs(axisY) > 0.16) {
+            this.godPhysics.reelGrabDistance(
+              idx,
+              -axisY * rawDt * Math.max(12, 8 * this.vrConfig.playerScale),
+              this.vrConfig.playerScale
+            );
+          }
+          if (trigDown) {
+            this.godPhysics.crushHeldObject(idx, rawDt, this.godConfig, this.godBridge);
+          }
+          this.godPhysics.effects.setLightningBeam(idx, false, 0, 0, 0, 0, 0, 0);
+        } else {
+          if (this.godConfig.power === 'lightning' && trigDown) {
+            this.godPhysics.triggerGodPower('lightning', idx, pos, dir, true, trigJustPressed, this.godConfig, this.godBridge);
+          } else {
+            this.godPhysics.effects.setLightningBeam(idx, false, 0, 0, 0, 0, 0, 0);
+            if (this.godConfig.power === 'gravity-well' && trigDown) {
+              anyGravityWellHeld = true;
+              this.godPhysics.triggerGodPower('gravity-well', idx, pos, dir, true, trigJustPressed, this.godConfig, this.godBridge);
+            } else if ((this.godConfig.power === 'meteor' || this.godConfig.power === 'shockwave') && trigJustPressed) {
+              this.godPhysics.triggerGodPower(this.godConfig.power, idx, pos, dir, trigDown, true, this.godConfig, this.godBridge);
+            }
+          }
+        }
+      }
+
+      if (!anyGravityWellHeld && this.godConfig.power === 'gravity-well') {
+        this.godPhysics.releaseGravityWell(this.godConfig, this.godBridge);
+      }
+
+      // Ground target highlight ring from Right VR hand
+      this.godPhysics.updateTargetHighlight(true, this._handPos1, this._handDir1, this.godBridge, elapsed);
+    } else {
+      // Full Desktop God Mode Fallback: Mouse ray / camera aim, Left-click grab/throw or power, E crush, Scroll reel
+      if (this._desktopAimDir.lengthSq() < 0.01) {
+        this.camera.getWorldPosition(this._desktopAimPos);
+        this.camera.getWorldDirection(this._desktopAimDir);
+      } else {
+        this.camera.getWorldPosition(this._desktopAimPos);
+      }
+      this.godPhysics.updateHandPose(2, this._desktopAimPos, this._desktopAimDir, rawDt);
+
+      if (this.desktopGodHoldingGrab) {
+        if (this.keys.has('KeyE')) {
+          this.godPhysics.crushHeldObject(2, rawDt, this.godConfig, this.godBridge);
+        }
+        this.godPhysics.effects.setLightningBeam(0, false, 0, 0, 0, 0, 0, 0);
+      } else if (this.desktopGodPointerDown && this.godConfig.power !== 'grab-throw') {
+        this.godPhysics.triggerGodPower(
+          this.godConfig.power,
+          2,
+          this._desktopAimPos,
+          this._desktopAimDir,
+          true,
+          this.desktopGodJustPressed,
+          this.godConfig,
+          this.godBridge
+        );
+      } else {
+        this.godPhysics.effects.setLightningBeam(0, false, 0, 0, 0, 0, 0, 0);
+      }
+      this.godPhysics.effects.setLightningBeam(1, false, 0, 0, 0, 0, 0, 0);
+      this.godPhysics.updateTargetHighlight(true, this._desktopAimPos, this._desktopAimDir, this.godBridge, elapsed);
+    }
+
+    this.desktopGodJustPressed = false;
   }
 
   private updateRings(elapsed: number): number | null {
@@ -2227,6 +2711,7 @@ export class TerraFlightEngine {
     }
     this.camera.getWorldPosition(this._worldPos);
 
+    const simDt = dt * (this.gameMode === 'god-mode' ? this.godConfig.timeScale : 1.0);
     const isInside = this.activeInterior !== 'none';
 
     if (isInside) {
@@ -2236,6 +2721,8 @@ export class TerraFlightEngine {
       this.cosmos.group.visible = false;
       this.ringsGroup.visible = false;
       this.worldEvents.group.visible = false;
+      this.godPhysics.group.visible = false;
+      this.buildingDestruction.group.visible = false;
       this.interiorRoot.visible = true;
       this.activeInteriorHandle?.update(elapsed);
       this.nearPortal = null;
@@ -2280,6 +2767,8 @@ export class TerraFlightEngine {
         this.infiniteWorld.group.visible = false;
         this.ringsGroup.visible = false;
         this.worldEvents.group.visible = false;
+        this.godPhysics.group.visible = false;
+        this.buildingDestruction.group.visible = false;
         this.nearPortal = null;
         this.nearNpcSnapshot = null;
         this.nearNpcInfo = null;
@@ -2330,6 +2819,8 @@ export class TerraFlightEngine {
         this.planetRoot.visible = false;
         this.ringsGroup.visible = this.gameMode === 'ring-run' && !inSpace && this.heroCity !== null;
         this.worldEvents.group.visible = !inSpace;
+        this.godPhysics.group.visible = !inSpace;
+        this.buildingDestruction.group.visible = !inSpace;
 
         if (!this.planetTransition && !this.portalDissolve) {
           const stratT = THREE.MathUtils.clamp((this._worldPos.y - 1250) / 1150, 0, 1);
@@ -2358,7 +2849,7 @@ export class TerraFlightEngine {
           );
           this.infiniteWorld.updateTraffic(
             elapsed,
-            dt,
+            simDt,
             this._worldPos.x,
             this._worldPos.z,
             this.loadedHubId,
@@ -2381,12 +2872,12 @@ export class TerraFlightEngine {
             );
             this.crowdBehavior.update(
               elapsed,
-              dt,
+              simDt,
               this._localHeroPos,
               this.activeDialogueSession?.npcId ?? null,
               currentBiomeKind
             );
-            this.heroCity.update(elapsed, dt, this._localHeroPos, true);
+            this.heroCity.update(elapsed, simDt, this._localHeroPos, true);
 
             // Detect nearest walkable pedestrian NPC for interactive dialogue!
             const snap = this.heroCity.getNearestNpc(this._localHeroPos, 6.2);
@@ -2434,7 +2925,7 @@ export class TerraFlightEngine {
               }
             }
           } else {
-            this.crowdBehavior.update(elapsed, dt, this._worldPos, null, currentBiomeKind);
+            this.crowdBehavior.update(elapsed, simDt, this._worldPos, null, currentBiomeKind);
             this.nearNpcSnapshot = null;
             this.nearNpcInfo = null;
             if (this.activeDialogueSession) this.closeDialogue();
@@ -2453,8 +2944,8 @@ export class TerraFlightEngine {
             }
           }
 
-          this.nearPortal = bestPortal;
-          if (bestPortal && bestPortalDist < 13 && this.doorCooldown <= 0) {
+          this.nearPortal = this.gameMode === 'god-mode' ? null : bestPortal;
+          if (this.gameMode !== 'god-mode' && bestPortal && bestPortalDist < 13 && this.doorCooldown <= 0) {
             this.enterInterior(bestPortal.id, bestPortal.seed ?? 1, bestPortal.label);
           }
 
@@ -2494,6 +2985,8 @@ export class TerraFlightEngine {
             ? nearest.dest.hasWater && !isDesert
             : !isDesert && currentBiomeKind !== 'canyon' && currentBiomeKind !== 'badlands-mesa';
           const effectiveWaterY = isGrandCanyonZone ? 5.2 : -2.2;
+          this._waterStateCache.hasWater = effectiveHasWater;
+          this._waterStateCache.waterLevel = effectiveWaterY;
 
           const resolved = this.resolveEffectiveWeather(currentBiomeKind, nearest.distance);
           this.atmosphere.setEffectiveWeather(resolved.weather, resolved.targets);
@@ -2501,7 +2994,7 @@ export class TerraFlightEngine {
 
           // 6. Per-Coordinate Wildlife Management System (biome-native spawning + strict geographic boundary containment)
           this.wildlifeCtx.elapsed = elapsed;
-          this.wildlifeCtx.dt = dt;
+          this.wildlifeCtx.dt = simDt;
           this.wildlifeCtx.playerPos.copy(this._worldPos);
           this.wildlifeCtx.playerBiome = currentBiomeKind;
           this.wildlifeCtx.waterLevel = effectiveWaterY;
@@ -2514,7 +3007,7 @@ export class TerraFlightEngine {
             inHeroCore || currentBiomeKind === 'megacity' || currentBiomeKind === 'suburbs';
           const worldReaction = this.worldEvents.update(
             elapsed,
-            dt,
+            simDt,
             this._worldPos.x,
             this._worldPos.y,
             this._worldPos.z,
@@ -2534,6 +3027,17 @@ export class TerraFlightEngine {
               }
             }
           }
+
+          // 8. God Mode Sandbox Physics, Ragdolls, Sky/Sea Traffic, Emergency Responders & Dual-Hand Telekinesis
+          this.updateGodModeControls(dt, elapsed, menuPointing);
+          this.godPhysics.update(
+            dt,
+            elapsed,
+            this._worldPos,
+            this.gameMode === 'god-mode',
+            this.godConfig,
+            this.godBridge
+          );
 
           const groundFloorY = this.getOutdoorGroundHeight(this._worldPos.x, this._worldPos.z);
           this.atmosphere.updateFrame(
@@ -2711,8 +3215,13 @@ export class TerraFlightEngine {
         planetTransitionText: this.planetTransition?.label ?? null,
         wildlifeCount: this.wildlife.activeCount,
         alienCivilizationName: this.activePlanetSurface?.alienCivilizationName ?? null,
+        godStats: this.godPhysics.getStats(),
       });
     }
+  }
+
+  public getGodModeStats(): GodModeStats {
+    return this.godPhysics.getStats();
   }
 
   public getWildlifeStats(): WildlifeStats {
@@ -2754,6 +3263,7 @@ export class TerraFlightEngine {
 
     const dom = this.renderer.domElement;
     dom.removeEventListener('pointerdown', this.handlePointerDown);
+    dom.removeEventListener('contextmenu', this.handleContextMenu);
     dom.removeEventListener('wheel', this.handleWheel);
     dom.removeEventListener('webglcontextlost', this.handleContextLost);
     dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
@@ -2764,6 +3274,8 @@ export class TerraFlightEngine {
     this.cosmos.dispose();
     this.wildlife.dispose();
     this.worldEvents.dispose();
+    this.godPhysics.dispose();
+    this.buildingDestruction.dispose();
     this.activeInteriorHandle?.dispose();
     this.vrMenu.dispose();
     this.vrDialoguePanel.dispose();

@@ -22,6 +22,8 @@ export interface ProceduralTextureBundle {
   stuccoWall: THREE.CanvasTexture;
   corrugatedMetal: THREE.CanvasTexture;
   animalHide: THREE.CanvasTexture;
+  bloodSplatter: THREE.CanvasTexture;
+  scorchDecal: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -920,6 +922,179 @@ function createAnimalHideCanvas(): HTMLCanvasElement {
   return canvas;
 }
 
+function createBloodSplatterCanvas(): HTMLCanvasElement {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+
+  // Deterministic pseudo-random organic crimson splatter core + satellite droplets
+  let seed = 41927;
+  const rnd = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  // Soft outer stain halo
+  const grad = ctx.createRadialGradient(cx, cy, 8, cx, cy, size * 0.42);
+  grad.addColorStop(0, 'rgba(138, 12, 16, 0.96)');
+  grad.addColorStop(0.45, 'rgba(112, 10, 14, 0.85)');
+  grad.addColorStop(0.75, 'rgba(84, 8, 12, 0.35)');
+  grad.addColorStop(1, 'rgba(60, 4, 8, 0)');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, size * 0.42, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Organic pooled lobes
+  for (let i = 0; i < 18; i++) {
+    const a = rnd() * Math.PI * 2;
+    const d = rnd() * size * 0.22;
+    const rx = 10 + rnd() * 24;
+    const ry = 8 + rnd() * 20;
+    ctx.save();
+    ctx.translate(cx + Math.cos(a) * d, cy + Math.sin(a) * d);
+    ctx.rotate(a);
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(92, 6, 10, 0.92)' : 'rgba(148, 14, 20, 0.88)';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Radial spray streaks & micro-droplets
+  for (let i = 0; i < 42; i++) {
+    const a = rnd() * Math.PI * 2;
+    const d0 = size * (0.14 + rnd() * 0.14);
+    const d1 = d0 + 10 + rnd() * 44;
+    ctx.strokeStyle = 'rgba(132, 11, 16, 0.86)';
+    ctx.lineWidth = 1.5 + rnd() * 3.8;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * d0, cy + Math.sin(a) * d0);
+    ctx.lineTo(cx + Math.cos(a) * d1, cy + Math.sin(a) * d1);
+    ctx.stroke();
+
+    const dropD = d1 + 4 + rnd() * 14;
+    if (dropD < size * 0.47) {
+      ctx.fillStyle = 'rgba(128, 10, 14, 0.9)';
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(a) * dropD, cy + Math.sin(a) * dropD, 1.5 + rnd() * 4.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  return canvas;
+}
+
+function createScorchDecalCanvas(): HTMLCanvasElement {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+
+  let seed = 88213;
+  const rnd = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  // Soft wide soot & ash blast halo (smooth feathered falloff, ZERO spiky lines!)
+  const outerHalo = ctx.createRadialGradient(cx, cy, 12, cx, cy, size * 0.47);
+  outerHalo.addColorStop(0, 'rgba(14, 12, 12, 0.94)');
+  outerHalo.addColorStop(0.32, 'rgba(26, 22, 20, 0.84)');
+  outerHalo.addColorStop(0.58, 'rgba(44, 38, 34, 0.52)');
+  outerHalo.addColorStop(0.8, 'rgba(38, 34, 30, 0.18)');
+  outerHalo.addColorStop(1, 'rgba(20, 18, 16, 0)');
+  ctx.fillStyle = outerHalo;
+  ctx.beginPath();
+  ctx.arc(cx, cy, size * 0.47, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Organic irregular charred soot blotches around crater perimeter
+  for (let i = 0; i < 24; i++) {
+    const a = rnd() * Math.PI * 2;
+    const dist = size * (0.08 + rnd() * 0.24);
+    const rx = 14 + rnd() * 26;
+    const ry = 10 + rnd() * 22;
+    const bx = cx + Math.cos(a) * dist;
+    const by = cy + Math.sin(a) * dist;
+    const g = ctx.createRadialGradient(bx, by, 2, bx, by, Math.max(rx, ry));
+    g.addColorStop(0, 'rgba(18, 16, 15, 0.48)');
+    g.addColorStop(0.65, 'rgba(34, 30, 27, 0.22)');
+    g.addColorStop(1, 'rgba(20, 18, 16, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(bx, by, Math.max(rx, ry), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Cracked raised crater rim ring (weathered grey-brown upturned concrete/tarmac)
+  ctx.strokeStyle = 'rgba(72, 66, 60, 0.52)';
+  ctx.lineWidth = 4.5;
+  ctx.beginPath();
+  for (let i = 0; i <= 32; i++) {
+    const a = (i / 32) * Math.PI * 2;
+    const r = size * (0.21 + (rnd() - 0.5) * 0.045);
+    const px = cx + Math.cos(a) * r;
+    const py = cy + Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.stroke();
+
+  // Deep dark recessed blast pit center with subtle warm ember glow specks
+  const pitGrad = ctx.createRadialGradient(cx, cy, 2, cx, cy, size * 0.22);
+  pitGrad.addColorStop(0, 'rgba(6, 5, 5, 0.96)');
+  pitGrad.addColorStop(0.65, 'rgba(18, 15, 14, 0.88)');
+  pitGrad.addColorStop(1, 'rgba(28, 24, 22, 0)');
+  ctx.fillStyle = pitGrad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, size * 0.22, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Short subtle natural asphalt micro-cracks (confined near rim, soft dark alpha)
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2 + (rnd() - 0.5) * 0.35;
+    let px = cx + Math.cos(a) * (size * 0.16);
+    let py = cy + Math.sin(a) * (size * 0.16);
+    ctx.strokeStyle = 'rgba(10, 9, 9, 0.55)';
+    ctx.lineWidth = 1.1 + rnd() * 1.1;
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    for (let seg = 0; seg < 4; seg++) {
+      const step = 5 + rnd() * 7;
+      const jitter = (rnd() - 0.5) * 0.6;
+      px += Math.cos(a + jitter) * step;
+      py += Math.sin(a + jitter) * step;
+      ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  }
+
+  // Fine charred gravel & ash specks
+  for (let i = 0; i < 420; i++) {
+    const a = rnd() * Math.PI * 2;
+    const d = Math.sqrt(rnd()) * size * 0.42;
+    const bright = rnd() > 0.72;
+    ctx.fillStyle = bright ? 'rgba(92, 84, 76, 0.36)' : 'rgba(12, 10, 10, 0.46)';
+    ctx.fillRect(cx + Math.cos(a) * d, cy + Math.sin(a) * d, 1.5 + rnd() * 2, 1.5 + rnd() * 2);
+  }
+
+  return canvas;
+}
+
 export function createProceduralTextureBundle(
   maxAnisotropy: number
 ): ProceduralTextureBundle {
@@ -944,6 +1119,8 @@ export function createProceduralTextureBundle(
   const stuccoWall = finalizeTexture(createStuccoWallCanvas(), 3, 3, maxAnisotropy);
   const corrugatedMetal = finalizeTexture(createCorrugatedMetalCanvas(), 4, 2, maxAnisotropy);
   const animalHide = finalizeTexture(createAnimalHideCanvas(), 2, 2, maxAnisotropy);
+  const bloodSplatter = finalizeTexture(createBloodSplatterCanvas(), 1, 1, maxAnisotropy, true);
+  const scorchDecal = finalizeTexture(createScorchDecalCanvas(), 1, 1, maxAnisotropy, true);
 
   return {
     grass,
@@ -967,6 +1144,8 @@ export function createProceduralTextureBundle(
     stuccoWall,
     corrugatedMetal,
     animalHide,
+    bloodSplatter,
+    scorchDecal,
     dispose: () => {
       grass.dispose();
       dirt.dispose();
@@ -989,6 +1168,8 @@ export function createProceduralTextureBundle(
       stuccoWall.dispose();
       corrugatedMetal.dispose();
       animalHide.dispose();
+      bloodSplatter.dispose();
+      scorchDecal.dispose();
     },
   };
 }

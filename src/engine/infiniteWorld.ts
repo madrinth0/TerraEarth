@@ -21,6 +21,7 @@ import {
   applyWeatherSurfaceShader,
   type UrbanShaderUniforms,
 } from './urbanShader';
+import type { GrabbableEntityKind, GrabbableEntitySpec } from './godModeEffects';
 
 export type InfiniteBiomeKind =
   | 'suburbs'
@@ -70,6 +71,12 @@ export interface InfiniteWorldHandle {
   ) => void;
   getGroundHeightAt: (worldX: number, worldZ: number) => number;
   getActivePortals: () => ProceduralChunkPortal[];
+  hijackNearestWorldProp: (
+    worldOrigin: THREE.Vector3,
+    rayDir: THREE.Vector3,
+    maxRange: number
+  ) => GrabbableEntitySpec | null;
+  restoreAllHijackedProps: () => void;
   dispose: () => void;
 }
 
@@ -230,6 +237,20 @@ const TOKYO_ORIGIN = DESTINATIONS.find((d) => d.id === 'tokyo')?.worldOrigin ?? 
 const SF_ORIGIN = DESTINATIONS.find((d) => d.id === 'san-francisco')?.worldOrigin ?? [-5200, 1400];
 const ROME_ORIGIN = DESTINATIONS.find((d) => d.id === 'rome')?.worldOrigin ?? [8200, 1200];
 const ATHENS_ORIGIN = DESTINATIONS.find((d) => d.id === 'athens')?.worldOrigin ?? [9800, 2600];
+
+const ALL_HERO_HUB_ORIGINS: Array<[number, number]> = DESTINATIONS.map(
+  (d) => d.worldOrigin as [number, number]
+);
+
+function isNearAnyHeroHub(wx: number, wz: number, radius: number): boolean {
+  const rSq = radius * radius;
+  for (let i = 0; i < ALL_HERO_HUB_ORIGINS.length; i++) {
+    const dx = wx - ALL_HERO_HUB_ORIGINS[i][0];
+    const dz = wz - ALL_HERO_HUB_ORIGINS[i][1];
+    if (dx * dx + dz * dz < rSq) return true;
+  }
+  return false;
+}
 
 const BIOME_LABELS: Record<InfiniteBiomeKind, string> = {
   suburbs: 'Metro Suburbs & Parks',
@@ -421,6 +442,30 @@ export function sampleInfiniteGroundHeight(worldX: number, worldZ: number): numb
   return h;
 }
 
+interface ChunkGrabbableItem {
+  kind: GrabbableEntityKind;
+  label: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  scaleX: number;
+  scaleY: number;
+  scaleZ: number;
+  colorHex: string;
+  accentHex: string;
+  radius: number;
+  mass: number;
+  organic: boolean;
+  subKind?: string;
+  primaryMesh: THREE.InstancedMesh;
+  secondaryMesh?: THREE.InstancedMesh;
+  instanceIdx: number;
+  hijacked: boolean;
+  savedPrimary?: THREE.Matrix4;
+  savedSecondary?: THREE.Matrix4;
+}
+
 interface StreamedChunk {
   key: string;
   cx: number;
@@ -429,6 +474,7 @@ interface StreamedChunk {
   group: THREE.Group;
   disposableGeos: THREE.BufferGeometry[];
   portals: ProceduralChunkPortal[];
+  grabbables: ChunkGrabbableItem[];
 }
 
 /**
@@ -633,20 +679,27 @@ export function createInfiniteWorld(
     return sweep * junctionFade;
   };
 
-  // Gentle realistic rolling road bumps & dips along every winding country/mountain corridor
-  const sampleRoadDeckHeight = (wx: number, wz: number, worldAlong: number, corridorIdx: number): number => {
+  // Gentle realistic rolling road bumps & dips along country/mountain corridors; crisp flush grade for urban streets
+  const sampleRoadDeckHeight = (
+    wx: number,
+    wz: number,
+    worldAlong: number,
+    corridorIdx: number,
+    isUrban = false
+  ): number => {
     const baseH = sampleInfiniteGroundHeight(wx, wz);
+    if (isUrban) {
+      return baseH + 0.22;
+    }
     const bump =
-      Math.sin(worldAlong * 0.016 + corridorIdx * 0.9) * 0.65 +
-      Math.cos(worldAlong * 0.039 - corridorIdx * 1.4) * 0.24;
-    return baseH + 0.64 + Math.max(0, bump);
+      Math.sin(worldAlong * 0.016 + corridorIdx * 0.9) * 0.45 +
+      Math.cos(worldAlong * 0.039 - corridorIdx * 1.4) * 0.18;
+    return baseH + 0.48 + Math.max(0, bump);
   };
 
   /**
-   * Builds a continuous terrain-conforming road ribbon with graded side embankment skirts.
-   * - Deck rides +0.64m above sampled terrain with polygonOffset -4 => ZERO terrain triangle Z-fighting!
-   * - Sloped rock/earth embankment skirts drop -2.4m into terrain => NEVER floats on hillsides!
-   * - Extends seamlessly across chunk edges for miles with organic bends, curves, and gentle bumps!
+   * Builds a continuous terrain-conforming road ribbon with graded side embankment skirts (or crisp urban curbs).
+   * - Extends seamlessly across chunk edges for miles with organic bends, curves, and smooth grades!
    */
   const buildTerrainRoadRibbon = (
     cg: THREE.Group,
@@ -658,7 +711,8 @@ export function createInfiniteWorld(
     width: number,
     isMountainPath: boolean,
     startAlong = -CHUNK_SIZE * 0.5,
-    endAlong = CHUNK_SIZE * 0.5
+    endAlong = CHUNK_SIZE * 0.5,
+    isUrban = false
   ) => {
     const segs = 28;
     const deckPos: number[] = [];
@@ -672,7 +726,7 @@ export function createInfiniteWorld(
     const skirtIdx: number[] = [];
 
     const halfW = width * 0.5;
-    const skirtW = halfW + 3.2;
+    const skirtW = isUrban ? halfW + 0.72 : halfW + 2.4;
     const postPositions: Array<{ x: number; y: number; z: number }> = [];
     const pierPositions: Array<{ x: number; yTop: number; z: number }> = [];
     let validRunVerts = 0;
@@ -702,7 +756,7 @@ export function createInfiniteWorld(
       const hAheadRaw = sampleInfiniteGroundHeight(axCheck, azCheck);
       const slopeRatio = Math.abs(hAheadRaw - hCenterRaw) / Math.max(6, Math.abs(aheadAlong - worldAlong));
 
-      if (isDeepOcean || isCanyonCliff || slopeRatio > 0.42) {
+      if (isDeepOcean || isCanyonCliff || slopeRatio > 0.64) {
         validRunVerts = 0;
         continue;
       }
@@ -726,23 +780,23 @@ export function createInfiniteWorld(
 
       // Cross narrow shallow inlets cleanly on an elevated causeway deck (min deck Y = 1.4m above water)
       const isBridgeSpan = hCenterRaw < 0.05;
-      const rawDeck = isBridgeSpan
-        ? Math.max(1.65, sampleRoadDeckHeight(cxWorld, czWorld, worldAlong, corridorIdx))
-        : sampleRoadDeckHeight(cxWorld, czWorld, worldAlong, corridorIdx);
+      const sampledDeck = sampleRoadDeckHeight(cxWorld, czWorld, worldAlong, corridorIdx, isUrban);
+      const rawDeck = isBridgeSpan ? Math.max(1.65, sampledDeck) : sampledDeck;
       // Smooth maximum grade change per segment so roads never form jagged spikes
       const hDeckCenter = validRunVerts > 0
         ? THREE.MathUtils.clamp(rawDeck, prevDeckY - 6.5, prevDeckY + 6.5)
         : rawDeck;
       prevDeckY = hDeckCenter;
 
+      const edgeLift = isUrban ? 0.2 : 0.44;
       const hL = isBridgeSpan
         ? hDeckCenter
-        : Math.max(hDeckCenter - 0.12, sampleInfiniteGroundHeight(lx, lz) + 0.56);
+        : Math.max(hDeckCenter - 0.1, sampleInfiniteGroundHeight(lx, lz) + edgeLift);
       const hR = isBridgeSpan
         ? hDeckCenter
-        : Math.max(hDeckCenter - 0.12, sampleInfiniteGroundHeight(rx, rz) + 0.56);
+        : Math.max(hDeckCenter - 0.1, sampleInfiniteGroundHeight(rx, rz) + edgeLift);
       // Slight elevation bias between N-S and E-W decks prevents intersection Z-fighting
-      const axisLift = axis === 'z' ? 0.05 : 0.0;
+      const axisLift = axis === 'z' ? 0.06 : 0.0;
       const yL = hL + axisLift;
       const yR = hR + axisLift;
 
@@ -752,13 +806,13 @@ export function createInfiniteWorld(
       deckNorm.push(0, 1, 0, 0, 1, 0);
       deckUv.push(0, vCoord, 1, vCoord);
 
-      // Left & right graded embankment skirts dropping cleanly below terrain
+      // Left & right graded embankment skirts (crisp narrow curb on urban streets)
       const slx = cxWorld - perpX * skirtW;
       const slz = czWorld - perpZ * skirtW;
       const srx = cxWorld + perpX * skirtW;
       const srz = czWorld + perpZ * skirtW;
       const sBase = skirtPos.length / 3;
-      const skirtDrop = isBridgeSpan ? 1.15 : 2.8;
+      const skirtDrop = isBridgeSpan ? 1.15 : isUrban ? 0.85 : 2.4;
       skirtPos.push(
         slx, yL - skirtDrop, slz,
         lx, yL - 0.02, lz,
@@ -873,6 +927,12 @@ export function createInfiniteWorld(
     height: number;
     isSUV: boolean;
     visible: boolean;
+    hijacked?: boolean;
+    paintHex: string;
+    lastX: number;
+    lastY: number;
+    lastZ: number;
+    lastYaw: number;
   }
 
   const WILD_CAR_COUNT = 44;
@@ -901,6 +961,8 @@ export function createInfiniteWorld(
   const wildPalette = ['#e2e8f0', '#2563eb', '#dc2626', '#16a34a', '#f59e0b', '#334155', '#0ea5e9', '#94a3b8'];
   for (let i = 0; i < WILD_CAR_COUNT; i++) {
     const isSUV = i % 3 === 0;
+    const paintHex = wildPalette[i % wildPalette.length];
+    col.set(paintHex);
     wildCars.push({
       axis: i % 2 === 0 ? 'z' : 'x',
       corridorIdx: 0,
@@ -913,8 +975,13 @@ export function createInfiniteWorld(
       height: isSUV ? 1.38 : 1.08,
       isSUV,
       visible: false,
+      hijacked: false,
+      paintHex,
+      lastX: 0,
+      lastY: 0,
+      lastZ: 0,
+      lastYaw: 0,
     });
-    col.set(wildPalette[i % wildPalette.length]);
     wChassisInst.setColorAt(i, col);
   }
   if (wChassisInst.instanceColor) wChassisInst.instanceColor.needsUpdate = true;
@@ -1142,6 +1209,7 @@ export function createInfiniteWorld(
     const cg = new THREE.Group();
     const disposableGeos: THREE.BufferGeometry[] = [];
     const portals: ProceduralChunkPortal[] = [];
+    const grabbables: ChunkGrabbableItem[] = [];
     const chunkSeedBase = Math.abs((cx * 73856093) ^ (cz * 19349663)) % 100000;
 
     if (
@@ -1282,10 +1350,19 @@ export function createInfiniteWorld(
 
           const trunks = new THREE.InstancedMesh(organicTrees.trunk, sharedMats.trunk, tPositions.length);
           const leaves = new THREE.InstancedMesh(canopyGeo, canopyMat, tPositions.length);
+          const treeColorHex =
+            biome === 'cherry-blossom'
+              ? '#f4a8c4'
+              : biome === 'redwood-forest'
+                ? '#264b30'
+                : biome === 'savanna'
+                  ? '#6f7f32'
+                  : '#2f6b36';
           for (let i = 0; i < tPositions.length; i++) {
             const p = tPositions[i];
+            const rotY = rand() * Math.PI * 2;
             dummy.position.set(p.x, p.y - 0.55, p.z);
-            dummy.rotation.set((rand() - 0.5) * 0.12, rand() * Math.PI * 2, (rand() - 0.5) * 0.12);
+            dummy.rotation.set((rand() - 0.5) * 0.12, rotY, (rand() - 0.5) * 0.12);
             dummy.scale.set(p.s, p.tall, p.s);
             dummy.updateMatrix();
             trunks.setMatrixAt(i, dummy.matrix);
@@ -1293,6 +1370,28 @@ export function createInfiniteWorld(
 
             col.set('#ffffff').offsetHSL((rand() - 0.5) * 0.06, (rand() - 0.5) * 0.08, (rand() - 0.5) * 0.18);
             leaves.setColorAt(i, col);
+            if (i % 2 === 0) {
+              grabbables.push({
+                kind: 'tree',
+                label: biome === 'cherry-blossom' ? 'Cherry Tree' : biome === 'redwood-forest' ? 'Redwood' : 'Forest Tree',
+                x: p.x,
+                y: p.y + 3.8 * p.tall,
+                z: p.z,
+                yaw: rotY,
+                scaleX: p.s,
+                scaleY: p.tall,
+                scaleZ: p.s,
+                colorHex: treeColorHex,
+                accentHex: '#5c3d28',
+                radius: 2.8 * p.s,
+                mass: 3.4 * p.s,
+                organic: false,
+                primaryMesh: trunks,
+                secondaryMesh: leaves,
+                instanceIdx: i,
+                hijacked: false,
+              });
+            }
           }
           trunks.instanceMatrix.needsUpdate = true;
           leaves.instanceMatrix.needsUpdate = true;
@@ -1475,30 +1574,53 @@ export function createInfiniteWorld(
         }
       }
 
-      // Weathered Natural Boulders scattered across Savanna, Mountains, Badlands, Alpine Meadow, Volcanic & Desert (NEVER on roads!)
+      // Weathered Natural Boulders scattered ONLY in wilderness (NEVER inside Hero Cities or on roads!)
       if (
-        biome === 'savanna' ||
-        biome === 'volcanic' ||
-        biome === 'mountains' ||
-        biome === 'badlands-mesa' ||
-        biome === 'alpine-meadow' ||
-        biome === 'desert'
+        (biome === 'savanna' ||
+          biome === 'volcanic' ||
+          biome === 'mountains' ||
+          biome === 'badlands-mesa' ||
+          biome === 'alpine-meadow' ||
+          biome === 'desert') &&
+        !isNearAnyHeroHub(wx0, wz0, 1420)
       ) {
-        const rockCount = biome === 'badlands-mesa' ? 18 : 12;
+        const rockCount = biome === 'badlands-mesa' ? 14 : 9;
         const rocks = new THREE.InstancedMesh(boulderGeo, sharedMats.boulder, rockCount);
         let rPlaced = 0;
         for (let i = 0; i < rockCount * 2 && rPlaced < rockCount; i++) {
           const rx = wx0 + (rand() - 0.5) * (CHUNK_SIZE - 30);
           const rz = wz0 + (rand() - 0.5) * (CHUNK_SIZE - 30);
-          if (isNearGlobalHighway(rx, rz, 20)) continue;
+          if (isNearGlobalHighway(rx, rz, 30)) continue;
+          if (isNearAnyHeroHub(rx, rz, 1420)) continue;
           const ry = sampleInfiniteGroundHeight(rx, rz);
-          if (ry < 0.8) continue;
-          const s = 0.65 + rand() * 1.65;
-          dummy.position.set(rx, ry + s * 0.3, rz);
-          dummy.rotation.set(rand() * 2, rand() * Math.PI * 2, rand() * 2);
-          dummy.scale.set(s * 1.2, biome === 'badlands-mesa' ? s * 1.85 : s * 0.75, s);
+          if (ry < 1.2) continue;
+          const s = 0.52 + rand() * 0.78;
+          const rotY = rand() * Math.PI * 2;
+          const sy = biome === 'badlands-mesa' ? s * 1.45 : s * 0.72;
+          dummy.position.set(rx, ry + s * 0.25, rz);
+          dummy.rotation.set(rand() * 2, rotY, rand() * 2);
+          dummy.scale.set(s * 1.15, sy, s);
           dummy.updateMatrix();
           rocks.setMatrixAt(rPlaced, dummy.matrix);
+          grabbables.push({
+            kind: 'boulder',
+            label: 'Wilderness Boulder',
+            x: rx,
+            y: ry + s * 0.85,
+            z: rz,
+            yaw: rotY,
+            scaleX: s * 3.2,
+            scaleY: sy * 3.2,
+            scaleZ: s * 3.2,
+            colorHex: biome === 'badlands-mesa' ? '#a15538' : '#6f7378',
+            accentHex: '#4b5057',
+            radius: 2.2 * s,
+            mass: 4.8 * s,
+            organic: false,
+            primaryMesh: rocks,
+            instanceIdx: rPlaced,
+            hijacked: false,
+          });
           rPlaced++;
         }
         if (rPlaced > 0) {
@@ -1510,7 +1632,7 @@ export function createInfiniteWorld(
       }
 
       // Glowing Volcanic Lava Fissures in high volcanic peaks (clear of roads!)
-      if (biome === 'volcanic' && rand() < 0.65) {
+      if (biome === 'volcanic' && !isNearAnyHeroHub(wx0, wz0, 1420) && rand() < 0.65) {
         const lx = wx0 + (rand() - 0.5) * 120;
         const lz = wz0 + (rand() - 0.5) * 120;
         if (!isNearGlobalHighway(lx, lz, 24)) {
@@ -1521,20 +1643,26 @@ export function createInfiniteWorld(
         }
       }
 
-      // Floating Jagged Icebergs in submerged Arctic Tundra fjords!
-      if (biome === 'tundra') {
+      // Floating Jagged Icebergs ONLY in deep open Arctic polar oceans (never in narrow city rivers/parks!)
+      if (biome === 'tundra' && !isNearAnyHeroHub(wx0, wz0, 1750)) {
         const icePositions: Array<{ x: number; z: number; s: number }> = [];
-        for (let i = 0; i < 6; i++) {
+        for (let i = 0; i < 5; i++) {
           const ix = wx0 + (rand() - 0.5) * 240;
           const iz = wz0 + (rand() - 0.5) * 240;
-          if (sampleInfiniteGroundHeight(ix, iz) < -2.2) {
-            icePositions.push({ x: ix, z: iz, s: 0.6 + rand() * 1.1 });
+          const deepOpenOcean =
+            sampleInfiniteGroundHeight(ix, iz) < -2.6 &&
+            sampleInfiniteGroundHeight(ix + 55, iz) < -2.4 &&
+            sampleInfiniteGroundHeight(ix - 55, iz) < -2.4 &&
+            sampleInfiniteGroundHeight(ix, iz + 55) < -2.4 &&
+            sampleInfiniteGroundHeight(ix, iz - 55) < -2.4;
+          if (deepOpenOcean) {
+            icePositions.push({ x: ix, z: iz, s: 0.65 + rand() * 0.95 });
           }
         }
         if (icePositions.length > 0) {
           const bergs = new THREE.InstancedMesh(icebergGeo, sharedMats.iceberg, icePositions.length);
           icePositions.forEach((p, idx) => {
-            dummy.position.set(p.x, -1.5, p.z);
+            dummy.position.set(p.x, -1.6, p.z);
             dummy.rotation.set(0, rand() * Math.PI * 2, (rand() - 0.5) * 0.14);
             dummy.scale.set(p.s, p.s * 0.8, p.s);
             dummy.updateMatrix();
@@ -1884,10 +2012,10 @@ export function createInfiniteWorld(
       const isGlobalZ = Math.abs(cx) % 2 === 0;
       const isGlobalX = Math.abs(cz) % 2 === 0;
       if (!isGlobalZ && centerY > -0.6) {
-        buildTerrainRoadRibbon(cg, disposableGeos, 'z', wx0, wz0, cx, 10.6, false, -CHUNK_SIZE * 0.5, CHUNK_SIZE * 0.5);
+        buildTerrainRoadRibbon(cg, disposableGeos, 'z', wx0, wz0, cx, 10.6, false, -CHUNK_SIZE * 0.5, CHUNK_SIZE * 0.5, true);
       }
       if (!isGlobalX && centerY > -0.6) {
-        buildTerrainRoadRibbon(cg, disposableGeos, 'x', wx0, wz0, cz, 10.6, false, -CHUNK_SIZE * 0.5, CHUNK_SIZE * 0.5);
+        buildTerrainRoadRibbon(cg, disposableGeos, 'x', wx0, wz0, cz, 10.6, false, -CHUNK_SIZE * 0.5, CHUNK_SIZE * 0.5, true);
       }
 
       // Deterministic recognizable roadside Real-World Venues & Social Meetups in infinite suburbs & megacities!
@@ -2231,47 +2359,54 @@ export function createInfiniteWorld(
         const pedSkins = ['#f5d0b5', '#e4b38c', '#c68d63', '#8d5524', '#f1c29b'];
 
         for (let step = -120; step <= 120; step += 40) {
-          if (Math.abs(step) < 22) continue; // keep intersections clear
+          if (Math.abs(step) < 28) continue; // keep intersections strictly clear
           for (const side of [-1, 1]) {
             // Along Z corridor
             const rz = wz0 + step;
             const roadCenterX = wx0 + getGlobalCorridorOffset(rz, cx);
-            const lx = roadCenterX + side * 8.4;
-            const ly = sampleInfiniteGroundHeight(lx, rz);
+            const roadNextX = wx0 + getGlobalCorridorOffset(rz + 6, cx);
+            const zRoadYaw = Math.atan2(roadNextX - roadCenterX, 6);
+            const zDeckY = sampleRoadDeckHeight(roadCenterX, rz, rz, cx, !isGlobalZ) + 0.06;
+            const lx = roadCenterX + side * 7.8;
+            const ly = Math.max(sampleInfiniteGroundHeight(lx, rz), zDeckY - 0.1);
             if (ly > 1.4 && (!venueClear || Math.hypot(lx - venueClear.x, rz - venueClear.z) > venueClear.r)) {
-              lampList.push({ x: lx, y: ly + 0.15, z: rz, rotY: side === 1 ? Math.PI : 0 });
+              lampList.push({ x: lx, y: ly + 0.06, z: rz, rotY: side === 1 ? Math.PI : 0 });
               if (Math.abs(step) % 80 === 40 && side === 1) {
-                hydrantList.push({ x: lx + 0.7, y: ly + 0.18, z: rz + 3.5 });
+                hydrantList.push({ x: lx + 0.7, y: ly + 0.08, z: rz + 3.5 });
               } else if (Math.abs(step) % 80 === 0 && side === -1) {
-                benchList.push({ x: lx - 1.6, y: ly + 0.18, z: rz + 4.5, rotY: Math.PI * 0.5 });
+                benchList.push({ x: lx - 1.6, y: ly + 0.08, z: rz + 4.5, rotY: Math.PI * 0.5 });
               }
-              // Curbside parked cars
-              if (rand() < (isMega ? 0.62 : 0.42)) {
-                const px = roadCenterX + side * 6.4;
+              // Curbside parked cars seated cleanly ON the outer road shoulder parallel to the road tangent!
+              if (rand() < (isMega ? 0.58 : 0.38)) {
                 const pz = rz + 12;
-                const py = sampleInfiniteGroundHeight(px, pz);
+                const pCenterX = wx0 + getGlobalCorridorOffset(pz, cx);
+                const pNextX = wx0 + getGlobalCorridorOffset(pz + 5, cx);
+                const pYaw = Math.atan2(pNextX - pCenterX, 5);
+                const px = pCenterX + side * 4.1;
+                const pDeckY = sampleRoadDeckHeight(pCenterX, pz, pz, cx, !isGlobalZ) + 0.06;
+                const py = Math.max(sampleInfiniteGroundHeight(px, pz) + 0.25, pDeckY + 0.28);
                 if (py > 1.4) {
                   parkedList.push({
                     x: px,
-                    y: py + 0.42,
+                    y: py,
                     z: pz,
-                    rotY: side === 1 ? 0 : Math.PI,
+                    rotY: side === 1 ? pYaw : pYaw + Math.PI,
                     color: wildPalette[Math.floor(rand() * wildPalette.length)],
                   });
                 }
               }
-              // Sidewalk pedestrians strolling in lively pairs
+              // Sidewalk pedestrians strolling cleanly outside the curb
               const pCountHere = isMega ? 2 : 1;
               for (let k = 0; k < pCountHere; k++) {
-                const ppx = lx + side * (1.8 + rand() * 1.4);
+                const ppx = lx + side * (1.6 + rand() * 1.4);
                 const ppz = rz + (rand() - 0.5) * 18;
-                const ppy = sampleInfiniteGroundHeight(ppx, ppz);
+                const ppy = Math.max(sampleInfiniteGroundHeight(ppx, ppz), zDeckY - 0.12);
                 if (ppy > 1.4) {
                   pedList.push({
                     x: ppx,
-                    y: ppy + 0.15,
+                    y: ppy + 0.05,
                     z: ppz,
-                    rotY: rand() * Math.PI * 2,
+                    rotY: zRoadYaw + (rand() - 0.5) * 0.8,
                     shirt: pedShirts[Math.floor(rand() * pedShirts.length)],
                     skin: pedSkins[Math.floor(rand() * pedSkins.length)],
                   });
@@ -2282,34 +2417,41 @@ export function createInfiniteWorld(
             // Along X corridor
             const rx = wx0 + step;
             const roadCenterZ = wz0 + getGlobalCorridorOffset(rx, cz);
-            const lz = roadCenterZ + side * 8.4;
-            const lzy = sampleInfiniteGroundHeight(rx, lz);
+            const roadNextZ = wz0 + getGlobalCorridorOffset(rx + 6, cz);
+            const xRoadYaw = Math.atan2(6, roadNextZ - roadCenterZ);
+            const xDeckY = sampleRoadDeckHeight(rx, roadCenterZ, rx, cz, !isGlobalX);
+            const lz = roadCenterZ + side * 7.8;
+            const lzy = Math.max(sampleInfiniteGroundHeight(rx, lz), xDeckY - 0.1);
             if (lzy > 1.4 && (!venueClear || Math.hypot(rx - venueClear.x, lz - venueClear.z) > venueClear.r)) {
-              lampList.push({ x: rx, y: lzy + 0.15, z: lz, rotY: side === 1 ? -Math.PI * 0.5 : Math.PI * 0.5 });
-              if (rand() < (isMega ? 0.55 : 0.36)) {
+              lampList.push({ x: rx, y: lzy + 0.06, z: lz, rotY: side === 1 ? -Math.PI * 0.5 : Math.PI * 0.5 });
+              if (rand() < (isMega ? 0.52 : 0.34)) {
                 const px = rx + 12;
-                const pz = roadCenterZ + side * 6.4;
-                const py = sampleInfiniteGroundHeight(px, pz);
+                const pCenterZ = wz0 + getGlobalCorridorOffset(px, cz);
+                const pNextZ = wz0 + getGlobalCorridorOffset(px + 5, cz);
+                const pYaw = Math.atan2(5, pNextZ - pCenterZ);
+                const pz = pCenterZ + side * 4.1;
+                const pDeckY = sampleRoadDeckHeight(px, pCenterZ, px, cz, !isGlobalX);
+                const py = Math.max(sampleInfiniteGroundHeight(px, pz) + 0.25, pDeckY + 0.28);
                 if (py > 1.4) {
                   parkedList.push({
                     x: px,
-                    y: py + 0.42,
+                    y: py,
                     z: pz,
-                    rotY: side === 1 ? Math.PI * 0.5 : -Math.PI * 0.5,
+                    rotY: side === 1 ? pYaw : pYaw + Math.PI,
                     color: wildPalette[Math.floor(rand() * wildPalette.length)],
                   });
                 }
               }
               if (isMega && rand() < 0.72) {
                 const ppx = rx + (rand() - 0.5) * 16;
-                const ppz = lz + side * (1.8 + rand() * 1.3);
-                const ppy = sampleInfiniteGroundHeight(ppx, ppz);
+                const ppz = lz + side * (1.6 + rand() * 1.3);
+                const ppy = Math.max(sampleInfiniteGroundHeight(ppx, ppz), xDeckY - 0.12);
                 if (ppy > 1.4) {
                   pedList.push({
                     x: ppx,
-                    y: ppy + 0.15,
+                    y: ppy + 0.05,
                     z: ppz,
-                    rotY: rand() * Math.PI * 2,
+                    rotY: xRoadYaw + (rand() - 0.5) * 0.8,
                     shirt: pedShirts[Math.floor(rand() * pedShirts.length)],
                     skin: pedSkins[Math.floor(rand() * pedSkins.length)],
                   });
@@ -2329,6 +2471,27 @@ export function createInfiniteWorld(
             dummy.updateMatrix();
             poles.setMatrixAt(idx, dummy.matrix);
             bulbs.setMatrixAt(idx, dummy.matrix);
+            grabbables.push({
+              kind: 'prop',
+              label: 'Streetlamp',
+              x: lp.x,
+              y: lp.y + 3.0,
+              z: lp.z,
+              yaw: lp.rotY,
+              scaleX: 0.4,
+              scaleY: 5.5,
+              scaleZ: 0.4,
+              colorHex: '#334155',
+              accentHex: '#fef3c7',
+              radius: 1.5,
+              mass: 1.1,
+              organic: false,
+              subKind: 'lamp',
+              primaryMesh: poles,
+              secondaryMesh: bulbs,
+              instanceIdx: idx,
+              hijacked: false,
+            });
           });
           poles.instanceMatrix.needsUpdate = true;
           bulbs.instanceMatrix.needsUpdate = true;
@@ -2353,6 +2516,28 @@ export function createInfiniteWorld(
             dummy.scale.set(1.62, 0.72, 2.35);
             dummy.updateMatrix();
             pkCabin.setMatrixAt(idx, dummy.matrix);
+
+            grabbables.push({
+              kind: 'car',
+              label: 'Parked Car',
+              x: pk.x,
+              y: pk.y + 0.85,
+              z: pk.z,
+              yaw: pk.rotY,
+              scaleX: 1.98,
+              scaleY: 1.52,
+              scaleZ: 4.55,
+              colorHex: pk.color,
+              accentHex: '#172538',
+              radius: 2.4,
+              mass: 3.0,
+              organic: false,
+              subKind: 'sedan',
+              primaryMesh: pkChassis,
+              secondaryMesh: pkCabin,
+              instanceIdx: idx,
+              hijacked: false,
+            });
           });
           pkChassis.instanceMatrix.needsUpdate = true;
           pkCabin.instanceMatrix.needsUpdate = true;
@@ -2370,6 +2555,26 @@ export function createInfiniteWorld(
             dummy.scale.setScalar(1.0);
             dummy.updateMatrix();
             bnInst.setMatrixAt(idx, dummy.matrix);
+            grabbables.push({
+              kind: 'prop',
+              label: 'Park Bench',
+              x: bn.x,
+              y: bn.y + 0.6,
+              z: bn.z,
+              yaw: bn.rotY,
+              scaleX: 1.8,
+              scaleY: 0.9,
+              scaleZ: 0.75,
+              colorHex: '#8b5a2b',
+              accentHex: '#334155',
+              radius: 1.2,
+              mass: 0.8,
+              organic: false,
+              subKind: 'bench',
+              primaryMesh: bnInst,
+              instanceIdx: idx,
+              hijacked: false,
+            });
           });
           bnInst.instanceMatrix.needsUpdate = true;
           bnInst.computeBoundingSphere();
@@ -2384,6 +2589,26 @@ export function createInfiniteWorld(
             dummy.scale.setScalar(1.1);
             dummy.updateMatrix();
             hyInst.setMatrixAt(idx, dummy.matrix);
+            grabbables.push({
+              kind: 'prop',
+              label: 'Fire Hydrant',
+              x: hy.x,
+              y: hy.y + 0.55,
+              z: hy.z,
+              yaw: 0,
+              scaleX: 0.5,
+              scaleY: 1.1,
+              scaleZ: 0.5,
+              colorHex: '#dc2626',
+              accentHex: '#e2e8f0',
+              radius: 0.9,
+              mass: 0.6,
+              organic: false,
+              subKind: 'hydrant',
+              primaryMesh: hyInst,
+              instanceIdx: idx,
+              hijacked: false,
+            });
           });
           hyInst.instanceMatrix.needsUpdate = true;
           hyInst.computeBoundingSphere();
@@ -2394,9 +2619,10 @@ export function createInfiniteWorld(
           const pBodies = new THREE.InstancedMesh(pedBodyGeo, pedBodyMat, pedList.length);
           const pHeads = new THREE.InstancedMesh(pedHeadGeo, pedHeadMat, pedList.length);
           pedList.forEach((pd, idx) => {
+            const sc = 0.95 + (idx % 3) * 0.06;
             dummy.position.set(pd.x, pd.y, pd.z);
             dummy.rotation.set(0, pd.rotY, 0);
-            dummy.scale.setScalar(0.95 + (idx % 3) * 0.06);
+            dummy.scale.setScalar(sc);
             dummy.updateMatrix();
             pBodies.setMatrixAt(idx, dummy.matrix);
             pHeads.setMatrixAt(idx, dummy.matrix);
@@ -2404,6 +2630,26 @@ export function createInfiniteWorld(
             pBodies.setColorAt(idx, col);
             col.set(pd.skin);
             pHeads.setColorAt(idx, col);
+            grabbables.push({
+              kind: 'pedestrian',
+              label: 'City Pedestrian',
+              x: pd.x,
+              y: pd.y + 0.95,
+              z: pd.z,
+              yaw: pd.rotY,
+              scaleX: sc,
+              scaleY: sc,
+              scaleZ: sc,
+              colorHex: pd.shirt,
+              accentHex: pd.skin,
+              radius: 0.9,
+              mass: 0.75,
+              organic: true,
+              primaryMesh: pBodies,
+              secondaryMesh: pHeads,
+              instanceIdx: idx,
+              hijacked: false,
+            });
           });
           pBodies.instanceMatrix.needsUpdate = true;
           pHeads.instanceMatrix.needsUpdate = true;
@@ -2430,14 +2676,36 @@ export function createInfiniteWorld(
           if (isNearAnyRoadInChunk(tx, tz, cx, cz, true, 16)) continue;
           const ty = sampleInfiniteGroundHeight(tx, tz);
           if (ty < 0.8) continue;
+          const rotY = rand() * Math.PI * 2;
+          const sc = isMega ? 0.68 + rand() * 0.35 : 0.85 + rand() * 0.55;
           dummy.position.set(tx, ty - 0.25, tz);
-          dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-          dummy.scale.setScalar(isMega ? 0.68 + rand() * 0.35 : 0.85 + rand() * 0.55);
+          dummy.rotation.set(0, rotY, 0);
+          dummy.scale.setScalar(sc);
           dummy.updateMatrix();
           trunks.setMatrixAt(tPlaced, dummy.matrix);
           leaves.setMatrixAt(tPlaced, dummy.matrix);
           col.set('#ffffff').offsetHSL((rand() - 0.5) * 0.05, 0, (rand() - 0.5) * 0.14);
           leaves.setColorAt(tPlaced, col);
+          grabbables.push({
+            kind: 'tree',
+            label: isMega ? 'Boulevard Tree' : 'Yard Tree',
+            x: tx,
+            y: ty + 3.2 * sc,
+            z: tz,
+            yaw: rotY,
+            scaleX: sc,
+            scaleY: sc,
+            scaleZ: sc,
+            colorHex: '#3b7a3e',
+            accentHex: '#5c3d28',
+            radius: 2.4 * sc,
+            mass: 2.6 * sc,
+            organic: false,
+            primaryMesh: trunks,
+            secondaryMesh: leaves,
+            instanceIdx: tPlaced,
+            hijacked: false,
+          });
           tPlaced++;
         }
         if (tPlaced > 0) {
@@ -2496,7 +2764,7 @@ export function createInfiniteWorld(
     }
 
     group.add(cg);
-    return { key, cx, cz, biome, group: cg, disposableGeos, portals };
+    return { key, cx, cz, biome, group: cg, disposableGeos, portals, grabbables };
   }
 
   function disposeChunk(ch: StreamedChunk): void {
@@ -2507,6 +2775,8 @@ export function createInfiniteWorld(
   let lastPlayerCx = Number.NaN;
   let lastPlayerCz = Number.NaN;
   let lastHubKey = '';
+  let initialSpawnBuilt = false;
+  const pendingChunks: Array<{ cx: number; cz: number; key: string; distSq: number }> = [];
 
   let activePortalsCache: ProceduralChunkPortal[] = [];
   let portalsDirty = true;
@@ -2545,18 +2815,23 @@ export function createInfiniteWorld(
     const hubKey =
       activeHubId && activeHubOrigin ? `${activeHubId}:${activeHubOrigin[0]},${activeHubOrigin[1]}` : 'none';
 
+    const isInsideFlatUrbanHub = (cx: number, cz: number): boolean => {
+      if (!activeHubOrigin || isNaturalTerrainHub) return false;
+      const dx = Math.abs(cx * CHUNK_SIZE - activeHubOrigin[0]);
+      const dz = Math.abs(cz * CHUNK_SIZE - activeHubOrigin[1]);
+      // Hero city slabs extend to ±1360m so tightening chunk exclusion to 1040m seals every edge with zero blue water seams!
+      return dx < 1040 && dz < 1040;
+    };
+
     if (pcx !== lastPlayerCx || pcz !== lastPlayerCz || hubKey !== lastHubKey) {
+      const teleported =
+        Number.isNaN(lastPlayerCx) ||
+        Math.abs(pcx - lastPlayerCx) > 3 ||
+        Math.abs(pcz - lastPlayerCz) > 3 ||
+        hubKey !== lastHubKey;
       lastPlayerCx = pcx;
       lastPlayerCz = pcz;
       lastHubKey = hubKey;
-
-      const isInsideFlatUrbanHub = (cx: number, cz: number): boolean => {
-        if (!activeHubOrigin || isNaturalTerrainHub) return false;
-        const dx = Math.abs(cx * CHUNK_SIZE - activeHubOrigin[0]);
-        const dz = Math.abs(cz * CHUNK_SIZE - activeHubOrigin[1]);
-        // Hero city slabs extend to ±1360m so tightening chunk exclusion to 1040m seals every edge with zero blue water seams!
-        return dx < 1040 && dz < 1040;
-      };
 
       for (const [key, ch] of chunks.entries()) {
         const dx = Math.abs(ch.cx - pcx);
@@ -2570,6 +2845,7 @@ export function createInfiniteWorld(
         }
       }
 
+      pendingChunks.length = 0;
       for (let ox = -STREAM_RADIUS; ox <= STREAM_RADIUS; ox++) {
         for (let oz = -STREAM_RADIUS; oz <= STREAM_RADIUS; oz++) {
           const cx = pcx + ox;
@@ -2577,10 +2853,26 @@ export function createInfiniteWorld(
           const key = `${cx},${cz}`;
           if (chunks.has(key)) continue;
           if (isInsideFlatUrbanHub(cx, cz)) continue;
-
-          chunks.set(key, buildChunk(cx, cz));
-          portalsDirty = true;
+          const distSq = ox * ox + oz * oz;
+          if ((!initialSpawnBuilt || teleported) && Math.abs(ox) <= 1 && Math.abs(oz) <= 1) {
+            // Immediately build the immediate 3x3 ring around spawn/teleport so ground is solid instantly
+            chunks.set(key, buildChunk(cx, cz));
+            portalsDirty = true;
+          } else {
+            pendingChunks.push({ cx, cz, key, distSq });
+          }
         }
+      }
+      pendingChunks.sort((a, b) => a.distSq - b.distSq);
+      initialSpawnBuilt = true;
+    }
+
+    // Quest 3 90Hz time-sliced streaming: build at most 1 queued outer chunk per frame!
+    if (pendingChunks.length > 0) {
+      const next = pendingChunks.shift()!;
+      if (!chunks.has(next.key) && !isInsideFlatUrbanHub(next.cx, next.cz)) {
+        chunks.set(next.key, buildChunk(next.cx, next.cz));
+        portalsDirty = true;
       }
     }
 
@@ -2641,9 +2933,9 @@ export function createInfiniteWorld(
       const wz = c.axis === 'z' ? c.pos : activeRoadLine + latCenter + laneOff;
       const hNowRaw = sampleInfiniteGroundHeight(wx, wz);
 
-      if (inHeroFlatCore || biome === 'ocean' || hNowRaw < 0.35) {
-        // Hide off-road/ocean or inside hero core and gently turn around if hitting shoreline!
-        if (!inHeroFlatCore && hNowRaw < 0.35) {
+      if (c.hijacked || inHeroFlatCore || biome === 'ocean' || hNowRaw < 0.35) {
+        // Hide hijacked, off-road/ocean or inside hero core and gently turn around if hitting shoreline!
+        if (!c.hijacked && !inHeroFlatCore && hNowRaw < 0.35) {
           c.dir = c.dir === 1 ? -1 : 1;
           c.pos += c.dir * 22;
         }
@@ -2705,6 +2997,10 @@ export function createInfiniteWorld(
       const horiz = Math.hypot(dxf, dzf) || 1;
       const yaw = Math.atan2(dxf, dzf);
       const pitch = THREE.MathUtils.clamp(-Math.atan2(hAhead - hBehind, horiz), -0.45, 0.45);
+      c.lastX = wx;
+      c.lastY = cy + 0.85;
+      c.lastZ = wz;
+      c.lastYaw = yaw;
 
       const sinY = Math.sin(yaw);
       const cosY = Math.cos(yaw);
@@ -2835,12 +3131,154 @@ export function createInfiniteWorld(
     });
   };
 
+  const _zeroMat = new THREE.Matrix4().makeScale(0.0001, 0.0001, 0.0001);
+
+  const hijackNearestWorldProp = (
+    worldOrigin: THREE.Vector3,
+    rayDir: THREE.Vector3,
+    maxRange: number
+  ): GrabbableEntitySpec | null => {
+    let bestScore = Infinity;
+    let bestWildCarIdx = -1;
+    let bestItem: ChunkGrabbableItem | null = null;
+
+    const evalScore = (ex: number, ey: number, ez: number, radius: number): number => {
+      const dx = ex - worldOrigin.x;
+      const dy = ey - worldOrigin.y;
+      const dz = ez - worldOrigin.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist > maxRange) return Infinity;
+      const proj = dx * rayDir.x + dy * rayDir.y + dz * rayDir.z;
+      if (proj < -radius * 1.5) return Infinity;
+      const clamped = Math.max(0, proj);
+      const px = dx - rayDir.x * clamped;
+      const py = dy - rayDir.y * clamped;
+      const pz = dz - rayDir.z * clamped;
+      const perp = Math.hypot(px, py, pz);
+      const coneMax = Math.max(radius * 2.2, 4.5 + clamped * 0.16);
+      if (perp > coneMax) return Infinity;
+      return perp * 1.9 + dist * 0.28;
+    };
+
+    for (let i = 0; i < wildCars.length; i++) {
+      const c = wildCars[i];
+      if (!c.visible || c.hijacked) continue;
+      const score = evalScore(c.lastX, c.lastY, c.lastZ, 2.6);
+      if (score < bestScore) {
+        bestScore = score;
+        bestWildCarIdx = i;
+        bestItem = null;
+      }
+    }
+
+    for (const ch of chunks.values()) {
+      const cxWorld = ch.cx * CHUNK_SIZE;
+      const czWorld = ch.cz * CHUNK_SIZE;
+      if (
+        Math.abs(cxWorld - worldOrigin.x) > CHUNK_SIZE + maxRange ||
+        Math.abs(czWorld - worldOrigin.z) > CHUNK_SIZE + maxRange
+      ) {
+        continue;
+      }
+      for (let i = 0; i < ch.grabbables.length; i++) {
+        const g = ch.grabbables[i];
+        if (g.hijacked) continue;
+        const score = evalScore(g.x, g.y, g.z, g.radius);
+        if (score < bestScore) {
+          bestScore = score;
+          bestItem = g;
+          bestWildCarIdx = -1;
+        }
+      }
+    }
+
+    if (bestWildCarIdx >= 0) {
+      const c = wildCars[bestWildCarIdx];
+      c.hijacked = true;
+      return {
+        kind: 'car',
+        label: c.isSUV ? 'Highway SUV' : 'Highway Sedan',
+        x: c.lastX,
+        y: c.lastY,
+        z: c.lastZ,
+        yaw: c.lastYaw,
+        scaleX: c.width,
+        scaleY: c.height,
+        scaleZ: c.length,
+        colorHex: c.paintHex,
+        accentHex: '#172538',
+        mass: c.isSUV ? 4.2 : 3.0,
+        organic: false,
+        subKind: c.isSUV ? 'suv' : 'sedan',
+      };
+    }
+
+    if (bestItem) {
+      bestItem.hijacked = true;
+      bestItem.savedPrimary = new THREE.Matrix4();
+      bestItem.primaryMesh.getMatrixAt(bestItem.instanceIdx, bestItem.savedPrimary);
+      bestItem.primaryMesh.setMatrixAt(bestItem.instanceIdx, _zeroMat);
+      bestItem.primaryMesh.instanceMatrix.needsUpdate = true;
+
+      if (bestItem.secondaryMesh) {
+        bestItem.savedSecondary = new THREE.Matrix4();
+        bestItem.secondaryMesh.getMatrixAt(bestItem.instanceIdx, bestItem.savedSecondary);
+        bestItem.secondaryMesh.setMatrixAt(bestItem.instanceIdx, _zeroMat);
+        bestItem.secondaryMesh.instanceMatrix.needsUpdate = true;
+      }
+
+      return {
+        kind: bestItem.kind,
+        label: bestItem.label,
+        x: bestItem.x,
+        y: bestItem.y,
+        z: bestItem.z,
+        yaw: bestItem.yaw,
+        scaleX: bestItem.scaleX,
+        scaleY: bestItem.scaleY,
+        scaleZ: bestItem.scaleZ,
+        colorHex: bestItem.colorHex,
+        accentHex: bestItem.accentHex,
+        mass: bestItem.mass,
+        organic: bestItem.organic,
+        subKind: bestItem.subKind,
+      };
+    }
+
+    return null;
+  };
+
+  const restoreAllHijackedProps = () => {
+    for (let i = 0; i < wildCars.length; i++) {
+      wildCars[i].hijacked = false;
+    }
+    for (const ch of chunks.values()) {
+      for (let i = 0; i < ch.grabbables.length; i++) {
+        const g = ch.grabbables[i];
+        if (!g.hijacked) continue;
+        g.hijacked = false;
+        if (g.savedPrimary) {
+          g.primaryMesh.setMatrixAt(g.instanceIdx, g.savedPrimary);
+          g.primaryMesh.instanceMatrix.needsUpdate = true;
+          g.savedPrimary = undefined;
+        }
+        if (g.secondaryMesh && g.savedSecondary) {
+          g.secondaryMesh.setMatrixAt(g.instanceIdx, g.savedSecondary);
+          g.secondaryMesh.instanceMatrix.needsUpdate = true;
+          g.savedSecondary = undefined;
+        }
+      }
+    }
+  };
+
   return {
     group,
     update,
     updateTraffic,
     getGroundHeightAt: sampleInfiniteGroundHeight,
     getActivePortals,
+    hijackNearestWorldProp,
+    restoreAllHijackedProps,
     dispose,
   };
 }

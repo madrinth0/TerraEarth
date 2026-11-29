@@ -302,13 +302,14 @@ export function createWorldEventsSystem(textures: ProceduralTextureBundle): Worl
       craneGrounded = true;
     }
 
-    // 1. Update Hot Air Balloons
+    // 1. Update Hot Air Balloons (strictly cleared above local terrain elevation!)
     for (let i = 0; i < BALLOON_COUNT; i++) {
       const b = balloonStates[i];
       const ang = b.angle + elapsed * b.speed;
       const bx = anchorX + Math.cos(ang) * b.radius;
       const bz = anchorZ + Math.sin(ang) * b.radius;
-      const by = b.baseAlt + Math.sin(elapsed * 0.65 + b.bobPhase) * 9.5;
+      const groundY = Math.max(0, groundHeightAt(bx, bz));
+      const by = Math.max(groundY + 48, b.baseAlt) + Math.sin(elapsed * 0.65 + b.bobPhase) * 9.5;
       _dummy.position.set(bx, by, bz);
       _dummy.rotation.set(Math.sin(elapsed * 0.5 + b.bobPhase) * 0.04, ang, 0);
       _dummy.scale.setScalar(1.0);
@@ -332,7 +333,8 @@ export function createWorldEventsSystem(textures: ProceduralTextureBundle): Worl
       const ang = bl.angle + elapsed * bl.speed;
       const bx = anchorX + Math.cos(ang) * bl.radius;
       const bz = anchorZ + Math.sin(ang) * bl.radius;
-      const by = bl.alt + Math.sin(elapsed * 0.4 + i) * 4.0;
+      const groundY = Math.max(0, groundHeightAt(bx, bz));
+      const by = Math.max(groundY + 115, bl.alt) + Math.sin(elapsed * 0.4 + i) * 4.0;
       _dummy.position.set(bx, by, bz);
       _dummy.rotation.set(0, -ang, 0);
       _dummy.scale.setScalar(1.0);
@@ -351,7 +353,8 @@ export function createWorldEventsSystem(textures: ProceduralTextureBundle): Worl
       const dirZ = Math.cos(p.heading);
       const px = anchorX + p.offsetX + dirX * travel;
       const pz = anchorZ + p.offsetZ + dirZ * travel;
-      _dummy.position.set(px, p.alt, pz);
+      const groundY = Math.max(0, groundHeightAt(px, pz));
+      _dummy.position.set(px, Math.max(groundY + 185, p.alt), pz);
       _dummy.rotation.set(0, p.heading, 0);
       _dummy.scale.setScalar(1.0);
       _dummy.updateMatrix();

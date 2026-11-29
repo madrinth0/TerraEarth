@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { CrowdMoodCounts, DestinationId } from '../types';
 import { type BridgeElevationProfile, evaluateBridgeElevation } from './architecture';
 import { safeMergeGeometries } from './organicGeometry';
+import type { GrabbableEntitySpec } from './godModeEffects';
 import type { CrowdAgentView, CrowdSocialState } from './proceduralCrowdBehavior';
 
 export interface NearestNpcSnapshot {
@@ -31,6 +32,13 @@ export interface LivingCityHandle {
   setConversingNpc: (npcId: number | null, playerLocalPos?: THREE.Vector3) => void;
   setNpcMood: (npcId: number, mood: 'calm' | 'chatting' | 'nervous' | 'angry' | 'interacting') => void;
   syncPedMoodVisual: (npcId: number, mood: 'calm' | 'chatting' | 'nervous' | 'angry' | 'interacting') => void;
+  hijackNearestEntity: (
+    localOrigin: THREE.Vector3,
+    rayDir: THREE.Vector3 | null,
+    maxRange: number
+  ) => GrabbableEntitySpec | null;
+  triggerPanic: (localX: number, localZ: number, radius: number) => void;
+  restoreAllHijacked: () => void;
   dispose: () => void;
 }
 
@@ -121,6 +129,8 @@ interface VehicleAgent {
   driverPedIdx: number;
   waitingPedIdx: number;
   braking: boolean;
+  hijacked?: boolean;
+  paintHex?: string;
 }
 
 interface PedestrianAgent extends CrowdAgentView {
@@ -160,6 +170,11 @@ interface PedestrianAgent extends CrowdAgentView {
   crowdLookZ?: number;
   crowdSpeaking?: boolean;
   crowdDensityPace?: number;
+  hijacked?: boolean;
+  shirtHex?: string;
+  panicTimer?: number;
+  panicAwayX?: number;
+  panicAwayZ?: number;
 }
 
 function seededRand(seed: number): () => number {
@@ -545,6 +560,9 @@ export function createLivingCity(
       getNearestNpc: () => null,
       setConversingNpc: () => {},
       setNpcMood: () => {},
+      hijackNearestEntity: () => null,
+      triggerPanic: () => {},
+      restoreAllHijacked: () => {},
       dispose: () => {},
     };
   }
@@ -1013,6 +1031,7 @@ export function createLivingCity(
       tmpCol.copy(carPalette[Math.floor(rand() * carPalette.length)]);
     }
     chassisInst.setColorAt(i, tmpCol);
+    v.paintHex = '#' + tmpCol.getHexString();
   }
   if (chassisInst.instanceColor) chassisInst.instanceColor.needsUpdate = true;
 
@@ -1099,6 +1118,7 @@ export function createLivingCity(
     const p = pedestrians[i];
     const coatList = p.isBeachgoer ? beachColors : p.archetype === 'business' ? businessCoats : leisureJackets;
     const jacket = coatList[Math.floor(rand() * coatList.length)];
+    p.shirtHex = jacket;
     tmpCol.set(jacket);
     torsoInst.setColorAt(i, tmpCol);
     // Slight sleeve contrast on some leisure outfits (e.g. varsity jacket / rolled sleeves)
@@ -1330,6 +1350,8 @@ export function createLivingCity(
   };
 
   let moodColorDirty = false;
+  let frameCounter = 0;
+  const zeroMat = new THREE.Matrix4().makeScale(0.0001, 0.0001, 0.0001);
 
   const update = (
     elapsed: number,
@@ -1338,6 +1360,7 @@ export function createLivingCity(
     crowdDriven = false
   ) => {
     const safeDt = Math.min(dt, 0.05);
+    frameCounter++;
     const zAxisGreen = Math.floor(elapsed / 9.0) % 2 === 0;
     moodColorDirty = false;
 
@@ -1643,6 +1666,14 @@ export function createLivingCity(
     // Write Multi-Part Vehicle Instance Matrices (Full Pitch & Yaw Alignment for Bridge Ramps & Garages!)
     for (let i = 0; i < carN; i++) {
       const v = vehicles[i];
+      if (v.hijacked) {
+        chassisInst.setMatrixAt(i, zeroMat);
+        cabinInst.setMatrixAt(i, zeroMat);
+        headlightInst.setMatrixAt(i, zeroMat);
+        taillightInst.setMatrixAt(i, zeroMat);
+        for (let w = 0; w < 4; w++) wheelInst.setMatrixAt(i * 4 + w, zeroMat);
+        continue;
+      }
       const cx = v.worldX;
       const cy = v.yHeight;
       const cz = v.worldZ;
@@ -1964,28 +1995,47 @@ export function createLivingCity(
       }
     }
 
-    // 3. Write Articulated High-Detail Citizen Matrices
+    // 3. Write Articulated High-Detail Citizen Matrices (with Citywide Panic Fleeing & Quest 3 LOD Stagger)
     for (let i = 0; i < pedN; i++) {
       const p = pedestrians[i];
 
-      // Hide pedestrian cleanly while driving inside their car!
-      if (p.mode === 'in-car') {
-        dummy.position.set(0, -40, 0);
-        dummy.rotation.set(0, 0, 0);
-        dummy.scale.setScalar(0.0001);
-        dummy.updateMatrix();
-        torsoInst.setMatrixAt(i, dummy.matrix);
-        headInst.setMatrixAt(i, dummy.matrix);
-        hairInst.setMatrixAt(i, dummy.matrix);
-        hatInst.setMatrixAt(i, dummy.matrix);
-        armLInst.setMatrixAt(i, dummy.matrix);
-        armRInst.setMatrixAt(i, dummy.matrix);
-        legLInst.setMatrixAt(i, dummy.matrix);
-        legRInst.setMatrixAt(i, dummy.matrix);
-        shoeLInst.setMatrixAt(i, dummy.matrix);
-        shoeRInst.setMatrixAt(i, dummy.matrix);
-        moodInst.setMatrixAt(i, dummy.matrix);
+      // Hide pedestrian cleanly while driving inside their car OR hijacked in God Mode!
+      if (p.mode === 'in-car' || p.hijacked) {
+        torsoInst.setMatrixAt(i, zeroMat);
+        headInst.setMatrixAt(i, zeroMat);
+        hairInst.setMatrixAt(i, zeroMat);
+        hatInst.setMatrixAt(i, zeroMat);
+        armLInst.setMatrixAt(i, zeroMat);
+        armRInst.setMatrixAt(i, zeroMat);
+        legLInst.setMatrixAt(i, zeroMat);
+        legRInst.setMatrixAt(i, zeroMat);
+        shoeLInst.setMatrixAt(i, zeroMat);
+        shoeRInst.setMatrixAt(i, zeroMat);
+        moodInst.setMatrixAt(i, zeroMat);
         continue;
+      }
+
+      // Citywide Panic AI: flee rapidly away from God Mode grab/explosion center!
+      const isPanicking = (p.panicTimer ?? 0) > 0;
+      if (isPanicking) {
+        p.panicTimer = Math.max(0, (p.panicTimer ?? 0) - safeDt);
+        const fdx = p.x - (p.panicAwayX ?? 0);
+        const fdz = p.z - (p.panicAwayZ ?? 0);
+        const fLen = Math.hypot(fdx, fdz) || 1;
+        const fleeSpeed = 4.9;
+        p.x += (fdx / fLen) * fleeSpeed * safeDt;
+        p.z += (fdz / fLen) * fleeSpeed * safeDt;
+        p.yaw = Math.atan2(fdx, fdz);
+        p.crowdMoving = true;
+      }
+
+      // Quest 3 90Hz LOD throttle: update distant (>140m) pedestrians every 2nd frame
+      if (playerLocalPos && !isPanicking && conversingNpcIdx !== i) {
+        const pdx = p.x - playerLocalPos.x;
+        const pdz = p.z - playerLocalPos.z;
+        if (pdx * pdx + pdz * pdz > 140 * 140 && ((i + frameCounter) & 1) === 1) {
+          continue;
+        }
       }
 
       const x = p.x;
@@ -2325,6 +2375,164 @@ export function createLivingCity(
     focusRingMat.dispose();
   };
 
+  const hijackNearestEntity = (
+    localOrigin: THREE.Vector3,
+    rayDir: THREE.Vector3 | null,
+    maxRange: number
+  ): GrabbableEntitySpec | null => {
+    let bestScore = maxRange;
+    let bestKind: 'car' | 'ped' | null = null;
+    let bestIdx = -1;
+
+    const scorePt = (cx: number, cy: number, cz: number, bonusR: number): number => {
+      const dx = cx - localOrigin.x;
+      const dy = cy - localOrigin.y;
+      const dz = cz - localOrigin.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist > maxRange + bonusR) return 1e9;
+      if (rayDir) {
+        const proj = dx * rayDir.x + dy * rayDir.y + dz * rayDir.z;
+        if (proj < -1.5) return 1e9;
+        const perp = Math.sqrt(Math.max(0, dx * dx + dy * dy + dz * dz - proj * proj));
+        if (perp > 3.2 + proj * 0.22 + bonusR) return 1e9;
+        return perp * 1.55 + dist * 0.35;
+      }
+      return dist;
+    };
+
+    for (let i = 0; i < carN; i++) {
+      const v = vehicles[i];
+      if (v.hijacked) continue;
+      const sc = scorePt(v.worldX, v.yHeight + v.height * 0.5, v.worldZ, v.length * 0.35);
+      if (sc < bestScore) {
+        bestScore = sc;
+        bestKind = 'car';
+        bestIdx = i;
+      }
+    }
+
+    for (let i = 0; i < pedN; i++) {
+      const p = pedestrians[i];
+      if (p.hijacked || p.mode === 'in-car') continue;
+      const sc = scorePt(p.x, (p.y || PED_GROUND_Y) + 0.9, p.z, 1.3);
+      if (sc < bestScore) {
+        bestScore = sc;
+        bestKind = 'ped';
+        bestIdx = i;
+      }
+    }
+
+    if (!bestKind || bestIdx < 0) return null;
+
+    if (bestKind === 'car') {
+      const v = vehicles[bestIdx];
+      v.hijacked = true;
+      chassisInst.setMatrixAt(bestIdx, zeroMat);
+      cabinInst.setMatrixAt(bestIdx, zeroMat);
+      headlightInst.setMatrixAt(bestIdx, zeroMat);
+      taillightInst.setMatrixAt(bestIdx, zeroMat);
+      for (let w = 0; w < 4; w++) wheelInst.setMatrixAt(bestIdx * 4 + w, zeroMat);
+      chassisInst.instanceMatrix.needsUpdate = true;
+      cabinInst.instanceMatrix.needsUpdate = true;
+      headlightInst.instanceMatrix.needsUpdate = true;
+      taillightInst.instanceMatrix.needsUpdate = true;
+      wheelInst.instanceMatrix.needsUpdate = true;
+      return {
+        kind: 'car',
+        label:
+          v.kind === 'bus'
+            ? 'City Bus'
+            : v.kind === 'truck'
+              ? 'Cargo Truck'
+              : v.kind === 'suv'
+                ? 'SUV'
+                : 'City Car',
+        x: v.worldX,
+        y: v.yHeight + v.height * 0.55,
+        z: v.worldZ,
+        yaw: v.yaw,
+        scaleX: v.width,
+        scaleY: v.height * 1.15,
+        scaleZ: v.length,
+        colorHex: v.paintHex ?? '#f59e0b',
+        mass: v.kind === 'bus' ? 6.5 : v.kind === 'truck' ? 5.2 : 2.1,
+        organic: false,
+        subKind: v.kind,
+      };
+    }
+
+    const p = pedestrians[bestIdx];
+    p.hijacked = true;
+    torsoInst.setMatrixAt(bestIdx, zeroMat);
+    headInst.setMatrixAt(bestIdx, zeroMat);
+    hairInst.setMatrixAt(bestIdx, zeroMat);
+    hatInst.setMatrixAt(bestIdx, zeroMat);
+    armLInst.setMatrixAt(bestIdx, zeroMat);
+    armRInst.setMatrixAt(bestIdx, zeroMat);
+    legLInst.setMatrixAt(bestIdx, zeroMat);
+    legRInst.setMatrixAt(bestIdx, zeroMat);
+    shoeLInst.setMatrixAt(bestIdx, zeroMat);
+    shoeRInst.setMatrixAt(bestIdx, zeroMat);
+    moodInst.setMatrixAt(bestIdx, zeroMat);
+    torsoInst.instanceMatrix.needsUpdate = true;
+    headInst.instanceMatrix.needsUpdate = true;
+    hairInst.instanceMatrix.needsUpdate = true;
+    hatInst.instanceMatrix.needsUpdate = true;
+    armLInst.instanceMatrix.needsUpdate = true;
+    armRInst.instanceMatrix.needsUpdate = true;
+    legLInst.instanceMatrix.needsUpdate = true;
+    legRInst.instanceMatrix.needsUpdate = true;
+    shoeLInst.instanceMatrix.needsUpdate = true;
+    shoeRInst.instanceMatrix.needsUpdate = true;
+    moodInst.instanceMatrix.needsUpdate = true;
+
+    return {
+      kind: 'pedestrian',
+      label: p.archetype === 'business' ? 'Commuter' : 'Pedestrian',
+      x: p.x,
+      y: (p.y || PED_GROUND_Y) + 0.95 * p.scale,
+      z: p.z,
+      yaw: p.yaw,
+      scaleX: 0.65 * p.scale,
+      scaleY: 1.72 * p.scale,
+      scaleZ: 0.55 * p.scale,
+      colorHex: p.shirtHex ?? '#3b82f6',
+      mass: 0.65,
+      organic: true,
+    };
+  };
+
+  const triggerPanic = (localX: number, localZ: number, radius: number) => {
+    const rSq = radius * radius;
+    for (let i = 0; i < pedN; i++) {
+      const p = pedestrians[i];
+      if (p.hijacked || p.mode === 'in-car') continue;
+      const dx = p.x - localX;
+      const dz = p.z - localZ;
+      if (dx * dx + dz * dz < rSq) {
+        p.panicTimer = 6.5 + rand() * 5.0;
+        p.panicAwayX = localX;
+        p.panicAwayZ = localZ;
+        p.mood = 'nervous';
+        setPedMoodColor(i, 'nervous');
+      }
+    }
+    if (moodInst.instanceColor) moodInst.instanceColor.needsUpdate = true;
+  };
+
+  const restoreAllHijacked = () => {
+    for (let i = 0; i < carN; i++) {
+      vehicles[i].hijacked = false;
+    }
+    for (let i = 0; i < pedN; i++) {
+      pedestrians[i].hijacked = false;
+      pedestrians[i].panicTimer = 0;
+      pedestrians[i].mood = pedestrians[i].baseMood;
+      setPedMoodColor(i, pedestrians[i].baseMood);
+    }
+    if (moodInst.instanceColor) moodInst.instanceColor.needsUpdate = true;
+  };
+
   return {
     group,
     carCount: carN,
@@ -2336,6 +2544,9 @@ export function createLivingCity(
     setConversingNpc,
     setNpcMood,
     syncPedMoodVisual,
+    hijackNearestEntity,
+    triggerPanic,
+    restoreAllHijacked,
     dispose,
   };
 }

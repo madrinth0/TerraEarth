@@ -57,6 +57,7 @@ import {
   createTajMahalLandmarks,
 } from './worldLandmarks';
 
+import type { GrabbableEntitySpec } from './godModeEffects';
 import type {
   BuildingFootprintMeta,
   CrowdAgentView,
@@ -81,10 +82,18 @@ export interface HeroCityHandle {
   setConversingNpc: (npcId: number | null, playerLocalPos?: THREE.Vector3) => void;
   setNpcMood: (npcId: number, mood: 'calm' | 'chatting' | 'nervous' | 'angry' | 'interacting') => void;
   syncPedMoodVisual: (npcId: number, mood: 'calm' | 'chatting' | 'nervous' | 'angry' | 'interacting') => void;
+  hijackNearestEntity: (
+    localOrigin: THREE.Vector3,
+    rayDir: THREE.Vector3 | null,
+    maxRange: number
+  ) => GrabbableEntitySpec | null;
+  triggerPanic: (localX: number, localZ: number, radius: number) => void;
+  restoreAllHijacked: () => void;
   dispose: () => void;
 }
 
 let activeBuildingCollector: BuildingFootprintMeta[] | null = null;
+let activeObstacleCollector: ObstacleRect[] | null = null;
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -229,6 +238,14 @@ function addGrassPark(
   const pondZ = opts.z - opts.depth * 0.12;
   const pondR = opts.width * 0.16;
   if (opts.hasPond) {
+    // Register pond footprint + stone coping rim as a pedestrian/crowd exclusion obstacle so NPCs never stand in water!
+    const pondPad = pondR + 2.6;
+    activeObstacleCollector?.push({
+      minX: pondX - pondPad,
+      maxX: pondX + pondPad,
+      minZ: pondZ - pondPad,
+      maxZ: pondZ + pondPad,
+    });
     // Hollow stone coping curb around the pond (ZERO overlapping cylinder Z-fighting from screenshot 194903!)
     const rimCurbGeo = new THREE.TorusGeometry(pondR + 0.65, 0.72, 8, 36);
     rimCurbGeo.rotateX(Math.PI / 2);
@@ -2440,6 +2457,7 @@ export function buildHeroCity(
   const cityBeachZones: Array<{ x: number; z: number; w: number; d: number }> = [];
   const cityBuildings: BuildingFootprintMeta[] = [];
   activeBuildingCollector = cityBuildings;
+  activeObstacleCollector = cityObstacles;
 
   // Mount recognizable real-world places (IKEA, Tesco, Costco, Starbucks, Malls, Gyms, Parking Garages, etc.)
   const placeVenues = (
@@ -3588,6 +3606,7 @@ export function buildHeroCity(
   void evaluateBridgeElevation;
 
   activeBuildingCollector = null;
+  activeObstacleCollector = null;
 
   livingCity = createLivingCity(destinationId, finalRoads, activeParks, {
     obstacles: cityObstacles,
@@ -3648,6 +3667,10 @@ export function buildHeroCity(
     setConversingNpc: (npcId, pos) => livingCity?.setConversingNpc(npcId, pos),
     setNpcMood: (npcId, mood) => livingCity?.setNpcMood(npcId, mood),
     syncPedMoodVisual: (npcId, mood) => livingCity?.syncPedMoodVisual(npcId, mood),
+    hijackNearestEntity: (localOrigin, rayDir, maxRange) =>
+      livingCity?.hijackNearestEntity(localOrigin, rayDir, maxRange) ?? null,
+    triggerPanic: (localX, localZ, radius) => livingCity?.triggerPanic(localX, localZ, radius),
+    restoreAllHijacked: () => livingCity?.restoreAllHijacked(),
     dispose,
   };
 }

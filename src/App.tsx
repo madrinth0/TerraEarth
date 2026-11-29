@@ -10,6 +10,7 @@ import type {
   DestinationConfig,
   FlightTelemetry,
   GameMode,
+  GodModeConfig,
   PlanetId,
   ShaderEnhancementConfig,
   VrPerformanceConfig,
@@ -45,6 +46,13 @@ const INITIAL_VR_CONFIG: VrPerformanceConfig = {
   movementMode: 'fly',
   audioEnabled: false,
   autopilotOrbit: true,
+};
+
+const INITIAL_GOD_CONFIG: GodModeConfig = {
+  power: 'grab-throw',
+  timeScale: 1.0,
+  throwForce: 2.0,
+  goreLevel: 'arcade',
 };
 
 const INITIAL_TELEMETRY: FlightTelemetry = {
@@ -90,6 +98,17 @@ const INITIAL_TELEMETRY: FlightTelemetry = {
   planetTransitionText: null,
   wildlifeCount: 230,
   alienCivilizationName: null,
+  godStats: {
+    chaosScore: 0,
+    chaosCombo: 1,
+    activeBodies: 0,
+    activeRagdolls: 0,
+    objectsThrown: 0,
+    vehiclesWrecked: 0,
+    grabbedLeftLabel: null,
+    grabbedRightLabel: null,
+    activeResponders: 0,
+  },
 };
 
 export default function App() {
@@ -98,6 +117,7 @@ export default function App() {
 
   const [destination, setDestination] = useState<DestinationConfig>(DESTINATIONS[0]);
   const [gameMode, setGameMode] = useState<GameMode>('free-flight');
+  const [godConfig, setGodConfig] = useState<GodModeConfig>(INITIAL_GOD_CONFIG);
   const [activeInterior, setActiveInterior] = useState<ActiveInterior>('none');
   const [shaderConfig, setShaderConfig] = useState<ShaderEnhancementConfig>(INITIAL_SHADER_CONFIG);
   const [atmosphereConfig, setAtmosphereConfig] = useState<AtmosphereConfig>(INITIAL_ATMOSPHERE);
@@ -121,6 +141,7 @@ export default function App() {
         onInteriorChange: (interior) => setActiveInterior(interior),
         onSyncConfigs: (sync) => {
           if (sync.gameMode) setGameMode(sync.gameMode);
+          if (sync.godConfig) setGodConfig(sync.godConfig);
           if (sync.shaderConfig) setShaderConfig(sync.shaderConfig);
           if (sync.atmosphereConfig) setAtmosphereConfig(sync.atmosphereConfig);
           if (sync.vrConfig) setVrConfig(sync.vrConfig);
@@ -156,6 +177,20 @@ export default function App() {
   const handleChangeGameMode = useCallback((mode: GameMode) => {
     setGameMode(mode);
     engineRef.current?.setGameMode(mode);
+    if (mode === 'god-mode') {
+      setVrConfig((prev) =>
+        prev.playerScale < 2.0 ? { ...prev, playerScale: 8.0, autopilotOrbit: false } : { ...prev, autopilotOrbit: false }
+      );
+    }
+  }, []);
+
+  const handleChangeGodConfig = useCallback((next: GodModeConfig) => {
+    setGodConfig(next);
+    engineRef.current?.updateGodConfig(next);
+  }, []);
+
+  const handleRebuildWorld = useCallback(() => {
+    engineRef.current?.rebuildWorld();
   }, []);
 
   const handleFlyToDoor = useCallback((type: Exclude<ActiveInterior, 'none'>) => {
@@ -230,6 +265,7 @@ export default function App() {
         destination={destination}
         telemetry={telemetry}
         gameMode={gameMode}
+        godConfig={godConfig}
         activeInterior={activeInterior}
         shaderConfig={shaderConfig}
         atmosphereConfig={atmosphereConfig}
@@ -237,6 +273,8 @@ export default function App() {
         vrNotice={vrNotice}
         onSelectDestination={handleSelectDestination}
         onChangeGameMode={handleChangeGameMode}
+        onChangeGodConfig={handleChangeGodConfig}
+        onRebuildWorld={handleRebuildWorld}
         onFlyToDoor={handleFlyToDoor}
         onExitInterior={handleExitInterior}
         onSelectFloor={handleSelectFloor}

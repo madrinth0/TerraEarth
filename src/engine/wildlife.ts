@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { DestinationConfig, DestinationId } from '../types';
 import type { InfiniteBiomeKind } from './infiniteWorld';
 import { perturbGeometryWatertight, safeMergeGeometries } from './organicGeometry';
+import type { GrabbableEntitySpec } from './godModeEffects';
 import type { ProceduralTextureBundle } from './proceduralTextures';
 
 export type LandSpecies =
@@ -417,6 +418,13 @@ export interface WildlifeSystemHandle {
   activeCount: number;
   getStats: () => WildlifeStats;
   update: (ctx: WildlifeUpdateContext) => void;
+  hijackNearestWildlife: (
+    worldOrigin: THREE.Vector3,
+    rayDir: THREE.Vector3 | null,
+    maxRange: number
+  ) => GrabbableEntitySpec | null;
+  scatterNearby: (worldX: number, worldZ: number, radius: number) => void;
+  restoreAllHijacked: () => void;
   dispose: () => void;
 }
 
@@ -440,6 +448,10 @@ interface BirdAgent {
   scale: number;
   bank: number;
   active: boolean;
+  hijacked?: boolean;
+  worldX?: number;
+  worldY?: number;
+  worldZ?: number;
 }
 
 interface MarineAgent {
@@ -453,6 +465,8 @@ interface MarineAgent {
   speed: number;
   phase: number;
   cycleFreq: number;
+  hijacked?: boolean;
+  lastY?: number;
   scale: number;
   cruiseDepth: number;
   active: boolean;
@@ -493,6 +507,7 @@ interface LandAnimalAgent {
   coatTint: THREE.Color;
   legTint: THREE.Color;
   active: boolean;
+  lastY?: number;
 }
 
 // ==================== COMPOSITE PROCEDURAL ANIMAL GEOMETRIES ====================
@@ -1434,6 +1449,90 @@ const SPECIES_RIG_SPEC: Record<
 };
 
 /**
+ * Builds an exact 1:1 anatomically sculpted complete animal geometry (body + legs or wings)
+ * centered vertically on its midpoint so grabbed/thrown animals in God Mode preserve their exact
+ * real-world silhouette, species markings, and 1:1 scale (NEVER a grey box or downscaled!).
+ */
+export function buildCompleteAnimalGrabGeometry(species: string): {
+  geometry: THREE.BufferGeometry;
+  halfHeight: number;
+  boundingRadius: number;
+} {
+  let geo: THREE.BufferGeometry;
+
+  if (species === 'bird') {
+    const b = buildBirdGeometries();
+    const wingL = b.leftWing.clone();
+    wingL.rotateZ(0.22);
+    const wingR = b.rightWing.clone();
+    wingR.rotateZ(-0.22);
+    geo = safeMergeGeometries([b.body, wingL, wingR]);
+    b.body.dispose();
+    b.leftWing.dispose();
+    b.rightWing.dispose();
+    wingL.dispose();
+    wingR.dispose();
+    paintVertexPattern(geo, () => [0.95, 0.96, 0.98]);
+  } else if (species === 'shark') {
+    geo = buildSharkGeometry();
+    paintVertexPattern(geo, (_x, y) => (y < -0.15 ? [0.92, 0.95, 0.98] : [0.46, 0.54, 0.62]));
+  } else if (species === 'orca') {
+    geo = buildOrcaGeometry();
+  } else if (species === 'dolphin') {
+    geo = buildDolphinGeometry();
+    paintVertexPattern(geo, (_x, y) => (y < -0.12 ? [0.9, 0.94, 0.98] : [0.42, 0.66, 0.84]));
+  } else if (species === 'whale') {
+    geo = buildWhaleGeometry();
+    paintVertexPattern(geo, (_x, y) => (y < -0.65 ? [0.76, 0.82, 0.88] : [0.22, 0.34, 0.48]));
+  } else if (species === 'manta') {
+    geo = buildMantaGeometry();
+  } else if (species === 'turtle') {
+    geo = buildTurtleGeometry();
+  } else if (species === 'fish') {
+    geo = buildFishGeometry();
+    paintVertexPattern(geo, () => [0.35, 0.78, 0.92]);
+  } else {
+    const landSpecies = (
+      (ALL_LAND_SPECIES as readonly string[]).includes(species) ? species : 'deer'
+    ) as LandSpecies;
+    const body = buildLandSpeciesBodyGeometry(landSpecies);
+    const rig = SPECIES_RIG_SPEC[landSpecies];
+    if (rig.hasLegs) {
+      const baseLeg = buildSculptedLegGeometry();
+      const legParts: THREE.BufferGeometry[] = [body];
+      for (let li = 0; li < 4; li++) {
+        const lx = li === 0 || li === 2 ? -rig.legXOff : rig.legXOff;
+        const lz = li < 2 ? rig.frontZOff : rig.rearZOff;
+        const leg = baseLeg.clone();
+        leg.scale(rig.legThickness, rig.legScaleY, rig.legThickness);
+        leg.translate(lx, rig.hipY, lz);
+        // Ensure vertex color attribute matches body so safeMergeGeometries preserves coat markings
+        paintVertexPattern(leg, () => [0.78, 0.76, 0.74]);
+        legParts.push(leg);
+      }
+      baseLeg.dispose();
+      geo = safeMergeGeometries(legParts);
+      for (const p of legParts) p.dispose();
+    } else {
+      geo = body;
+    }
+  }
+
+  geo.computeBoundingBox();
+  const bb = geo.boundingBox!;
+  const cx = (bb.min.x + bb.max.x) * 0.5;
+  const cy = (bb.min.y + bb.max.y) * 0.5;
+  const cz = (bb.min.z + bb.max.z) * 0.5;
+  geo.translate(-cx, -cy, -cz);
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+
+  const halfHeight = Math.max(0.28, (bb.max.y - bb.min.y) * 0.5);
+  const boundingRadius = Math.max(0.45, geo.boundingSphere?.radius ?? halfHeight);
+  return { geometry: geo, halfHeight, boundingRadius };
+}
+
+/**
  * TerraFlightEngine High-Density Procedural Wildlife System (840+ GPU-instanced animals, 30 species!):
  * - Dynamic per-species compact instance counts (`mesh.count = activeIdx`) keep Quest 3 GPU cost minimal!
  * - Every animal uses organic procedural fur/hide micro-texturing (`textures.animalHide`) + vertex patterns.
@@ -2029,11 +2128,24 @@ export class WildlifeManager implements WildlifeSystemHandle {
         birdColorsDirty = true;
       }
 
+      if (b.hijacked) {
+        this._dummy.scale.setScalar(0.0001);
+        this._dummy.position.set(0, -500, 0);
+        this._dummy.updateMatrix();
+        this.birdBodies.setMatrixAt(i, this._dummy.matrix);
+        this.birdWingsL.setMatrixAt(i, this._dummy.matrix);
+        this.birdWingsR.setMatrixAt(i, this._dummy.matrix);
+        continue;
+      }
+
       b.angle += b.angularSpeed * dt;
       const bx = b.homeX + Math.cos(b.angle) * b.orbitRadius;
       const bz = b.homeZ + Math.sin(b.angle) * b.orbitRadius;
       const groundHere = ctx.getGroundHeightAt(bx, bz);
       const by = Math.max(groundHere + 24, waterLevel + 22, b.altitude + Math.sin(elapsed * 0.65 + b.flapPhase) * 8);
+      b.worldX = bx;
+      b.worldY = by;
+      b.worldZ = bz;
       const heading = b.angle + (b.angularSpeed > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
 
       const glideCycle = Math.sin(elapsed * 0.55 + i * 0.9);
@@ -2365,6 +2477,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
         if (wIdx >= mesh.instanceMatrix.count) continue;
 
         const gy = ctx.getGroundHeightAt(a.x, a.z);
+        a.lastY = gy;
         const bob = grazing ? -0.02 : Math.abs(Math.sin(a.walkPhase)) * 0.055;
         const waddle = a.species === 'penguin' && !grazing ? Math.sin(a.walkPhase * 1.4) * 0.16 : 0;
 
@@ -2387,13 +2500,10 @@ export class WildlifeManager implements WildlifeSystemHandle {
         if (rig.hasLegs && legIdx + 4 <= this.LAND_COUNT * 4) {
           const sinH = Math.sin(a.heading);
           const cosH = Math.cos(a.heading);
-          const legOffsets: readonly [number, number, number][] = [
-            [-rig.legXOff, rig.frontZOff, 0],
-            [rig.legXOff, rig.frontZOff, Math.PI],
-            [-rig.legXOff, rig.rearZOff, Math.PI],
-            [rig.legXOff, rig.rearZOff, 0],
-          ];
-          for (const [lx, lz, ph] of legOffsets) {
+          for (let li = 0; li < 4; li++) {
+            const lx = li === 0 || li === 2 ? -rig.legXOff : rig.legXOff;
+            const lz = li < 2 ? rig.frontZOff : rig.rearZOff;
+            const ph = li === 0 || li === 3 ? 0 : Math.PI;
             const swing = grazing ? 0 : Math.sin(a.walkPhase + ph) * 0.36;
             const wx = a.x + (lx * cosH + lz * sinH) * a.scale;
             const wz = a.z + (-lx * sinH + lz * cosH) * a.scale;
@@ -2449,6 +2559,191 @@ export class WildlifeManager implements WildlifeSystemHandle {
     this.stats.giraffes = giraffeCount;
     this.stats.bears = bearCount;
     this.stats.birds = birdActive;
+  }
+
+  public hijackNearestWildlife(
+    worldOrigin: THREE.Vector3,
+    rayDir: THREE.Vector3 | null,
+    maxRange: number
+  ): GrabbableEntitySpec | null {
+    let bestScore = maxRange;
+    let bestDomain: 'land' | 'marine' | 'bird' | null = null;
+    let bestIdx = -1;
+
+    const scorePt = (cx: number, cy: number, cz: number, bonusR: number): number => {
+      const dx = cx - worldOrigin.x;
+      const dy = cy - worldOrigin.y;
+      const dz = cz - worldOrigin.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist > maxRange + bonusR) return 1e9;
+      if (rayDir) {
+        const proj = dx * rayDir.x + dy * rayDir.y + dz * rayDir.z;
+        if (proj < -1.5) return 1e9;
+        const perp = Math.sqrt(Math.max(0, dx * dx + dy * dy + dz * dz - proj * proj));
+        if (perp > 3.5 + proj * 0.24 + bonusR) return 1e9;
+        return perp * 1.5 + dist * 0.35;
+      }
+      return dist;
+    };
+
+    for (let i = 0; i < this.landAnimals.length; i++) {
+      const a = this.landAnimals[i];
+      if (!a.active) continue;
+      const ay = (a.lastY ?? 0.5) + 1.1 * a.scale;
+      const sc = scorePt(a.x, ay, a.z, 2.8 * a.scale);
+      if (sc < bestScore) {
+        bestScore = sc;
+        bestDomain = 'land';
+        bestIdx = i;
+      }
+    }
+
+    let bestMarine: MarineAgent | null = null;
+    const marineGroups: ReadonlyArray<readonly [MarineAgent[], number]> = [
+      [this.sharks, 3.5],
+      [this.orcas, 6.5],
+      [this.dolphins, 3.0],
+      [this.whales, 9.5],
+      [this.mantas, 3.5],
+      [this.turtles, 2.5],
+    ];
+    for (let g = 0; g < marineGroups.length; g++) {
+      const list = marineGroups[g][0];
+      const r = marineGroups[g][1];
+      for (let i = 0; i < list.length; i++) {
+        const m = list[i];
+        if (!m.active || m.hijacked) continue;
+        const sc = scorePt(m.x, m.lastY ?? -2, m.z, r);
+        if (sc < bestScore) {
+          bestScore = sc;
+          bestDomain = 'marine';
+          bestIdx = i;
+          bestMarine = m;
+        }
+      }
+    }
+
+    for (let i = 0; i < this.birds.length; i++) {
+      const b = this.birds[i];
+      if (!b.active || b.hijacked || b.worldX === undefined || b.worldY === undefined || b.worldZ === undefined) continue;
+      const sc = scorePt(b.worldX, b.worldY, b.worldZ, 3.0);
+      if (sc < bestScore) {
+        bestScore = sc;
+        bestDomain = 'bird';
+        bestIdx = i;
+        bestMarine = null;
+      }
+    }
+
+    if (!bestDomain || bestIdx < 0) return null;
+
+    if (bestDomain === 'land') {
+      const a = this.landAnimals[bestIdx];
+      a.active = false;
+      this.scatterNearby(a.x, a.z, 65);
+      const rig = SPECIES_RIG_SPEC[a.species];
+      const big = a.species === 'elephant' || a.species === 'giraffe' || a.species === 'rhino' || a.species === 'bison';
+      const exactScale = a.scale;
+      return {
+        kind: 'animal',
+        label: a.species.charAt(0).toUpperCase() + a.species.slice(1),
+        x: a.x,
+        y: (a.lastY ?? 0.5) + Math.max(0.65, rig.hipY * exactScale),
+        z: a.z,
+        yaw: a.heading,
+        scaleX: exactScale,
+        scaleY: exactScale,
+        scaleZ: exactScale,
+        colorHex: '#' + a.coatTint.getHexString(),
+        mass: big ? 4.2 : 1.05,
+        organic: true,
+        subKind: a.species,
+      };
+    }
+
+    if (bestDomain === 'marine' && bestMarine) {
+      const m = bestMarine as MarineAgent;
+      m.hijacked = true;
+      m.active = false;
+      const isWhale = m.species === 'whale' || m.species === 'orca';
+      const exactScale = m.scale;
+      return {
+        kind: 'animal',
+        label: m.species.charAt(0).toUpperCase() + m.species.slice(1),
+        x: m.x,
+        y: (m.lastY ?? -1.5) + 1.2 * exactScale,
+        z: m.z,
+        yaw: m.heading,
+        scaleX: exactScale,
+        scaleY: exactScale,
+        scaleZ: exactScale,
+        colorHex: '#ffffff',
+        mass: isWhale ? 9.5 : 1.6,
+        organic: true,
+        subKind: m.species,
+      };
+    }
+
+    const b = this.birds[bestIdx];
+    b.hijacked = true;
+    this.scatterNearby(b.worldX ?? worldOrigin.x, b.worldZ ?? worldOrigin.z, 55);
+    const birdScale = b.scale;
+    return {
+      kind: 'animal',
+      label: 'Sky Bird',
+      x: b.worldX ?? worldOrigin.x,
+      y: b.worldY ?? worldOrigin.y,
+      z: b.worldZ ?? worldOrigin.z,
+      yaw: b.angle,
+      scaleX: birdScale,
+      scaleY: birdScale,
+      scaleZ: birdScale,
+      colorHex: '#e2e8f0',
+      mass: 0.45,
+      organic: true,
+      subKind: 'bird',
+    };
+  }
+
+  public scatterNearby(worldX: number, worldZ: number, radius: number): void {
+    const rSq = radius * radius;
+    for (let i = 0; i < this.landAnimals.length; i++) {
+      const a = this.landAnimals[i];
+      if (!a.active) continue;
+      const dx = a.x - worldX;
+      const dz = a.z - worldZ;
+      if (dx * dx + dz * dz < rSq) {
+        a.targetHeading = Math.atan2(dx, dz);
+        a.heading = a.targetHeading;
+        a.grazeTimer = 0;
+        a.speed = Math.max(a.speed, 7.5);
+      }
+    }
+    for (let i = 0; i < this.birds.length; i++) {
+      const b = this.birds[i];
+      if (!b.active || b.worldX === undefined || b.worldZ === undefined) continue;
+      const dx = b.worldX - worldX;
+      const dz = b.worldZ - worldZ;
+      if (dx * dx + dz * dz < rSq) {
+        b.altitude = Math.min(180, b.altitude + 24);
+        b.angularSpeed *= 1.35;
+      }
+    }
+  }
+
+  public restoreAllHijacked(): void {
+    for (let i = 0; i < this.birds.length; i++) {
+      this.birds[i].hijacked = false;
+    }
+    const clearMarine = (list: MarineAgent[]) => {
+      for (let i = 0; i < list.length; i++) list[i].hijacked = false;
+    };
+    clearMarine(this.sharks);
+    clearMarine(this.orcas);
+    clearMarine(this.dolphins);
+    clearMarine(this.whales);
+    clearMarine(this.mantas);
+    clearMarine(this.turtles);
   }
 
   public dispose(): void {

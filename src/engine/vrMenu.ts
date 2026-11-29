@@ -6,6 +6,10 @@ import type {
   CosmicRealm,
   DestinationConfig,
   GameMode,
+  GodModeConfig,
+  GodModeStats,
+  GodPowerMode,
+  GoreLevel,
   PerformanceProfile,
   PlanetId,
   ShaderEnhancementConfig,
@@ -28,6 +32,8 @@ export interface VrMenuStateSnapshot {
   shaderConfig: ShaderEnhancementConfig;
   atmosphereConfig: AtmosphereConfig;
   vrConfig: VrPerformanceConfig;
+  godConfig: GodModeConfig;
+  godStats: GodModeStats;
   biomeName: string;
   alienCivilizationName?: string | null;
 }
@@ -35,6 +41,8 @@ export interface VrMenuStateSnapshot {
 export interface VrMenuCallbacks {
   onSelectDestination: (dest: DestinationConfig) => void;
   onChangeGameMode: (mode: GameMode) => void;
+  onChangeGodConfig: (next: GodModeConfig) => void;
+  onRebuildWorld: () => void;
   onFlyToDoor: (type: Exclude<ActiveInterior, 'none'>) => void;
   onExitInterior: () => void;
   onSelectFloor: (floor: number) => void;
@@ -96,6 +104,7 @@ export class VrInteractiveMenu {
   private readonly _rayQuat = new THREE.Quaternion();
   private readonly _camPos = new THREE.Vector3();
   private readonly _camDir = new THREE.Vector3();
+  private readonly _localHit = new THREE.Vector3();
   private readonly _callbacks: VrMenuCallbacks;
 
   constructor(maxAnisotropy: number, callbacks: VrMenuCallbacks) {
@@ -196,7 +205,7 @@ export class VrInteractiveMenu {
     let pointingAtMenu = false;
     let nextHover: string | null = null;
     let hitUv: THREE.Vector2 | null = null;
-    let hitLocalPt: THREE.Vector3 | null = null;
+    let hasHitLocal = false;
 
     for (let i = 0; i < controllers.length; i++) {
       const ctrl = controllers[i];
@@ -214,7 +223,9 @@ export class VrInteractiveMenu {
       if (hits.length > 0 && hits[0].uv) {
         pointingAtMenu = true;
         hitUv = hits[0].uv;
-        hitLocalPt = this.group.worldToLocal(hits[0].point.clone());
+        this._localHit.copy(hits[0].point);
+        this.group.worldToLocal(this._localHit);
+        hasHitLocal = true;
 
         const px = hitUv.x * CANVAS_W;
         const py = (1 - hitUv.y) * CANVAS_H;
@@ -256,9 +267,9 @@ export class VrInteractiveMenu {
       }
     }
 
-    if (hitLocalPt) {
+    if (hasHitLocal) {
       this.hitDot.visible = true;
-      this.hitDot.position.set(hitLocalPt.x, hitLocalPt.y, 0.012);
+      this.hitDot.position.set(this._localHit.x, this._localHit.y, 0.012);
     } else {
       this.hitDot.visible = false;
     }
@@ -269,7 +280,10 @@ export class VrInteractiveMenu {
     }
     this.lastHoverUv = hitUv;
 
-    if (this.dirty || elapsed - this.lastDrawTime > 0.4) {
+    // Throttle redraws to max ~18Hz during active slider drags and 2Hz idle refresh for Quest 3 90Hz
+    const minInterval = this.activeSliderRegionId ? 0.055 : 0.025;
+    const elapsedSinceDraw = elapsed - this.lastDrawTime;
+    if ((this.dirty && elapsedSinceDraw >= minInterval) || elapsedSinceDraw > 0.5) {
       this.renderCanvas(snap);
       this.dirty = false;
       this.lastDrawTime = elapsed;
@@ -329,161 +343,351 @@ export class VrInteractiveMenu {
       );
     });
 
-    const contentY = 154;
+    const contentY = 148;
 
     if (this.activeTab === 'controls') {
-      // Row 1: Fly / Walk Mode + Ring Run + Reset
+      const isGodMode = snap.gameMode === 'god-mode';
+
+      // Prominent Game Mode Selector Bar at very top of Tab 1
       this.drawButton(
-        'mode_fly',
+        'gamemode_explore',
         24,
         contentY,
-        165,
-        48,
-        'Fly Mode',
-        snap.vrConfig.movementMode === 'fly',
-        '#f59e0b',
-        () => cb.onChangeVrConfig({ ...snap.vrConfig, movementMode: 'fly' })
-      );
-      this.drawButton(
-        'mode_walk',
-        202,
-        contentY,
-        165,
-        48,
-        'Walk Mode',
-        snap.vrConfig.movementMode === 'walk',
+        476,
+        46,
+        'Mode 1 · Exploration & Flight (Classic)',
+        !isGodMode,
         '#38bdf8',
-        () => cb.onChangeVrConfig({ ...snap.vrConfig, movementMode: 'walk', autopilotOrbit: false })
+        () => cb.onChangeGameMode('free-flight')
       );
       this.drawButton(
-        'toggle_rings',
-        382,
+        'gamemode_god',
+        516,
         contentY,
-        175,
-        48,
-        snap.gameMode === 'ring-run' ? 'Rings: ON' : 'Ring Run',
-        snap.gameMode === 'ring-run',
-        '#f59e0b',
-        () => cb.onChangeGameMode(snap.gameMode === 'ring-run' ? 'free-flight' : 'ring-run')
-      );
-      this.drawButton(
-        'swoop_shop',
-        572,
-        contentY,
-        205,
-        48,
-        'Swoop to Shop Door',
-        false,
-        '#f59e0b',
-        () => {
-          cb.onFlyToDoor('shop');
-          this.close();
-        }
-      );
-      this.drawButton(
-        'swoop_office',
-        790,
-        contentY,
-        210,
-        48,
-        'Swoop to Office Door',
-        false,
-        '#38bdf8',
-        () => {
-          cb.onFlyToDoor('office');
-          this.close();
-        }
+        484,
+        46,
+        isGodMode
+          ? `Mode 2 · GOD MODE ACTIVE (Chaos ${snap.godStats.chaosScore.toLocaleString()})`
+          : 'Mode 2 · God Mode (VR Sandbox & Destruction)',
+        isGodMode,
+        '#ef4444',
+        () => cb.onChangeGameMode('god-mode')
       );
 
-      // Row 2: Speed & Player Size Sliders (Draggable with Trigger!)
-      this.drawSlider(
-        'slider_speed',
-        24,
-        contentY + 72,
-        465,
-        58,
-        'Movement Speed',
-        `${snap.vrConfig.speedMultiplier.toFixed(1)}x`,
-        snap.vrConfig.speedMultiplier,
-        0.15,
-        25,
-        '#f59e0b',
-        (val) => cb.onChangeVrConfig({ ...snap.vrConfig, speedMultiplier: val, autopilotOrbit: false })
-      );
+      if (isGodMode) {
+        // Dedicated God Mode Controls Panel
+        const gy = contentY + 58;
+        ctx.fillStyle = '#f87171';
+        ctx.font = '700 16px sans-serif';
+        ctx.fillText('GOD POWERS (Trigger fires power · Both Grips grab & throw · Thumbstick Y reels):', 24, gy + 14);
 
-      this.drawSlider(
-        'slider_size',
-        520,
-        contentY + 72,
-        480,
-        58,
-        'Your Size (Tiny → Giant God)',
-        `${snap.vrConfig.playerScale.toFixed(1)}x`,
-        snap.vrConfig.playerScale,
-        0.15,
-        35,
-        '#38bdf8',
-        (val) => cb.onChangeVrConfig({ ...snap.vrConfig, playerScale: val })
-      );
-
-      // Row 3: All 16 Continuous Global Regions (2 clean pages of 8 big VR-friendly buttons)
-      const pageSize = 8;
-      const totalPages = Math.ceil(DESTINATIONS.length / pageSize);
-      this.destPage = ((this.destPage % totalPages) + totalPages) % totalPages;
-      const pageItems = DESTINATIONS.slice(this.destPage * pageSize, (this.destPage + 1) * pageSize);
-
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '600 17px sans-serif';
-      ctx.fillText(
-        `World Regions (${this.destPage * pageSize + 1}–${this.destPage * pageSize + pageItems.length} of ${DESTINATIONS.length}) — or fly anywhere with no teleport:`,
-        24,
-        contentY + 162
-      );
-      this.drawButton('dest_prev', 782, contentY + 136, 102, 34, '< Prev', false, '#38bdf8', () => {
-        this.destPage = (this.destPage - 1 + totalPages) % totalPages;
-      });
-      this.drawButton('dest_next', 896, contentY + 136, 104, 34, 'Next >', false, '#38bdf8', () => {
-        this.destPage = (this.destPage + 1) % totalPages;
-      });
-
-      pageItems.forEach((d, idx) => {
-        const colIdx = idx % 4;
-        const rowIdx = Math.floor(idx / 4);
-        const bx = 24 + colIdx * 246;
-        const by = contentY + 178 + rowIdx * 60;
-        const selected =
-          snap.destination.id === d.id &&
-          snap.activeInterior === 'none' &&
-          snap.landedPlanet === 'earth';
-        this.drawButton(`dest_${d.id}`, bx, by, 234, 48, d.name, selected, '#f59e0b', () => {
-          cb.onSelectDestination(d);
-          this.close();
-        });
-      });
-
-      // Row 4: Interior multi-floor controls when inside a building
-      if (snap.activeInterior !== 'none') {
-        const fy = contentY + 324;
-        ctx.fillStyle = '#38bdf8';
-        ctx.font = '600 19px sans-serif';
-        ctx.fillText(`Inside Building · Floor ${snap.currentFloor}/${snap.totalFloors}:`, 24, fy + 30);
-        for (let fl = 1; fl <= snap.totalFloors; fl++) {
+        const powers: Array<{ id: GodPowerMode; label: string }> = [
+          { id: 'grab-throw', label: 'Grab & Throw' },
+          { id: 'meteor', label: 'Meteor Strike' },
+          { id: 'lightning', label: 'Lightning' },
+          { id: 'gravity-well', label: 'Gravity Well' },
+          { id: 'shockwave', label: 'Shockwave' },
+        ];
+        powers.forEach((p, idx) => {
           this.drawButton(
-            `floor_${fl}`,
-            320 + (fl - 1) * 95,
-            fy,
-            84,
-            46,
-            `Fl ${fl}`,
-            snap.currentFloor === fl,
-            '#38bdf8',
-            () => cb.onSelectFloor(fl)
+            `god_pow_${p.id}`,
+            24 + idx * 196,
+            gy + 24,
+            186,
+            44,
+            p.label,
+            snap.godConfig.power === p.id,
+            '#ef4444',
+            () => cb.onChangeGodConfig({ ...snap.godConfig, power: p.id })
           );
-        }
-        this.drawButton('exit_interior', 740, fy, 260, 46, 'Exit Outside', false, '#f59e0b', () => {
-          cb.onExitInterior();
-          this.close();
         });
+
+        // Row 2: Slow-Mo Time Scale + Throw Force + Titan Size
+        this.drawSlider(
+          'god_timescale',
+          24,
+          gy + 80,
+          314,
+          56,
+          'Time Scale (Slow-Mo)',
+          `${snap.godConfig.timeScale.toFixed(2)}x`,
+          snap.godConfig.timeScale,
+          0.15,
+          1.0,
+          '#38bdf8',
+          (val) => cb.onChangeGodConfig({ ...snap.godConfig, timeScale: val })
+        );
+        this.drawSlider(
+          'god_throw',
+          352,
+          gy + 80,
+          314,
+          56,
+          'Throw Force',
+          `${snap.godConfig.throwForce.toFixed(1)}x`,
+          snap.godConfig.throwForce,
+          1.0,
+          5.0,
+          '#f59e0b',
+          (val) => cb.onChangeGodConfig({ ...snap.godConfig, throwForce: val })
+        );
+        this.drawSlider(
+          'slider_size',
+          680,
+          gy + 80,
+          320,
+          56,
+          'Titan Scale',
+          `${snap.vrConfig.playerScale.toFixed(1)}x`,
+          snap.vrConfig.playerScale,
+          1.0,
+          35.0,
+          '#ef4444',
+          (val) => cb.onChangeVrConfig({ ...snap.vrConfig, playerScale: val })
+        );
+
+        // Row 3: Gore Level + Fly/Walk + Speed + Rebuild City
+        const gores: Array<{ id: GoreLevel; label: string }> = [
+          { id: 'off', label: 'Gore: Off' },
+          { id: 'arcade', label: 'Gore: Arcade' },
+          { id: 'max', label: 'Gore: Max' },
+        ];
+        gores.forEach((g, idx) => {
+          this.drawButton(
+            `god_gore_${g.id}`,
+            24 + idx * 144,
+            gy + 150,
+            136,
+            44,
+            g.label,
+            snap.godConfig.goreLevel === g.id,
+            '#dc2626',
+            () => cb.onChangeGodConfig({ ...snap.godConfig, goreLevel: g.id })
+          );
+        });
+        this.drawButton(
+          'mode_fly',
+          464,
+          gy + 150,
+          112,
+          44,
+          'Fly',
+          snap.vrConfig.movementMode === 'fly',
+          '#f59e0b',
+          () => cb.onChangeVrConfig({ ...snap.vrConfig, movementMode: 'fly' })
+        );
+        this.drawButton(
+          'mode_walk',
+          584,
+          gy + 150,
+          112,
+          44,
+          'Walk',
+          snap.vrConfig.movementMode === 'walk',
+          '#38bdf8',
+          () => cb.onChangeVrConfig({ ...snap.vrConfig, movementMode: 'walk', autopilotOrbit: false })
+        );
+        this.drawButton(
+          'god_rebuild',
+          712,
+          gy + 150,
+          288,
+          44,
+          'Reset / Rebuild City',
+          false,
+          '#10b981',
+          () => {
+            cb.onRebuildWorld();
+            this.close();
+          }
+        );
+
+        // Row 4: Quick Jump Hero Cities for Sandbox Destruction (2 pages of 8)
+        const pageSize = 8;
+        const totalPages = Math.ceil(DESTINATIONS.length / pageSize);
+        this.destPage = ((this.destPage % totalPages) + totalPages) % totalPages;
+        const pageItems = DESTINATIONS.slice(this.destPage * pageSize, (this.destPage + 1) * pageSize);
+
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '600 16px sans-serif';
+        ctx.fillText(
+          `Teleport Sandbox City (${this.destPage * pageSize + 1}–${this.destPage * pageSize + pageItems.length}/${DESTINATIONS.length}):`,
+          24,
+          gy + 224
+        );
+        this.drawButton('dest_prev', 782, gy + 202, 102, 32, '< Prev', false, '#38bdf8', () => {
+          this.destPage = (this.destPage - 1 + totalPages) % totalPages;
+        });
+        this.drawButton('dest_next', 896, gy + 202, 104, 32, 'Next >', false, '#38bdf8', () => {
+          this.destPage = (this.destPage + 1) % totalPages;
+        });
+
+        pageItems.forEach((d, idx) => {
+          const colIdx = idx % 4;
+          const rowIdx = Math.floor(idx / 4);
+          const bx = 24 + colIdx * 246;
+          const by = gy + 242 + rowIdx * 52;
+          const selected = snap.destination.id === d.id && snap.landedPlanet === 'earth';
+          this.drawButton(`dest_${d.id}`, bx, by, 234, 42, d.name, selected, '#f59e0b', () => {
+            cb.onSelectDestination(d);
+            this.close();
+          });
+        });
+      } else {
+        // Classic Exploration & Flight Mode Controls
+        const cy = contentY + 58;
+        this.drawButton(
+          'mode_fly',
+          24,
+          cy,
+          165,
+          44,
+          'Fly Mode',
+          snap.vrConfig.movementMode === 'fly',
+          '#f59e0b',
+          () => cb.onChangeVrConfig({ ...snap.vrConfig, movementMode: 'fly' })
+        );
+        this.drawButton(
+          'mode_walk',
+          202,
+          cy,
+          165,
+          44,
+          'Walk Mode',
+          snap.vrConfig.movementMode === 'walk',
+          '#38bdf8',
+          () => cb.onChangeVrConfig({ ...snap.vrConfig, movementMode: 'walk', autopilotOrbit: false })
+        );
+        this.drawButton(
+          'toggle_rings',
+          382,
+          cy,
+          175,
+          44,
+          snap.gameMode === 'ring-run' ? 'Rings: ON' : 'Ring Run',
+          snap.gameMode === 'ring-run',
+          '#f59e0b',
+          () => cb.onChangeGameMode(snap.gameMode === 'ring-run' ? 'free-flight' : 'ring-run')
+        );
+        this.drawButton(
+          'swoop_shop',
+          572,
+          cy,
+          205,
+          44,
+          'Swoop to Shop Door',
+          false,
+          '#f59e0b',
+          () => {
+            cb.onFlyToDoor('shop');
+            this.close();
+          }
+        );
+        this.drawButton(
+          'swoop_office',
+          790,
+          cy,
+          210,
+          44,
+          'Swoop to Office Door',
+          false,
+          '#38bdf8',
+          () => {
+            cb.onFlyToDoor('office');
+            this.close();
+          }
+        );
+
+        // Row 2: Speed & Player Size Sliders (Draggable with Trigger!)
+        this.drawSlider(
+          'slider_speed',
+          24,
+          cy + 56,
+          465,
+          56,
+          'Movement Speed',
+          `${snap.vrConfig.speedMultiplier.toFixed(1)}x`,
+          snap.vrConfig.speedMultiplier,
+          0.15,
+          25,
+          '#f59e0b',
+          (val) => cb.onChangeVrConfig({ ...snap.vrConfig, speedMultiplier: val, autopilotOrbit: false })
+        );
+
+        this.drawSlider(
+          'slider_size',
+          520,
+          cy + 56,
+          480,
+          56,
+          'Your Size (Tiny → Giant God)',
+          `${snap.vrConfig.playerScale.toFixed(1)}x`,
+          snap.vrConfig.playerScale,
+          0.15,
+          35,
+          '#38bdf8',
+          (val) => cb.onChangeVrConfig({ ...snap.vrConfig, playerScale: val })
+        );
+
+        // Row 3: All 16 Continuous Global Regions (2 clean pages of 8 big VR-friendly buttons)
+        const pageSize = 8;
+        const totalPages = Math.ceil(DESTINATIONS.length / pageSize);
+        this.destPage = ((this.destPage % totalPages) + totalPages) % totalPages;
+        const pageItems = DESTINATIONS.slice(this.destPage * pageSize, (this.destPage + 1) * pageSize);
+
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '600 16px sans-serif';
+        ctx.fillText(
+          `World Regions (${this.destPage * pageSize + 1}–${this.destPage * pageSize + pageItems.length} of ${DESTINATIONS.length}) — or fly anywhere:`,
+          24,
+          cy + 140
+        );
+        this.drawButton('dest_prev', 782, cy + 118, 102, 32, '< Prev', false, '#38bdf8', () => {
+          this.destPage = (this.destPage - 1 + totalPages) % totalPages;
+        });
+        this.drawButton('dest_next', 896, cy + 118, 104, 32, 'Next >', false, '#38bdf8', () => {
+          this.destPage = (this.destPage + 1) % totalPages;
+        });
+
+        pageItems.forEach((d, idx) => {
+          const colIdx = idx % 4;
+          const rowIdx = Math.floor(idx / 4);
+          const bx = 24 + colIdx * 246;
+          const by = cy + 158 + rowIdx * 54;
+          const selected =
+            snap.destination.id === d.id &&
+            snap.activeInterior === 'none' &&
+            snap.landedPlanet === 'earth';
+          this.drawButton(`dest_${d.id}`, bx, by, 234, 44, d.name, selected, '#f59e0b', () => {
+            cb.onSelectDestination(d);
+            this.close();
+          });
+        });
+
+        // Row 4: Interior multi-floor controls when inside a building
+        if (snap.activeInterior !== 'none') {
+          const fy = cy + 276;
+          ctx.fillStyle = '#38bdf8';
+          ctx.font = '600 18px sans-serif';
+          ctx.fillText(`Inside Building · Floor ${snap.currentFloor}/${snap.totalFloors}:`, 24, fy + 28);
+          for (let fl = 1; fl <= snap.totalFloors; fl++) {
+            this.drawButton(
+              `floor_${fl}`,
+              320 + (fl - 1) * 95,
+              fy,
+              84,
+              42,
+              `Fl ${fl}`,
+              snap.currentFloor === fl,
+              '#38bdf8',
+              () => cb.onSelectFloor(fl)
+            );
+          }
+          this.drawButton('exit_interior', 740, fy, 260, 42, 'Exit Outside', false, '#f59e0b', () => {
+            cb.onExitInterior();
+            this.close();
+          });
+        }
       }
     } else if (this.activeTab === 'cosmos') {
       ctx.fillStyle = '#94a3b8';
@@ -812,9 +1016,11 @@ export class VrInteractiveMenu {
     ctx.fillStyle = '#0c1322';
     ctx.fillRect(8, CANVAS_H - 48, CANVAS_W - 16, 40);
     ctx.fillStyle = '#94a3b8';
-    ctx.font = '500 16px sans-serif';
+    ctx.font = '500 15px sans-serif';
     ctx.fillText(
-      'VR Controls: Point laser & pull Trigger to click/drag sliders · Left X/Y or Grip toggles this menu · Right Trigger flies where you point · Ascend forever into Space',
+      snap.gameMode === 'god-mode'
+        ? 'GOD MODE VR: Left/Right Grip grabs & throws · Thumbstick Y reels · Trigger crushes or fires Power · Left X/Y or Wrist Badge toggles Menu'
+        : 'VR Controls: Trigger clicks/drags sliders · Left X/Y or Wrist Badge toggles Menu · Right Trigger flies · Ascend forever into Space',
       24,
       CANVAS_H - 22
     );

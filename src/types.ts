@@ -107,7 +107,34 @@ export interface ProceduralPlanetSpec {
   hasAliens?: boolean;
   alienCivName?: string | null;
 }
-export type GameMode = 'free-flight' | 'ring-run';
+export type GameMode = 'free-flight' | 'ring-run' | 'god-mode';
+export type GodPowerMode =
+  | 'grab-throw'
+  | 'meteor'
+  | 'lightning'
+  | 'gravity-well'
+  | 'shockwave';
+export type GoreLevel = 'off' | 'arcade' | 'max';
+
+export interface GodModeConfig {
+  power: GodPowerMode;
+  timeScale: number; // 0.15 (slow-mo) .. 1.0 (normal)
+  throwForce: number; // 1.0 .. 5.0
+  goreLevel: GoreLevel;
+}
+
+export interface GodModeStats {
+  objectsThrown: number;
+  vehiclesWrecked: number;
+  chaosScore: number;
+  chaosCombo: number;
+  activeResponders: number;
+  activeBodies: number;
+  activeRagdolls: number;
+  grabbedLeftLabel: string | null;
+  grabbedRightLabel: string | null;
+}
+
 export type TimeOfDayPreset = 'golden-hour' | 'crisp-noon' | 'twilight' | 'night';
 export type WeatherPreset =
   | 'auto'
@@ -277,4 +304,5 @@ export interface FlightTelemetry {
   totalRings: number;
   combo: number;
   nextRingDist: number | null;
+  godStats: GodModeStats;
 }

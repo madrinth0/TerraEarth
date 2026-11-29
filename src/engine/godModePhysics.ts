@@ -1,0 +1,2345 @@
+import * as THREE from 'three';
+import type { GodModeConfig, GodModeStats } from '../types';
+import type { FlightAudioEngine } from './audio';
+import type { BuildingCarveResult } from './buildingDestruction';
+import {
+  buildHeliRotorGeo,
+  buildSculptedAirplaneGeo,
+  buildSculptedBlimpGeo,
+  buildSculptedBoatCabinGeo,
+  buildSculptedBoatHullGeo,
+  buildSculptedHelicopterGeo,
+  GodModeEffectsSystem,
+  type GrabbableEntityKind,
+  type GrabbableEntitySpec,
+} from './godModeEffects';
+import { buildSculptedCabinGeo, buildSculptedChassisGeo, type ObstacleRect } from './livingCity';
+import { perturbGeometryWatertight, safeMergeGeometries } from './organicGeometry';
+import type { BuildingFootprintMeta } from './proceduralCrowdBehavior';
+import type { ProceduralTextureBundle } from './proceduralTextures';
+import { buildCompleteAnimalGrabGeometry } from './wildlife';
+
+const BODY_POOL_MAX = 96;
+const RAGDOLL_POOL_MAX = 32;
+const ANIMAL_MESH_POOL_MAX = 20;
+const METEOR_POOL_MAX = 12;
+const VEL_HISTORY_LEN = 8;
+const HASH_TABLE_SIZE = 512;
+const HASH_CELL_SIZE = 10.0;
+
+export interface GodModeWorldBridge {
+  getGroundHeightAt: (x: number, z: number) => number;
+  getWaterState: () => { hasWater: boolean; waterLevel: number };
+  getBuildingBounds: () => {
+    originX: number;
+    originZ: number;
+    obstacles: ObstacleRect[];
+    buildings: BuildingFootprintMeta[];
+  } | null;
+  hijackNearestWorldEntity: (
+    origin: THREE.Vector3,
+    rayDir: THREE.Vector3 | null,
+    maxRange: number
+  ) => GrabbableEntitySpec | null;
+  carveAndGrabBuildingChunk?: (
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+    maxRange: number
+  ) => { chunk: GrabbableEntitySpec; collapsedChunks: GrabbableEntitySpec[] } | null;
+  carveBuildingAtImpact?: (
+    x: number,
+    y: number,
+    z: number,
+    blastRadius: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    maxEjectChunks?: number
+  ) => BuildingCarveResult;
+  hitTestVoxelizedBuilding?: (x: number, y: number, z: number, radius: number) => boolean;
+  triggerCityPanic: (worldX: number, worldZ: number, radius: number) => void;
+  restoreAllWorldEntities: () => void;
+  pulseHaptic?: (handIdx: 0 | 1, intensity: number, durationMs: number) => void;
+}
+
+interface DynamicBody {
+  active: boolean;
+  sleeping: boolean;
+  sleepTimer: number;
+  age: number;
+  kind: GrabbableEntityKind | 'rubble-chunk';
+  label: string;
+  subKind: string;
+  organic: boolean;
+  heldByHand: -1 | 0 | 1 | 2;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rx: number;
+  ry: number;
+  rz: number;
+  vrx: number;
+  vry: number;
+  vrz: number;
+  sx: number;
+  sy: number;
+  sz: number;
+  baseSx: number;
+  baseSy: number;
+  baseSz: number;
+  radius: number;
+  halfHeight: number;
+  mass: number;
+  crumpled: boolean;
+  exploded: boolean;
+  inWater: boolean;
+  crushAmount: number;
+  carveProbeTimer: number;
+  color: THREE.Color;
+  accent: THREE.Color;
+  ragdollIdx: number;
+  animalMeshIdx: number;
+}
+
+interface ArticulatedRagdoll {
+  active: boolean;
+  bodyIdx: number;
+  flailPhase: number;
+  limbSpread: number;
+  splatted: boolean;
+}
+
+interface MeteorProjectile {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  radius: number;
+  age: number;
+}
+
+interface HandGrabSlot {
+  bodyIdx: number;
+  grabDistance: number;
+  crushHoldTime: number;
+  superCharge: number;
+  historyIdx: number;
+  historyCount: number;
+  histX: Float32Array;
+  histY: Float32Array;
+  histZ: Float32Array;
+  histDt: Float32Array;
+  lastX: number;
+  lastY: number;
+  lastZ: number;
+  vx: number;
+  vy: number;
+  vz: number;
+}
+
+function createHandSlot(): HandGrabSlot {
+  return {
+    bodyIdx: -1,
+    grabDistance: 6.0,
+    crushHoldTime: 0,
+    superCharge: 0,
+    historyIdx: 0,
+    historyCount: 0,
+    histX: new Float32Array(VEL_HISTORY_LEN),
+    histY: new Float32Array(VEL_HISTORY_LEN),
+    histZ: new Float32Array(VEL_HISTORY_LEN),
+    histDt: new Float32Array(VEL_HISTORY_LEN),
+    lastX: 0,
+    lastY: 0,
+    lastZ: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+  };
+}
+
+/**
+ * Dedicated, zero-GC Quest 3 90Hz-safe God Mode Physics, Ragdoll,
+ * Dual-Hand Telekinetic Grab/Throw, Structural Damage & Chaos Power Solver.
+ */
+export class GodModePhysicsSystem {
+  public readonly group = new THREE.Group();
+  public readonly effects: GodModeEffectsSystem;
+
+  private bodies: DynamicBody[] = [];
+  private ragdolls: ArticulatedRagdoll[] = [];
+  private meteors: MeteorProjectile[] = [];
+  private hands: [HandGrabSlot, HandGrabSlot, HandGrabSlot] = [
+    createHandSlot(),
+    createHandSlot(),
+    createHandSlot(),
+  ];
+
+  // Zero-GC 2D spatial hash grid for body-vs-body collisions
+  private readonly cellHead = new Int32Array(HASH_TABLE_SIZE);
+  private readonly bodyNext = new Int32Array(BODY_POOL_MAX);
+
+  // Single-draw-call pooled InstancedMeshes for sculpted 1:1 dynamic physics bodies
+  private carBodyInst: THREE.InstancedMesh;
+  private carCabinInst: THREE.InstancedMesh;
+  private carWheelInst: THREE.InstancedMesh;
+  private treeTrunkInst: THREE.InstancedMesh;
+  private treeCanopyInst: THREE.InstancedMesh;
+  private planeInst: THREE.InstancedMesh;
+  private heliInst: THREE.InstancedMesh;
+  private heliRotorInst: THREE.InstancedMesh;
+  private blimpInst: THREE.InstancedMesh;
+  private boatHullInst: THREE.InstancedMesh;
+  private boatCabinInst: THREE.InstancedMesh;
+  private boulderInst: THREE.InstancedMesh;
+  private chunkBodyInst: THREE.InstancedMesh;
+  private chunkRebarInst: THREE.InstancedMesh;
+  private propInst: THREE.InstancedMesh;
+  private meteorInst: THREE.InstancedMesh;
+
+  // Pooled true-scale sculpted animal meshes (species-accurate geometry cached on demand!)
+  private animalPoolMeshes: THREE.Mesh[] = [];
+  private animalPoolOwner: Int32Array = new Int32Array(ANIMAL_MESH_POOL_MAX).fill(-1);
+  private animalGeoCache = new Map<
+    string,
+    { geometry: THREE.BufferGeometry; halfHeight: number; boundingRadius: number }
+  >();
+  private animalSharedMat: THREE.MeshStandardMaterial;
+
+  // Articulated 6-part ragdoll InstancedMeshes (torso, head, 2 arms, 2 legs)
+  private ragTorsoInst: THREE.InstancedMesh;
+  private ragHeadInst: THREE.InstancedMesh;
+  private ragArmLInst: THREE.InstancedMesh;
+  private ragArmRInst: THREE.InstancedMesh;
+  private ragLegLInst: THREE.InstancedMesh;
+  private ragLegRInst: THREE.InstancedMesh;
+
+  // Targeting highlight ring + VR Energy Gauntlet helpers
+  private targetRingMesh: THREE.Mesh;
+
+  // Gravity Well state
+  private gravityWellActive = false;
+  private gravityWellPos = new THREE.Vector3();
+  private gravityWellAge = 0;
+
+  // Power cooldowns & Chaos score state
+  private meteorCooldown = 0;
+  private shockwaveCooldown = 0;
+  private lightningSoundAccum = 0;
+  private sirenAccum = 0;
+  private chaosScore = 0;
+  private chaosCombo = 1;
+  private chaosComboTimer = 0;
+  private chaosLevel = 0;
+  private chaosCenterX = 0;
+  private chaosCenterZ = 0;
+  private objectsThrown = 0;
+  private vehiclesWrecked = 0;
+
+  // Fixed-timestep accumulator
+  private physicsAccum = 0;
+
+  // Zero-GC scratch objects
+  private readonly _dummy = new THREE.Object3D();
+  private readonly _zeroMatrix = new THREE.Matrix4().makeScale(0.0001, 0.0001, 0.0001);
+  private readonly _tmpVec = new THREE.Vector3();
+  private readonly _tmpVec2 = new THREE.Vector3();
+  private readonly _tmpQuat = new THREE.Quaternion();
+  private readonly _tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly _localOff = new THREE.Vector3();
+  private readonly _color = new THREE.Color();
+
+  private readonly disposables: Array<{ dispose: () => void }> = [];
+  private readonly audio: FlightAudioEngine;
+
+  constructor(textures: ProceduralTextureBundle, audio: FlightAudioEngine) {
+    this.audio = audio;
+    this.group.name = 'GodModePhysicsRoot';
+    this.effects = new GodModeEffectsSystem(textures);
+    this.group.add(this.effects.group);
+
+    const makeInst = (
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      count: number
+    ): THREE.InstancedMesh => {
+      this.disposables.push(geo, mat);
+      const inst = new THREE.InstancedMesh(geo, mat, count);
+      inst.frustumCulled = false;
+      inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      for (let i = 0; i < count; i++) {
+        inst.setMatrixAt(i, this._zeroMatrix);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      this.group.add(inst);
+      return inst;
+    };
+
+    // 1. Sculpted Dynamic Vehicle InstancedMeshes (real chassis + greenhouse cabin + 4 rubber wheels!)
+    this.carBodyInst = makeInst(
+      buildSculptedChassisGeo(),
+      new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        roughness: 0.28,
+        metalness: 0.58,
+      }),
+      BODY_POOL_MAX
+    );
+    this.carCabinInst = makeInst(
+      buildSculptedCabinGeo(),
+      new THREE.MeshStandardMaterial({
+        color: '#172538',
+        roughness: 0.14,
+        metalness: 0.84,
+      }),
+      BODY_POOL_MAX
+    );
+    const carWheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.28, 12);
+    carWheelGeo.rotateZ(Math.PI / 2);
+    this.carWheelInst = makeInst(
+      carWheelGeo,
+      new THREE.MeshStandardMaterial({
+        color: '#111827',
+        roughness: 0.82,
+        metalness: 0.2,
+      }),
+      BODY_POOL_MAX * 4
+    );
+
+    // 2. Sculpted Multi-Branch Tree InstancedMeshes (normalized Y in [-0.5..0.5] for 1:1 height!)
+    const tBase = new THREE.CylinderGeometry(0.11, 0.22, 0.68, 8);
+    tBase.translate(0, -0.16, 0);
+    const tBranch1 = new THREE.CylinderGeometry(0.05, 0.09, 0.36, 6);
+    tBranch1.rotateZ(0.45);
+    tBranch1.translate(-0.14, 0.16, 0.06);
+    const tBranch2 = new THREE.CylinderGeometry(0.05, 0.09, 0.34, 6);
+    tBranch2.rotateZ(-0.42);
+    tBranch2.rotateY(1.2);
+    tBranch2.translate(0.13, 0.14, -0.08);
+    const trunkGeo = safeMergeGeometries([tBase, tBranch1, tBranch2]);
+    tBase.dispose();
+    tBranch1.dispose();
+    tBranch2.dispose();
+    this.treeTrunkInst = makeInst(
+      trunkGeo,
+      new THREE.MeshStandardMaterial({
+        color: '#6b472d',
+        map: textures.bark,
+        roughness: 0.92,
+      }),
+      BODY_POOL_MAX
+    );
+
+    const cMain = perturbGeometryWatertight(new THREE.IcosahedronGeometry(0.38, 1), {
+      amplitudeX: 0.08,
+      amplitudeY: 0.07,
+      amplitudeZ: 0.08,
+      seed: 31,
+    });
+    cMain.translate(0, 0.28, 0);
+    const cL = perturbGeometryWatertight(new THREE.IcosahedronGeometry(0.28, 1), {
+      amplitudeX: 0.07,
+      amplitudeY: 0.06,
+      amplitudeZ: 0.07,
+      seed: 27,
+    });
+    cL.translate(-0.22, 0.18, 0.14);
+    const cR = perturbGeometryWatertight(new THREE.IcosahedronGeometry(0.27, 1), {
+      amplitudeX: 0.07,
+      amplitudeY: 0.06,
+      amplitudeZ: 0.07,
+      seed: 29,
+    });
+    cR.translate(0.21, 0.2, -0.12);
+    const canopyGeo = safeMergeGeometries([cMain, cL, cR]);
+    cMain.dispose();
+    cL.dispose();
+    cR.dispose();
+    this.treeCanopyInst = makeInst(
+      canopyGeo,
+      new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        map: textures.foliage,
+        roughness: 0.88,
+      }),
+      BODY_POOL_MAX
+    );
+
+    // 3. Sculpted Aircraft & Marine Vessel Dynamic InstancedMeshes (1:1 world scale!)
+    this.planeInst = makeInst(
+      buildSculptedAirplaneGeo(),
+      new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.36, metalness: 0.42 }),
+      BODY_POOL_MAX
+    );
+    this.heliInst = makeInst(
+      buildSculptedHelicopterGeo(),
+      new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.34, metalness: 0.48 }),
+      BODY_POOL_MAX
+    );
+    this.heliRotorInst = makeInst(
+      buildHeliRotorGeo(),
+      new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.4, metalness: 0.65 }),
+      BODY_POOL_MAX
+    );
+    this.blimpInst = makeInst(
+      buildSculptedBlimpGeo(),
+      new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.52, metalness: 0.16 }),
+      BODY_POOL_MAX
+    );
+    this.boatHullInst = makeInst(
+      buildSculptedBoatHullGeo(),
+      new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.56, metalness: 0.24 }),
+      BODY_POOL_MAX
+    );
+    this.boatCabinInst = makeInst(
+      buildSculptedBoatCabinGeo(),
+      new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.45, metalness: 0.22 }),
+      BODY_POOL_MAX
+    );
+
+    // 4. Sculpted Organic Boulders + Fractured Architectural Building Chunks w/ Protruding Rebar
+    const boulderGeo = perturbGeometryWatertight(new THREE.DodecahedronGeometry(0.54, 1), {
+      amplitudeX: 0.12,
+      amplitudeY: 0.1,
+      amplitudeZ: 0.12,
+      seed: 23,
+    });
+    this.boulderInst = makeInst(
+      boulderGeo,
+      new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        map: textures.mountainRock,
+        roughness: 0.92,
+        metalness: 0.05,
+      }),
+      BODY_POOL_MAX
+    );
+
+    const chunkGeo = perturbGeometryWatertight(new THREE.BoxGeometry(1, 1, 1, 2, 2, 2), {
+      amplitudeX: 0.1,
+      amplitudeY: 0.09,
+      amplitudeZ: 0.1,
+      seed: 26,
+    });
+    this.chunkBodyInst = makeInst(
+      chunkGeo,
+      new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        map: textures.concrete,
+        roughness: 0.88,
+        metalness: 0.08,
+      }),
+      BODY_POOL_MAX
+    );
+
+    const rebarParts: THREE.BufferGeometry[] = [];
+    const rebarOffsets: Array<[number, number, number, number, number]> = [
+      [-0.24, 0.18, 0.45, 0.25, -0.18],
+      [0.22, -0.12, 0.48, -0.18, 0.22],
+      [0.05, 0.24, -0.46, 0.2, 0.12],
+      [-0.22, -0.2, -0.45, -0.24, -0.16],
+    ];
+    for (const [ox, oy, oz, rx, rz] of rebarOffsets) {
+      const rod = new THREE.CylinderGeometry(0.032, 0.032, 0.58, 5);
+      rod.rotateX(Math.PI / 2 + rx);
+      rod.rotateZ(rz);
+      rod.translate(ox, oy, oz);
+      rebarParts.push(rod);
+    }
+    const chunkRebarGeo = safeMergeGeometries(rebarParts);
+    for (const rp of rebarParts) rp.dispose();
+    this.chunkRebarInst = makeInst(
+      chunkRebarGeo,
+      new THREE.MeshStandardMaterial({
+        color: '#3f2e24',
+        roughness: 0.72,
+        metalness: 0.72,
+      }),
+      BODY_POOL_MAX
+    );
+
+    // 5. Generic Dynamic Props (street furniture/crates)
+    this.propInst = makeInst(
+      new THREE.BoxGeometry(1, 1, 1),
+      new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        map: textures.concrete,
+        roughness: 0.72,
+        metalness: 0.18,
+      }),
+      BODY_POOL_MAX
+    );
+
+    // 6. Pooled True-Scale Sculpted Animal Meshes (ZERO blocks, exact 1:1 species anatomy!)
+    this.animalSharedMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      map: textures.animalHide,
+      vertexColors: true,
+      roughness: 0.78,
+      metalness: 0.04,
+    });
+    this.disposables.push(this.animalSharedMat);
+    const placeholderAnimalGeo = new THREE.BufferGeometry();
+    this.disposables.push(placeholderAnimalGeo);
+    for (let i = 0; i < ANIMAL_MESH_POOL_MAX; i++) {
+      const mesh = new THREE.Mesh(placeholderAnimalGeo, this.animalSharedMat);
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      this.group.add(mesh);
+      this.animalPoolMeshes.push(mesh);
+    }
+
+    // 7. Blazing Meteor Projectiles
+    this.meteorInst = makeInst(
+      perturbGeometryWatertight(new THREE.DodecahedronGeometry(1.0, 1), {
+        amplitudeX: 0.18,
+        amplitudeY: 0.18,
+        amplitudeZ: 0.18,
+        seed: 25,
+      }),
+      new THREE.MeshStandardMaterial({
+        color: '#ff5a1f',
+        emissive: '#f97316',
+        emissiveIntensity: 1.9,
+        roughness: 0.78,
+      }),
+      METEOR_POOL_MAX
+    );
+
+    // 8. Articulated 6-Part Ragdoll InstancedMeshes
+    const skinMat = new THREE.MeshStandardMaterial({ color: '#e6b89c', roughness: 0.78 });
+    const shirtMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.84 });
+    const pantsMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.88 });
+    const torsoGeo = new THREE.BoxGeometry(0.42, 0.64, 0.24);
+    const headGeo = new THREE.SphereGeometry(0.16, 8, 7);
+    const limbGeo = new THREE.CapsuleGeometry(0.075, 0.44, 3, 6);
+
+    this.ragTorsoInst = makeInst(torsoGeo, shirtMat, RAGDOLL_POOL_MAX);
+    this.ragHeadInst = makeInst(headGeo, skinMat, RAGDOLL_POOL_MAX);
+    this.ragArmLInst = makeInst(limbGeo, shirtMat, RAGDOLL_POOL_MAX);
+    this.ragArmRInst = makeInst(limbGeo, shirtMat, RAGDOLL_POOL_MAX);
+    this.ragLegLInst = makeInst(limbGeo, pantsMat, RAGDOLL_POOL_MAX);
+    this.ragLegRInst = makeInst(limbGeo, pantsMat, RAGDOLL_POOL_MAX);
+
+    // 9. Targeting Highlight Ring (shows grabbable/power focus point)
+    const ringGeo = new THREE.RingGeometry(0.75, 1.0, 28);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: '#f59e0b',
+      transparent: true,
+      opacity: 0.82,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.disposables.push(ringGeo, ringMat);
+    this.targetRingMesh = new THREE.Mesh(ringGeo, ringMat);
+    this.targetRingMesh.visible = false;
+    this.group.add(this.targetRingMesh);
+
+    // Initialize fixed pools
+    for (let i = 0; i < BODY_POOL_MAX; i++) {
+      this.bodies.push({
+        active: false,
+        sleeping: false,
+        sleepTimer: 0,
+        age: 0,
+        kind: 'prop',
+        label: 'Object',
+        subKind: '',
+        organic: false,
+        heldByHand: -1,
+        x: 0,
+        y: -999,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        rx: 0,
+        ry: 0,
+        rz: 0,
+        vrx: 0,
+        vry: 0,
+        vrz: 0,
+        sx: 1,
+        sy: 1,
+        sz: 1,
+        baseSx: 1,
+        baseSy: 1,
+        baseSz: 1,
+        radius: 1,
+        halfHeight: 0.5,
+        mass: 1,
+        crumpled: false,
+        exploded: false,
+        inWater: false,
+        crushAmount: 0,
+        carveProbeTimer: 0,
+        color: new THREE.Color('#ffffff'),
+        accent: new THREE.Color('#38bdf8'),
+        ragdollIdx: -1,
+        animalMeshIdx: -1,
+      });
+    }
+
+    for (let i = 0; i < RAGDOLL_POOL_MAX; i++) {
+      this.ragdolls.push({
+        active: false,
+        bodyIdx: -1,
+        flailPhase: i * 1.3,
+        limbSpread: 0.4,
+        splatted: false,
+      });
+    }
+
+    for (let i = 0; i < METEOR_POOL_MAX; i++) {
+      this.meteors.push({
+        active: false,
+        x: 0,
+        y: -999,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        radius: 4.5,
+        age: 0,
+      });
+    }
+  }
+
+  /**
+   * Builds a sleek glowing VR Energy Gauntlet visual attached to controller0 / controller1
+   * when God Mode is active.
+   */
+  public buildGodHandGauntlet(accentHex: string): THREE.Group {
+    const g = new THREE.Group();
+    g.visible = false;
+
+    const cuffGeo = new THREE.TorusGeometry(0.055, 0.011, 8, 20);
+    const palmGeo = new THREE.OctahedronGeometry(0.042, 1);
+    const beamGeo = new THREE.CylinderGeometry(0.004, 0.014, 1.0, 8, 1, true);
+    beamGeo.rotateX(Math.PI / 2);
+    beamGeo.translate(0, 0, -0.5);
+
+    const glowMat = new THREE.MeshStandardMaterial({
+      color: accentHex,
+      emissive: accentHex,
+      emissiveIntensity: 1.8,
+      roughness: 0.2,
+      metalness: 0.65,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: accentHex,
+      transparent: true,
+      opacity: 0.34,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.disposables.push(cuffGeo, palmGeo, beamGeo, glowMat, beamMat);
+
+    const cuff = new THREE.Mesh(cuffGeo, glowMat);
+    cuff.position.set(0, 0, -0.02);
+    const palm = new THREE.Mesh(palmGeo, glowMat);
+    palm.position.set(0, 0.008, -0.055);
+    const beam = new THREE.Mesh(beamGeo, beamMat);
+    beam.name = 'TelekinesisBeam';
+    beam.scale.set(1, 1, 6.0);
+
+    g.add(cuff, palm, beam);
+    return g;
+  }
+
+  private allocateBodySlot(): number {
+    // 1. Free inactive slot
+    for (let i = 0; i < BODY_POOL_MAX; i++) {
+      if (!this.bodies[i].active) return i;
+    }
+    // 2. Oldest sleeping unheld slot
+    let bestSleep = -1;
+    let bestSleepAge = -1;
+    for (let i = 0; i < BODY_POOL_MAX; i++) {
+      const b = this.bodies[i];
+      if (b.heldByHand === -1 && b.sleeping && b.age > bestSleepAge) {
+        bestSleep = i;
+        bestSleepAge = b.age;
+      }
+    }
+    if (bestSleep >= 0) {
+      this.releaseBodySlot(bestSleep);
+      return bestSleep;
+    }
+    // 3. Oldest unheld slot
+    let bestOld = 0;
+    let maxAge = -1;
+    for (let i = 0; i < BODY_POOL_MAX; i++) {
+      const b = this.bodies[i];
+      if (b.heldByHand === -1 && b.age > maxAge) {
+        bestOld = i;
+        maxAge = b.age;
+      }
+    }
+    this.releaseBodySlot(bestOld);
+    return bestOld;
+  }
+
+  private allocateRagdollSlot(bodyIdx: number): number {
+    for (let i = 0; i < RAGDOLL_POOL_MAX; i++) {
+      if (!this.ragdolls[i].active) {
+        this.ragdolls[i].active = true;
+        this.ragdolls[i].bodyIdx = bodyIdx;
+        this.ragdolls[i].flailPhase = Math.random() * Math.PI * 2;
+        this.ragdolls[i].limbSpread = 0.5;
+        this.ragdolls[i].splatted = false;
+        return i;
+      }
+    }
+    // Recycle oldest unheld ragdoll
+    let recycleIdx = 0;
+    let oldestAge = -1;
+    for (let i = 0; i < RAGDOLL_POOL_MAX; i++) {
+      const b = this.bodies[this.ragdolls[i].bodyIdx];
+      if (b && b.heldByHand === -1 && b.age > oldestAge) {
+        oldestAge = b.age;
+        recycleIdx = i;
+      }
+    }
+    const oldBodyIdx = this.ragdolls[recycleIdx].bodyIdx;
+    if (oldBodyIdx >= 0 && this.bodies[oldBodyIdx].ragdollIdx === recycleIdx) {
+      this.bodies[oldBodyIdx].ragdollIdx = -1;
+      this.bodies[oldBodyIdx].active = false;
+    }
+    this.ragdolls[recycleIdx].active = true;
+    this.ragdolls[recycleIdx].bodyIdx = bodyIdx;
+    this.ragdolls[recycleIdx].flailPhase = Math.random() * Math.PI * 2;
+    this.ragdolls[recycleIdx].limbSpread = 0.5;
+    this.ragdolls[recycleIdx].splatted = false;
+    return recycleIdx;
+  }
+
+  private getOrCreateAnimalGeo(species: string): {
+    geometry: THREE.BufferGeometry;
+    halfHeight: number;
+    boundingRadius: number;
+  } {
+    const key = species || 'deer';
+    let cached = this.animalGeoCache.get(key);
+    if (!cached) {
+      cached = buildCompleteAnimalGrabGeometry(key);
+      this.animalGeoCache.set(key, cached);
+    }
+    return cached;
+  }
+
+  private allocateAnimalMeshSlot(bodyIdx: number, species: string): number {
+    let slot = -1;
+    for (let i = 0; i < ANIMAL_MESH_POOL_MAX; i++) {
+      if (this.animalPoolOwner[i] === -1) {
+        slot = i;
+        break;
+      }
+    }
+    if (slot < 0) {
+      // Recycle oldest unheld animal mesh slot
+      let oldestAge = -1;
+      slot = 0;
+      for (let i = 0; i < ANIMAL_MESH_POOL_MAX; i++) {
+        const ownerIdx = this.animalPoolOwner[i];
+        const b = ownerIdx >= 0 ? this.bodies[ownerIdx] : null;
+        if (b && b.heldByHand === -1 && b.age > oldestAge) {
+          oldestAge = b.age;
+          slot = i;
+        }
+      }
+      const prevOwner = this.animalPoolOwner[slot];
+      if (prevOwner >= 0 && this.bodies[prevOwner].animalMeshIdx === slot) {
+        this.bodies[prevOwner].animalMeshIdx = -1;
+        this.bodies[prevOwner].active = false;
+      }
+    }
+    const entry = this.getOrCreateAnimalGeo(species);
+    const mesh = this.animalPoolMeshes[slot];
+    mesh.geometry = entry.geometry;
+    mesh.visible = true;
+    this.animalPoolOwner[slot] = bodyIdx;
+    return slot;
+  }
+
+  private releaseBodySlot(idx: number): void {
+    const b = this.bodies[idx];
+    if (b.ragdollIdx >= 0) {
+      this.ragdolls[b.ragdollIdx].active = false;
+      this.ragdolls[b.ragdollIdx].bodyIdx = -1;
+      this.hideRagdollSlot(b.ragdollIdx);
+      b.ragdollIdx = -1;
+    }
+    if (b.animalMeshIdx >= 0) {
+      this.animalPoolMeshes[b.animalMeshIdx].visible = false;
+      this.animalPoolOwner[b.animalMeshIdx] = -1;
+      b.animalMeshIdx = -1;
+    }
+    b.active = false;
+    b.heldByHand = -1;
+    this.carBodyInst.setMatrixAt(idx, this._zeroMatrix);
+    this.carCabinInst.setMatrixAt(idx, this._zeroMatrix);
+    for (let w = 0; w < 4; w++) this.carWheelInst.setMatrixAt(idx * 4 + w, this._zeroMatrix);
+    this.treeTrunkInst.setMatrixAt(idx, this._zeroMatrix);
+    this.treeCanopyInst.setMatrixAt(idx, this._zeroMatrix);
+    this.planeInst.setMatrixAt(idx, this._zeroMatrix);
+    this.heliInst.setMatrixAt(idx, this._zeroMatrix);
+    this.heliRotorInst.setMatrixAt(idx, this._zeroMatrix);
+    this.blimpInst.setMatrixAt(idx, this._zeroMatrix);
+    this.boatHullInst.setMatrixAt(idx, this._zeroMatrix);
+    this.boatCabinInst.setMatrixAt(idx, this._zeroMatrix);
+    this.boulderInst.setMatrixAt(idx, this._zeroMatrix);
+    this.chunkBodyInst.setMatrixAt(idx, this._zeroMatrix);
+    this.chunkRebarInst.setMatrixAt(idx, this._zeroMatrix);
+    this.propInst.setMatrixAt(idx, this._zeroMatrix);
+  }
+
+  private hideRagdollSlot(rIdx: number): void {
+    this.ragTorsoInst.setMatrixAt(rIdx, this._zeroMatrix);
+    this.ragHeadInst.setMatrixAt(rIdx, this._zeroMatrix);
+    this.ragArmLInst.setMatrixAt(rIdx, this._zeroMatrix);
+    this.ragArmRInst.setMatrixAt(rIdx, this._zeroMatrix);
+    this.ragLegLInst.setMatrixAt(rIdx, this._zeroMatrix);
+    this.ragLegRInst.setMatrixAt(rIdx, this._zeroMatrix);
+  }
+
+  public spawnBodyFromSpec(spec: GrabbableEntitySpec): number {
+    const idx = this.allocateBodySlot();
+    const b = this.bodies[idx];
+    b.active = true;
+    b.sleeping = false;
+    b.sleepTimer = 0;
+    b.age = 0;
+    b.kind = spec.kind;
+    b.label = spec.label;
+    b.subKind = spec.subKind ?? '';
+    b.organic = spec.organic;
+    b.heldByHand = -1;
+    b.x = spec.x;
+    b.y = spec.y;
+    b.z = spec.z;
+    b.vx = 0;
+    b.vy = 0;
+    b.vz = 0;
+    b.rx = 0;
+    b.ry = spec.yaw;
+    b.rz = 0;
+    b.vrx = 0;
+    b.vry = 0;
+    b.vrz = 0;
+    b.sx = spec.scaleX;
+    b.sy = spec.scaleY;
+    b.sz = spec.scaleZ;
+    b.baseSx = spec.scaleX;
+    b.baseSy = spec.scaleY;
+    b.baseSz = spec.scaleZ;
+    b.radius = Math.max(0.55, Math.max(spec.scaleX, spec.scaleY, spec.scaleZ) * 0.45);
+    b.halfHeight = Math.max(0.4, spec.scaleY * 0.5);
+    b.mass = Math.max(0.35, spec.mass);
+    b.crumpled = false;
+    b.exploded = false;
+    b.inWater = false;
+    b.crushAmount = 0;
+    b.carveProbeTimer = 0;
+    b.color.set(spec.colorHex);
+    b.accent.set(spec.accentHex ?? '#38bdf8');
+    b.ragdollIdx = -1;
+    b.animalMeshIdx = -1;
+
+    if (spec.kind === 'pedestrian') {
+      b.ragdollIdx = this.allocateRagdollSlot(idx);
+      this.ragTorsoInst.setColorAt(b.ragdollIdx, b.color);
+      this.ragArmLInst.setColorAt(b.ragdollIdx, b.color);
+      this.ragArmRInst.setColorAt(b.ragdollIdx, b.color);
+      if (this.ragTorsoInst.instanceColor) this.ragTorsoInst.instanceColor.needsUpdate = true;
+      if (this.ragArmLInst.instanceColor) this.ragArmLInst.instanceColor.needsUpdate = true;
+      if (this.ragArmRInst.instanceColor) this.ragArmRInst.instanceColor.needsUpdate = true;
+    } else if (spec.kind === 'animal') {
+      const species = spec.subKind || 'deer';
+      const entry = this.getOrCreateAnimalGeo(species);
+      b.animalMeshIdx = this.allocateAnimalMeshSlot(idx, species);
+      b.halfHeight = Math.max(0.32, entry.halfHeight * spec.scaleY);
+      b.radius = Math.max(0.45, entry.boundingRadius * Math.max(spec.scaleX, spec.scaleY, spec.scaleZ));
+    } else if (spec.kind === 'car' || spec.kind === 'responder') {
+      this.carBodyInst.setColorAt(idx, b.color);
+      if (this.carBodyInst.instanceColor) this.carBodyInst.instanceColor.needsUpdate = true;
+    } else if (spec.kind === 'tree') {
+      this.treeCanopyInst.setColorAt(idx, b.color);
+      if (this.treeCanopyInst.instanceColor) this.treeCanopyInst.instanceColor.needsUpdate = true;
+    } else if (spec.kind === 'aircraft') {
+      const isBlimp = b.subKind === 'blimp';
+      const isPlane = b.subKind === 'plane';
+      b.radius = isBlimp ? 7.0 : isPlane ? 4.8 : 3.6;
+      b.halfHeight = isBlimp ? 3.8 : 1.6;
+      this.planeInst.setColorAt(idx, b.color);
+      this.heliInst.setColorAt(idx, b.color);
+      this.blimpInst.setColorAt(idx, b.color);
+      if (this.planeInst.instanceColor) this.planeInst.instanceColor.needsUpdate = true;
+      if (this.heliInst.instanceColor) this.heliInst.instanceColor.needsUpdate = true;
+      if (this.blimpInst.instanceColor) this.blimpInst.instanceColor.needsUpdate = true;
+    } else if (spec.kind === 'boat') {
+      const isCargo = b.subKind === 'cargo';
+      b.radius = isCargo ? 8.5 : 4.2;
+      b.halfHeight = isCargo ? 2.4 : 1.2;
+      this.boatHullInst.setColorAt(idx, b.color);
+      if (this.boatHullInst.instanceColor) this.boatHullInst.instanceColor.needsUpdate = true;
+    } else if (spec.kind === 'boulder') {
+      this.boulderInst.setColorAt(idx, b.color);
+      if (this.boulderInst.instanceColor) this.boulderInst.instanceColor.needsUpdate = true;
+    } else if (spec.kind === 'building-chunk') {
+      this.chunkBodyInst.setColorAt(idx, b.color);
+      if (this.chunkBodyInst.instanceColor) this.chunkBodyInst.instanceColor.needsUpdate = true;
+    } else {
+      this.propInst.setColorAt(idx, b.color);
+      if (this.propInst.instanceColor) this.propInst.instanceColor.needsUpdate = true;
+    }
+
+    return idx;
+  }
+
+  private spawnCarvedBuildingChunks(
+    res: BuildingCarveResult,
+    impactVx: number,
+    impactVy: number,
+    impactVz: number,
+    bridge: GodModeWorldBridge
+  ): void {
+    if (!res.hit) return;
+    const gy = bridge.getGroundHeightAt(res.hitX, res.hitZ);
+    const totalAffected = res.carvedCount + res.collapsedCount;
+
+    this.effects.spawnConcreteDebris(res.hitX, res.hitY, res.hitZ, Math.min(26, 8 + totalAffected * 2), 16);
+    this.effects.spawnGlassShatter(res.hitX, res.hitY + 1.0, res.hitZ, Math.min(24, 10 + totalAffected * 2));
+    this.effects.stampScorchDecal(res.hitX, gy, res.hitZ, Math.min(9.5, 3.8 + res.carvedCount * 0.45));
+    this.audio.playGlassShatter();
+    this.audio.playMetalCrunch(Math.min(1.0, 0.65 + totalAffected * 0.06));
+    if (res.collapsedCount > 0) {
+      this.audio.playExplosion(0.85);
+      this.effects.spawnShockwave(res.hitX, Math.max(res.hitY, gy + 0.3), res.hitZ, 24, '#cbd5e1');
+    }
+    bridge.triggerCityPanic(res.hitX, res.hitZ, 85);
+    this.addChaos(130 + totalAffected * 35, res.hitX, res.hitZ);
+
+    for (let i = 0; i < res.chunks.length; i++) {
+      const spec = res.chunks[i];
+      const idx = this.spawnBodyFromSpec(spec);
+      const cb = this.bodies[idx];
+      const isCollapsed = spec.subKind === 'collapsed-chunk';
+      const dx = spec.x - res.hitX;
+      const dy = spec.y - res.hitY;
+      const dz = spec.z - res.hitZ;
+      const d = Math.hypot(dx, dy, dz) || 1;
+      const blast = isCollapsed ? 5.5 + Math.random() * 6 : 10 + Math.random() * 14;
+      cb.vx = (dx / d) * blast + impactVx * (isCollapsed ? 0.06 : 0.24) + (Math.random() - 0.5) * 6;
+      cb.vy = (isCollapsed ? -1.5 + Math.random() * 4.5 : 4 + Math.random() * 10) + impactVy * 0.14;
+      cb.vz = (dz / d) * blast + impactVz * (isCollapsed ? 0.06 : 0.24) + (Math.random() - 0.5) * 6;
+      cb.vrx = (Math.random() - 0.5) * 5.5;
+      cb.vry = (Math.random() - 0.5) * 5.5;
+      cb.vrz = (Math.random() - 0.5) * 5.5;
+      cb.carveProbeTimer = 0.55; // prevent fresh chunk from immediately re-carving its own parent wall
+    }
+  }
+
+  private addChaos(points: number, x: number, z: number): void {
+    this.chaosComboTimer = 6.5;
+    this.chaosCombo = Math.min(25, this.chaosCombo + 1);
+    this.chaosScore += Math.round(points * (1 + (this.chaosCombo - 1) * 0.15));
+    this.chaosLevel = Math.min(1.0, this.chaosLevel + points * 0.0012);
+    this.chaosCenterX = x;
+    this.chaosCenterZ = z;
+  }
+
+  private recordHandVelocity(handIdx: 0 | 1 | 2, pos: THREE.Vector3, dt: number): void {
+    const h = this.hands[handIdx];
+    const safeDt = Math.max(0.004, dt);
+    if (h.historyCount === 0) {
+      h.lastX = pos.x;
+      h.lastY = pos.y;
+      h.lastZ = pos.z;
+    }
+    const dx = pos.x - h.lastX;
+    const dy = pos.y - h.lastY;
+    const dz = pos.z - h.lastZ;
+    h.lastX = pos.x;
+    h.lastY = pos.y;
+    h.lastZ = pos.z;
+
+    h.histX[h.historyIdx] = dx;
+    h.histY[h.historyIdx] = dy;
+    h.histZ[h.historyIdx] = dz;
+    h.histDt[h.historyIdx] = safeDt;
+    h.historyIdx = (h.historyIdx + 1) % VEL_HISTORY_LEN;
+    h.historyCount = Math.min(VEL_HISTORY_LEN, h.historyCount + 1);
+
+    let sx = 0;
+    let sy = 0;
+    let sz = 0;
+    let sDt = 0;
+    for (let i = 0; i < h.historyCount; i++) {
+      sx += h.histX[i];
+      sy += h.histY[i];
+      sz += h.histZ[i];
+      sDt += h.histDt[i];
+    }
+    if (sDt > 0.001) {
+      h.vx = sx / sDt;
+      h.vy = sy / sDt;
+      h.vz = sz / sDt;
+    }
+  }
+
+  /**
+   * Attempt to grab an existing dynamic physics body OR hijack an instanced world entity.
+   */
+  public tryGrab(
+    handIdx: 0 | 1 | 2,
+    handWorldPos: THREE.Vector3,
+    rayDir: THREE.Vector3,
+    playerScale: number,
+    bridge: GodModeWorldBridge
+  ): boolean {
+    const slot = this.hands[handIdx];
+    if (slot.bodyIdx >= 0) return true;
+
+    const grabRange = Math.max(18, 22 * Math.sqrt(Math.max(1, playerScale)));
+
+    // 1. Check already-active physics bodies first
+    let bestBody = -1;
+    let bestScore = grabRange;
+    for (let i = 0; i < BODY_POOL_MAX; i++) {
+      const b = this.bodies[i];
+      if (!b.active || b.heldByHand !== -1) continue;
+      const dx = b.x - handWorldPos.x;
+      const dy = b.y - handWorldPos.y;
+      const dz = b.z - handWorldPos.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist > grabRange + b.radius) continue;
+      const proj = dx * rayDir.x + dy * rayDir.y + dz * rayDir.z;
+      if (proj < -1.5) continue;
+      const perp = Math.sqrt(Math.max(0, dx * dx + dy * dy + dz * dz - proj * proj));
+      if (perp > 3.5 + proj * 0.22 + b.radius) continue;
+      const sc = perp * 1.5 + dist * 0.35;
+      if (sc < bestScore) {
+        bestScore = sc;
+        bestBody = i;
+      }
+    }
+
+    if (bestBody < 0) {
+      // 2. Try ambient Sky/Sea/Emergency entities
+      const ambientSpec = this.effects.hijackNearestAmbientEntity(handWorldPos, rayDir, grabRange * 1.5);
+      // 3. Try City / Infinite World / Wildlife entities
+      const worldSpec = ambientSpec ?? bridge.hijackNearestWorldEntity(handWorldPos, rayDir, grabRange);
+
+      if (worldSpec) {
+        bestBody = this.spawnBodyFromSpec(worldSpec);
+        if (worldSpec.kind === 'tree') {
+          this.audio.playTreeUproot();
+          this.effects.spawnWoodSplinters(worldSpec.x, worldSpec.y + 0.6, worldSpec.z, 8);
+          this.effects.spawnConcreteDebris(worldSpec.x, worldSpec.y + 0.3, worldSpec.z, 5, 5);
+        } else if (worldSpec.kind === 'pedestrian' || worldSpec.kind === 'animal') {
+          bridge.triggerCityPanic(worldSpec.x, worldSpec.z, 55);
+        }
+      } else {
+        // 4. Rip a live procedural 3D chunk straight out of ANY building or landmark (Empire State, skyscrapers, houses)!
+        const carved = bridge.carveAndGrabBuildingChunk?.(handWorldPos, rayDir, grabRange * 1.45);
+        if (!carved) return false;
+        bestBody = this.spawnBodyFromSpec(carved.chunk);
+        this.bodies[bestBody].carveProbeTimer = 0.45;
+        this.effects.spawnConcreteDebris(carved.chunk.x, carved.chunk.y, carved.chunk.z, 12, 10);
+        this.effects.spawnGlassShatter(carved.chunk.x, carved.chunk.y, carved.chunk.z, 10);
+        this.audio.playMetalCrunch(0.75);
+        this.audio.playGlassShatter();
+        bridge.triggerCityPanic(carved.chunk.x, carved.chunk.z, 70);
+        this.addChaos(85, carved.chunk.x, carved.chunk.z);
+
+        // Spawn any newly unsupported upper floors that broke loose!
+        for (let ci = 0; ci < carved.collapsedChunks.length; ci++) {
+          const cIdx = this.spawnBodyFromSpec(carved.collapsedChunks[ci]);
+          const cb = this.bodies[cIdx];
+          cb.vx = (Math.random() - 0.5) * 8;
+          cb.vy = -1.5 + Math.random() * 3.5;
+          cb.vz = (Math.random() - 0.5) * 8;
+          cb.vrx = (Math.random() - 0.5) * 4;
+          cb.vrz = (Math.random() - 0.5) * 4;
+          cb.carveProbeTimer = 0.55;
+        }
+      }
+    }
+
+    const b = this.bodies[bestBody];
+    b.heldByHand = handIdx;
+    b.sleeping = false;
+    b.sleepTimer = 0;
+    slot.bodyIdx = bestBody;
+    slot.crushHoldTime = 0;
+    slot.superCharge = 0;
+    const initialDist = Math.hypot(
+      b.x - handWorldPos.x,
+      b.y - handWorldPos.y,
+      b.z - handWorldPos.z
+    );
+    slot.grabDistance = THREE.MathUtils.clamp(
+      initialDist,
+      Math.max(2.2, 1.4 * playerScale),
+      grabRange * 0.9
+    );
+
+    if (handIdx === 0 || handIdx === 1) {
+      bridge.pulseHaptic?.(handIdx, 0.55, 45);
+    }
+    return true;
+  }
+
+  public releaseGrab(
+    handIdx: 0 | 1 | 2,
+    rayDir: THREE.Vector3,
+    config: GodModeConfig,
+    bridge: GodModeWorldBridge
+  ): void {
+    const slot = this.hands[handIdx];
+    if (slot.bodyIdx < 0) return;
+
+    const b = this.bodies[slot.bodyIdx];
+    b.heldByHand = -1;
+    b.sleeping = false;
+    b.sleepTimer = 0;
+
+    // Velocity-tracked realistic throw scaled by Throw Force Multiplier & mass
+    const massScale = 1.0 / Math.pow(Math.max(0.6, b.mass), 0.22);
+    const force = config.throwForce * massScale;
+    const superBoost = 1.0 + slot.superCharge * 2.2;
+
+    let tvx = slot.vx * force * 1.45 * superBoost;
+    let tvy = slot.vy * force * 1.35 * superBoost + (slot.superCharge > 0.2 ? 6.0 : 2.0);
+    let tvz = slot.vz * force * 1.45 * superBoost;
+
+    // If released on desktop or with minimal hand swing + super-throw charge, launch along aim ray!
+    const handSpd = Math.hypot(tvx, tvy, tvz);
+    if (handIdx === 2 || slot.superCharge > 0.25 || handSpd < 4.5) {
+      const raySpeed = (22 + slot.superCharge * 38) * force;
+      tvx = tvx * 0.45 + rayDir.x * raySpeed;
+      tvy = tvy * 0.45 + rayDir.y * raySpeed + 4.5;
+      tvz = tvz * 0.45 + rayDir.z * raySpeed;
+    }
+
+    // Clamp max velocity for stable collision tunneling protection
+    const maxV = 135;
+    const spd = Math.hypot(tvx, tvy, tvz);
+    if (spd > maxV) {
+      const k = maxV / spd;
+      tvx *= k;
+      tvy *= k;
+      tvz *= k;
+    }
+
+    b.vx = tvx;
+    b.vy = tvy;
+    b.vz = tvz;
+    b.vrx = (Math.random() - 0.5) * 9;
+    b.vry = (Math.random() - 0.5) * 9;
+    b.vrz = (Math.random() - 0.5) * 9;
+
+    this.objectsThrown++;
+    this.addChaos(25, b.x, b.z);
+    if (handIdx === 0 || handIdx === 1) {
+      bridge.pulseHaptic?.(handIdx, 0.72, 65);
+    }
+
+    slot.bodyIdx = -1;
+    slot.crushHoldTime = 0;
+    slot.superCharge = 0;
+  }
+
+  public reelGrabDistance(handIdx: 0 | 1 | 2, deltaMeters: number, playerScale: number): void {
+    const slot = this.hands[handIdx];
+    if (slot.bodyIdx < 0) return;
+    slot.grabDistance = THREE.MathUtils.clamp(
+      slot.grabDistance + deltaMeters,
+      Math.max(1.8, 1.2 * playerScale),
+      Math.max(60, 42 * playerScale)
+    );
+  }
+
+  public crushHeldObject(
+    handIdx: 0 | 1 | 2,
+    dt: number,
+    config: GodModeConfig,
+    bridge: GodModeWorldBridge
+  ): void {
+    const slot = this.hands[handIdx];
+    if (slot.bodyIdx < 0) return;
+    const b = this.bodies[slot.bodyIdx];
+    if (!b.active) return;
+
+    slot.crushHoldTime += dt;
+    slot.superCharge = Math.min(1, slot.superCharge + dt * 1.4);
+    b.crushAmount = Math.min(1, b.crushAmount + dt * 2.1);
+
+    if (b.organic) {
+      b.sx = b.baseSx * (1 + b.crushAmount * 0.25);
+      b.sy = b.baseSy * Math.max(0.28, 1 - b.crushAmount * 0.72);
+      b.sz = b.baseSz * (1 + b.crushAmount * 0.25);
+      if (b.crushAmount >= 0.85) {
+        const gy = bridge.getGroundHeightAt(b.x, b.z);
+        this.effects.spawnBloodBurst(b.x, b.y, b.z, config.goreLevel, 1.85, gy);
+        this.audio.playWetSplat(1.0);
+        if (handIdx === 0 || handIdx === 1) bridge.pulseHaptic?.(handIdx, 0.95, 90);
+        this.addChaos(90, b.x, b.z);
+        bridge.triggerCityPanic(b.x, b.z, 75);
+        this.releaseBodySlot(slot.bodyIdx);
+        slot.bodyIdx = -1;
+        slot.crushHoldTime = 0;
+        slot.superCharge = 0;
+      }
+    } else if (b.kind === 'tree') {
+      b.sx = b.baseSx * (1 - b.crushAmount * 0.35);
+      if (b.crushAmount >= 0.8) {
+        this.effects.spawnWoodSplinters(b.x, b.y, b.z, 22);
+        this.audio.playTreeUproot();
+        if (handIdx === 0 || handIdx === 1) bridge.pulseHaptic?.(handIdx, 0.85, 75);
+        this.addChaos(55, b.x, b.z);
+        this.releaseBodySlot(slot.bodyIdx);
+        slot.bodyIdx = -1;
+        slot.crushHoldTime = 0;
+        slot.superCharge = 0;
+      }
+    } else if (b.kind === 'building-chunk' || b.kind === 'boulder') {
+      // Crush a building chunk or boulder into flying concrete/rock rubble!
+      b.sx = b.baseSx * (1 - b.crushAmount * 0.24);
+      b.sy = b.baseSy * (1 - b.crushAmount * 0.24);
+      b.sz = b.baseSz * (1 - b.crushAmount * 0.24);
+      if (b.crushAmount >= 0.8) {
+        this.effects.spawnConcreteDebris(b.x, b.y, b.z, 22, 16);
+        this.audio.playMetalCrunch(0.95);
+        if (handIdx === 0 || handIdx === 1) bridge.pulseHaptic?.(handIdx, 0.9, 80);
+        this.addChaos(80, b.x, b.z);
+        this.releaseBodySlot(slot.bodyIdx);
+        slot.bodyIdx = -1;
+        slot.crushHoldTime = 0;
+        slot.superCharge = 0;
+      }
+    } else if (b.kind === 'car' || b.kind === 'responder' || b.kind === 'aircraft' || b.kind === 'boat') {
+      // Flatten / crumple the chassis & pop wheels off!
+      b.sx = b.baseSx * (1 + b.crushAmount * 0.16);
+      b.sy = b.baseSy * Math.max(0.36, 1 - b.crushAmount * 0.62);
+      b.sz = b.baseSz * (1 - b.crushAmount * 0.2);
+      if (!b.crumpled && b.crushAmount > 0.45) {
+        b.crumpled = true;
+        this.effects.spawnCarWheels(b.x, b.y, b.z, 4);
+        this.effects.spawnGlassShatter(b.x, b.y + 0.5, b.z, 10);
+        this.audio.playMetalCrunch(1.0);
+        this.audio.playGlassShatter();
+        if (handIdx === 0 || handIdx === 1) bridge.pulseHaptic?.(handIdx, 0.9, 85);
+        this.vehiclesWrecked++;
+        this.addChaos(120, b.x, b.z);
+      }
+    }
+  }
+
+  /**
+   * Triggers active God Powers (Meteor Strike, Lightning Fingertips, Gravity Well, Shockwave Slam).
+   */
+  public triggerGodPower(
+    power: GodModeConfig['power'],
+    handIdx: 0 | 1 | 2,
+    origin: THREE.Vector3,
+    rayDir: THREE.Vector3,
+    holding: boolean,
+    justPressed: boolean,
+    config: GodModeConfig,
+    bridge: GodModeWorldBridge
+  ): void {
+    // Raycast approximate target point along ray onto ground plane
+    const targetDist =
+      rayDir.y < -0.05
+        ? THREE.MathUtils.clamp(
+            (origin.y - bridge.getGroundHeightAt(origin.x + rayDir.x * 40, origin.z + rayDir.z * 40)) /
+              Math.max(0.08, -rayDir.y),
+            12,
+            260
+          )
+        : 95;
+    const tx = origin.x + rayDir.x * targetDist;
+    const tz = origin.z + rayDir.z * targetDist;
+    const ty = bridge.getGroundHeightAt(tx, tz);
+
+    if (power === 'meteor' && justPressed && this.meteorCooldown <= 0) {
+      this.spawnMeteorStrike(tx, ty, tz);
+      this.meteorCooldown = 0.55;
+      if (handIdx === 0 || handIdx === 1) bridge.pulseHaptic?.(handIdx, 0.75, 70);
+    } else if (power === 'lightning' && holding) {
+      const hVisual = handIdx === 1 ? 1 : 0;
+      this.effects.setLightningBeam(hVisual, true, origin.x, origin.y, origin.z, tx, ty + 1.0, tz);
+      this.lightningSoundAccum += 0.016;
+      if (this.lightningSoundAccum > 0.16) {
+        this.lightningSoundAccum = 0;
+        this.audio.playLightningCrack();
+        this.applyLightningStrike(tx, ty + 0.5, tz, config, bridge);
+        if (handIdx === 0 || handIdx === 1) bridge.pulseHaptic?.(handIdx, 0.45, 35);
+      }
+    } else if (power === 'gravity-well') {
+      if (holding) {
+        this.gravityWellActive = true;
+        this.gravityWellPos.set(
+          origin.x + rayDir.x * Math.min(75, targetDist * 0.7),
+          Math.max(ty + 14, origin.y + rayDir.y * Math.min(75, targetDist * 0.7)),
+          origin.z + rayDir.z * Math.min(75, targetDist * 0.7)
+        );
+      }
+    } else if (power === 'shockwave' && justPressed && this.shockwaveCooldown <= 0) {
+      this.detonateShockwave(tx, ty + 0.5, tz, 72, 46, config, bridge);
+      this.shockwaveCooldown = 0.85;
+      if (handIdx === 0 || handIdx === 1) bridge.pulseHaptic?.(handIdx, 1.0, 120);
+    }
+  }
+
+  public releaseGravityWell(config: GodModeConfig, bridge: GodModeWorldBridge): void {
+    if (!this.gravityWellActive) return;
+    this.gravityWellActive = false;
+    this.effects.setGravityWellVisual(false);
+    // Violent outward release detonation!
+    this.detonateShockwave(
+      this.gravityWellPos.x,
+      this.gravityWellPos.y,
+      this.gravityWellPos.z,
+      68,
+      54,
+      config,
+      bridge
+    );
+    this.gravityWellAge = 0;
+  }
+
+  public spawnMeteorStrike(targetX: number, targetY: number, targetZ: number): void {
+    for (let i = 0; i < METEOR_POOL_MAX; i++) {
+      const m = this.meteors[i];
+      if (!m.active) {
+        m.active = true;
+        m.x = targetX + (Math.random() - 0.5) * 90;
+        m.y = targetY + 185 + Math.random() * 55;
+        m.z = targetZ + (Math.random() - 0.5) * 90;
+        const dx = targetX - m.x;
+        const dy = targetY - m.y;
+        const dz = targetZ - m.z;
+        const len = Math.hypot(dx, dy, dz) || 1;
+        const spd = 135;
+        m.vx = (dx / len) * spd;
+        m.vy = (dy / len) * spd;
+        m.vz = (dz / len) * spd;
+        m.radius = 4.2 + Math.random() * 2.4;
+        m.age = 0;
+        this.audio.playTeleportWhoosh();
+        return;
+      }
+    }
+  }
+
+  public detonateShockwave(
+    x: number,
+    y: number,
+    z: number,
+    radius: number,
+    impulse: number,
+    config: GodModeConfig,
+    bridge: GodModeWorldBridge
+  ): void {
+    const gy = bridge.getGroundHeightAt(x, z);
+    this.effects.spawnExplosion(x, y, z, Math.min(3.2, radius / 26), gy);
+    this.effects.spawnShockwave(x, Math.max(y, gy + 0.2), z, radius, '#38bdf8');
+    this.effects.spawnGlassShatter(x, y + 6, z, 18);
+    this.audio.playShockwaveSlam();
+    this.audio.playExplosion(1.1);
+    bridge.triggerCityPanic(x, z, radius * 1.6);
+    this.addChaos(220, x, z);
+
+    // Procedurally carve huge jagged cavities out of any nearby buildings/landmarks!
+    if (bridge.carveBuildingAtImpact) {
+      const carveRes = bridge.carveBuildingAtImpact(
+        x,
+        Math.max(y, gy + 4.0),
+        z,
+        Math.max(10, radius * 0.42),
+        0,
+        -12,
+        0,
+        8
+      );
+      if (carveRes.hit) {
+        this.spawnCarvedBuildingChunks(carveRes, 0, 12, 0, bridge);
+      }
+    }
+
+    // Hijack a few nearby world entities into dynamic flying bodies!
+    this._tmpVec.set(x, y + 1.5, z);
+    for (let k = 0; k < 5; k++) {
+      const spec = bridge.hijackNearestWorldEntity(this._tmpVec, null, Math.min(48, radius * 0.65));
+      if (!spec) break;
+      const bIdx = this.spawnBodyFromSpec(spec);
+      const b = this.bodies[bIdx];
+      const dx = b.x - x;
+      const dz = b.z - z;
+      const d = Math.hypot(dx, dz) || 1;
+      const falloff = Math.max(0.25, 1 - d / radius);
+      b.vx = (dx / d) * impulse * falloff + (Math.random() - 0.5) * 8;
+      b.vy = impulse * 0.68 * falloff + 8;
+      b.vz = (dz / d) * impulse * falloff + (Math.random() - 0.5) * 8;
+      b.vrx = (Math.random() - 0.5) * 12;
+      b.vrz = (Math.random() - 0.5) * 12;
+      if (b.organic && config.goreLevel !== 'off') {
+        this.effects.spawnBloodBurst(b.x, b.y, b.z, config.goreLevel, 1.1, gy);
+      }
+    }
+
+    // Blast all active physics bodies outward
+    const rSq = radius * radius;
+    for (let i = 0; i < BODY_POOL_MAX; i++) {
+      const b = this.bodies[i];
+      if (!b.active || b.heldByHand !== -1) continue;
+      const dx = b.x - x;
+      const dy = b.y - y;
+      const dz = b.z - z;
+      const dSq = dx * dx + dy * dy + dz * dz;
+      if (dSq > rSq) continue;
+      const d = Math.sqrt(dSq) || 1;
+      const falloff = Math.max(0.2, 1 - d / radius);
+      const k = (impulse * falloff) / Math.pow(Math.max(0.7, b.mass), 0.35);
+      b.sleeping = false;
+      b.sleepTimer = 0;
+      b.vx += (dx / d) * k;
+      b.vy += Math.max(0.45, dy / d + 0.55) * k;
+      b.vz += (dz / d) * k;
+      b.vrx += (Math.random() - 0.5) * 10;
+      b.vrz += (Math.random() - 0.5) * 10;
+    }
+  }
+
+  public updateHandPose(
+    handIdx: 0 | 1 | 2,
+    handWorldPos: THREE.Vector3,
+    rayDir: THREE.Vector3,
+    rawDt: number
+  ): void {
+    this.recordHandVelocity(handIdx, handWorldPos, rawDt);
+    const slot = this.hands[handIdx];
+    if (slot.bodyIdx < 0) return;
+
+    const b = this.bodies[slot.bodyIdx];
+    if (!b.active) {
+      slot.bodyIdx = -1;
+      return;
+    }
+    const tx = handWorldPos.x + rayDir.x * slot.grabDistance;
+    const ty = handWorldPos.y + rayDir.y * slot.grabDistance;
+    const tz = handWorldPos.z + rayDir.z * slot.grabDistance;
+
+    // Silky spring pull to hand position
+    const lerpT = Math.min(1, rawDt * 22);
+    b.x += (tx - b.x) * lerpT;
+    b.y += (ty - b.y) * lerpT;
+    b.z += (tz - b.z) * lerpT;
+    b.vx = slot.vx;
+    b.vy = slot.vy;
+    b.vz = slot.vz;
+    b.sleeping = false;
+    b.sleepTimer = 0;
+
+    // Animate panicked dangling / flailing while held!
+    if (b.ragdollIdx >= 0) {
+      this.ragdolls[b.ragdollIdx].flailPhase += rawDt * 18;
+      this.ragdolls[b.ragdollIdx].limbSpread = 0.85;
+    }
+  }
+
+  public updateTargetHighlight(
+    active: boolean,
+    origin: THREE.Vector3,
+    rayDir: THREE.Vector3,
+    bridge: GodModeWorldBridge,
+    elapsed: number
+  ): void {
+    if (!active) {
+      this.targetRingMesh.visible = false;
+      return;
+    }
+    const dist =
+      rayDir.y < -0.05
+        ? THREE.MathUtils.clamp((origin.y - bridge.getGroundHeightAt(origin.x, origin.z)) / -rayDir.y, 4, 140)
+        : 32;
+    const hx = origin.x + rayDir.x * dist;
+    const hz = origin.z + rayDir.z * dist;
+    const hy = bridge.getGroundHeightAt(hx, hz);
+    this.targetRingMesh.visible = true;
+    this.targetRingMesh.position.set(hx, hy + 0.14, hz);
+    const s = 2.6 + Math.sin(elapsed * 6) * 0.35;
+    this.targetRingMesh.scale.set(s, 1, s);
+  }
+
+  private onHighImpulseImpact(
+    b: DynamicBody,
+    impactSpeed: number,
+    config: GodModeConfig,
+    bridge: GodModeWorldBridge,
+    hitBuilding = false
+  ): void {
+    const gy = bridge.getGroundHeightAt(b.x, b.z);
+    if (b.organic) {
+      if (impactSpeed > 9) {
+        this.effects.spawnBloodBurst(
+          b.x,
+          b.y,
+          b.z,
+          config.goreLevel,
+          Math.min(2.2, impactSpeed / 16),
+          gy
+        );
+        this.audio.playWetSplat(Math.min(1, impactSpeed / 22));
+        this.addChaos(45, b.x, b.z);
+      }
+      return;
+    }
+
+    if (b.kind === 'tree' && impactSpeed > 14) {
+      this.effects.spawnWoodSplinters(b.x, b.y, b.z, 18);
+      this.audio.playTreeUproot();
+      this.addChaos(55, b.x, b.z);
+      if (impactSpeed > 26) {
+        this.releaseBodySlot(this.bodies.indexOf(b));
+      }
+      return;
+    }
+
+    if (
+      (b.kind === 'car' || b.kind === 'responder' || b.kind === 'aircraft' || b.kind === 'boat') &&
+      impactSpeed > 15
+    ) {
+      if (!b.crumpled) {
+        b.crumpled = true;
+        b.sy *= 0.68;
+        b.sz *= 0.86;
+        this.effects.spawnCarWheels(b.x, b.y, b.z, 4);
+        this.effects.spawnGlassShatter(b.x, b.y + 0.6, b.z, 12);
+        this.audio.playMetalCrunch(Math.min(1, impactSpeed / 25));
+        this.vehiclesWrecked++;
+        this.addChaos(110, b.x, b.z);
+      }
+      if (!b.exploded && impactSpeed > 22) {
+        b.exploded = true;
+        this.effects.spawnExplosion(b.x, b.y, b.z, b.kind === 'aircraft' || b.kind === 'boat' ? 2.1 : 1.35, gy);
+        this.audio.playExplosion(1.0);
+        bridge.triggerCityPanic(b.x, b.z, 85);
+        this.addChaos(180, b.x, b.z);
+      }
+    }
+
+    if ((b.kind === 'building-chunk' || b.kind === 'boulder') && impactSpeed > 18) {
+      this.effects.spawnConcreteDebris(b.x, b.y, b.z, 16, 14);
+      this.audio.playMetalCrunch(Math.min(1, impactSpeed / 24));
+      this.addChaos(70, b.x, b.z);
+      // Fracture large chunks into smaller rubble pieces on violent slam!
+      if (impactSpeed > 24 && b.sx > 2.4 && b.sy > 2.4) {
+        const halfSx = b.sx * 0.52;
+        const halfSy = b.sy * 0.52;
+        const halfSz = b.sz * 0.52;
+        const hex = '#' + b.color.getHexString();
+        const originX = b.x;
+        const originY = b.y;
+        const originZ = b.z;
+        const parentKind = b.kind;
+        this.releaseBodySlot(this.bodies.indexOf(b));
+        for (let k = 0; k < 2; k++) {
+          const sIdx = this.spawnBodyFromSpec({
+            kind: parentKind,
+            label: parentKind === 'boulder' ? 'Rock Shard' : 'Concrete Slab',
+            x: originX + (k === 0 ? -halfSx * 0.45 : halfSx * 0.45),
+            y: originY + 0.6,
+            z: originZ + (Math.random() - 0.5) * halfSz * 0.5,
+            yaw: Math.random() * Math.PI,
+            scaleX: halfSx,
+            scaleY: halfSy,
+            scaleZ: halfSz,
+            colorHex: hex,
+            mass: Math.max(1.2, b.mass * 0.42),
+            organic: false,
+            subKind: 'fractured-shard',
+          });
+          const sb = this.bodies[sIdx];
+          sb.vx = (Math.random() - 0.5) * 14;
+          sb.vy = 5 + Math.random() * 8;
+          sb.vz = (Math.random() - 0.5) * 14;
+          sb.vrx = (Math.random() - 0.5) * 8;
+          sb.vrz = (Math.random() - 0.5) * 8;
+          sb.carveProbeTimer = 0.4;
+        }
+        return;
+      }
+    }
+
+    if (hitBuilding && impactSpeed > 12) {
+      // Localized structural facade damage: concrete rubble + shattering windows + dust + scorch!
+      this.effects.spawnConcreteDebris(b.x, b.y, b.z, 14, 14);
+      this.effects.spawnGlassShatter(b.x, b.y + 1.5, b.z, 18);
+      this.effects.stampScorchDecal(b.x, gy, b.z, 4.2);
+      this.audio.playGlassShatter();
+      this.audio.playMetalCrunch(0.85);
+      bridge.triggerCityPanic(b.x, b.z, 70);
+      this.addChaos(140, b.x, b.z);
+    }
+  }
+
+  private stepPhysicsFixed(
+    dt: number,
+    config: GodModeConfig,
+    bridge: GodModeWorldBridge
+  ): void {
+    const water = bridge.getWaterState();
+    const bBounds = bridge.getBuildingBounds();
+
+    // 1. Update Gravity Well suction on nearby bodies & hijack fresh ones!
+    if (this.gravityWellActive) {
+      this.gravityWellAge += dt;
+      if (Math.floor(this.gravityWellAge * 4) !== Math.floor((this.gravityWellAge - dt) * 4)) {
+        const spec = bridge.hijackNearestWorldEntity(this.gravityWellPos, null, 58);
+        if (spec) {
+          this.spawnBodyFromSpec(spec);
+        }
+      }
+      for (let i = 0; i < BODY_POOL_MAX; i++) {
+        const b = this.bodies[i];
+        if (!b.active || b.heldByHand !== -1) continue;
+        const dx = this.gravityWellPos.x - b.x;
+        const dy = this.gravityWellPos.y - b.y;
+        const dz = this.gravityWellPos.z - b.z;
+        const dist = Math.hypot(dx, dy, dz) || 1;
+        if (dist < 85) {
+          b.sleeping = false;
+          b.sleepTimer = 0;
+          const pull = (48 * (1 - dist / 85) + 12) * dt;
+          b.vx += (dx / dist) * pull - (dz / dist) * pull * 0.45;
+          b.vy += (dy / dist) * pull + 4 * dt;
+          b.vz += (dz / dist) * pull + (dx / dist) * pull * 0.45;
+        }
+      }
+    }
+
+    // 2. Step meteors
+    let meteorsDirty = false;
+    for (let i = 0; i < METEOR_POOL_MAX; i++) {
+      const m = this.meteors[i];
+      if (!m.active) continue;
+      meteorsDirty = true;
+      m.age += dt;
+      m.x += m.vx * dt;
+      m.y += m.vy * dt;
+      m.z += m.vz * dt;
+
+      // Check if blazing meteor strikes a tall skyscraper/landmark mid-air!
+      let meteorHitBuilding = false;
+      if (m.age > 0.12 && bridge.carveBuildingAtImpact && Math.floor(m.age * 16) !== Math.floor((m.age - dt) * 16)) {
+        const mCarve = bridge.carveBuildingAtImpact(
+          m.x,
+          m.y,
+          m.z,
+          m.radius * 2.8,
+          m.vx,
+          m.vy,
+          m.vz,
+          8
+        );
+        if (mCarve.hit) {
+          meteorHitBuilding = true;
+          this.spawnCarvedBuildingChunks(mCarve, m.vx * 0.25, m.vy * 0.25, m.vz * 0.25, bridge);
+        }
+      }
+
+      const gy = bridge.getGroundHeightAt(m.x, m.z);
+      if (meteorHitBuilding || m.y <= gy + m.radius * 0.5 || m.age > 6.5) {
+        m.active = false;
+        this.meteorInst.setMatrixAt(i, this._zeroMatrix);
+        this.detonateShockwave(m.x, Math.max(m.y, gy + 0.5), m.z, 62, 52, config, bridge);
+        continue;
+      }
+
+      this._dummy.position.set(m.x, m.y, m.z);
+      this._dummy.rotation.set(m.age * 4, m.age * 3, m.age * 2);
+      this._dummy.scale.setScalar(m.radius);
+      this._dummy.updateMatrix();
+      this.meteorInst.setMatrixAt(i, this._dummy.matrix);
+    }
+    if (meteorsDirty) this.meteorInst.instanceMatrix.needsUpdate = true;
+
+    // 3. Integrate rigid bodies + terrain/water/procedural-building collisions
+    for (let i = 0; i < BODY_POOL_MAX; i++) {
+      const b = this.bodies[i];
+      if (!b.active) continue;
+      b.age += dt;
+      if (b.carveProbeTimer > 0) b.carveProbeTimer = Math.max(0, b.carveProbeTimer - dt);
+      if (b.heldByHand !== -1 || b.sleeping) continue;
+
+      // Gravity
+      b.vy -= 21.5 * dt;
+
+      // Air drag
+      const drag = Math.pow(0.992, dt * 60);
+      b.vx *= drag;
+      b.vy *= drag;
+      b.vz *= drag;
+
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.z += b.vz * dt;
+      b.rx += b.vrx * dt;
+      b.ry += b.vry * dt;
+      b.rz += b.vrz * dt;
+
+      // Water buoyancy & splash
+      if (water.hasWater && b.y < water.waterLevel + b.radius * 0.3) {
+        if (!b.inWater && Math.abs(b.vy) > 4) {
+          b.inWater = true;
+          this.effects.spawnWaterSplash(b.x, water.waterLevel, b.z, Math.min(2.4, b.radius * 0.6));
+        }
+        const sub = Math.min(1.5, water.waterLevel - b.y + b.radius * 0.3);
+        b.vy += sub * 28 * dt;
+        b.vx *= 0.94;
+        b.vy *= 0.9;
+        b.vz *= 0.94;
+      } else {
+        b.inWater = false;
+      }
+
+      // Terrain floor collision (uses exact halfHeight for animals/cars/chunks!)
+      const gy = bridge.getGroundHeightAt(b.x, b.z);
+      const minY = gy + b.halfHeight;
+      if (b.y < minY) {
+        const impactSpd = Math.hypot(b.vx, b.vy, b.vz);
+        b.y = minY;
+        if (Math.abs(b.vy) > 3.2) {
+          b.vy = -b.vy * (b.organic ? 0.22 : 0.34);
+          b.vx *= 0.76;
+          b.vz *= 0.76;
+          b.vrx *= 0.65;
+          b.vry *= 0.65;
+          b.vrz *= 0.65;
+          if (impactSpd > 10) {
+            this.onHighImpulseImpact(b, impactSpd, config, bridge, false);
+          }
+        } else {
+          b.vy = 0;
+          b.vx *= 0.82;
+          b.vz *= 0.82;
+          b.vrx *= 0.72;
+          b.vry *= 0.72;
+          b.vrz *= 0.72;
+        }
+      }
+
+      // Procedural 3D Building Destruction & Voxelized Wall Collisions
+      // Throwing cars/chunks/boulders/aircraft into Empire State Building, skyscrapers, or houses
+      // carves real 3D jagged holes out of the structure and triggers top collapses!
+      const impSpd = Math.hypot(b.vx, b.vy, b.vz);
+      let carvedThisStep = false;
+      if (
+        bridge.carveBuildingAtImpact &&
+        b.carveProbeTimer <= 0 &&
+        impSpd > 13 &&
+        b.kind !== 'pedestrian'
+      ) {
+        const hitVoxel = bridge.hitTestVoxelizedBuilding?.(b.x, b.y, b.z, b.radius + 1.2) ?? false;
+        const shouldRayProbe = hitVoxel || impSpd > 16.5;
+        if (shouldRayProbe) {
+          b.carveProbeTimer = hitVoxel ? 0.14 : 0.11;
+          const blastR = Math.min(14, Math.max(4.5, b.radius * 1.85 + impSpd * 0.12));
+          const carveRes = bridge.carveBuildingAtImpact(
+            b.x,
+            b.y,
+            b.z,
+            blastR,
+            b.vx,
+            b.vy,
+            b.vz,
+            5
+          );
+          if (carveRes.hit) {
+            carvedThisStep = true;
+            this.spawnCarvedBuildingChunks(carveRes, b.vx, b.vy, b.vz, bridge);
+            // Heavy fast projectiles punch partially into the breach before decelerating & bouncing
+            const dampen = b.mass >= 4 ? 0.32 : -0.35;
+            b.vx *= dampen;
+            b.vy = b.vy * 0.35 + 2.5;
+            b.vz *= dampen;
+            b.vrx += (Math.random() - 0.5) * 9;
+            b.vrz += (Math.random() - 0.5) * 9;
+            this.onHighImpulseImpact(b, impSpd, config, bridge, true);
+          }
+        }
+      }
+
+      // Building AABB collisions (for slower bodies or ground-level facades, skipping carved holes!)
+      if (!carvedThisStep && bBounds) {
+        const lx = b.x - bBounds.originX;
+        const lz = b.z - bBounds.originZ;
+        const obs = bBounds.obstacles;
+        const r = b.radius;
+        for (let o = 0; o < obs.length; o++) {
+          const rect = obs[o];
+          if (
+            lx + r > rect.minX &&
+            lx - r < rect.maxX &&
+            lz + r > rect.minZ &&
+            lz - r < rect.maxZ
+          ) {
+            if (b.y > 75) continue;
+            // If this building was already voxelized, only collide if a surviving voxel cell is actually there!
+            const voxelSolid = bridge.hitTestVoxelizedBuilding?.(b.x, b.y, b.z, r * 0.85);
+            if (voxelSolid === false && b.carveProbeTimer > 0) {
+              // Flying through a freshly carved cavity!
+              continue;
+            }
+            const dl = Math.abs(lx - rect.minX);
+            const dr = Math.abs(rect.maxX - lx);
+            const dtz = Math.abs(lz - rect.minZ);
+            const dbz = Math.abs(rect.maxZ - lz);
+            const minPen = Math.min(dl, dr, dtz, dbz);
+
+            if (impSpd > 10 && bridge.carveBuildingAtImpact && b.carveProbeTimer <= 0) {
+              b.carveProbeTimer = 0.22;
+              const blastR = Math.min(13, Math.max(4.2, b.radius * 1.75 + impSpd * 0.1));
+              const carveRes = bridge.carveBuildingAtImpact(b.x, b.y, b.z, blastR, b.vx, b.vy, b.vz, 5);
+              if (carveRes.hit) {
+                this.spawnCarvedBuildingChunks(carveRes, b.vx, b.vy, b.vz, bridge);
+              }
+            }
+
+            if (minPen === dl) {
+              b.x = bBounds.originX + rect.minX - r;
+              b.vx = -Math.abs(b.vx) * 0.45;
+            } else if (minPen === dr) {
+              b.x = bBounds.originX + rect.maxX + r;
+              b.vx = Math.abs(b.vx) * 0.45;
+            } else if (minPen === dtz) {
+              b.z = bBounds.originZ + rect.minZ - r;
+              b.vz = -Math.abs(b.vz) * 0.45;
+            } else {
+              b.z = bBounds.originZ + rect.maxZ + r;
+              b.vz = Math.abs(b.vz) * 0.45;
+            }
+            if (impSpd > 11) {
+              this.onHighImpulseImpact(b, impSpd, config, bridge, true);
+            }
+            break;
+          }
+        }
+      }
+
+      // Auto-sleep stationary bodies to save CPU
+      const spdSq = b.vx * b.vx + b.vy * b.vy + b.vz * b.vz;
+      if (spdSq < 0.16 && b.y <= minY + 0.15) {
+        b.sleepTimer += dt;
+        if (b.sleepTimer > 1.4) {
+          b.sleeping = true;
+          b.vx = 0;
+          b.vy = 0;
+          b.vz = 0;
+          b.vrx = 0;
+          b.vry = 0;
+          b.vrz = 0;
+        }
+      } else {
+        b.sleepTimer = 0;
+      }
+    }
+
+    // 4. Zero-GC 2D Spatial Hash Body-vs-Body Collisions
+    this.cellHead.fill(-1);
+    for (let i = 0; i < BODY_POOL_MAX; i++) {
+      const b = this.bodies[i];
+      if (!b.active) continue;
+      const cx = Math.floor(b.x / HASH_CELL_SIZE);
+      const cz = Math.floor(b.z / HASH_CELL_SIZE);
+      const h = (((cx * 73856093) ^ (cz * 19349663)) & (HASH_TABLE_SIZE - 1));
+      this.bodyNext[i] = this.cellHead[h];
+      this.cellHead[h] = i;
+    }
+
+    for (let i = 0; i < BODY_POOL_MAX; i++) {
+      const a = this.bodies[i];
+      if (!a.active || a.sleeping) continue;
+      const cx = Math.floor(a.x / HASH_CELL_SIZE);
+      const cz = Math.floor(a.z / HASH_CELL_SIZE);
+      const h = (((cx * 73856093) ^ (cz * 19349663)) & (HASH_TABLE_SIZE - 1));
+
+      let j = this.cellHead[h];
+      while (j !== -1) {
+        if (j > i) {
+          const b = this.bodies[j];
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const dz = b.z - a.z;
+          const minR = a.radius + b.radius;
+          const dSq = dx * dx + dy * dy + dz * dz;
+          if (dSq > 0.0001 && dSq < minR * minR) {
+            const d = Math.sqrt(dSq);
+            const nx = dx / d;
+            const ny = dy / d;
+            const nz = dz / d;
+            const pen = (minR - d) * 0.5;
+            if (a.heldByHand === -1) {
+              a.x -= nx * pen;
+              a.y -= ny * pen;
+              a.z -= nz * pen;
+            }
+            if (b.heldByHand === -1) {
+              b.x += nx * pen;
+              b.y += ny * pen;
+              b.z += nz * pen;
+            }
+
+            const rvx = b.vx - a.vx;
+            const rvy = b.vy - a.vy;
+            const rvz = b.vz - a.vz;
+            const vn = rvx * nx + rvy * ny + rvz * nz;
+            if (vn < 0) {
+              const imp = -(1 + 0.35) * vn / (1 / a.mass + 1 / b.mass);
+              if (a.heldByHand === -1) {
+                a.vx -= (imp / a.mass) * nx;
+                a.vy -= (imp / a.mass) * ny;
+                a.vz -= (imp / a.mass) * nz;
+                a.sleeping = false;
+              }
+              if (b.heldByHand === -1) {
+                b.vx += (imp / b.mass) * nx;
+                b.vy += (imp / b.mass) * ny;
+                b.vz += (imp / b.mass) * nz;
+                b.sleeping = false;
+              }
+              const relSpd = Math.abs(vn);
+              if (relSpd > 11) {
+                this.onHighImpulseImpact(a, relSpd, config, bridge, false);
+                this.onHighImpulseImpact(b, relSpd, config, bridge, false);
+              }
+            }
+          }
+        }
+        j = this.bodyNext[j];
+      }
+    }
+  }
+
+  private syncInstancedVisuals(elapsed: number): void {
+    let anyCar = false;
+    let anyTree = false;
+    let anyPlane = false;
+    let anyHeli = false;
+    let anyBlimp = false;
+    let anyBoat = false;
+    let anyBoulder = false;
+    let anyChunk = false;
+    let anyProp = false;
+    let anyRag = false;
+
+    for (let i = 0; i < BODY_POOL_MAX; i++) {
+      const b = this.bodies[i];
+      if (!b.active) continue;
+
+      if (b.ragdollIdx >= 0) {
+        anyRag = true;
+        const r = this.ragdolls[b.ragdollIdx];
+        const rIdx = b.ragdollIdx;
+        const s = b.sy / 1.72;
+        const flail = Math.sin(r.flailPhase) * r.limbSpread;
+        const flail2 = Math.cos(r.flailPhase * 1.25) * r.limbSpread;
+
+        this._tmpEuler.set(b.rx, b.ry, b.rz, 'YXZ');
+        this._tmpQuat.setFromEuler(this._tmpEuler);
+
+        const placePart = (
+          inst: THREE.InstancedMesh,
+          ox: number,
+          oy: number,
+          oz: number,
+          extraRx: number,
+          extraRz: number
+        ) => {
+          this._localOff.set(ox * s, oy * s, oz * s).applyQuaternion(this._tmpQuat);
+          this._dummy.position.set(b.x + this._localOff.x, b.y + this._localOff.y, b.z + this._localOff.z);
+          this._dummy.rotation.set(b.rx + extraRx, b.ry, b.rz + extraRz, 'YXZ');
+          this._dummy.scale.setScalar(s);
+          this._dummy.updateMatrix();
+          inst.setMatrixAt(rIdx, this._dummy.matrix);
+        };
+
+        placePart(this.ragTorsoInst, 0, 0.05, 0, 0, 0);
+        placePart(this.ragHeadInst, 0, 0.52, 0, flail * 0.25, 0);
+        placePart(this.ragArmLInst, -0.32, 0.16, 0, flail, 0.45 + flail2 * 0.4);
+        placePart(this.ragArmRInst, 0.32, 0.16, 0, -flail, -0.45 - flail2 * 0.4);
+        placePart(this.ragLegLInst, -0.14, -0.5, 0, -flail2 * 0.7, 0.12);
+        placePart(this.ragLegRInst, 0.14, -0.5, 0, flail2 * 0.7, -0.12);
+      } else if (b.kind === 'animal' && b.animalMeshIdx >= 0) {
+        // Exact 1:1 true-scale sculpted species mesh (never shrunk, never a grey cube!)
+        const mesh = this.animalPoolMeshes[b.animalMeshIdx];
+        mesh.visible = true;
+        mesh.position.set(b.x, b.y, b.z);
+        mesh.rotation.set(b.rx, b.ry, b.rz, 'YXZ');
+        mesh.scale.set(b.sx, b.sy, b.sz);
+      } else if (b.kind === 'car' || b.kind === 'responder') {
+        anyCar = true;
+        this._tmpEuler.set(b.rx, b.ry, b.rz, 'YXZ');
+        this._tmpQuat.setFromEuler(this._tmpEuler);
+
+        const bodyH = b.sy * 0.56;
+        const cabH = b.sy * 0.44;
+        const isTruck = b.subKind === 'truck' || b.subKind === 'firetruck';
+        const isBus = b.subKind === 'bus';
+        const cabLen = isBus ? b.sz * 0.9 : isTruck ? b.sz * 0.34 : b.sz * 0.56;
+        const cabFwd = isTruck ? b.sz * 0.24 : isBus ? 0 : -b.sz * 0.05;
+
+        // Sculpted chassis (Y in [0..1]) seated around center
+        this._localOff.set(0, -b.sy * 0.26, 0).applyQuaternion(this._tmpQuat);
+        this._dummy.position.set(b.x + this._localOff.x, b.y + this._localOff.y, b.z + this._localOff.z);
+        this._dummy.rotation.set(b.rx, b.ry, b.rz, 'YXZ');
+        this._dummy.scale.set(b.sx, bodyH, b.sz);
+        this._dummy.updateMatrix();
+        this.carBodyInst.setMatrixAt(i, this._dummy.matrix);
+
+        // Sculpted greenhouse cabin tucked flush into beltline
+        this._localOff.set(0, -b.sy * 0.26 + bodyH * 0.94, cabFwd).applyQuaternion(this._tmpQuat);
+        this._dummy.position.set(b.x + this._localOff.x, b.y + this._localOff.y, b.z + this._localOff.z);
+        this._dummy.rotation.set(b.rx, b.ry, b.rz, 'YXZ');
+        this._dummy.scale.set(b.sx * 0.88, cabH, cabLen);
+        this._dummy.updateMatrix();
+        this.carCabinInst.setMatrixAt(i, this._dummy.matrix);
+
+        // 4 real rubber wheels (hidden after crumpled impact pops them off!)
+        if (b.crumpled) {
+          for (let wi = 0; wi < 4; wi++) {
+            this.carWheelInst.setMatrixAt(i * 4 + wi, this._zeroMatrix);
+          }
+        } else {
+          const wScale = Math.max(0.85, Math.min(1.55, b.sy * 0.62));
+          const wx = b.sx * 0.46;
+          const wy = -b.sy * 0.28;
+          const wz = b.sz * 0.31;
+          for (let wi = 0; wi < 4; wi++) {
+            const ox = wi % 2 === 0 ? -wx : wx;
+            const oz = wi < 2 ? wz : -wz;
+            this._localOff.set(ox, wy, oz).applyQuaternion(this._tmpQuat);
+            this._dummy.position.set(
+              b.x + this._localOff.x,
+              b.y + this._localOff.y,
+              b.z + this._localOff.z
+            );
+            this._dummy.rotation.set(b.rx, b.ry, b.rz, 'YXZ');
+            this._dummy.scale.setScalar(wScale);
+            this._dummy.updateMatrix();
+            this.carWheelInst.setMatrixAt(i * 4 + wi, this._dummy.matrix);
+          }
+        }
+      } else if (b.kind === 'tree') {
+        anyTree = true;
+        this._dummy.position.set(b.x, b.y, b.z);
+        this._dummy.rotation.set(b.rx, b.ry, b.rz, 'YXZ');
+        this._dummy.scale.set(b.sx, b.sy, b.sz);
+        this._dummy.updateMatrix();
+        this.treeTrunkInst.setMatrixAt(i, this._dummy.matrix);
+        this.treeCanopyInst.setMatrixAt(i, this._dummy.matrix);
+      } else if (b.kind === 'aircraft') {
+        this._dummy.position.set(b.x, b.y, b.z);
+        this._dummy.rotation.set(b.rx, b.ry, b.rz, 'YXZ');
+        this._dummy.scale.set(b.sx, b.sy, b.sz);
+        this._dummy.updateMatrix();
+        if (b.subKind === 'plane') {
+          anyPlane = true;
+          this.planeInst.setMatrixAt(i, this._dummy.matrix);
+        } else if (b.subKind === 'blimp') {
+          anyBlimp = true;
+          this.blimpInst.setMatrixAt(i, this._dummy.matrix);
+        } else {
+          anyHeli = true;
+          this.heliInst.setMatrixAt(i, this._dummy.matrix);
+          this._tmpEuler.set(b.rx, b.ry, b.rz, 'YXZ');
+          this._tmpQuat.setFromEuler(this._tmpEuler);
+          this._localOff.set(0, 1.82 * b.sy, 0).applyQuaternion(this._tmpQuat);
+          this._dummy.position.set(
+            b.x + this._localOff.x,
+            b.y + this._localOff.y,
+            b.z + this._localOff.z
+          );
+          this._dummy.rotation.set(b.rx, b.ry + elapsed * 22, b.rz, 'YXZ');
+          this._dummy.scale.set(b.sx, b.sy, b.sz);
+          this._dummy.updateMatrix();
+          this.heliRotorInst.setMatrixAt(i, this._dummy.matrix);
+        }
+      } else if (b.kind === 'boat') {
+        anyBoat = true;
+        this._dummy.position.set(b.x, b.y, b.z);
+        this._dummy.rotation.set(b.rx, b.ry, b.rz, 'YXZ');
+        this._dummy.scale.set(b.sx, b.sy, b.sz);
+        this._dummy.updateMatrix();
+        this.boatHullInst.setMatrixAt(i, this._dummy.matrix);
+        this.boatCabinInst.setMatrixAt(i, this._dummy.matrix);
+      } else if (b.kind === 'boulder') {
+        anyBoulder = true;
+        this._dummy.position.set(b.x, b.y, b.z);
+        this._dummy.rotation.set(b.rx, b.ry, b.rz, 'YXZ');
+        this._dummy.scale.set(b.sx, b.sy, b.sz);
+        this._dummy.updateMatrix();
+        this.boulderInst.setMatrixAt(i, this._dummy.matrix);
+      } else if (b.kind === 'building-chunk' || b.kind === 'rubble-chunk') {
+        anyChunk = true;
+        this._dummy.position.set(b.x, b.y, b.z);
+        this._dummy.rotation.set(b.rx, b.ry, b.rz, 'YXZ');
+        this._dummy.scale.set(b.sx, b.sy, b.sz);
+        this._dummy.updateMatrix();
+        this.chunkBodyInst.setMatrixAt(i, this._dummy.matrix);
+        this.chunkRebarInst.setMatrixAt(i, this._dummy.matrix);
+      } else {
+        anyProp = true;
+        this._dummy.position.set(b.x, b.y, b.z);
+        this._dummy.rotation.set(b.rx, b.ry, b.rz, 'YXZ');
+        this._dummy.scale.set(b.sx, b.sy, b.sz);
+        this._dummy.updateMatrix();
+        this.propInst.setMatrixAt(i, this._dummy.matrix);
+      }
+    }
+
+    if (anyCar) {
+      this.carBodyInst.instanceMatrix.needsUpdate = true;
+      this.carCabinInst.instanceMatrix.needsUpdate = true;
+      this.carWheelInst.instanceMatrix.needsUpdate = true;
+    }
+    if (anyTree) {
+      this.treeTrunkInst.instanceMatrix.needsUpdate = true;
+      this.treeCanopyInst.instanceMatrix.needsUpdate = true;
+    }
+    if (anyPlane) this.planeInst.instanceMatrix.needsUpdate = true;
+    if (anyHeli) {
+      this.heliInst.instanceMatrix.needsUpdate = true;
+      this.heliRotorInst.instanceMatrix.needsUpdate = true;
+    }
+    if (anyBlimp) this.blimpInst.instanceMatrix.needsUpdate = true;
+    if (anyBoat) {
+      this.boatHullInst.instanceMatrix.needsUpdate = true;
+      this.boatCabinInst.instanceMatrix.needsUpdate = true;
+    }
+    if (anyBoulder) this.boulderInst.instanceMatrix.needsUpdate = true;
+    if (anyChunk) {
+      this.chunkBodyInst.instanceMatrix.needsUpdate = true;
+      this.chunkRebarInst.instanceMatrix.needsUpdate = true;
+    }
+    if (anyProp) {
+      this.propInst.instanceMatrix.needsUpdate = true;
+    }
+    if (anyRag) {
+      this.ragTorsoInst.instanceMatrix.needsUpdate = true;
+      this.ragHeadInst.instanceMatrix.needsUpdate = true;
+      this.ragArmLInst.instanceMatrix.needsUpdate = true;
+      this.ragArmRInst.instanceMatrix.needsUpdate = true;
+      this.ragLegLInst.instanceMatrix.needsUpdate = true;
+      this.ragLegRInst.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  public update(
+    rawDt: number,
+    elapsed: number,
+    playerPos: THREE.Vector3,
+    isGodMode: boolean,
+    config: GodModeConfig,
+    bridge: GodModeWorldBridge
+  ): void {
+    const scaledDt = rawDt * (isGodMode ? config.timeScale : 1.0);
+    this.meteorCooldown = Math.max(0, this.meteorCooldown - rawDt);
+    this.shockwaveCooldown = Math.max(0, this.shockwaveCooldown - rawDt);
+
+    if (this.chaosComboTimer > 0) {
+      this.chaosComboTimer -= rawDt;
+      if (this.chaosComboTimer <= 0) this.chaosCombo = 1;
+    }
+    this.chaosLevel = Math.max(0, this.chaosLevel - rawDt * 0.012);
+
+    // Occasional distant emergency siren when responders are active
+    if (this.effects.activeResponderCount > 0) {
+      this.sirenAccum += rawDt;
+      if (this.sirenAccum > 4.2) {
+        this.sirenAccum = 0;
+        this.audio.playPanicSiren();
+      }
+    }
+
+    // Telekinetic hum audio when holding anything
+    const holdingAny =
+      this.hands[0].bodyIdx >= 0 || this.hands[1].bodyIdx >= 0 || this.hands[2].bodyIdx >= 0;
+    this.audio.updateTelekineticHum(
+      isGodMode && holdingAny,
+      Math.max(this.hands[0].superCharge, this.hands[1].superCharge, this.hands[2].superCharge)
+    );
+
+    // Gravity well visual pulse
+    if (this.gravityWellActive) {
+      this.effects.setGravityWellVisual(
+        true,
+        this.gravityWellPos.x,
+        this.gravityWellPos.y,
+        this.gravityWellPos.z,
+        elapsed,
+        1.0 + Math.min(0.8, this.gravityWellAge * 0.25)
+      );
+    }
+
+    // Fixed-timestep lightweight rigid-body + ragdoll solver (up to 3 substeps max)
+    const fixedStep = 1 / 60;
+    this.physicsAccum = Math.min(this.physicsAccum + scaledDt, fixedStep * 3);
+    while (this.physicsAccum >= fixedStep) {
+      this.stepPhysicsFixed(fixedStep, config, bridge);
+      this.physicsAccum -= fixedStep;
+    }
+
+    this.syncInstancedVisuals(elapsed);
+
+    // Update pooled debris, gore particles, decals, sky/sea traffic & emergency responders
+    const water = bridge.getWaterState();
+    this.effects.update({
+      dt: scaledDt,
+      elapsed,
+      playerPos,
+      waterLevel: water.waterLevel,
+      hasWater: water.hasWater,
+      goreLevel: config.goreLevel,
+      chaosLevel: isGodMode ? this.chaosLevel : 0,
+      chaosCenterX: this.chaosCenterX,
+      chaosCenterZ: this.chaosCenterZ,
+      getGroundHeightAt: bridge.getGroundHeightAt,
+    });
+  }
+
+  public getStats(): GodModeStats {
+    let activeBodies = 0;
+    for (let i = 0; i < BODY_POOL_MAX; i++) {
+      if (this.bodies[i].active) activeBodies++;
+    }
+    let activeRagdolls = 0;
+    for (let i = 0; i < RAGDOLL_POOL_MAX; i++) {
+      if (this.ragdolls[i].active) activeRagdolls++;
+    }
+    const leftIdx = this.hands[0].bodyIdx;
+    const rightIdx = this.hands[1].bodyIdx >= 0 ? this.hands[1].bodyIdx : this.hands[2].bodyIdx;
+    return {
+      objectsThrown: this.objectsThrown,
+      vehiclesWrecked: this.vehiclesWrecked,
+      chaosScore: this.chaosScore,
+      chaosCombo: this.chaosCombo,
+      activeResponders: this.effects.activeResponderCount,
+      activeBodies,
+      activeRagdolls,
+      grabbedLeftLabel: leftIdx >= 0 ? this.bodies[leftIdx].label : null,
+      grabbedRightLabel: rightIdx >= 0 ? this.bodies[rightIdx].label : null,
+    };
+  }
+
+  public resetWorld(bridge: GodModeWorldBridge): void {
+    for (let i = 0; i < BODY_POOL_MAX; i++) {
+      this.releaseBodySlot(i);
+    }
+    for (let i = 0; i < METEOR_POOL_MAX; i++) {
+      this.meteors[i].active = false;
+      this.meteorInst.setMatrixAt(i, this._zeroMatrix);
+    }
+    this.carBodyInst.instanceMatrix.needsUpdate = true;
+    this.carCabinInst.instanceMatrix.needsUpdate = true;
+    this.carWheelInst.instanceMatrix.needsUpdate = true;
+    this.treeTrunkInst.instanceMatrix.needsUpdate = true;
+    this.treeCanopyInst.instanceMatrix.needsUpdate = true;
+    this.planeInst.instanceMatrix.needsUpdate = true;
+    this.heliInst.instanceMatrix.needsUpdate = true;
+    this.heliRotorInst.instanceMatrix.needsUpdate = true;
+    this.blimpInst.instanceMatrix.needsUpdate = true;
+    this.boatHullInst.instanceMatrix.needsUpdate = true;
+    this.boatCabinInst.instanceMatrix.needsUpdate = true;
+    this.boulderInst.instanceMatrix.needsUpdate = true;
+    this.chunkBodyInst.instanceMatrix.needsUpdate = true;
+    this.chunkRebarInst.instanceMatrix.needsUpdate = true;
+    this.propInst.instanceMatrix.needsUpdate = true;
+    this.meteorInst.instanceMatrix.needsUpdate = true;
+    this.ragTorsoInst.instanceMatrix.needsUpdate = true;
+    this.ragHeadInst.instanceMatrix.needsUpdate = true;
+    this.ragArmLInst.instanceMatrix.needsUpdate = true;
+    this.ragArmRInst.instanceMatrix.needsUpdate = true;
+    this.ragLegLInst.instanceMatrix.needsUpdate = true;
+    this.ragLegRInst.instanceMatrix.needsUpdate = true;
+
+    for (const h of this.hands) {
+      h.bodyIdx = -1;
+      h.crushHoldTime = 0;
+      h.superCharge = 0;
+    }
+    this.gravityWellActive = false;
+    this.chaosScore = 0;
+    this.chaosCombo = 1;
+    this.chaosLevel = 0;
+    this.objectsThrown = 0;
+    this.vehiclesWrecked = 0;
+    this.targetRingMesh.visible = false;
+
+    this.effects.reset();
+    bridge.restoreAllWorldEntities();
+  }
+
+  private applyLightningStrike(
+    x: number,
+    y: number,
+    z: number,
+    config: GodModeConfig,
+    bridge: GodModeWorldBridge
+  ): void {
+    const gy = bridge.getGroundHeightAt(x, z);
+    this.effects.spawnShockwave(x, gy + 0.15, z, 18, '#38bdf8');
+    this.effects.spawnConcreteDebris(x, y, z, 6, 12);
+    this.effects.stampScorchDecal(x, gy, z, 3.2);
+    bridge.triggerCityPanic(x, z, 55);
+    this.addChaos(85, x, z);
+
+    // Blast a procedural hole into any building struck by lightning!
+    if (bridge.carveBuildingAtImpact) {
+      const lCarve = bridge.carveBuildingAtImpact(x, Math.max(y, gy + 3.5), z, 7.8, 0, -10, 0, 4);
+      if (lCarve.hit) {
+        this.spawnCarvedBuildingChunks(lCarve, 0, 10, 0, bridge);
+      }
+    }
+
+    this._tmpVec2.set(x, y, z);
+    const spec = bridge.hijackNearestWorldEntity(this._tmpVec2, null, 20);
+    if (spec) {
+      const idx = this.spawnBodyFromSpec(spec);
+      const b = this.bodies[idx];
+      b.vx = (Math.random() - 0.5) * 18;
+      b.vy = 18 + Math.random() * 14;
+      b.vz = (Math.random() - 0.5) * 18;
+      b.vrx = (Math.random() - 0.5) * 14;
+      b.vrz = (Math.random() - 0.5) * 14;
+      if (spec.organic && config.goreLevel !== 'off') {
+        this.effects.spawnBloodBurst(spec.x, spec.y, spec.z, config.goreLevel, 1.35, gy);
+      }
+    }
+  }
+
+  public dispose(): void {
+    this.effects.dispose();
+    for (const cached of this.animalGeoCache.values()) {
+      cached.geometry.dispose();
+    }
+    this.animalGeoCache.clear();
+    for (const d of this.disposables) {
+      d.dispose();
+    }
+  }
+}
