@@ -538,14 +538,14 @@ function buildBirdGeometries(): {
   leftWing: THREE.BufferGeometry;
   rightWing: THREE.BufferGeometry;
 } {
-  const chest = new THREE.SphereGeometry(0.32, 10, 8);
+  const chest = new THREE.SphereGeometry(0.32, 16, 12);
   chest.scale(0.86, 0.78, 1.95);
-  const head = new THREE.SphereGeometry(0.21, 8, 7);
+  const head = new THREE.SphereGeometry(0.21, 14, 10);
   head.translate(0, 0.1, 0.62);
-  const beak = new THREE.ConeGeometry(0.068, 0.34, 6);
+  const beak = new THREE.ConeGeometry(0.068, 0.34, 12);
   beak.rotateX(Math.PI / 2);
   beak.translate(0, 0.08, 0.92);
-  const tailFan = new THREE.ConeGeometry(0.38, 0.62, 5);
+  const tailFan = new THREE.ConeGeometry(0.38, 0.62, 12);
   tailFan.rotateX(-Math.PI / 2);
   tailFan.scale(1.1, 0.14, 1.0);
   tailFan.translate(0, 0.02, -0.82);
@@ -553,14 +553,16 @@ function buildBirdGeometries(): {
   [chest, head, beak, tailFan].forEach((p) => p.dispose());
 
   const makeWing = (sign: number) => {
-    const inner = new THREE.BoxGeometry(0.92, 0.058, 0.46);
+    const inner = new THREE.SphereGeometry(0.5, 14, 10);
+    inner.scale(0.95, 0.065, 0.46);
     inner.translate(sign * 0.46, 0, 0.04);
-    const mid = new THREE.BoxGeometry(0.74, 0.044, 0.34);
+    const mid = new THREE.SphereGeometry(0.42, 14, 10);
+    mid.scale(0.92, 0.055, 0.38);
     mid.rotateY(sign * 0.18);
     mid.translate(sign * 1.2, 0.025, -0.04);
-    const tip = new THREE.ConeGeometry(0.14, 0.56, 4);
+    const tip = new THREE.ConeGeometry(0.16, 0.58, 12);
     tip.rotateZ(-sign * Math.PI / 2);
-    tip.scale(1, 0.22, 0.85);
+    tip.scale(1, 0.2, 0.85);
     tip.rotateY(sign * 0.28);
     tip.translate(sign * 1.78, 0.04, -0.15);
     const merged = safeMergeGeometries([inner, mid, tip]);
@@ -573,31 +575,31 @@ function buildBirdGeometries(): {
 
 function buildSharkGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  const torso = new THREE.SphereGeometry(0.54, 12, 9);
+  const torso = new THREE.SphereGeometry(0.54, 18, 14);
   torso.scale(0.86, 0.82, 3.15);
   torso.translate(0, 0, 0.12);
-  const snout = new THREE.ConeGeometry(0.42, 1.38, 10);
+  const snout = new THREE.ConeGeometry(0.42, 1.38, 16);
   snout.rotateX(Math.PI / 2 + 0.06);
   snout.scale(0.92, 0.72, 1.0);
   snout.translate(0, 0.02, 2.02);
-  const lowerJaw = new THREE.SphereGeometry(0.28, 8, 6);
+  const lowerJaw = new THREE.SphereGeometry(0.28, 14, 10);
   lowerJaw.scale(0.95, 0.52, 1.55);
   lowerJaw.translate(0, -0.18, 1.48);
-  const peduncle = new THREE.ConeGeometry(0.42, 2.05, 10);
+  const peduncle = new THREE.ConeGeometry(0.42, 2.05, 16);
   peduncle.rotateX(-Math.PI / 2);
   peduncle.scale(0.74, 0.78, 1.0);
   peduncle.translate(0, 0.0, -2.05);
-  const dorsalMain = new THREE.ConeGeometry(0.32, 1.02, 5);
+  const dorsalMain = new THREE.ConeGeometry(0.32, 1.02, 12);
   dorsalMain.rotateX(-0.34);
   dorsalMain.scale(0.22, 1.0, 1.45);
   dorsalMain.translate(0, 0.74, 0.25);
-  const dorsalRear = new THREE.ConeGeometry(0.14, 0.36, 4);
+  const dorsalRear = new THREE.ConeGeometry(0.14, 0.36, 10);
   dorsalRear.rotateX(-0.42);
   dorsalRear.scale(0.24, 1.0, 1.25);
   dorsalRear.translate(0, 0.34, -1.65);
 
   for (const side of [-1, 1]) {
-    const pec = new THREE.ConeGeometry(0.36, 1.35, 5);
+    const pec = new THREE.ConeGeometry(0.36, 1.35, 12);
     pec.rotateZ(-side * Math.PI / 2);
     pec.scale(1.0, 0.16, 1.2);
     pec.rotateY(side * 0.42);
@@ -605,7 +607,7 @@ function buildSharkGeometry(): THREE.BufferGeometry {
     pec.translate(side * 0.82, -0.24, 0.56);
     parts.push(pec);
 
-    const pelvic = new THREE.ConeGeometry(0.16, 0.48, 4);
+    const pelvic = new THREE.ConeGeometry(0.16, 0.48, 10);
     pelvic.rotateZ(-side * Math.PI / 2);
     pelvic.scale(1.0, 0.18, 1.1);
     pelvic.rotateY(side * 0.48);
@@ -614,11 +616,11 @@ function buildSharkGeometry(): THREE.BufferGeometry {
     parts.push(pelvic);
   }
 
-  const tailUpper = new THREE.ConeGeometry(0.24, 1.28, 5);
+  const tailUpper = new THREE.ConeGeometry(0.24, 1.28, 12);
   tailUpper.rotateX(-0.52);
   tailUpper.scale(0.2, 1.0, 1.15);
   tailUpper.translate(0, 0.48, -3.22);
-  const tailLower = new THREE.ConeGeometry(0.18, 0.82, 5);
+  const tailLower = new THREE.ConeGeometry(0.18, 0.82, 12);
   tailLower.rotateX(Math.PI + 0.44);
   tailLower.scale(0.2, 1.0, 1.05);
   tailLower.translate(0, -0.28, -3.05);
@@ -631,23 +633,24 @@ function buildSharkGeometry(): THREE.BufferGeometry {
 
 function buildOrcaGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  const body = new THREE.SphereGeometry(0.82, 12, 9);
+  const body = new THREE.SphereGeometry(0.82, 18, 14);
   body.scale(0.88, 0.86, 2.85);
-  const head = new THREE.SphereGeometry(0.68, 10, 8);
+  const head = new THREE.SphereGeometry(0.68, 16, 12);
   head.scale(0.92, 0.8, 1.38);
   head.translate(0, -0.05, 1.85);
-  const tail = new THREE.ConeGeometry(0.58, 2.5, 10);
+  const tail = new THREE.ConeGeometry(0.58, 2.5, 16);
   tail.rotateX(-Math.PI / 2);
   tail.translate(0, -0.04, -2.85);
-  const dorsal = new THREE.ConeGeometry(0.28, 1.55, 6);
+  const dorsal = new THREE.ConeGeometry(0.28, 1.55, 12);
   dorsal.rotateX(-0.22);
   dorsal.scale(0.26, 1.0, 1.3);
   dorsal.translate(0, 1.12, 0.05);
   for (const side of [-1, 1]) {
-    const fluke = new THREE.BoxGeometry(1.15, 0.1, 0.65);
+    const fluke = new THREE.SphereGeometry(0.62, 14, 10);
+    fluke.scale(0.95, 0.1, 0.55);
     fluke.rotateY(side * 0.28);
     fluke.translate(side * 0.56, -0.05, -4.0);
-    const pec = new THREE.SphereGeometry(0.52, 8, 6);
+    const pec = new THREE.SphereGeometry(0.52, 14, 10);
     pec.scale(1.4, 0.18, 0.85);
     pec.rotateY(side * 0.35);
     pec.rotateZ(-side * 0.35);
@@ -671,20 +674,20 @@ function buildOrcaGeometry(): THREE.BufferGeometry {
 
 function buildMantaGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  const core = new THREE.SphereGeometry(0.65, 10, 7);
+  const core = new THREE.SphereGeometry(0.65, 16, 12);
   core.scale(1.15, 0.22, 1.65);
   for (const side of [-1, 1]) {
-    const wing = new THREE.ConeGeometry(0.95, 2.6, 4);
+    const wing = new THREE.ConeGeometry(0.95, 2.6, 14);
     wing.rotateZ(-side * Math.PI / 2);
     wing.scale(1.0, 0.12, 1.2);
     wing.rotateY(side * 0.22);
     wing.translate(side * 1.45, 0.02, 0.08);
-    const horn = new THREE.ConeGeometry(0.12, 0.65, 5);
+    const horn = new THREE.ConeGeometry(0.12, 0.65, 10);
     horn.rotateX(Math.PI / 2);
     horn.translate(side * 0.38, -0.02, 1.15);
     parts.push(wing, horn);
   }
-  const whip = new THREE.CylinderGeometry(0.02, 0.07, 2.2, 5);
+  const whip = new THREE.CylinderGeometry(0.02, 0.07, 2.2, 10);
   whip.rotateX(Math.PI / 2);
   whip.translate(0, -0.02, -1.95);
   parts.push(core, whip);
@@ -695,17 +698,19 @@ function buildMantaGeometry(): THREE.BufferGeometry {
 
 function buildTurtleGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  const shell = new THREE.SphereGeometry(0.68, 10, 7);
+  const shell = new THREE.SphereGeometry(0.68, 16, 12);
   shell.scale(0.92, 0.44, 1.18);
   shell.translate(0, 0.08, 0);
-  const head = new THREE.SphereGeometry(0.22, 8, 6);
+  const head = new THREE.SphereGeometry(0.22, 14, 10);
   head.scale(0.85, 0.78, 1.25);
   head.translate(0, 0.05, 0.92);
   for (const side of [-1, 1]) {
-    const fFlip = new THREE.BoxGeometry(0.92, 0.08, 0.34);
+    const fFlip = new THREE.SphereGeometry(0.48, 12, 8);
+    fFlip.scale(1.0, 0.09, 0.36);
     fFlip.rotateY(side * 0.38);
     fFlip.translate(side * 0.72, -0.02, 0.36);
-    const rFlip = new THREE.BoxGeometry(0.46, 0.07, 0.24);
+    const rFlip = new THREE.SphereGeometry(0.26, 12, 8);
+    rFlip.scale(0.95, 0.09, 0.45);
     rFlip.rotateY(-side * 0.32);
     rFlip.translate(side * 0.44, -0.04, -0.68);
     parts.push(fFlip, rFlip);
@@ -723,33 +728,35 @@ function buildTurtleGeometry(): THREE.BufferGeometry {
 }
 
 function buildDolphinGeometry(): THREE.BufferGeometry {
-  const hull = new THREE.SphereGeometry(0.42, 12, 9);
+  const hull = new THREE.SphereGeometry(0.42, 18, 14);
   hull.scale(0.84, 0.88, 2.95);
-  const rostrum = new THREE.ConeGeometry(0.16, 0.78, 8);
+  const rostrum = new THREE.ConeGeometry(0.16, 0.78, 14);
   rostrum.rotateX(Math.PI / 2);
   rostrum.translate(0, -0.04, 1.48);
-  const peduncle = new THREE.ConeGeometry(0.32, 1.25, 9);
+  const peduncle = new THREE.ConeGeometry(0.32, 1.25, 14);
   peduncle.rotateX(-Math.PI / 2);
   peduncle.translate(0, -0.04, -1.62);
-  const dorsal = new THREE.ConeGeometry(0.14, 0.56, 6);
+  const dorsal = new THREE.ConeGeometry(0.14, 0.56, 12);
   dorsal.rotateX(-0.38);
   dorsal.scale(0.35, 1, 1.25);
   dorsal.translate(0, 0.44, 0.02);
-  const flukeL = new THREE.ConeGeometry(0.24, 0.72, 5);
+  const flukeL = new THREE.ConeGeometry(0.24, 0.72, 12);
   flukeL.rotateZ(Math.PI / 2);
   flukeL.scale(1, 0.18, 0.9);
   flukeL.rotateY(-0.35);
   flukeL.translate(-0.34, -0.05, -2.22);
-  const flukeR = new THREE.ConeGeometry(0.24, 0.72, 5);
+  const flukeR = new THREE.ConeGeometry(0.24, 0.72, 12);
   flukeR.rotateZ(-Math.PI / 2);
   flukeR.scale(1, 0.18, 0.9);
   flukeR.rotateY(0.35);
   flukeR.translate(0.34, -0.05, -2.22);
-  const finL = new THREE.BoxGeometry(0.56, 0.055, 0.28);
+  const finL = new THREE.SphereGeometry(0.3, 12, 8);
+  finL.scale(1.0, 0.1, 0.48);
   finL.rotateY(-0.32);
   finL.rotateZ(-0.42);
   finL.translate(-0.42, -0.18, 0.36);
-  const finR = new THREE.BoxGeometry(0.56, 0.055, 0.28);
+  const finR = new THREE.SphereGeometry(0.3, 12, 8);
+  finR.scale(1.0, 0.1, 0.48);
   finR.rotateY(0.32);
   finR.rotateZ(0.42);
   finR.translate(0.42, -0.18, 0.36);
@@ -760,29 +767,33 @@ function buildDolphinGeometry(): THREE.BufferGeometry {
 }
 
 function buildWhaleGeometry(): THREE.BufferGeometry {
-  const body = new THREE.SphereGeometry(2.4, 14, 10);
+  const body = new THREE.SphereGeometry(2.4, 20, 14);
   body.scale(0.92, 0.78, 2.85);
-  const jaw = new THREE.SphereGeometry(1.75, 10, 8);
+  const jaw = new THREE.SphereGeometry(1.75, 16, 12);
   jaw.scale(0.95, 0.48, 1.45);
   jaw.translate(0, -0.58, 3.85);
-  const tail = new THREE.ConeGeometry(1.55, 6.4, 10);
+  const tail = new THREE.ConeGeometry(1.55, 6.4, 16);
   tail.rotateX(-Math.PI / 2);
   tail.translate(0, -0.15, -7.8);
-  const flukeL = new THREE.BoxGeometry(3.6, 0.28, 2.1);
+  const flukeL = new THREE.SphereGeometry(1.9, 14, 10);
+  flukeL.scale(1.0, 0.09, 0.56);
   flukeL.rotateY(-0.24);
   flukeL.translate(-1.95, -0.1, -10.8);
-  const flukeR = new THREE.BoxGeometry(3.6, 0.28, 2.1);
+  const flukeR = new THREE.SphereGeometry(1.9, 14, 10);
+  flukeR.scale(1.0, 0.09, 0.56);
   flukeR.rotateY(0.24);
   flukeR.translate(1.95, -0.1, -10.8);
-  const pecL = new THREE.BoxGeometry(4.3, 0.26, 1.32);
+  const pecL = new THREE.SphereGeometry(2.2, 14, 10);
+  pecL.scale(1.0, 0.08, 0.34);
   pecL.rotateY(0.34);
   pecL.rotateZ(-0.28);
   pecL.translate(-3.4, -0.75, 1.2);
-  const pecR = new THREE.BoxGeometry(4.3, 0.26, 1.32);
+  const pecR = new THREE.SphereGeometry(2.2, 14, 10);
+  pecR.scale(1.0, 0.08, 0.34);
   pecR.rotateY(-0.34);
   pecR.rotateZ(0.28);
   pecR.translate(3.4, -0.75, 1.2);
-  const dorsal = new THREE.ConeGeometry(0.42, 1.05, 6);
+  const dorsal = new THREE.ConeGeometry(0.42, 1.05, 12);
   dorsal.rotateX(-0.45);
   dorsal.scale(0.4, 1, 1.2);
   dorsal.translate(0, 1.68, -2.5);
@@ -793,13 +804,13 @@ function buildWhaleGeometry(): THREE.BufferGeometry {
 }
 
 function buildFishGeometry(): THREE.BufferGeometry {
-  const body = new THREE.SphereGeometry(0.3, 8, 6);
+  const body = new THREE.SphereGeometry(0.3, 14, 10);
   body.scale(0.42, 0.82, 1.9);
-  const dorsal = new THREE.ConeGeometry(0.12, 0.28, 4);
+  const dorsal = new THREE.ConeGeometry(0.12, 0.28, 10);
   dorsal.rotateX(-0.35);
   dorsal.scale(0.25, 1, 1.2);
   dorsal.translate(0, 0.26, -0.05);
-  const tail = new THREE.ConeGeometry(0.24, 0.42, 4);
+  const tail = new THREE.ConeGeometry(0.24, 0.42, 10);
   tail.rotateX(Math.PI / 2);
   tail.scale(0.24, 1, 1);
   tail.translate(0, 0, -0.62);
@@ -809,318 +820,328 @@ function buildFishGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * Anatomically sculpted terrestrial species meshes (14 distinct species!),
+ * Anatomically sculpted terrestrial species meshes (18 distinct species!),
  * built around exact hip & shoulder socket coordinates with organic vertex shading patterns.
  */
 function buildLandSpeciesBodyGeometry(kind: LandSpecies): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
 
   if (kind === 'elephant') {
-    const torso = new THREE.SphereGeometry(1.25, 12, 9);
+    const torso = new THREE.SphereGeometry(1.25, 18, 14);
     torso.scale(0.95, 0.95, 1.42);
     torso.translate(0, 2.05, 0);
-    const head = new THREE.SphereGeometry(0.76, 10, 8);
+    const head = new THREE.SphereGeometry(0.76, 16, 12);
     head.translate(0, 2.38, 1.56);
-    const trunkTop = new THREE.CylinderGeometry(0.22, 0.34, 1.1, 8);
+    const trunkTop = new THREE.CylinderGeometry(0.22, 0.34, 1.1, 14);
     trunkTop.rotateX(0.35);
     trunkTop.translate(0, 1.82, 2.18);
-    const trunkTip = new THREE.CylinderGeometry(0.11, 0.21, 1.05, 8);
+    const trunkTip = new THREE.CylinderGeometry(0.11, 0.21, 1.05, 14);
     trunkTip.rotateX(-0.18);
     trunkTip.translate(0, 0.96, 2.24);
     for (const side of [-1, 1]) {
-      const ear = new THREE.SphereGeometry(0.68, 8, 6);
+      const ear = new THREE.SphereGeometry(0.68, 14, 10);
       ear.scale(0.18, 1.08, 0.88);
       ear.rotateY(side * 0.38);
       ear.translate(side * 0.86, 2.42, 1.46);
-      const tusk = new THREE.ConeGeometry(0.09, 1.25, 7);
+      const tusk = new THREE.ConeGeometry(0.09, 1.25, 12);
       tusk.rotateX(Math.PI * 0.38);
       tusk.rotateZ(-side * 0.16);
       tusk.translate(side * 0.34, 1.85, 2.38);
       parts.push(ear, tusk);
     }
-    const tail = new THREE.CylinderGeometry(0.05, 0.08, 1.1, 5);
+    const tail = new THREE.CylinderGeometry(0.05, 0.08, 1.1, 10);
     tail.rotateX(-0.22);
     tail.translate(0, 1.65, -1.78);
     parts.push(torso, head, trunkTop, trunkTip, tail);
   } else if (kind === 'rhino') {
-    const torso = new THREE.SphereGeometry(0.95, 12, 9);
+    const torso = new THREE.SphereGeometry(0.95, 18, 14);
     torso.scale(0.94, 0.88, 1.62);
     torso.translate(0, 1.38, 0);
-    const shoulder = new THREE.SphereGeometry(0.78, 10, 8);
+    const shoulder = new THREE.SphereGeometry(0.78, 14, 12);
     shoulder.translate(0, 1.54, 0.82);
-    const head = new THREE.CylinderGeometry(0.32, 0.56, 1.15, 8);
+    const head = new THREE.CylinderGeometry(0.32, 0.56, 1.15, 14);
     head.rotateX(Math.PI / 2 + 0.18);
     head.translate(0, 1.34, 1.72);
-    const bigHorn = new THREE.ConeGeometry(0.14, 0.78, 7);
+    const bigHorn = new THREE.ConeGeometry(0.14, 0.78, 12);
     bigHorn.rotateX(0.32);
     bigHorn.translate(0, 1.62, 2.22);
-    const smallHorn = new THREE.ConeGeometry(0.1, 0.38, 6);
+    const smallHorn = new THREE.ConeGeometry(0.1, 0.38, 12);
     smallHorn.rotateX(0.2);
     smallHorn.translate(0, 1.64, 1.86);
-    const tail = new THREE.CylinderGeometry(0.04, 0.06, 0.72, 5);
+    const tail = new THREE.CylinderGeometry(0.04, 0.06, 0.72, 10);
     tail.rotateX(-0.25);
     tail.translate(0, 1.15, -1.52);
     parts.push(torso, shoulder, head, bigHorn, smallHorn, tail);
   } else if (kind === 'lion') {
-    const torso = new THREE.SphereGeometry(0.5, 11, 8);
+    const torso = new THREE.SphereGeometry(0.5, 16, 12);
     torso.scale(0.84, 0.82, 1.78);
     torso.translate(0, 0.98, 0);
-    const mane = new THREE.SphereGeometry(0.54, 10, 8);
+    const mane = new THREE.SphereGeometry(0.54, 16, 12);
     mane.scale(0.96, 1.05, 0.92);
     mane.translate(0, 1.18, 0.78);
-    const head = new THREE.SphereGeometry(0.3, 9, 7);
+    const head = new THREE.SphereGeometry(0.3, 14, 10);
     head.scale(0.92, 0.88, 1.18);
     head.translate(0, 1.2, 1.18);
-    const tail = new THREE.CylinderGeometry(0.045, 0.06, 1.02, 6);
+    const tail = new THREE.CylinderGeometry(0.045, 0.06, 1.02, 10);
     tail.rotateX(-0.55);
     tail.translate(0, 0.84, -1.14);
-    const tuft = new THREE.SphereGeometry(0.11, 6, 5);
+    const tuft = new THREE.SphereGeometry(0.11, 10, 8);
     tuft.translate(0, 0.44, -1.52);
     parts.push(torso, mane, head, tail, tuft);
   } else if (kind === 'zebra' || kind === 'horse') {
-    const chest = new THREE.SphereGeometry(0.56, 12, 9);
+    const chest = new THREE.SphereGeometry(0.56, 16, 12);
     chest.scale(0.86, 0.9, 1.68);
     chest.translate(0, 1.32, 0);
-    const neck = new THREE.CylinderGeometry(0.2, 0.34, 0.92, 8);
+    const neck = new THREE.CylinderGeometry(0.2, 0.34, 0.92, 14);
     neck.rotateX(0.45);
     neck.translate(0, 1.76, 0.84);
-    const mane = new THREE.BoxGeometry(0.08, 0.78, 0.24);
+    const mane = new THREE.SphereGeometry(0.42, 12, 8);
+    mane.scale(0.12, 0.95, 0.35);
     mane.rotateX(0.45);
     mane.translate(0, 1.88, 0.66);
-    const head = new THREE.CylinderGeometry(0.12, 0.22, 0.68, 8);
+    const head = new THREE.CylinderGeometry(0.12, 0.22, 0.68, 14);
     head.rotateX(Math.PI / 2 + 0.25);
     head.translate(0, 2.08, 1.24);
     for (const side of [-1, 1]) {
-      const ear = new THREE.ConeGeometry(0.06, 0.22, 5);
+      const ear = new THREE.ConeGeometry(0.06, 0.22, 10);
       ear.translate(side * 0.12, 2.32, 1.02);
       parts.push(ear);
     }
-    const tail = new THREE.ConeGeometry(0.12, 0.85, 6);
+    const tail = new THREE.ConeGeometry(0.12, 0.85, 12);
     tail.rotateX(0.32);
     tail.translate(0, 0.98, -1.04);
     parts.push(chest, neck, mane, head, tail);
   } else if (kind === 'wolf') {
-    const torso = new THREE.SphereGeometry(0.38, 10, 7);
+    const torso = new THREE.SphereGeometry(0.38, 16, 12);
     torso.scale(0.8, 0.82, 1.72);
     torso.translate(0, 0.74, 0);
-    const neck = new THREE.CylinderGeometry(0.16, 0.24, 0.46, 7);
+    const neck = new THREE.CylinderGeometry(0.16, 0.24, 0.46, 12);
     neck.rotateX(0.48);
     neck.translate(0, 0.94, 0.56);
-    const head = new THREE.ConeGeometry(0.19, 0.54, 7);
+    const head = new THREE.ConeGeometry(0.19, 0.54, 12);
     head.rotateX(Math.PI / 2 + 0.08);
     head.translate(0, 1.04, 0.88);
     for (const side of [-1, 1]) {
-      const ear = new THREE.ConeGeometry(0.06, 0.2, 4);
+      const ear = new THREE.ConeGeometry(0.06, 0.2, 10);
       ear.translate(side * 0.12, 1.22, 0.68);
       parts.push(ear);
     }
-    const tail = new THREE.ConeGeometry(0.13, 0.68, 6);
+    const tail = new THREE.ConeGeometry(0.13, 0.68, 12);
     tail.rotateX(-1.05);
     tail.translate(0, 0.68, -0.84);
     parts.push(torso, neck, head, tail);
   } else if (kind === 'cow') {
-    const torso = new THREE.SphereGeometry(0.68, 12, 8);
+    const torso = new THREE.SphereGeometry(0.68, 16, 12);
     torso.scale(0.96, 0.92, 1.56);
     torso.translate(0, 1.24, 0);
-    const head = new THREE.BoxGeometry(0.44, 0.42, 0.68);
+    const head = new THREE.SphereGeometry(0.32, 14, 10);
+    head.scale(0.75, 0.72, 1.15);
+    head.rotateX(0.15);
     head.translate(0, 1.38, 1.22);
     for (const side of [-1, 1]) {
-      const horn = new THREE.ConeGeometry(0.055, 0.42, 5);
+      const horn = new THREE.ConeGeometry(0.055, 0.42, 10);
       horn.rotateZ(-side * 0.85);
       horn.rotateX(0.25);
       horn.translate(side * 0.34, 1.62, 1.15);
       parts.push(horn);
     }
-    const tail = new THREE.CylinderGeometry(0.035, 0.045, 0.78, 5);
+    const tail = new THREE.CylinderGeometry(0.035, 0.045, 0.78, 10);
     tail.rotateX(-0.18);
     tail.translate(0, 0.95, -1.1);
     parts.push(torso, head, tail);
   } else if (kind === 'gorilla') {
-    const torso = new THREE.SphereGeometry(0.62, 11, 8);
+    const torso = new THREE.SphereGeometry(0.62, 16, 12);
     torso.scale(1.06, 1.18, 0.95);
     torso.rotateX(0.42);
     torso.translate(0, 1.12, 0.08);
-    const head = new THREE.SphereGeometry(0.32, 9, 7);
+    const head = new THREE.SphereGeometry(0.32, 14, 10);
     head.scale(0.95, 1.08, 1.04);
     head.translate(0, 1.66, 0.56);
-    const crest = new THREE.SphereGeometry(0.2, 7, 5);
+    const crest = new THREE.SphereGeometry(0.2, 12, 10);
     crest.translate(0, 1.88, 0.48);
     parts.push(torso, head, crest);
   } else if (kind === 'crocodile') {
-    const body = new THREE.SphereGeometry(0.46, 10, 7);
+    const body = new THREE.SphereGeometry(0.46, 16, 12);
     body.scale(1.12, 0.48, 2.35);
     body.translate(0, 0.28, 0);
-    const snout = new THREE.BoxGeometry(0.42, 0.22, 1.28);
+    const snout = new THREE.ConeGeometry(0.26, 1.32, 14);
+    snout.rotateX(Math.PI / 2);
+    snout.scale(0.95, 0.45, 1.0);
     snout.translate(0, 0.24, 1.48);
-    const tail = new THREE.ConeGeometry(0.36, 2.15, 7);
+    const tail = new THREE.ConeGeometry(0.36, 2.15, 14);
     tail.rotateX(-Math.PI / 2);
     tail.scale(0.88, 0.55, 1.0);
     tail.translate(0, 0.22, -1.85);
     for (const side of [-1, 1]) {
       for (const lz of [-0.62, 0.55]) {
-        const limb = new THREE.BoxGeometry(0.46, 0.16, 0.24);
+        const limb = new THREE.CapsuleGeometry(0.09, 0.28, 6, 10);
+        limb.rotateZ(Math.PI / 2);
         limb.translate(side * 0.54, 0.12, lz);
         parts.push(limb);
       }
     }
     parts.push(body, snout, tail);
   } else if (kind === 'penguin') {
-    const torso = new THREE.SphereGeometry(0.34, 10, 8);
+    const torso = new THREE.SphereGeometry(0.34, 16, 12);
     torso.scale(0.88, 1.56, 0.84);
     torso.translate(0, 0.62, 0);
-    const head = new THREE.SphereGeometry(0.22, 9, 7);
+    const head = new THREE.SphereGeometry(0.22, 14, 10);
     head.translate(0, 1.18, 0.04);
-    const beak = new THREE.ConeGeometry(0.06, 0.24, 5);
+    const beak = new THREE.ConeGeometry(0.06, 0.24, 10);
     beak.rotateX(Math.PI / 2 + 0.15);
     beak.translate(0, 1.15, 0.28);
     for (const side of [-1, 1]) {
-      const flipper = new THREE.BoxGeometry(0.08, 0.48, 0.18);
+      const flipper = new THREE.SphereGeometry(0.24, 12, 8);
+      flipper.scale(0.18, 1.0, 0.42);
       flipper.rotateZ(-side * 0.28);
       flipper.translate(side * 0.34, 0.66, 0);
-      const foot = new THREE.BoxGeometry(0.14, 0.06, 0.24);
+      const foot = new THREE.SphereGeometry(0.12, 10, 8);
+      foot.scale(0.65, 0.28, 1.1);
       foot.translate(side * 0.14, 0.03, 0.08);
       parts.push(flipper, foot);
     }
     parts.push(torso, head, beak);
   } else if (kind === 'bear') {
-    const ribcage = new THREE.SphereGeometry(0.68, 12, 9);
+    const ribcage = new THREE.SphereGeometry(0.68, 16, 12);
     ribcage.scale(0.96, 0.88, 1.48);
     ribcage.translate(0, 1.12, 0.02);
-    const shoulders = new THREE.SphereGeometry(0.56, 10, 8);
+    const shoulders = new THREE.SphereGeometry(0.56, 14, 10);
     shoulders.scale(0.94, 0.96, 0.92);
     shoulders.translate(0, 1.24, 0.62);
-    const haunches = new THREE.SphereGeometry(0.58, 10, 8);
+    const haunches = new THREE.SphereGeometry(0.58, 14, 10);
     haunches.scale(0.95, 0.94, 0.95);
     haunches.translate(0, 1.08, -0.62);
-    const head = new THREE.SphereGeometry(0.42, 10, 8);
+    const head = new THREE.SphereGeometry(0.42, 14, 10);
     head.scale(0.96, 0.9, 1.08);
     head.translate(0, 1.32, 1.24);
-    const snout = new THREE.CylinderGeometry(0.15, 0.23, 0.36, 8);
+    const snout = new THREE.CylinderGeometry(0.15, 0.23, 0.36, 12);
     snout.rotateX(Math.PI / 2);
     snout.translate(0, 1.24, 1.62);
-    const earL = new THREE.SphereGeometry(0.11, 6, 5);
+    const earL = new THREE.SphereGeometry(0.11, 10, 8);
     earL.translate(-0.26, 1.64, 1.16);
-    const earR = new THREE.SphereGeometry(0.11, 6, 5);
+    const earR = new THREE.SphereGeometry(0.11, 10, 8);
     earR.translate(0.26, 1.64, 1.16);
-    const tail = new THREE.SphereGeometry(0.14, 6, 5);
+    const tail = new THREE.SphereGeometry(0.14, 10, 8);
     tail.translate(0, 1.05, -1.16);
     parts.push(ribcage, shoulders, haunches, head, snout, earL, earR, tail);
   } else if (kind === 'giraffe') {
-    const torso = new THREE.SphereGeometry(0.68, 12, 9);
+    const torso = new THREE.SphereGeometry(0.68, 16, 12);
     torso.scale(0.84, 0.88, 1.62);
     torso.rotateX(-0.14);
     torso.translate(0, 2.02, -0.02);
-    const withers = new THREE.SphereGeometry(0.52, 10, 8);
+    const withers = new THREE.SphereGeometry(0.52, 14, 10);
     withers.translate(0, 2.26, 0.56);
-    const rump = new THREE.SphereGeometry(0.5, 10, 8);
+    const rump = new THREE.SphereGeometry(0.5, 14, 10);
     rump.translate(0, 1.88, -0.68);
-    const neck = new THREE.CylinderGeometry(0.17, 0.32, 2.55, 9);
+    const neck = new THREE.CylinderGeometry(0.17, 0.32, 2.55, 14);
     neck.rotateX(0.24);
     neck.translate(0, 3.35, 1.02);
-    const head = new THREE.CylinderGeometry(0.12, 0.2, 0.64, 8);
+    const head = new THREE.CylinderGeometry(0.12, 0.2, 0.64, 12);
     head.rotateX(Math.PI / 2 + 0.12);
     head.translate(0, 4.56, 1.54);
-    const ossL = new THREE.CylinderGeometry(0.025, 0.035, 0.22, 5);
+    const ossL = new THREE.CylinderGeometry(0.025, 0.035, 0.22, 8);
     ossL.translate(-0.08, 4.78, 1.32);
-    const ossR = new THREE.CylinderGeometry(0.025, 0.035, 0.22, 5);
+    const ossR = new THREE.CylinderGeometry(0.025, 0.035, 0.22, 8);
     ossR.translate(0.08, 4.78, 1.32);
-    const tail = new THREE.CylinderGeometry(0.03, 0.04, 0.85, 5);
+    const tail = new THREE.CylinderGeometry(0.03, 0.04, 0.85, 8);
     tail.rotateX(-0.22);
     tail.translate(0, 1.48, -1.12);
     parts.push(torso, withers, rump, neck, head, ossL, ossR, tail);
   } else if (kind === 'camel') {
-    const chest = new THREE.SphereGeometry(0.64, 12, 9);
+    const chest = new THREE.SphereGeometry(0.64, 16, 12);
     chest.scale(0.84, 0.94, 1.56);
     chest.translate(0, 1.46, 0.0);
-    const haunch = new THREE.SphereGeometry(0.48, 10, 8);
+    const haunch = new THREE.SphereGeometry(0.48, 14, 10);
     haunch.scale(0.88, 0.95, 0.95);
     haunch.translate(0, 1.36, -0.64);
-    const shoulder = new THREE.SphereGeometry(0.48, 10, 8);
+    const shoulder = new THREE.SphereGeometry(0.48, 14, 10);
     shoulder.scale(0.88, 0.95, 0.95);
     shoulder.translate(0, 1.42, 0.62);
-    const hump = new THREE.SphereGeometry(0.46, 10, 8);
+    const hump = new THREE.SphereGeometry(0.46, 14, 10);
     hump.scale(0.82, 1.15, 1.05);
     hump.translate(0, 2.18, -0.06);
-    const neckLow = new THREE.CylinderGeometry(0.2, 0.28, 0.72, 8);
+    const neckLow = new THREE.CylinderGeometry(0.2, 0.28, 0.72, 12);
     neckLow.rotateX(1.12);
     neckLow.translate(0, 1.54, 0.98);
-    const neckUp = new THREE.CylinderGeometry(0.15, 0.21, 0.88, 8);
+    const neckUp = new THREE.CylinderGeometry(0.15, 0.21, 0.88, 12);
     neckUp.rotateX(0.28);
     neckUp.translate(0, 2.04, 1.34);
-    const head = new THREE.CylinderGeometry(0.12, 0.19, 0.56, 8);
+    const head = new THREE.CylinderGeometry(0.12, 0.19, 0.56, 12);
     head.rotateX(Math.PI / 2 + 0.14);
     head.translate(0, 2.46, 1.66);
-    const earL = new THREE.SphereGeometry(0.06, 5, 4);
+    const earL = new THREE.SphereGeometry(0.06, 8, 6);
     earL.translate(-0.14, 2.6, 1.42);
-    const earR = new THREE.SphereGeometry(0.06, 5, 4);
+    const earR = new THREE.SphereGeometry(0.06, 8, 6);
     earR.translate(0.14, 2.6, 1.42);
-    const tail = new THREE.CylinderGeometry(0.035, 0.025, 0.62, 5);
+    const tail = new THREE.CylinderGeometry(0.035, 0.025, 0.62, 8);
     tail.rotateX(-0.2);
     tail.translate(0, 1.08, -1.04);
     parts.push(chest, haunch, shoulder, hump, neckLow, neckUp, head, earL, earR, tail);
   } else if (kind === 'flamingo') {
-    const body = new THREE.SphereGeometry(0.28, 10, 8);
+    const body = new THREE.SphereGeometry(0.28, 14, 10);
     body.scale(0.84, 0.92, 1.48);
     body.translate(0, 1.05, 0);
-    const neckLow = new THREE.CylinderGeometry(0.045, 0.065, 0.56, 7);
+    const neckLow = new THREE.CylinderGeometry(0.045, 0.065, 0.56, 10);
     neckLow.rotateX(0.38);
     neckLow.translate(0, 1.38, 0.34);
-    const neckUp = new THREE.CylinderGeometry(0.04, 0.045, 0.48, 7);
+    const neckUp = new THREE.CylinderGeometry(0.04, 0.045, 0.48, 10);
     neckUp.rotateX(-0.18);
     neckUp.translate(0, 1.76, 0.42);
-    const head = new THREE.SphereGeometry(0.095, 8, 6);
+    const head = new THREE.SphereGeometry(0.095, 12, 10);
     head.translate(0, 2.02, 0.42);
-    const beak = new THREE.ConeGeometry(0.045, 0.24, 6);
+    const beak = new THREE.ConeGeometry(0.045, 0.24, 10);
     beak.rotateX(Math.PI / 2 + 0.45);
     beak.translate(0, 1.97, 0.56);
     parts.push(body, neckLow, neckUp, head, beak);
   } else if (kind === 'kangaroo') {
-    const torso = new THREE.SphereGeometry(0.42, 10, 8);
+    const torso = new THREE.SphereGeometry(0.42, 14, 10);
     torso.scale(0.84, 1.32, 1.05);
     torso.rotateX(0.38);
     torso.translate(0, 1.05, 0.06);
-    const neck = new THREE.CylinderGeometry(0.13, 0.22, 0.52, 8);
+    const neck = new THREE.CylinderGeometry(0.13, 0.22, 0.52, 12);
     neck.rotateX(0.22);
     neck.translate(0, 1.56, 0.32);
-    const head = new THREE.ConeGeometry(0.15, 0.46, 7);
+    const head = new THREE.ConeGeometry(0.15, 0.46, 12);
     head.rotateX(Math.PI / 2 + 0.14);
     head.translate(0, 1.82, 0.56);
     for (const side of [-1, 1]) {
-      const ear = new THREE.ConeGeometry(0.055, 0.28, 5);
+      const ear = new THREE.ConeGeometry(0.055, 0.28, 10);
       ear.rotateZ(-side * 0.25);
       ear.translate(side * 0.12, 2.02, 0.36);
       parts.push(ear);
     }
-    const tail = new THREE.ConeGeometry(0.15, 1.35, 7);
+    const tail = new THREE.ConeGeometry(0.15, 1.35, 12);
     tail.rotateX(-1.12);
     tail.translate(0, 0.58, -0.72);
     parts.push(torso, neck, head, tail);
   } else if (kind === 'panda') {
-    const torso = new THREE.SphereGeometry(0.64, 12, 9);
+    const torso = new THREE.SphereGeometry(0.64, 16, 12);
     torso.scale(1.02, 0.92, 1.38);
     torso.translate(0, 0.98, 0);
-    const head = new THREE.SphereGeometry(0.42, 10, 8);
+    const head = new THREE.SphereGeometry(0.42, 14, 10);
     head.scale(1.04, 0.96, 1.02);
     head.translate(0, 1.18, 1.02);
-    const snout = new THREE.SphereGeometry(0.18, 8, 6);
+    const snout = new THREE.SphereGeometry(0.18, 12, 10);
     snout.translate(0, 1.1, 1.38);
     for (const side of [-1, 1]) {
-      const ear = new THREE.SphereGeometry(0.13, 7, 6);
+      const ear = new THREE.SphereGeometry(0.13, 10, 8);
       ear.translate(side * 0.3, 1.52, 0.94);
       parts.push(ear);
     }
     parts.push(torso, head, snout);
   } else if (kind === 'moose') {
-    const chest = new THREE.SphereGeometry(0.66, 12, 9);
+    const chest = new THREE.SphereGeometry(0.66, 16, 12);
     chest.scale(0.88, 1.02, 1.62);
     chest.translate(0, 1.48, 0);
-    const hump = new THREE.SphereGeometry(0.52, 10, 8);
+    const hump = new THREE.SphereGeometry(0.52, 14, 10);
     hump.translate(0, 1.86, 0.56);
-    const head = new THREE.BoxGeometry(0.36, 0.44, 0.82);
+    const head = new THREE.SphereGeometry(0.32, 14, 10);
+    head.scale(0.62, 0.72, 1.35);
     head.rotateX(0.24);
     head.translate(0, 1.84, 1.35);
     for (const side of [-1, 1]) {
-      const palm = new THREE.BoxGeometry(0.68, 0.38, 0.12);
+      const palm = new THREE.SphereGeometry(0.36, 14, 10);
+      palm.scale(1.0, 0.58, 0.16);
       palm.rotateZ(side * 0.32);
       palm.rotateY(side * 0.22);
       palm.translate(side * 0.52, 2.24, 1.18);
@@ -1128,67 +1149,68 @@ function buildLandSpeciesBodyGeometry(kind: LandSpecies): THREE.BufferGeometry {
     }
     parts.push(chest, hump, head);
   } else if (kind === 'fox') {
-    const torso = new THREE.SphereGeometry(0.28, 10, 7);
+    const torso = new THREE.SphereGeometry(0.28, 14, 10);
     torso.scale(0.78, 0.78, 1.75);
     torso.translate(0, 0.56, 0);
-    const head = new THREE.ConeGeometry(0.17, 0.48, 7);
+    const head = new THREE.ConeGeometry(0.17, 0.48, 12);
     head.rotateX(Math.PI / 2 + 0.08);
     head.translate(0, 0.78, 0.68);
     for (const side of [-1, 1]) {
-      const ear = new THREE.ConeGeometry(0.065, 0.22, 4);
+      const ear = new THREE.ConeGeometry(0.065, 0.22, 10);
       ear.translate(side * 0.11, 0.96, 0.52);
       parts.push(ear);
     }
-    const tail = new THREE.SphereGeometry(0.18, 8, 6);
+    const tail = new THREE.SphereGeometry(0.18, 12, 10);
     tail.scale(0.75, 0.75, 2.2);
     tail.rotateX(-0.35);
     tail.translate(0, 0.52, -0.78);
     parts.push(torso, head, tail);
   } else if (kind === 'tiger') {
-    const torso = new THREE.SphereGeometry(0.52, 11, 8);
+    const torso = new THREE.SphereGeometry(0.52, 16, 12);
     torso.scale(0.84, 0.82, 1.82);
     torso.translate(0, 0.96, 0);
-    const head = new THREE.SphereGeometry(0.32, 9, 7);
+    const head = new THREE.SphereGeometry(0.32, 14, 10);
     head.scale(0.96, 0.9, 1.16);
     head.translate(0, 1.18, 1.16);
     for (const side of [-1, 1]) {
-      const ear = new THREE.SphereGeometry(0.08, 6, 5);
+      const ear = new THREE.SphereGeometry(0.08, 10, 8);
       ear.translate(side * 0.22, 1.44, 1.05);
       parts.push(ear);
     }
-    const tail = new THREE.CylinderGeometry(0.05, 0.06, 1.05, 6);
+    const tail = new THREE.CylinderGeometry(0.05, 0.06, 1.05, 10);
     tail.rotateX(-0.55);
     tail.translate(0, 0.82, -1.18);
     parts.push(torso, head, tail);
   } else if (kind === 'bison') {
-    const torso = new THREE.SphereGeometry(0.74, 12, 9);
+    const torso = new THREE.SphereGeometry(0.74, 16, 12);
     torso.scale(0.98, 1.04, 1.56);
     torso.translate(0, 1.32, -0.05);
-    const shoulderHump = new THREE.SphereGeometry(0.68, 10, 8);
+    const shoulderHump = new THREE.SphereGeometry(0.68, 14, 10);
     shoulderHump.scale(0.96, 1.18, 0.98);
     shoulderHump.translate(0, 1.62, 0.58);
-    const head = new THREE.SphereGeometry(0.46, 10, 8);
+    const head = new THREE.SphereGeometry(0.46, 14, 10);
     head.scale(0.95, 1.08, 1.05);
     head.translate(0, 1.24, 1.24);
     for (const side of [-1, 1]) {
-      const horn = new THREE.ConeGeometry(0.06, 0.36, 6);
+      const horn = new THREE.ConeGeometry(0.06, 0.36, 10);
       horn.rotateZ(-side * 0.78);
       horn.translate(side * 0.42, 1.48, 1.22);
       parts.push(horn);
     }
     parts.push(torso, shoulderHump, head);
   } else if (kind === 'seal') {
-    const body = new THREE.SphereGeometry(0.38, 10, 8);
+    const body = new THREE.SphereGeometry(0.38, 16, 12);
     body.scale(0.95, 0.68, 2.05);
     body.translate(0, 0.32, 0);
-    const head = new THREE.SphereGeometry(0.24, 9, 7);
+    const head = new THREE.SphereGeometry(0.24, 14, 10);
     head.translate(0, 0.54, 0.78);
-    const tail = new THREE.ConeGeometry(0.28, 0.65, 6);
+    const tail = new THREE.ConeGeometry(0.28, 0.65, 12);
     tail.rotateX(-Math.PI / 2);
     tail.scale(1.2, 0.35, 1.0);
     tail.translate(0, 0.2, -0.95);
     for (const side of [-1, 1]) {
-      const flipper = new THREE.BoxGeometry(0.48, 0.08, 0.26);
+      const flipper = new THREE.SphereGeometry(0.26, 12, 8);
+      flipper.scale(1.0, 0.14, 0.52);
       flipper.rotateY(side * 0.25);
       flipper.translate(side * 0.45, 0.14, 0.25);
       parts.push(flipper);
@@ -1196,46 +1218,46 @@ function buildLandSpeciesBodyGeometry(kind: LandSpecies): THREE.BufferGeometry {
     parts.push(body, head, tail);
   } else {
     // Deer
-    const chest = new THREE.SphereGeometry(0.44, 12, 9);
+    const chest = new THREE.SphereGeometry(0.44, 16, 12);
     chest.scale(0.86, 0.88, 1.68);
     chest.translate(0, 1.08, 0.0);
-    const shoulder = new THREE.SphereGeometry(0.34, 10, 8);
+    const shoulder = new THREE.SphereGeometry(0.34, 14, 10);
     shoulder.scale(0.92, 1.02, 0.96);
     shoulder.translate(0, 1.04, 0.52);
-    const haunch = new THREE.SphereGeometry(0.36, 10, 8);
+    const haunch = new THREE.SphereGeometry(0.36, 14, 10);
     haunch.scale(0.94, 1.06, 1.04);
     haunch.translate(0, 1.04, -0.54);
-    const neck = new THREE.CylinderGeometry(0.13, 0.22, 0.78, 9);
+    const neck = new THREE.CylinderGeometry(0.13, 0.22, 0.78, 12);
     neck.rotateX(0.32);
     neck.translate(0, 1.54, 0.74);
-    const skull = new THREE.SphereGeometry(0.16, 9, 7);
+    const skull = new THREE.SphereGeometry(0.16, 12, 10);
     skull.scale(0.88, 0.92, 1.15);
     skull.translate(0, 1.9, 0.92);
-    const muzzle = new THREE.CylinderGeometry(0.075, 0.125, 0.34, 8);
+    const muzzle = new THREE.CylinderGeometry(0.075, 0.125, 0.34, 12);
     muzzle.rotateX(Math.PI / 2 + 0.18);
     muzzle.translate(0, 1.84, 1.16);
-    const earL = new THREE.ConeGeometry(0.065, 0.22, 5);
+    const earL = new THREE.ConeGeometry(0.065, 0.22, 10);
     earL.rotateZ(0.55);
     earL.rotateX(-0.2);
     earL.translate(-0.16, 2.02, 0.82);
-    const earR = new THREE.ConeGeometry(0.065, 0.22, 5);
+    const earR = new THREE.ConeGeometry(0.065, 0.22, 10);
     earR.rotateZ(-0.55);
     earR.rotateX(-0.2);
     earR.translate(0.16, 2.02, 0.82);
-    const tail = new THREE.ConeGeometry(0.09, 0.26, 6);
+    const tail = new THREE.ConeGeometry(0.09, 0.26, 10);
     tail.rotateX(-0.7);
     tail.translate(0, 1.12, -0.88);
 
     for (const side of [-1, 1]) {
-      const beam = new THREE.CylinderGeometry(0.024, 0.038, 0.56, 5);
+      const beam = new THREE.CylinderGeometry(0.024, 0.038, 0.56, 8);
       beam.rotateZ(-side * 0.44);
       beam.rotateX(-0.18);
       beam.translate(side * 0.18, 2.2, 0.86);
-      const tine1 = new THREE.CylinderGeometry(0.016, 0.024, 0.26, 5);
+      const tine1 = new THREE.CylinderGeometry(0.016, 0.024, 0.26, 8);
       tine1.rotateZ(-side * 0.12);
       tine1.rotateX(0.45);
       tine1.translate(side * 0.2, 2.26, 0.96);
-      const tine2 = new THREE.CylinderGeometry(0.015, 0.022, 0.28, 5);
+      const tine2 = new THREE.CylinderGeometry(0.015, 0.022, 0.28, 8);
       tine2.rotateZ(-side * 0.82);
       tine2.translate(side * 0.34, 2.38, 0.8);
       parts.push(beam, tine1, tine2);
@@ -1310,17 +1332,19 @@ function buildLandSpeciesBodyGeometry(kind: LandSpecies): THREE.BufferGeometry {
 }
 
 function buildSculptedLegGeometry(): THREE.BufferGeometry {
-  const socketCap = new THREE.SphereGeometry(0.135, 8, 6);
+  const socketCap = new THREE.SphereGeometry(0.135, 14, 10);
   socketCap.scale(0.95, 1.35, 1.05);
   socketCap.translate(0, 0.04, 0);
-  const upperThigh = new THREE.CylinderGeometry(0.11, 0.075, 0.48, 7);
+  const upperThigh = new THREE.CylinderGeometry(0.11, 0.075, 0.48, 12);
   upperThigh.translate(0, -0.22, 0);
-  const lowerShin = new THREE.CylinderGeometry(0.068, 0.052, 0.5, 7);
+  const kneeJoint = new THREE.SphereGeometry(0.074, 12, 8);
+  kneeJoint.translate(0, -0.45, 0.005);
+  const lowerShin = new THREE.CylinderGeometry(0.068, 0.052, 0.5, 12);
   lowerShin.translate(0, -0.69, 0.01);
-  const hoof = new THREE.CylinderGeometry(0.056, 0.072, 0.1, 7);
+  const hoof = new THREE.CylinderGeometry(0.056, 0.072, 0.1, 12);
   hoof.translate(0, -0.96, 0.02);
-  const merged = safeMergeGeometries([socketCap, upperThigh, lowerShin, hoof]);
-  [socketCap, upperThigh, lowerShin, hoof].forEach((p) => p.dispose());
+  const merged = safeMergeGeometries([socketCap, upperThigh, kneeJoint, lowerShin, hoof]);
+  [socketCap, upperThigh, kneeJoint, lowerShin, hoof].forEach((p) => p.dispose());
   return merged;
 }
 

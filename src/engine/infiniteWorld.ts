@@ -491,13 +491,13 @@ export function createInfiniteWorld(
   const archetypes = createImperfectBuildingArchetypes();
   const organicTrees = createOrganicTreeGeometries();
 
-  const boulderGeo = perturbGeometryWatertight(new THREE.DodecahedronGeometry(3.2, 1), {
+  const boulderGeo = perturbGeometryWatertight(new THREE.IcosahedronGeometry(3.2, 2), {
     amplitudeX: 0.72,
     amplitudeY: 0.55,
     amplitudeZ: 0.72,
     seed: 441,
   });
-  const icebergGeo = perturbGeometryWatertight(new THREE.ConeGeometry(16, 22, 7, 2), {
+  const icebergGeo = perturbGeometryWatertight(new THREE.ConeGeometry(16, 22, 20, 6), {
     amplitudeX: 3.4,
     amplitudeY: 2.8,
     amplitudeZ: 3.4,
@@ -628,7 +628,7 @@ export function createInfiniteWorld(
 
   const unitBox = new THREE.BoxGeometry(1, 1, 1);
   unitBox.translate(0, 0.5, 0);
-  const hayCylGeo = new THREE.CylinderGeometry(1.4, 1.4, 2.1, 10);
+  const hayCylGeo = new THREE.CylinderGeometry(1.4, 1.4, 2.1, 18, 2);
   hayCylGeo.rotateZ(Math.PI / 2);
 
   // Rustic mountain pathway gravel/asphalt + highway embankment materials (strong polygonOffset prevents ALL terrain Z-fighting!)
@@ -1090,7 +1090,8 @@ export function createInfiniteWorld(
     segs: number,
     biome: InfiniteBiomeKind
   ): { mesh: THREE.Mesh; geo: THREE.PlaneGeometry } {
-    const geo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, segs, segs);
+    const denseSegs = Math.max(segs, 32);
+    const geo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, denseSegs, denseSegs);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position as THREE.BufferAttribute;
     const uv = geo.attributes.uv as THREE.BufferAttribute;
@@ -1153,7 +1154,7 @@ export function createInfiniteWorld(
   };
 
   // Sculpted macro canopy dome geometry for dense overhead jungle/forest clusters visible when flying fast & high!
-  const canopyClusterGeo = perturbGeometryWatertight(new THREE.IcosahedronGeometry(11.5, 1), {
+  const canopyClusterGeo = perturbGeometryWatertight(new THREE.IcosahedronGeometry(11.5, 2), {
     amplitudeX: 2.2,
     amplitudeY: 1.6,
     amplitudeZ: 2.2,
@@ -1171,20 +1172,21 @@ export function createInfiniteWorld(
   // Shared Quest 3–optimized NYC-level urban detail & wilderness vernacular assets (zero per-chunk geo bloat)
   const parkBenchGeo = createParkBenchGeo();
   const hydrantGeo = createFireHydrantGeo();
-  const lampPoleGeo = new THREE.CylinderGeometry(0.11, 0.16, 6.4, 6);
+  const lampPoleGeo = new THREE.CylinderGeometry(0.11, 0.16, 6.4, 12);
   lampPoleGeo.translate(0, 3.2, 0);
-  const lampBulbGeo = new THREE.BoxGeometry(0.95, 0.24, 0.42);
+  const lampBulbGeo = new THREE.SphereGeometry(0.32, 12, 8);
+  lampBulbGeo.scale(1.4, 0.55, 0.85);
   lampBulbGeo.translate(0.42, 6.25, 0);
-  const waterTowerGeo = new THREE.CylinderGeometry(1.7, 1.85, 3.4, 8);
+  const waterTowerGeo = new THREE.CylinderGeometry(1.7, 1.85, 3.4, 16);
   waterTowerGeo.translate(0, 2.8, 0);
-  const spireGeo = new THREE.ConeGeometry(0.55, 11.0, 6);
+  const spireGeo = new THREE.ConeGeometry(0.55, 11.0, 14);
   spireGeo.translate(0, 5.5, 0);
-  const awningGeo = new THREE.BoxGeometry(4.4, 0.45, 2.2);
-  awningGeo.rotateX(0.24);
+  const awningGeo = new THREE.CylinderGeometry(1.5, 1.5, 4.4, 12, 1, false, 0, Math.PI * 0.5);
+  awningGeo.rotateZ(Math.PI / 2);
   const neonSignGeo = new THREE.BoxGeometry(0.28, 3.4, 1.05);
-  const pedBodyGeo = new THREE.CylinderGeometry(0.22, 0.28, 1.32, 6);
-  pedBodyGeo.translate(0, 0.66, 0);
-  const pedHeadGeo = new THREE.SphereGeometry(0.19, 6, 5);
+  const pedBodyGeo = new THREE.CapsuleGeometry(0.24, 0.88, 6, 12);
+  pedBodyGeo.translate(0, 0.68, 0);
+  const pedHeadGeo = new THREE.SphereGeometry(0.19, 14, 10);
   pedHeadGeo.translate(0, 1.52, 0);
 
   const lampPoleMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.52, metalness: 0.68 });
@@ -1228,7 +1230,7 @@ export function createInfiniteWorld(
       biome === 'volcanic'
     ) {
       const segs =
-        biome === 'canyon' || biome === 'badlands-mesa' || biome === 'mountains' || biome === 'volcanic' ? 24 : 18;
+        biome === 'canyon' || biome === 'badlands-mesa' || biome === 'mountains' || biome === 'volcanic' ? 42 : 34;
       const { mesh, geo } = buildHeightfieldMesh(wx0, wz0, segs, biome);
       disposableGeos.push(geo);
       cg.add(mesh);
