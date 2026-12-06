@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
+  DESTINATIONS,
   findDestinationAhead,
   findNearestWorldDestination,
 } from '../data/destinations';
@@ -355,6 +356,14 @@ export class TerraFlightEngine {
   private fpsAccum = 0;
   private currentFps = 60;
   private contextLost = false;
+  private cameraShake = 0;
+  private walkVerticalVel = 0;
+  private walkGrounded = true;
+  private footstepAccum = 0;
+  private prevSpeedKmh = 0;
+  private sonicBoomCooldown = 0;
+  private gamepadConnected = false;
+  private gpJumpPrev = false;
 
   // Zero-GC scratch vectors
   private readonly _forward = new THREE.Vector3();
@@ -366,6 +375,7 @@ export class TerraFlightEngine {
   private readonly _localHeroPos = new THREE.Vector3();
   private readonly _lookTarget = new THREE.Vector3();
   private readonly _euler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly _scratchVec = new THREE.Vector3();
 
   constructor(
     container: HTMLElement,
@@ -531,6 +541,11 @@ export class TerraFlightEngine {
           );
         }
         this.wildlife.scatterNearby(worldX, worldZ, radius * 1.15);
+        const dist = Math.hypot(worldX - this._worldPos.x, worldZ - this._worldPos.z);
+        const falloff = THREE.MathUtils.clamp(1 - dist / Math.max(80, radius * 4.5), 0, 1);
+        if (falloff > 0.05) {
+          this.addCameraShake(falloff * Math.min(0.95, radius / 95));
+        }
       },
       restoreAllWorldEntities: () => {
         this.buildingDestruction.resetAll();
@@ -539,6 +554,9 @@ export class TerraFlightEngine {
         this.infiniteWorld.restoreAllHijackedProps();
       },
       pulseHaptic: (handIdx: 0 | 1, intensity: number, durationMs: number) => {
+        if (!this.xrSession && intensity > 0.25) {
+          this.addCameraShake(intensity * 0.28);
+        }
         const gp = handIdx === 0 ? this.xrLeftGamepad : this.xrRightGamepad;
         const actuator = gp?.hapticActuators?.[0] as
           | { pulse?: (value: number, duration: number) => Promise<boolean> }
@@ -1215,9 +1233,10 @@ export class TerraFlightEngine {
     if (this.planetTransition) return;
 
     if (planetWorldPos) {
+      this._scratchVec.set(0, spec.radius * 2.25, spec.radius * 2.25);
       this.activeProceduralReturnPos
         .copy(planetWorldPos)
-        .add(new THREE.Vector3(0, spec.radius * 2.25, spec.radius * 2.25));
+        .add(this._scratchVec);
     } else {
       this.activeProceduralReturnPos.copy(this.flightRig.position);
     }
@@ -1347,9 +1366,10 @@ export class TerraFlightEngine {
           if (tr.returnPos) {
             this.flightRig.position.copy(tr.returnPos);
           } else if (leftPlanet) {
+            this._scratchVec.set(0, leftPlanet.radius * 2.15, leftPlanet.radius * 2.15);
             this.flightRig.position
               .copy(leftPlanet.position)
-              .add(new THREE.Vector3(0, leftPlanet.radius * 2.15, leftPlanet.radius * 2.15));
+              .add(this._scratchVec);
           }
           tr.swapped = true;
           this.vrMenu.markDirty();
@@ -1638,6 +1658,100 @@ export class TerraFlightEngine {
     }
   }
 
+  public flyToCoordinates(lat: number, lng: number): void {
+    const clampedLat = THREE.MathUtils.clamp(lat, -85, 85);
+    const clampedLng = THREE.MathUtils.clamp(lng, -180, 180);
+
+    let nearest = DESTINATIONS[0];
+    let bestScore = Infinity;
+    for (const d of DESTINATIONS) {
+      const dLat = clampedLat - d.lat;
+      const dLng = clampedLng - d.lng;
+      const score = dLat * dLat + dLng * dLng;
+      if (score < bestScore) {
+        bestScore = score;
+        nearest = d;
+      }
+    }
+
+    const offsetZ = THREE.MathUtils.clamp(-(clampedLat - nearest.lat) * 4500, -1800, 1800);
+    const offsetX = THREE.MathUtils.clamp(
+      (clampedLng - nearest.lng) * 4500 * Math.max(0.2, Math.cos(THREE.MathUtils.degToRad(clampedLat))),
+      -1800,
+      1800
+    );
+
+    this.audio.playTeleportWhoosh();
+    this.startSpatialPortalDissolve('#7dd3fc', () => {
+      if (this.activeInterior !== 'none') this.applyExitInteriorImmediate();
+      if (this.activePlanetSurface) {
+        this.planetRoot.remove(this.activePlanetSurface.group);
+        this.activePlanetSurface.dispose();
+        this.activePlanetSurface = null;
+        this.landedPlanet = 'earth';
+        this.planetRoot.visible = false;
+        this.atmosphere.setPlanetOverride(null);
+      }
+      this.destination = nearest;
+      this.mountHeroHubAtWorldOrigin(nearest);
+      this.buildCourseRings(nearest);
+      const targetX = nearest.worldOrigin[0] + offsetX;
+      const targetZ = nearest.worldOrigin[1] + offsetZ;
+      const ground = this.getOutdoorGroundHeight(targetX, targetZ);
+      this.flightRig.position.set(targetX, Math.max(ground + 140, 185), targetZ);
+      this.velocity.set(0, 0, 0);
+      this.targetVelocity.set(0, 0, 0);
+      this.manualOverride = true;
+      this.yaw = 0;
+      this.targetYaw = 0;
+      this.pitch = -0.22;
+      this.targetPitch = -0.22;
+      this.roll = 0;
+      if (!this.xrSession) {
+        this._euler.set(this.pitch, this.yaw, 0, 'YXZ');
+        this.camera.quaternion.setFromEuler(this._euler);
+      }
+      this.callbacks.onDestinationAutoChange(nearest);
+      this.vrMenu.markDirty();
+    });
+  }
+
+  public captureScreenshot(): string | null {
+    if (this.disposed || this.contextLost) return null;
+    try {
+      this.renderer.render(this.scene, this.camera);
+      return this.renderer.domElement.toDataURL('image/png');
+    } catch {
+      return null;
+    }
+  }
+
+  private addCameraShake(amount: number): void {
+    if (this.xrSession) return;
+    this.cameraShake = Math.min(1.0, this.cameraShake + amount);
+  }
+
+  private pollDesktopGamepad(): Gamepad | null {
+    if (this.xrSession || typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
+      this.gamepadConnected = false;
+      return null;
+    }
+    try {
+      const pads = navigator.getGamepads();
+      for (let i = 0; i < pads.length; i++) {
+        const gp = pads[i];
+        if (gp && gp.connected) {
+          this.gamepadConnected = true;
+          return gp;
+        }
+      }
+    } catch {
+      // Ignore blocked Gamepad API permissions
+    }
+    this.gamepadConnected = false;
+    return null;
+  }
+
   public updateShaderConfig(config: ShaderEnhancementConfig): void {
     this.shaderConfig = { ...config };
     syncUrbanShaderUniforms(this.urbanUniforms, this.shaderConfig);
@@ -1841,6 +1955,8 @@ export class TerraFlightEngine {
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.handleWindowBlur);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
 
     const dom = this.renderer.domElement;
     dom.addEventListener('pointerdown', this.handlePointerDown);
@@ -1851,6 +1967,33 @@ export class TerraFlightEngine {
     dom.addEventListener('webglcontextlost', this.handleContextLost);
     dom.addEventListener('webglcontextrestored', this.handleContextRestored);
   }
+
+  private clearHeldInputs(): void {
+    this.keys.clear();
+    this.isDragging = false;
+    this.isRightDragging = false;
+    if (this.desktopGodPointerDown) {
+      this.desktopGodPointerDown = false;
+      this.desktopGodJustPressed = false;
+      if (this.desktopGodHoldingGrab) {
+        this.godPhysics.releaseGrab(2, this._desktopAimDir, this.godConfig, this.godBridge);
+        this.desktopGodHoldingGrab = false;
+      }
+      if (this.godConfig.power === 'gravity-well') {
+        this.godPhysics.releaseGravityWell(this.godConfig, this.godBridge);
+      }
+    }
+  }
+
+  private handleWindowBlur = (): void => {
+    this.clearHeldInputs();
+  };
+
+  private handleVisibilityChange = (): void => {
+    if (document.hidden) {
+      this.clearHeldInputs();
+    }
+  };
 
   private handleContextMenu = (e: MouseEvent): void => {
     if (this.gameMode === 'god-mode') {
@@ -1967,6 +2110,17 @@ export class TerraFlightEngine {
     }
 
     if (
+      this.activeInterior === 'none' &&
+      this.vrConfig.movementMode === 'walk' &&
+      code === 'Space' &&
+      this.walkGrounded
+    ) {
+      this.walkVerticalVel = 6.6 * Math.sqrt(Math.max(0.25, this.vrConfig.playerScale));
+      this.walkGrounded = false;
+      this.audio.playJump();
+    }
+
+    if (
       ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(
         code
       )
@@ -2079,11 +2233,70 @@ export class TerraFlightEngine {
   private handleContextLost = (e: Event): void => {
     e.preventDefault();
     this.contextLost = true;
+    this.clearHeldInputs();
+    this.emitImmediateContextState(true);
   };
 
   private handleContextRestored = (): void => {
     this.contextLost = false;
+    this.emitImmediateContextState(false);
   };
+
+  private emitImmediateContextState(lost: boolean): void {
+    this.callbacks.onTelemetry({
+      altitudeMeters: Math.max(0, Math.round(this._worldPos.y)),
+      speedKmh: 0,
+      headingDeg: 0,
+      lat: this.destination.lat,
+      lng: this.destination.lng,
+      fps: 0,
+      xrSupported: this.xrSupported,
+      xrActive: Boolean(this.xrSession),
+      vrMenuOpen: this.vrMenu.isOpen,
+      activeInterior: this.activeInterior,
+      activeBuildingLabel: this.activeBuildingLabel,
+      currentFloor: 1,
+      totalFloors: 1,
+      floorLabel: '',
+      nearPortal: this.nearPortal,
+      nearNpc: this.nearNpcInfo,
+      activeDialogue: this.activeDialogueSession,
+      realm: this.currentRealm,
+      infiniteBiome: this.currentBiomeName,
+      cosmicLayer: this.cosmicLayer,
+      landedPlanet: this.landedPlanet,
+      landedPlanetName: this.activePlanetSurface?.name ?? 'Earth',
+      nearPlanetName: this.nearPlanetName,
+      activeGalaxyName: this.activeGalaxyName,
+      activeStarSystemName: this.activeStarSystemName,
+      universeIndex: this.universeIndex,
+      universeName: this.universeName,
+      oceanHeadingCountry: this.oceanHeadingCountry,
+      oceanProgress: this.oceanProgress,
+      carCount: this.heroCity?.carCount ?? 0,
+      pedestrianCount: this.heroCity?.pedestrianCount ?? 0,
+      crowdMoods: this.heroCity?.moodCounts ?? {
+        calm: 0,
+        chatting: 0,
+        nervous: 0,
+        angry: 0,
+        interacting: 0,
+      },
+      score: this.score,
+      ringsCollected: this.ringsCollected,
+      totalRings: this.destination.rings.length,
+      combo: this.combo,
+      nextRingDist: null,
+      activeWeather: this.activeWeatherLabel,
+      surfaceWetnessPct: Math.round(this.atmosphere.getLiveWeather().wetness * 100),
+      planetTransitionText: this.planetTransition?.label ?? null,
+      wildlifeCount: this.wildlife.activeCount,
+      alienCivilizationName: this.activePlanetSurface?.alienCivilizationName ?? null,
+      godStats: this.godPhysics.getStats(),
+      contextLost: lost,
+      gamepadConnected: this.gamepadConnected,
+    });
+  }
 
   private startDesktopLoop(): void {
     const loop = () => {
@@ -2173,6 +2386,20 @@ export class TerraFlightEngine {
       if (this.keys.has('KeyD')) this.targetVelocity.addScaledVector(this._right, walkSpeed * 0.85);
       if (this.keys.has('KeyA')) this.targetVelocity.addScaledVector(this._right, -walkSpeed * 0.85);
 
+      const gp = this.pollDesktopGamepad();
+      if (gp) {
+        const lx = Math.abs(gp.axes[0] ?? 0) > 0.16 ? gp.axes[0] : 0;
+        const ly = Math.abs(gp.axes[1] ?? 0) > 0.16 ? gp.axes[1] : 0;
+        const rx = Math.abs(gp.axes[2] ?? 0) > 0.16 ? gp.axes[2] : 0;
+        const ry = Math.abs(gp.axes[3] ?? 0) > 0.16 ? gp.axes[3] : 0;
+        if (lx !== 0) this.targetVelocity.addScaledVector(this._right, lx * walkSpeed * 0.85);
+        if (ly !== 0) this.targetVelocity.addScaledVector(this._forward, -ly * walkSpeed);
+        if (rx !== 0) this.targetYaw -= rx * dt * 2.1;
+        if (ry !== 0) {
+          this.targetPitch = THREE.MathUtils.clamp(this.targetPitch - ry * dt * 1.5, -Math.PI * 0.42, Math.PI * 0.42);
+        }
+      }
+
       this.yaw = THREE.MathUtils.damp(this.yaw, this.targetYaw, 10, dt);
       this.pitch = THREE.MathUtils.damp(this.pitch, this.targetPitch, 10, dt);
       this._euler.set(this.pitch, this.yaw, 0, 'YXZ');
@@ -2181,6 +2408,15 @@ export class TerraFlightEngine {
 
     this.velocity.x = THREE.MathUtils.damp(this.velocity.x, this.targetVelocity.x, 8.5, dt);
     this.velocity.z = THREE.MathUtils.damp(this.velocity.z, this.targetVelocity.z, 8.5, dt);
+
+    const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+    if (horizSpeed > 0.6) {
+      this.footstepAccum += horizSpeed * dt;
+      if (this.footstepAccum >= 1.95) {
+        this.footstepAccum = 0;
+        this.audio.playFootstep(1.0);
+      }
+    }
 
     const nextX = THREE.MathUtils.clamp(
       this.flightRig.position.x + this.velocity.x * dt,
@@ -2236,6 +2472,20 @@ export class TerraFlightEngine {
       return;
     }
 
+    const gp = this.pollDesktopGamepad();
+    const gpHasInput =
+      gp !== null &&
+      (Math.abs(gp.axes[0] ?? 0) > 0.16 ||
+        Math.abs(gp.axes[1] ?? 0) > 0.16 ||
+        Math.abs(gp.axes[2] ?? 0) > 0.16 ||
+        Math.abs(gp.axes[3] ?? 0) > 0.16 ||
+        (gp.buttons[4]?.pressed ?? false) ||
+        (gp.buttons[5]?.pressed ?? false) ||
+        (gp.buttons[7]?.value ?? 0) > 0.15);
+    if (gpHasInput) {
+      this.manualOverride = true;
+    }
+
     if (!this.manualOverride && this.vrConfig.autopilotOrbit && !isWalking && altitude < 1600) {
       this.orbitAngle += dt * 0.082;
       const radius = 340;
@@ -2261,13 +2511,26 @@ export class TerraFlightEngine {
         -Math.sin(this.orbitAngle) * radius * 0.082
       );
     } else {
-      const boost = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 2.8 : 1.0;
-      const brake = this.keys.has('Space');
+      const gpBoost = gp ? 1.0 + (gp.buttons[7]?.value ?? 0) * 1.8 : 1.0;
+      const boost = Math.max(
+        this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 2.8 : 1.0,
+        gpBoost
+      );
+      const brake = !isWalking && (this.keys.has('Space') || (gp?.buttons[6]?.value ?? 0) > 0.35);
 
       if (this.keys.has('ArrowLeft')) this.targetYaw += dt * 1.45;
       if (this.keys.has('ArrowRight')) this.targetYaw -= dt * 1.45;
       if (this.keys.has('ArrowUp')) this.targetPitch = Math.min(Math.PI * 0.45, this.targetPitch + dt * 1.1);
       if (this.keys.has('ArrowDown')) this.targetPitch = Math.max(-Math.PI * 0.46, this.targetPitch - dt * 1.1);
+
+      if (gp) {
+        const rx = Math.abs(gp.axes[2] ?? 0) > 0.16 ? gp.axes[2] : 0;
+        const ry = Math.abs(gp.axes[3] ?? 0) > 0.16 ? gp.axes[3] : 0;
+        if (rx !== 0) this.targetYaw -= rx * dt * 2.1;
+        if (ry !== 0) {
+          this.targetPitch = THREE.MathUtils.clamp(this.targetPitch - ry * dt * 1.5, -Math.PI * 0.46, Math.PI * 0.45);
+        }
+      }
 
       this.camera.getWorldDirection(this._forward);
       if (isWalking) {
@@ -2286,6 +2549,24 @@ export class TerraFlightEngine {
           if (this.keys.has('KeyE')) this.targetVelocity.y += effectiveSpeed * 0.78 * boost;
           if (this.keys.has('KeyQ')) this.targetVelocity.y -= effectiveSpeed * 0.78 * boost;
         }
+        if (gp) {
+          const lx = Math.abs(gp.axes[0] ?? 0) > 0.16 ? gp.axes[0] : 0;
+          const ly = Math.abs(gp.axes[1] ?? 0) > 0.16 ? gp.axes[1] : 0;
+          if (lx !== 0) this.targetVelocity.addScaledVector(this._right, lx * effectiveSpeed * boost * 0.85);
+          if (ly !== 0) this.targetVelocity.addScaledVector(this._forward, -ly * effectiveSpeed * boost);
+          if (!isWalking) {
+            if (gp.buttons[5]?.pressed) this.targetVelocity.y += effectiveSpeed * 0.78 * boost;
+            if (gp.buttons[4]?.pressed) this.targetVelocity.y -= effectiveSpeed * 0.78 * boost;
+          } else {
+            const gpJump = Boolean(gp.buttons[0]?.pressed);
+            if (gpJump && !this.gpJumpPrev && this.walkGrounded) {
+              this.walkVerticalVel = 6.6 * Math.sqrt(Math.max(0.25, this.vrConfig.playerScale));
+              this.walkGrounded = false;
+              this.audio.playJump();
+            }
+            this.gpJumpPrev = gpJump;
+          }
+        }
       }
 
       const dampLambda = brake ? 7.5 : isWalking ? 8.5 : 3.8;
@@ -2293,13 +2574,41 @@ export class TerraFlightEngine {
       this.velocity.y = THREE.MathUtils.damp(this.velocity.y, this.targetVelocity.y, dampLambda, dt);
       this.velocity.z = THREE.MathUtils.damp(this.velocity.z, this.targetVelocity.z, dampLambda, dt);
 
-      this.flightRig.position.addScaledVector(this.velocity, dt);
+      this.flightRig.position.x += this.velocity.x * dt;
+      this.flightRig.position.z += this.velocity.z * dt;
 
       const minEye = this.getEffectiveEyeHeight(false);
       const groundY = this.getOutdoorGroundHeight(this.flightRig.position.x, this.flightRig.position.z);
+      const floorY = groundY + minEye;
+
       if (isWalking) {
-        this.flightRig.position.y = THREE.MathUtils.damp(this.flightRig.position.y, groundY + minEye, 10, dt);
+        if (!this.walkGrounded || this.walkVerticalVel > 0) {
+          const gravity = 19.6 * Math.sqrt(Math.max(0.25, this.vrConfig.playerScale));
+          this.walkVerticalVel -= gravity * dt;
+          this.flightRig.position.y += this.walkVerticalVel * dt;
+          if (this.flightRig.position.y <= floorY) {
+            const impact = Math.min(1, Math.abs(this.walkVerticalVel) / 14);
+            this.flightRig.position.y = floorY;
+            this.walkVerticalVel = 0;
+            this.walkGrounded = true;
+            this.audio.playLand(impact);
+          }
+        } else {
+          this.flightRig.position.y = THREE.MathUtils.damp(this.flightRig.position.y, floorY, 12, dt);
+          const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+          if (horizSpeed > 0.7) {
+            const stride = 2.05 * Math.sqrt(Math.max(0.25, this.vrConfig.playerScale));
+            this.footstepAccum += horizSpeed * dt;
+            if (this.footstepAccum >= stride) {
+              this.footstepAccum = 0;
+              this.audio.playFootstep(this.vrConfig.playerScale);
+            }
+          }
+        }
       } else {
+        this.walkGrounded = true;
+        this.walkVerticalVel = 0;
+        this.flightRig.position.y += this.velocity.y * dt;
         // ZERO ceiling — ascend continuously into Space, Galaxies, Multiverse & Infinite Hyper-Cosmos forever!
         this.flightRig.position.y = Math.max(groundY + Math.min(minEye, 2.5), this.flightRig.position.y);
       }
@@ -2312,7 +2621,29 @@ export class TerraFlightEngine {
     const desiredRoll = isWalking ? 0 : THREE.MathUtils.clamp(yawRate * 0.14, -0.22, 0.22);
     this.roll = THREE.MathUtils.damp(this.roll, desiredRoll, 6.0, dt);
 
-    this._euler.set(this.pitch, this.yaw, this.roll, 'YXZ');
+    // Subtle speed-reactive dynamic FOV on desktop for sense of velocity
+    const curSpeedKmh = this.velocity.length() * 3.6;
+    const speedT = isWalking ? 0 : THREE.MathUtils.clamp((curSpeedKmh - 110) / 1400, 0, 1);
+    const targetFov = 68 + speedT * 18;
+    const nextFov = THREE.MathUtils.damp(this.camera.fov, targetFov, 4.5, dt);
+    if (Math.abs(nextFov - this.camera.fov) > 0.05) {
+      this.camera.fov = nextFov;
+      this.camera.updateProjectionMatrix();
+    }
+
+    // Damped camera shake from nearby God Mode impacts or Mach 1 sonic booms
+    let shakePitch = 0;
+    let shakeYaw = 0;
+    let shakeRoll = 0;
+    if (this.cameraShake > 0.002) {
+      const mag = this.cameraShake * this.cameraShake * 0.032;
+      shakePitch = Math.sin(elapsed * 47.0) * mag;
+      shakeYaw = Math.cos(elapsed * 53.0) * mag;
+      shakeRoll = Math.sin(elapsed * 39.0) * mag * 1.4;
+      this.cameraShake = Math.max(0, this.cameraShake - dt * 1.85);
+    }
+
+    this._euler.set(this.pitch + shakePitch, this.yaw + shakeYaw, this.roll + shakeRoll, 'YXZ');
     this.camera.quaternion.setFromEuler(this._euler);
   }
 
@@ -3130,7 +3461,21 @@ export class TerraFlightEngine {
     const altMeters = isInside
       ? (this.activeInteriorHandle?.getFloorIndex(this.flightRig.position.y) ?? 1) * 4
       : Math.max(0, this._worldPos.y);
-    this.audio.updateFlight(isInside ? 0 : Math.min(speedKmh, 1200), Math.min(altMeters, 3000));
+    this.sonicBoomCooldown = Math.max(0, this.sonicBoomCooldown - dt);
+    if (
+      !isInside &&
+      altMeters < 18000 &&
+      this.sonicBoomCooldown <= 0 &&
+      speedKmh >= 1225 &&
+      this.prevSpeedKmh < 1225
+    ) {
+      this.audio.playSonicBoom();
+      this.addCameraShake(0.45);
+      this.sonicBoomCooldown = 6.0;
+    }
+    this.prevSpeedKmh = speedKmh;
+    this.audio.updateFlight(isInside ? 0 : Math.min(speedKmh, 1200), altMeters);
+    this.audio.updateEnvironment(this.activeWeatherLabel, altMeters, isInside);
 
     this.fpsFrames++;
     this.fpsAccum += dt;
@@ -3216,6 +3561,8 @@ export class TerraFlightEngine {
         wildlifeCount: this.wildlife.activeCount,
         alienCivilizationName: this.activePlanetSurface?.alienCivilizationName ?? null,
         godStats: this.godPhysics.getStats(),
+        contextLost: this.contextLost,
+        gamepadConnected: this.gamepadConnected,
       });
     }
   }
@@ -3258,6 +3605,8 @@ export class TerraFlightEngine {
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('blur', this.handleWindowBlur);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     window.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);
 

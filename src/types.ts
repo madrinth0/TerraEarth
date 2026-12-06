@@ -305,4 +305,6 @@ export interface FlightTelemetry {
   combo: number;
   nextRingDist: number | null;
   godStats: GodModeStats;
+  contextLost?: boolean;
+  gamepadConnected?: boolean;
 }

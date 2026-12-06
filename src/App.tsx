@@ -111,30 +111,76 @@ const INITIAL_TELEMETRY: FlightTelemetry = {
   },
 };
 
+const FAVORITES_KEY = 'terraflight:favorites';
+const PREFS_KEY = 'terraflight:prefs';
+
+function loadSavedFavorites(): string[] {
+  try {
+    const raw = window.localStorage.getItem(FAVORITES_KEY);
+    if (!raw) return ['new-york', 'tokyo', 'paris', 'swiss-alps'];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return ['new-york', 'tokyo', 'paris', 'swiss-alps'];
+  }
+}
+
+function loadSavedPrefs(): {
+  shader?: Partial<ShaderEnhancementConfig>;
+  vr?: Partial<Pick<VrPerformanceConfig, 'profile' | 'snapTurn' | 'comfortVignette'>>;
+} {
+  try {
+    const raw = window.localStorage.getItem(PREFS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<TerraFlightEngine | null>(null);
+  const initialPrefsRef = useRef(loadSavedPrefs());
 
   const [destination, setDestination] = useState<DestinationConfig>(DESTINATIONS[0]);
   const [gameMode, setGameMode] = useState<GameMode>('free-flight');
   const [godConfig, setGodConfig] = useState<GodModeConfig>(INITIAL_GOD_CONFIG);
   const [activeInterior, setActiveInterior] = useState<ActiveInterior>('none');
-  const [shaderConfig, setShaderConfig] = useState<ShaderEnhancementConfig>(INITIAL_SHADER_CONFIG);
+  const [shaderConfig, setShaderConfig] = useState<ShaderEnhancementConfig>(() => ({
+    ...INITIAL_SHADER_CONFIG,
+    ...(initialPrefsRef.current.shader ?? {}),
+  }));
   const [atmosphereConfig, setAtmosphereConfig] = useState<AtmosphereConfig>(INITIAL_ATMOSPHERE);
-  const [vrConfig, setVrConfig] = useState<VrPerformanceConfig>(INITIAL_VR_CONFIG);
+  const [vrConfig, setVrConfig] = useState<VrPerformanceConfig>(() => ({
+    ...INITIAL_VR_CONFIG,
+    ...(initialPrefsRef.current.vr ?? {}),
+  }));
   const [telemetry, setTelemetry] = useState<FlightTelemetry>(INITIAL_TELEMETRY);
   const [vrNotice, setVrNotice] = useState<string | null>(null);
+  const [photoNotice, setPhotoNotice] = useState<string | null>(null);
+  const [favoriteIds, setFavoriteIds] = useState<string[]>(loadSavedFavorites);
 
   useEffect(() => {
     const container = canvasMountRef.current;
     if (!container) return;
 
+    const initialShader: ShaderEnhancementConfig = {
+      ...INITIAL_SHADER_CONFIG,
+      ...(initialPrefsRef.current.shader ?? {}),
+    };
+    const initialVr: VrPerformanceConfig = {
+      ...INITIAL_VR_CONFIG,
+      ...(initialPrefsRef.current.vr ?? {}),
+    };
+
     const engine = new TerraFlightEngine(
       container,
       DESTINATIONS[0],
-      INITIAL_SHADER_CONFIG,
+      initialShader,
       INITIAL_ATMOSPHERE,
-      INITIAL_VR_CONFIG,
+      initialVr,
       {
         onTelemetry: (next) => setTelemetry(next),
         onDestinationAutoChange: (nextDest) => setDestination(nextDest),
@@ -156,6 +202,40 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(FAVORITES_KEY, JSON.stringify(favoriteIds));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [favoriteIds]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        PREFS_KEY,
+        JSON.stringify({
+          shader: {
+            enabled: shaderConfig.enabled,
+            parallaxDepth: shaderConfig.parallaxDepth,
+            facadeRelief: shaderConfig.facadeRelief,
+            glassReflectivity: shaderConfig.glassReflectivity,
+            microDetailBlend: shaderConfig.microDetailBlend,
+            windowGlow: shaderConfig.windowGlow,
+            sharpenPhotogrammetry: shaderConfig.sharpenPhotogrammetry,
+          },
+          vr: {
+            profile: vrConfig.profile,
+            snapTurn: vrConfig.snapTurn,
+            comfortVignette: vrConfig.comfortVignette,
+          },
+        })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [shaderConfig, vrConfig.profile, vrConfig.snapTurn, vrConfig.comfortVignette]);
+
   const handleSelectDestination = useCallback(
     (dest: DestinationConfig) => {
       setDestination(dest);
@@ -173,6 +253,41 @@ export default function App() {
     },
     [atmosphereConfig]
   );
+
+  const handleRandomCity = useCallback(() => {
+    const pool = DESTINATIONS.filter((d) => d.id !== destination.id);
+    if (pool.length === 0) return;
+    const pick = pool[Math.floor(Math.random() * pool.length)];
+    handleSelectDestination(pick);
+  }, [destination.id, handleSelectDestination]);
+
+  const handleToggleFavorite = useCallback((id: string) => {
+    setFavoriteIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  }, []);
+
+  const handleJumpCoordinates = useCallback((lat: number, lng: number) => {
+    engineRef.current?.flyToCoordinates(lat, lng);
+  }, []);
+
+  const handleCapturePhoto = useCallback(() => {
+    const dataUrl = engineRef.current?.captureScreenshot();
+    if (!dataUrl) {
+      setPhotoNotice('Unable to capture screenshot right now.');
+      window.setTimeout(() => setPhotoNotice(null), 2600);
+      return;
+    }
+    const slug = destination.id.replace(/[^a-z0-9-]/gi, '-').toLowerCase();
+    const link = document.createElement('a');
+    link.href = dataUrl;
+    link.download = `terraflight-${slug}-${Date.now()}.png`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setPhotoNotice(`Saved snapshot of ${destination.name}`);
+    window.setTimeout(() => setPhotoNotice(null), 2600);
+  }, [destination.id, destination.name]);
 
   const handleChangeGameMode = useCallback((mode: GameMode) => {
     setGameMode(mode);
@@ -271,7 +386,13 @@ export default function App() {
         atmosphereConfig={atmosphereConfig}
         vrConfig={vrConfig}
         vrNotice={vrNotice}
+        photoNotice={photoNotice}
+        favoriteIds={favoriteIds}
         onSelectDestination={handleSelectDestination}
+        onRandomCity={handleRandomCity}
+        onToggleFavorite={handleToggleFavorite}
+        onJumpCoordinates={handleJumpCoordinates}
+        onCapturePhoto={handleCapturePhoto}
         onChangeGameMode={handleChangeGameMode}
         onChangeGodConfig={handleChangeGodConfig}
         onRebuildWorld={handleRebuildWorld}

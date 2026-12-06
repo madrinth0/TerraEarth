@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Building2,
+  Camera,
   ChevronDown,
   ChevronUp,
   CloudRain,
@@ -8,17 +10,22 @@ import {
   DoorOpen,
   Flame,
   Footprints,
+  Gamepad2,
   Glasses,
   Globe,
   Hand,
+  HelpCircle,
+  MapPin,
   MessageCircle,
   Orbit,
   Plane,
   RefreshCw,
   RotateCcw,
+  Shuffle,
   Skull,
   SlidersHorizontal,
   Sparkles,
+  Star,
   Store,
   Sun,
   Trophy,
@@ -50,7 +57,32 @@ import type {
 } from '../types';
 
 type DockTab = 'controls' | 'cosmos' | 'shader' | 'atmosphere';
-type ContinentFilter = 'featured' | 'all' | WorldContinent;
+type ContinentFilter = 'featured' | 'favorites' | 'all' | WorldContinent;
+
+const CARDINAL_TICKS: Array<{ deg: number; label: string }> = [
+  { deg: 0, label: 'N' },
+  { deg: 45, label: 'NE' },
+  { deg: 90, label: 'E' },
+  { deg: 135, label: 'SE' },
+  { deg: 180, label: 'S' },
+  { deg: 225, label: 'SW' },
+  { deg: 270, label: 'W' },
+  { deg: 315, label: 'NW' },
+];
+
+function parseCoordinateSearch(input: string): { lat: number; lng: number } | null {
+  const match = input.trim().match(/^(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)$/);
+  if (!match) return null;
+  const lat = Number(match[1]);
+  const lng = Number(match[2]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (lat < -85 || lat > 85 || lng < -180 || lng > 180) return null;
+  return { lat, lng };
+}
+
+function formatCoord(value: number, posHem: string, negHem: string): string {
+  return `${Math.abs(value).toFixed(2)}°${value >= 0 ? posHem : negHem}`;
+}
 
 const FEATURED_HERO_IDS = new Set<string>([
   'new-york',
@@ -81,7 +113,13 @@ interface FlightHUDProps {
   atmosphereConfig: AtmosphereConfig;
   vrConfig: VrPerformanceConfig;
   vrNotice: string | null;
+  photoNotice: string | null;
+  favoriteIds: string[];
   onSelectDestination: (dest: DestinationConfig) => void;
+  onRandomCity: () => void;
+  onToggleFavorite: (id: string) => void;
+  onJumpCoordinates: (lat: number, lng: number) => void;
+  onCapturePhoto: () => void;
   onChangeGameMode: (mode: GameMode) => void;
   onChangeGodConfig: (next: GodModeConfig) => void;
   onRebuildWorld: () => void;
@@ -121,7 +159,13 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
   atmosphereConfig,
   vrConfig,
   vrNotice,
+  photoNotice,
+  favoriteIds,
   onSelectDestination,
+  onRandomCity,
+  onToggleFavorite,
+  onJumpCoordinates,
+  onCapturePhoto,
   onChangeGameMode,
   onChangeGodConfig,
   onRebuildWorld,
@@ -142,10 +186,14 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
   onCloseDialogue,
 }) => {
   const [dockOpen, setDockOpen] = useState(true);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<DockTab>('controls');
   const [draggingSplit, setDraggingSplit] = useState(false);
   const [continentFilter, setContinentFilter] = useState<ContinentFilter>('featured');
   const [citySearch, setCitySearch] = useState('');
+
+  const favoriteSet = React.useMemo(() => new Set(favoriteIds), [favoriteIds]);
+  const parsedCoords = React.useMemo(() => parseCoordinateSearch(citySearch), [citySearch]);
 
   const filteredDestinations = React.useMemo(() => {
     const q = citySearch.trim().toLowerCase();
@@ -156,21 +204,25 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
         const matchLandmark = d.heroLandmarks?.some((l) => l.toLowerCase().includes(q)) ?? false;
         return matchName || matchCountry || matchLandmark;
       }
+      if (continentFilter === 'favorites') return favoriteSet.has(d.id);
       if (continentFilter === 'featured') return FEATURED_HERO_IDS.has(d.id) || d.id === destination.id;
       if (continentFilter === 'all') return true;
       return d.continent === continentFilter;
     });
-  }, [citySearch, continentFilter, destination.id]);
+  }, [citySearch, continentFilter, destination.id, favoriteSet]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       if (e.code === 'KeyH') setDockOpen((prev) => !prev);
+      if (e.code === 'KeyP') onCapturePhoto();
+      if (e.key === '?' || (e.code === 'Slash' && e.shiftKey)) setHelpOpen((prev) => !prev);
+      if (e.code === 'Escape' && helpOpen) setHelpOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [onCapturePhoto, helpOpen]);
 
   useEffect(() => {
     if (!draggingSplit) return;
@@ -289,6 +341,40 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {telemetry.gamepadConnected && (
+            <span
+              title="Gamepad controller active"
+              className="hidden items-center gap-1 rounded-md border border-emerald-400/35 bg-emerald-500/15 px-2 py-1 text-[11px] font-medium text-emerald-200 sm:flex"
+            >
+              <Gamepad2 className="h-3.5 w-3.5" />
+              <span>Pad</span>
+            </span>
+          )}
+
+          <button
+            type="button"
+            onClick={onCapturePhoto}
+            aria-label="Capture PNG screenshot"
+            title="Capture Snapshot (P)"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-[#0e1526] text-slate-200 transition-colors hover:border-amber-400/50 hover:text-amber-300"
+          >
+            <Camera className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setHelpOpen((prev) => !prev)}
+            aria-label="Toggle controls reference"
+            title="Controls & Shortcuts (?)"
+            className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
+              helpOpen
+                ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                : 'border-white/15 bg-[#0e1526] text-slate-200 hover:border-white/30'
+            }`}
+          >
+            <HelpCircle className="h-4 w-4" />
+          </button>
+
           <button
             type="button"
             onClick={() =>
@@ -332,8 +418,52 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
         </div>
       </header>
 
-      {/* Contextual Center-Top Prompts (Smooth Planet Entry / Ocean Crossing / Inside Building Floors / Auto-Door) */}
-      <div className="pointer-events-none flex flex-col items-center gap-2 pt-3">
+      {/* Contextual Center-Top Prompts (Compass Tape / Smooth Planet Entry / Ocean Crossing / Inside Building Floors / Auto-Door) */}
+      <div className="pointer-events-none flex flex-col items-center gap-2 pt-2.5">
+        {activeInterior === 'none' && !telemetry.planetTransitionText && (
+          <div className="font-mono-tabular flex items-center gap-3 rounded-lg border border-white/10 bg-[#070b14]/86 px-3.5 py-1 text-[11px] text-slate-300">
+            <div className="relative h-4 w-44 overflow-hidden">
+              {CARDINAL_TICKS.map((tick) => {
+                let delta = ((tick.deg - telemetry.headingDeg + 540) % 360) - 180;
+                if (delta < -90 || delta > 90) return null;
+                const pct = 50 + (delta / 90) * 50;
+                const isMajor = tick.label.length === 1;
+                return (
+                  <span
+                    key={tick.label}
+                    style={{ left: `${pct}%` }}
+                    className={`absolute top-0 -translate-x-1/2 leading-4 ${
+                      tick.label === 'N'
+                        ? 'font-bold text-amber-400'
+                        : isMajor
+                          ? 'font-semibold text-slate-200'
+                          : 'text-[10px] text-slate-500'
+                    }`}
+                  >
+                    {tick.label}
+                  </span>
+                );
+              })}
+              <div className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-amber-400/70" />
+            </div>
+            <span className="font-semibold text-amber-300">
+              {String(telemetry.headingDeg).padStart(3, '0')}°
+            </span>
+            {telemetry.landedPlanet === 'earth' && telemetry.altitudeMeters < 8500 && (
+              <span className="hidden text-slate-400 sm:inline">
+                {formatCoord(telemetry.lat, 'N', 'S')} {formatCoord(telemetry.lng, 'E', 'W')}
+              </span>
+            )}
+          </div>
+        )}
+
+        {photoNotice && (
+          <div className="flex items-center gap-2 rounded-lg border border-emerald-400/50 bg-[#071510]/94 px-3.5 py-1.5 text-xs font-medium text-emerald-200 shadow-lg">
+            <Camera className="h-3.5 w-3.5 text-emerald-400" />
+            <span>{photoNotice}</span>
+          </div>
+        )}
+
         {telemetry.planetTransitionText && (
           <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-sky-400/65 bg-[#070b14]/94 px-4 py-2 text-xs font-medium text-sky-200 shadow-xl">
             <Orbit className="h-4 w-4 text-sky-400" />
@@ -946,6 +1076,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                         {(
                           [
                             { id: 'featured', label: 'Iconic 16' },
+                            { id: 'favorites', label: `Saved (${favoriteIds.length})` },
                             { id: 'all', label: `All (${DESTINATIONS.length})` },
                             { id: 'North America', label: 'N. America' },
                             { id: 'South America', label: 'S. America' },
@@ -977,13 +1108,22 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                       </div>
 
                       <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={onRandomCity}
+                          title="Fly to a random world city"
+                          className="flex items-center gap-1 rounded-md border border-white/15 bg-white/5 px-2 py-1 text-[11px] font-medium text-slate-200 transition-colors hover:border-amber-400/60 hover:text-amber-200 whitespace-nowrap"
+                        >
+                          <Shuffle className="h-3 w-3" />
+                          <span>Random</span>
+                        </button>
                         <input
                           type="text"
                           value={citySearch}
                           onChange={(e) => setCitySearch(e.target.value)}
-                          placeholder="Search 124 cities, countries or landmarks..."
-                          aria-label="Search 124 global cities"
-                          className="w-56 rounded-md border border-white/15 bg-slate-900/90 px-2.5 py-1 text-[11px] text-slate-100 placeholder-slate-500 focus:border-sky-400 focus:outline-none"
+                          placeholder="Search 124 cities or lat, lng..."
+                          aria-label="Search 124 global cities or enter latitude, longitude"
+                          className="w-52 rounded-md border border-white/15 bg-slate-900/90 px-2.5 py-1 text-[11px] text-slate-100 placeholder-slate-500 focus:border-sky-400 focus:outline-none"
                         />
                         {citySearch.length > 0 && (
                           <button
@@ -997,29 +1137,75 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                       </div>
                     </div>
 
+                    {parsedCoords && (
+                      <div className="flex items-center justify-between rounded-md border border-sky-400/40 bg-sky-500/12 px-2.5 py-1.5 text-xs text-sky-100">
+                        <span className="flex items-center gap-1.5 font-mono-tabular">
+                          <MapPin className="h-3.5 w-3.5 text-sky-400" />
+                          Coordinates: {formatCoord(parsedCoords.lat, 'N', 'S')}, {formatCoord(parsedCoords.lng, 'E', 'W')}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onJumpCoordinates(parsedCoords.lat, parsedCoords.lng);
+                            setCitySearch('');
+                          }}
+                          className="rounded bg-sky-400 px-2.5 py-0.5 text-[11px] font-semibold text-slate-950 hover:bg-sky-300"
+                        >
+                          Fly Here
+                        </button>
+                      </div>
+                    )}
+
                     <div className="flex max-h-24 flex-wrap items-center gap-1.5 overflow-y-auto pr-1">
-                      {filteredDestinations.map((d) => {
-                        const selected =
-                          destination.id === d.id &&
-                          activeInterior === 'none' &&
-                          telemetry.landedPlanet === 'earth' &&
-                          telemetry.realm === 'city';
-                        return (
-                          <button
-                            key={d.id}
-                            type="button"
-                            title={`${d.name} · ${d.country}${d.heroLandmarks ? ` (${d.heroLandmarks.join(', ')})` : ''}`}
-                            onClick={() => onSelectDestination(d)}
-                            className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                              selected
-                                ? 'border-amber-400 bg-amber-500/15 text-amber-200'
-                                : 'border-white/10 bg-white/5 text-slate-300 hover:border-white/25 hover:text-white'
-                            }`}
-                          >
-                            {d.name}
-                          </button>
-                        );
-                      })}
+                      {filteredDestinations.length === 0 ? (
+                        <span className="text-[11px] text-slate-500">
+                          {continentFilter === 'favorites'
+                            ? 'No saved cities yet. Click the star on any city to save it.'
+                            : 'No matching cities found. Try a city name, country, or lat, lng coordinates.'}
+                        </span>
+                      ) : (
+                        filteredDestinations.map((d) => {
+                          const selected =
+                            destination.id === d.id &&
+                            activeInterior === 'none' &&
+                            telemetry.landedPlanet === 'earth' &&
+                            telemetry.realm === 'city';
+                          const isFav = favoriteSet.has(d.id);
+                          return (
+                            <div
+                              key={d.id}
+                              className={`flex items-center rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                                selected
+                                  ? 'border-amber-400 bg-amber-500/15 text-amber-200'
+                                  : 'border-white/10 bg-white/5 text-slate-300 hover:border-white/25 hover:text-white'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                title={`${d.name} · ${d.country}${d.heroLandmarks ? ` (${d.heroLandmarks.join(', ')})` : ''}`}
+                                onClick={() => onSelectDestination(d)}
+                                className="px-2 py-1 text-[11px] font-medium"
+                              >
+                                {d.name}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onToggleFavorite(d.id);
+                                }}
+                                aria-label={isFav ? `Remove ${d.name} from favorites` : `Save ${d.name} to favorites`}
+                                title={isFav ? 'Remove from Saved' : 'Save City'}
+                                className="pr-1.5 text-slate-500 transition-colors hover:text-amber-300"
+                              >
+                                <Star
+                                  className={`h-3 w-3 ${isFav ? 'fill-amber-400 text-amber-400' : ''}`}
+                                />
+                              </button>
+                            </div>
+                          );
+                        })
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1470,6 +1656,110 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
           </section>
         )}
       </div>
+
+      {/* Controls & Shortcuts Modal (?) */}
+      {helpOpen && (
+        <div
+          role="dialog"
+          aria-label="Controls and Keyboard Shortcuts"
+          className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#04070e]/80 p-4"
+          onClick={() => setHelpOpen(false)}
+        >
+          <div
+            className="w-full max-w-2xl rounded-xl border border-white/15 bg-[#090d16] p-5 text-slate-100 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div>
+                <h2 className="font-display text-base font-semibold text-white">
+                  TerraFlight VR Controls
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Desktop keyboard/mouse, Gamepad controller, God Mode, and Meta Quest 3 WebXR
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHelpOpen(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-slate-300 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-4 text-xs sm:grid-cols-2">
+              <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3">
+                <h3 className="mb-2 font-semibold text-amber-300">Flight & Walk (Desktop)</h3>
+                <ul className="space-y-1 text-slate-300">
+                  <li><strong className="text-white">WASD</strong>: Move / Strafe</li>
+                  <li><strong className="text-white">Mouse Drag / Arrows</strong>: Look & Steer</li>
+                  <li><strong className="text-white">E / Q</strong>: Ascend / Descend (Fly Mode)</li>
+                  <li><strong className="text-white">Shift / Scroll</strong>: Boost / Throttle Speed</li>
+                  <li><strong className="text-white">Space</strong>: Air Brake (Fly) / Jump (Walk)</li>
+                  <li><strong className="text-white">T / F</strong>: Talk to NPC / Enter Door</li>
+                  <li><strong className="text-white">H / P / ?</strong>: Hide HUD / Snapshot / Help</li>
+                </ul>
+              </div>
+
+              <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3">
+                <h3 className="mb-2 font-semibold text-red-400">God Mode Sandbox</h3>
+                <ul className="space-y-1 text-slate-300">
+                  <li><strong className="text-white">G</strong>: Toggle God Mode Sandbox</li>
+                  <li><strong className="text-white">1 - 5</strong>: Grab, Meteor, Lightning, Well, Slam</li>
+                  <li><strong className="text-white">Left Click</strong>: Grab / Trigger Power</li>
+                  <li><strong className="text-white">Right Drag</strong>: Look Around</li>
+                  <li><strong className="text-white">Scroll / E</strong>: Reel Object / Crush</li>
+                  <li><strong className="text-white">T / R</strong>: Bullet Time Slow-Mo / Rebuild City</li>
+                </ul>
+              </div>
+
+              <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3">
+                <h3 className="mb-2 font-semibold text-emerald-300">Gamepad Controller</h3>
+                <ul className="space-y-1 text-slate-300">
+                  <li><strong className="text-white">Left Stick</strong>: Fly / Walk Movement</li>
+                  <li><strong className="text-white">Right Stick</strong>: Camera Look</li>
+                  <li><strong className="text-white">RB / LB</strong>: Ascend / Descend</li>
+                  <li><strong className="text-white">RT / LT</strong>: Speed Boost / Air Brake</li>
+                  <li><strong className="text-white">A Button</strong>: Jump (Walk Mode)</li>
+                </ul>
+              </div>
+
+              <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3">
+                <h3 className="mb-2 font-semibold text-sky-300">Meta Quest 3 WebXR</h3>
+                <ul className="space-y-1 text-slate-300">
+                  <li><strong className="text-white">Left Stick</strong>: Move / Strafe</li>
+                  <li><strong className="text-white">Right Stick</strong>: Turn & Altitude</li>
+                  <li><strong className="text-white">Right Trigger</strong>: Point-and-Fly / Power</li>
+                  <li><strong className="text-white">Grip Buttons</strong>: Dual-Hand Grab (God Mode)</li>
+                  <li><strong className="text-white">X / Y or Wrist</strong>: Toggle 3D In-VR Menu</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* WebGL Context Lost Recovery Overlay */}
+      {telemetry.contextLost && (
+        <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-[#070b14]/95 p-6">
+          <div className="flex max-w-md flex-col items-center gap-3 rounded-xl border border-amber-400/40 bg-[#0d1424] p-6 text-center shadow-2xl">
+            <AlertTriangle className="h-8 w-8 text-amber-400" />
+            <h2 className="font-display text-base font-semibold text-white">
+              Graphics Context Paused
+            </h2>
+            <p className="text-xs leading-relaxed text-slate-300">
+              WebGL lost GPU context while switching tabs or under heavy load. Wait a moment for automatic recovery or reload the viewport.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="mt-1 rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+            >
+              Reload Simulator
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
