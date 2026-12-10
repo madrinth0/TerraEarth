@@ -25,6 +25,9 @@ export interface ProceduralTextureBundle {
   bloodSplatter: THREE.CanvasTexture;
   scorchDecal: THREE.CanvasTexture;
   grassNormal: THREE.CanvasTexture;
+  brickNormal: THREE.CanvasTexture;
+  sandstoneNormal: THREE.CanvasTexture;
+  stuccoWallNormal: THREE.CanvasTexture;
   concreteNormal: THREE.CanvasTexture;
   asphaltNormal: THREE.CanvasTexture;
   sandNormal: THREE.CanvasTexture;
@@ -1157,12 +1160,14 @@ export function createProceduralTextureBundle(
   const grass = finalizeTexture(grassCanvas, 24, 24, maxAnisotropy);
   const dirt = finalizeTexture(createDirtCanvas(), 18, 18, maxAnisotropy);
   const hay = finalizeTexture(createHayCanvas(), 3, 3, maxAnisotropy);
-  const brick = finalizeTexture(createBrickCanvas(), 4, 4, maxAnisotropy);
+  const brickCanvas = createBrickCanvas();
+  const brick = finalizeTexture(brickCanvas, 4, 4, maxAnisotropy);
   const concrete = finalizeTexture(concreteCanvas, 6, 6, maxAnisotropy);
   const alleyCobble = finalizeTexture(createAlleyCobbleCanvas(), 4, 18, maxAnisotropy);
   const metal = finalizeTexture(createBrushedMetalCanvas(), 4, 8, maxAnisotropy);
   const asphalt = finalizeTexture(asphaltCanvas, 1, 28, maxAnisotropy);
-  const sandstone = finalizeTexture(createSandstoneCanvas(), 14, 14, maxAnisotropy);
+  const sandstoneCanvas = createSandstoneCanvas();
+  const sandstone = finalizeTexture(sandstoneCanvas, 14, 14, maxAnisotropy);
   const sand = finalizeTexture(sandCanvas, 36, 36, maxAnisotropy);
   const woodFloor = finalizeTexture(createWoodFloorCanvas(), 6, 6, maxAnisotropy);
   const officeCarpet = finalizeTexture(createOfficeCarpetCanvas(), 10, 10, maxAnisotropy);
@@ -1174,10 +1179,14 @@ export function createProceduralTextureBundle(
   const asphaltNormal = createNormalTexture(asphaltCanvas, 1, 28, maxAnisotropy, 5.0);
   const sandNormal = createNormalTexture(sandCanvas, 36, 36, maxAnisotropy, 3.6);
   const mountainRockNormal = createNormalTexture(mountainRockCanvas, 10, 10, maxAnisotropy, 5.2);
+  const brickNormal = createNormalTexture(brickCanvas, 4, 4, maxAnisotropy, 3.8);
+  const sandstoneNormal = createNormalTexture(sandstoneCanvas, 14, 14, maxAnisotropy, 3.4);
+  const stuccoWallNormal = createNormalTexture(stuccoCanvas, 3, 3, maxAnisotropy, 4.2);
   const planetRegolith = finalizeTexture(createPlanetRegolithCanvas(), 16, 16, maxAnisotropy);
   const bark = finalizeTexture(createBarkCanvas(), 2, 3, maxAnisotropy);
   const foliage = finalizeTexture(createFoliageCanvas(), 2, 2, maxAnisotropy);
-  const stuccoWall = finalizeTexture(createStuccoWallCanvas(), 3, 3, maxAnisotropy);
+  const stuccoCanvas = createStuccoWallCanvas();
+  const stuccoWall = finalizeTexture(stuccoCanvas, 3, 3, maxAnisotropy);
   const corrugatedMetal = finalizeTexture(createCorrugatedMetalCanvas(), 4, 2, maxAnisotropy);
   const animalHide = finalizeTexture(createAnimalHideCanvas(), 2, 2, maxAnisotropy);
   const bloodSplatter = finalizeTexture(createBloodSplatterCanvas(), 1, 1, maxAnisotropy, true);
@@ -1208,6 +1217,9 @@ export function createProceduralTextureBundle(
     bloodSplatter,
     scorchDecal,
     grassNormal,
+    brickNormal,
+    sandstoneNormal,
+    stuccoWallNormal,
     concreteNormal,
     asphaltNormal,
     sandNormal,
@@ -1237,6 +1249,9 @@ export function createProceduralTextureBundle(
       bloodSplatter.dispose();
       scorchDecal.dispose();
       grassNormal.dispose();
+      brickNormal.dispose();
+      sandstoneNormal.dispose();
+      stuccoWallNormal.dispose();
       concreteNormal.dispose();
       asphaltNormal.dispose();
       sandNormal.dispose();
