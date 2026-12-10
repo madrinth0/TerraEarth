@@ -38,7 +38,7 @@ function finalizeTexture(
   repeatY: number,
   maxAnisotropy: number,
   clamp = false,
-  colorSpace = THREE.SRGBColorSpace
+  colorSpace: THREE.ColorSpace = THREE.SRGBColorSpace
 ): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = colorSpace;
