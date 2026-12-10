@@ -2124,13 +2124,22 @@ export function createInfiniteWorld(
       }
 
       const bldgTarget = Math.max(8, Math.round((isMega ? 24 : 20) * detailScale));
+      const styleSeed = Math.abs((cx * 73856093) ^ (cz * 19349663));
+      const towerStyles = [
+        archetypes.chamferedTower,
+        archetypes.steppedArtDeco,
+        archetypes.brutalistTower,
+        archetypes.terracedMidrise,
+      ];
+      const neighborhoodStyles = [
+        archetypes.gabledTownhouse,
+        archetypes.stuccoVilla,
+        archetypes.terracedMidrise,
+        archetypes.sawtoothWarehouse,
+      ];
       const shaftGeo = isMega
-        ? ((cx + cz) & 1) === 0
-          ? archetypes.chamferedTower
-          : archetypes.steppedArtDeco
-        : ((cx + cz) & 1) === 0
-          ? archetypes.gabledTownhouse
-          : archetypes.stuccoVilla;
+        ? towerStyles[styleSeed % towerStyles.length]
+        : neighborhoodStyles[styleSeed % neighborhoodStyles.length];
       const podiumInst = new THREE.InstancedMesh(archetypes.weatheredPodium, sharedMats.podium, bldgTarget);
       const shaftInst = new THREE.InstancedMesh(
         shaftGeo,
