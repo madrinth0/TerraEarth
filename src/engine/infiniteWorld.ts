@@ -2856,8 +2856,10 @@ export function createInfiniteWorld(
           if (chunks.has(key)) continue;
           if (isInsideFlatUrbanHub(cx, cz)) continue;
           const distSq = ox * ox + oz * oz;
-          if ((!initialSpawnBuilt || teleported) && Math.abs(ox) <= 1 && Math.abs(oz) <= 1) {
-            // Immediately build the immediate 3x3 ring around spawn/teleport so ground is solid instantly
+          if ((!initialSpawnBuilt || teleported) && ox === 0 && oz === 0) {
+            // Build only the player's current chunk synchronously. Building the full 3x3
+            // spawn/teleport ring here can create a large single-frame CPU and GPU-upload
+            // spike on standalone VR hardware. Neighbour chunks are streamed below.
             chunks.set(key, buildChunk(cx, cz));
             portalsDirty = true;
           } else {
