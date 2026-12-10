@@ -206,6 +206,10 @@ export class TerraFlightEngine {
   private heroCityUpdateAccumulator = 0;
   private trafficUpdateAccumulator = 0;
   private worldEventsUpdateAccumulator = 0;
+  private portalScanAccumulator = 0;
+  private npcScanAccumulator = 0;
+  private cachedNearPortal: NearPortalInfo | null = null;
+  private cachedPortalDistance = 65;
   private adaptiveQualityAccumulator = 0;
   private adaptiveShadowsDisabled = false;
   private readonly sampleGroundHeightBound = (x: number, z: number) =>
@@ -3341,49 +3345,41 @@ export class TerraFlightEngine {
               this.heroCity.update(elapsed, cityDt, this._localHeroPos, true);
             }
 
-            // Detect nearest walkable pedestrian NPC for interactive dialogue!
-            const snap = this.heroCity.getNearestNpc(this._localHeroPos, 6.2);
-            this.nearNpcSnapshot = snap;
-            if (snap) {
-              const persona = getNpcPersona(
-                this.loadedHubId ?? this.destination.id,
-                snap.npcId,
-                snap.archetype
-              );
-              this.nearNpcInfo = {
-                npcId: snap.npcId,
-                name: persona.name,
-                occupation: persona.occupation,
-                distance: Math.max(1, Math.round(snap.distance)),
-                mood: snap.mood,
-                wasBumped: snap.wasBumped,
-              };
-            } else {
-              this.nearNpcInfo = null;
-            }
-
-            if (this.activeDialogueSession) {
-              const stillClose = this.heroCity.getNearestNpc(this._localHeroPos, 16.0) !== null;
-              if (!stillClose) {
-                this.closeDialogue();
-              } else {
-                this.heroCity.setConversingNpc(
-                  this.activeDialogueSession.npcId,
-                  this._localHeroPos
+            // NPC proximity and dialogue queries are spatial scans; 10Hz is ample
+            // for interaction and avoids repeating the same search every render frame.
+            this.npcScanAccumulator += simDt;
+            if (this.npcScanAccumulator >= 0.1) {
+              this.npcScanAccumulator = 0;
+              const snap = this.heroCity.getNearestNpc(this._localHeroPos, 6.2);
+              this.nearNpcSnapshot = snap;
+              if (snap) {
+                const persona = getNpcPersona(
+                  this.loadedHubId ?? this.destination.id,
+                  snap.npcId,
+                  snap.archetype
                 );
-              }
-            }
-
-            for (const p of this.heroCity.portals) {
-              const dist = this._localHeroPos.distanceTo(p.position);
-              if (dist < bestPortalDist) {
-                bestPortalDist = dist;
-                bestPortal = {
-                  id: p.id,
-                  label: p.label,
-                  distance: Math.round(dist),
-                  seed: p.seed,
+                this.nearNpcInfo = {
+                  npcId: snap.npcId,
+                  name: persona.name,
+                  occupation: persona.occupation,
+                  distance: Math.max(1, Math.round(snap.distance)),
+                  mood: snap.mood,
+                  wasBumped: snap.wasBumped,
                 };
+              } else {
+                this.nearNpcInfo = null;
+              }
+
+              if (this.activeDialogueSession) {
+                const stillClose = this.heroCity.getNearestNpc(this._localHeroPos, 16.0) !== null;
+                if (!stillClose) {
+                  this.closeDialogue();
+                } else {
+                  this.heroCity.setConversingNpc(
+                    this.activeDialogueSession.npcId,
+                    this._localHeroPos
+                  );
+                }
               }
             }
           } else {
@@ -3398,19 +3394,34 @@ export class TerraFlightEngine {
             if (this.activeDialogueSession) this.closeDialogue();
           }
 
-          for (const wp of this.infiniteWorld.getActivePortals()) {
-            const dist = this._worldPos.distanceTo(wp.worldPos);
-            if (dist < bestPortalDist) {
-              bestPortalDist = dist;
-              bestPortal = {
-                id: wp.id,
-                label: wp.label,
-                distance: Math.round(dist),
-                seed: wp.seed,
-              };
+          // Portal lookup walks every active building entrance. Cache the nearest
+          // result briefly instead of scanning the full portal set on every frame.
+          this.portalScanAccumulator += simDt;
+          if (this.portalScanAccumulator >= 0.1) {
+            this.portalScanAccumulator = 0;
+            bestPortal = null;
+            bestPortalDist = 65;
+            if (this.heroCity && this.loadedHubOrigin) {
+              for (const p of this.heroCity.portals) {
+                const dist = this._localHeroPos.distanceTo(p.position);
+                if (dist < bestPortalDist) {
+                  bestPortalDist = dist;
+                  bestPortal = { id: p.id, label: p.label, distance: Math.round(dist), seed: p.seed };
+                }
+              }
             }
+            for (const wp of this.infiniteWorld.getActivePortals()) {
+              const dist = this._worldPos.distanceTo(wp.worldPos);
+              if (dist < bestPortalDist) {
+                bestPortalDist = dist;
+                bestPortal = { id: wp.id, label: wp.label, distance: Math.round(dist), seed: wp.seed };
+              }
+            }
+            this.cachedNearPortal = bestPortal;
+            this.cachedPortalDistance = bestPortalDist;
           }
-
+          bestPortal = this.cachedNearPortal;
+          bestPortalDist = this.cachedPortalDistance;
           this.nearPortal = this.gameMode === 'god-mode' ? null : bestPortal;
           if (this.gameMode !== 'god-mode' && bestPortal && bestPortalDist < 13 && this.doorCooldown <= 0) {
             this.enterInterior(bestPortal.id, bestPortal.seed ?? 1, bestPortal.label);
