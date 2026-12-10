@@ -1226,19 +1226,19 @@ export function createCosmicSystem(): CosmicSystemHandle {
   disposableTextures.push(earthTex, earthCloudTex);
   const earthGlobe = new THREE.Group();
   const earthSphere = new THREE.Mesh(
-    new THREE.SphereGeometry(2800, 44, 32),
+    new THREE.SphereGeometry(2800, 64, 48),
     new THREE.MeshStandardMaterial({ map: earthTex, roughness: 0.58, metalness: 0.14 })
   );
   const earthClouds = new THREE.Mesh(
-    new THREE.SphereGeometry(2842, 36, 26),
+    new THREE.SphereGeometry(2842, 56, 40),
     new THREE.MeshStandardMaterial({ map: earthCloudTex, transparent: true, opacity: 0.84, depthWrite: false, roughness: 0.9 })
   );
   const earthAtmo = new THREE.Mesh(
-    new THREE.SphereGeometry(2980, 36, 24),
+    new THREE.SphereGeometry(2980, 48, 32),
     createAtmosphereShaderMaterial('#38bdf8', 3.4, 1.05)
   );
   const earthMoon = new THREE.Mesh(
-    new THREE.SphereGeometry(480, 22, 16),
+    new THREE.SphereGeometry(480, 32, 24),
     new THREE.MeshStandardMaterial({ map: moonTex, roughness: 0.9 })
   );
   earthMoon.position.set(4900, 1200, -3200);
@@ -1345,7 +1345,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
     pg.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
 
     const body = new THREE.Mesh(
-      new THREE.SphereGeometry(spec.radius, 48, 34),
+      new THREE.SphereGeometry(spec.radius, 72, 48),
       new THREE.MeshStandardMaterial({
         map: tex,
         bumpMap: tex,
@@ -1355,7 +1355,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
       })
     );
     const halo = new THREE.Mesh(
-      new THREE.SphereGeometry(spec.radius * 1.055, 34, 24),
+      new THREE.SphereGeometry(spec.radius * 1.055, 56, 40),
       createAtmosphereShaderMaterial(spec.accent, 3.6, 0.48)
     );
     pg.add(body, halo);
@@ -1364,7 +1364,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
       const cTex = createCloudLayerTexture(303 + idx * 17, '#e0f7fa');
       disposableTextures.push(cTex);
       const cl = new THREE.Mesh(
-        new THREE.SphereGeometry(spec.radius * 1.018, 30, 22),
+        new THREE.SphereGeometry(spec.radius * 1.018, 48, 32),
         new THREE.MeshStandardMaterial({ map: cTex, transparent: true, opacity: 0.78, depthWrite: false, roughness: 0.9 })
       );
       pg.add(cl);
@@ -1374,7 +1374,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
     if (spec.rings) {
       const ringTex = createPlanetaryRingTexture('#e6c589', 777);
       disposableTextures.push(ringTex);
-      const ringGeo = new THREE.RingGeometry(spec.radius * 1.3, spec.radius * 2.32, 72);
+      const ringGeo = new THREE.RingGeometry(spec.radius * 1.3, spec.radius * 2.32, 128);
       const posAttr = ringGeo.attributes.position as THREE.BufferAttribute;
       const uvAttr = ringGeo.attributes.uv as THREE.BufferAttribute;
       for (let k = 0; k < posAttr.count; k++) {
@@ -1396,7 +1396,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
 
     if (spec.hasMoon) {
       const moon = new THREE.Mesh(
-        new THREE.SphereGeometry(spec.radius * 0.21, 18, 14),
+        new THREE.SphereGeometry(spec.radius * 0.21, 26, 20),
         new THREE.MeshStandardMaterial({ map: moonTex, roughness: 0.88 })
       );
       moon.position.set(spec.radius * 2.45, spec.radius * 0.28, 0);
