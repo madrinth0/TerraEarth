@@ -1989,6 +1989,62 @@ export function createCosmicSystem(): CosmicSystemHandle {
  * Generates an INFINITE rolling chunk-streamed walkable & flyable planetary surface when you land on
  * Mars, Europa, Saturn's Moon Titan, or Kepler-442b — ZERO concrete grid seams, sculpted formations!
  */
+function addPlanetTerrainEdgeSkirts(geo: THREE.BufferGeometry, halfSize: number, depth: number): void {
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+  const uv = geo.getAttribute('uv') as THREE.BufferAttribute;
+  const colors = geo.getAttribute('color') as THREE.BufferAttribute | undefined;
+  if (!geo.index || !pos || !uv) return;
+  const positions = Array.from(pos.array as ArrayLike<number>);
+  const uvs = Array.from(uv.array as ArrayLike<number>);
+  const colorData = colors ? Array.from(colors.array as ArrayLike<number>) : null;
+  const indices = Array.from(geo.index.array as ArrayLike<number>);
+  const skirtIndices: number[] = [];
+  const edges: Array<{ axis: 'x' | 'z'; value: number; reverse: boolean }> = [
+    { axis: 'z', value: -halfSize, reverse: false },
+    { axis: 'z', value: halfSize, reverse: true },
+    { axis: 'x', value: -halfSize, reverse: true },
+    { axis: 'x', value: halfSize, reverse: false },
+  ];
+  for (const edge of edges) {
+    const points: Array<{ index: number; along: number }> = [];
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), z = pos.getZ(i);
+      if (Math.abs((edge.axis === 'x' ? x : z) - edge.value) < 0.01) {
+        points.push({ index: i, along: edge.axis === 'x' ? z : x });
+      }
+    }
+    points.sort((a, b) => edge.reverse ? b.along - a.along : a.along - b.along);
+    const topIndices: number[] = [];
+    const bottomIndices: number[] = [];
+    for (const point of points) {
+      const i = point.index;
+      const top = positions.length / 3;
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+      positions.push(x, y, z, x, y - depth, z);
+      const u = uv.getX(i), v = uv.getY(i);
+      uvs.push(u, v, u, v + depth * 0.016);
+      if (colorData && colors) {
+        const shade = 0.7;
+        const c = i * 3;
+        colorData.push(colors.getX(i), colors.getY(i), colors.getZ(i), colors.getX(i) * shade, colors.getY(i) * shade, colors.getZ(i) * shade);
+      }
+      topIndices.push(top);
+      bottomIndices.push(top + 1);
+    }
+    for (let i = 0; i < topIndices.length - 1; i++) {
+      const a = topIndices[i], b = topIndices[i + 1], c = bottomIndices[i], d = bottomIndices[i + 1];
+      skirtIndices.push(a, b, c, b, d, c);
+    }
+  }
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  if (colorData) geo.setAttribute('color', new THREE.Float32BufferAttribute(colorData, 3));
+  geo.setIndex([...indices, ...skirtIndices]);
+  geo.computeVertexNormals();
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+}
+
 export function createPlanetarySurface(
   planetId: FixedPlanetId,
   textures: ProceduralTextureBundle
@@ -2139,16 +2195,18 @@ export function createPlanetarySurface(
     cx: number;
     cz: number;
     group: THREE.Group;
-    geo: THREE.PlaneGeometry;
+    geo: THREE.BufferGeometry;
+    detailScale: number;
   }
   const chunks = new Map<string, PlanetChunk>();
 
-  const buildChunk = (cx: number, cz: number): PlanetChunk => {
+  const buildChunk = (cx: number, cz: number, detailScale: number): PlanetChunk => {
     const cg = new THREE.Group();
     const wx0 = cx * CHUNK_SIZE;
     const wz0 = cz * CHUNK_SIZE;
 
-    const geo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, 36, 36);
+    const segments = detailScale >= 0.9 ? 36 : detailScale >= 0.65 ? 24 : 16;
+    const geo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, segments, segments);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position as THREE.BufferAttribute;
     const uv = geo.attributes.uv as THREE.BufferAttribute;
@@ -2180,14 +2238,14 @@ export function createPlanetarySurface(
       cols[i * 3 + 2] = tmpC.b;
     }
     geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-    geo.computeVertexNormals();
+    addPlanetTerrainEdgeSkirts(geo, CHUNK_SIZE * 0.5, 28);
     const mesh = new THREE.Mesh(geo, surfaceMat);
     mesh.position.set(wx0, 0, wz0);
     mesh.receiveShadow = true;
     cg.add(mesh);
 
     const cRand = seededRand((Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663) ^ cfg.seed) >>> 0);
-    const pCount = 24;
+    const pCount = detailScale >= 0.9 ? 24 : detailScale >= 0.65 ? 15 : 8;
     const inst = new THREE.InstancedMesh(propGeo, propMat, pCount);
     let placed = 0;
     for (let i = 0; i < pCount; i++) {
@@ -2212,7 +2270,7 @@ export function createPlanetarySurface(
     cg.add(inst);
 
     group.add(cg);
-    return { cx, cz, group: cg, geo };
+    return { cx, cz, group: cg, geo, detailScale };
   };
 
   let lastCx = Number.NaN;
@@ -2224,7 +2282,13 @@ export function createPlanetarySurface(
     lastCx = pcx;
     lastCz = pcz;
     for (const [k, ch] of chunks.entries()) {
-      if (Math.abs(ch.cx - pcx) > EVICT_RADIUS || Math.abs(ch.cz - pcz) > EVICT_RADIUS) {
+      const dx = ch.cx - pcx;
+      const dz = ch.cz - pcz;
+      const distSq = dx * dx + dz * dz;
+      const desiredScale = distSq <= 2 ? 1 : distSq <= 8 ? 0.7 : 0.4;
+      const outside = Math.abs(dx) > EVICT_RADIUS || Math.abs(dz) > EVICT_RADIUS;
+      const wrongLod = Math.abs(ch.detailScale - desiredScale) > 0.1;
+      if (outside || wrongLod) {
         group.remove(ch.group);
         ch.geo.dispose();
         chunks.delete(k);
@@ -2235,7 +2299,11 @@ export function createPlanetarySurface(
         const cx = pcx + ox;
         const cz = pcz + oz;
         const k = `${cx},${cz}`;
-        if (!chunks.has(k)) chunks.set(k, buildChunk(cx, cz));
+        if (!chunks.has(k)) {
+          const distSq = ox * ox + oz * oz;
+          const detailScale = distSq <= 2 ? 1 : distSq <= 8 ? 0.7 : 0.4;
+          chunks.set(k, buildChunk(cx, cz, detailScale));
+        }
       }
     }
   };
