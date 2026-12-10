@@ -332,8 +332,9 @@ export function sampleInfiniteBiome(worldX: number, worldZ: number): InfiniteBio
     if (dx > 2250 || dz > 2250) continue;
     const dist = Math.hypot(dx, dz);
     if (dist < HERO_CITY_CORE_RADIUS) return 'suburbs';
-    if (dist < 1640) return 'megacity';
-    if (dist < 2180) return 'farmland';
+    if (dist < 1800) return 'megacity';
+    if (dist < 2200) return 'suburbs';
+    if (dist < 2450) return 'farmland';
   }
 
   // Infinite deterministic 24-biome climate + geology noise!
