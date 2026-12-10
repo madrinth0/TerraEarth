@@ -2025,7 +2025,6 @@ function addPlanetTerrainEdgeSkirts(geo: THREE.BufferGeometry, halfSize: number,
       uvs.push(u, v, u, v + depth * 0.016);
       if (colorData && colors) {
         const shade = 0.7;
-        const c = i * 3;
         colorData.push(colors.getX(i), colors.getY(i), colors.getZ(i), colors.getX(i) * shade, colors.getY(i) * shade, colors.getZ(i) * shade);
       }
       topIndices.push(top);
