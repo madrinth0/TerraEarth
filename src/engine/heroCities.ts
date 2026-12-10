@@ -110,13 +110,13 @@ function mulberry32(seed: number): () => number {
 function makeUrbanMat(
   color: string,
   uniforms: UrbanShaderUniforms,
-  opts?: { roughness?: number; metalness?: number; style?: number; map?: THREE.Texture; normalMap?: THREE.Texture }
+  opts?: { roughness?: number; metalness?: number; style?: number; map?: THREE.Texture; normalMap?: THREE.Texture; normalScale?: THREE.Vector2 }
 ): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color,
     map: opts?.map ?? null,
     normalMap: opts?.normalMap ?? null,
-    normalScale: opts?.normalMap ? new THREE.Vector2(0.2, 0.2) : new THREE.Vector2(1, 1),
+    normalScale: opts?.normalScale ?? (opts?.normalMap ? new THREE.Vector2(0.2, 0.2) : new THREE.Vector2(1, 1)),
     roughness: opts?.roughness ?? 0.84,
     metalness: opts?.metalness ?? 0.14,
   });
