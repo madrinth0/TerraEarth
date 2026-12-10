@@ -340,7 +340,7 @@ export function sampleInfiniteBiome(worldX: number, worldZ: number): InfiniteBio
   // Infinite deterministic 24-biome climate + geology noise!
   const continental = fbm2D(worldX * 0.0002 + 11.3, worldZ * 0.0002 - 7.1, 3);
   const heat = fbm2D(worldX * 0.00017 - 34.7, worldZ * 0.00017 + 19.2, 2);
-  const moisture = fbm2D(worldX * 0.00019 + 47.9, worldZ * 0.00019 - 28.6, 2);
+  const moisture = valueNoise2D(worldX * 0.00019 + 47.9, worldZ * 0.00019 - 28.6);
   const urban = fbm2D(worldX * 0.0004 + 82.1, worldZ * 0.0004 + 53.4, 2);
 
   if (continental < 0.27) return 'ocean';
@@ -383,9 +383,13 @@ export function sampleInfiniteBiome(worldX: number, worldZ: number): InfiniteBio
  * All inputs are absolute world coordinates, so chunk borders are deterministic.
  */
 function sampleTectonicUplift(worldX: number, worldZ: number, continental: number): number {
-  const warpX = (fbm2D(worldX * 0.000115 + 31.7, worldZ * 0.000115 - 8.4, 3) - 0.5) * 820;
-  const warpZ = (fbm2D(worldX * 0.000115 - 17.2, worldZ * 0.000115 + 42.1, 3) - 0.5) * 820;
-  const belt = ridgedFbm2D((worldX + warpX) * 0.00052 + 4.8, (worldZ + warpZ) * 0.00052 - 12.6, 4);
+  const warpX = (valueNoise2D(worldX * 0.000115 + 31.7, worldZ * 0.000115 - 8.4) - 0.5) * 820;
+  const warpZ = (valueNoise2D(worldX * 0.000115 - 17.2, worldZ * 0.000115 + 42.1) - 0.5) * 820;
+  const wx = (worldX + warpX) * 0.00052 + 4.8;
+  const wz = (worldZ + warpZ) * 0.00052 - 12.6;
+  const broadRidge = 1 - Math.abs(valueNoise2D(wx, wz) * 2 - 1);
+  const fineRidge = 1 - Math.abs(valueNoise2D(wx * 2.7 + 3.1, wz * 2.7 - 6.4) * 2 - 1);
+  const belt = broadRidge * 0.72 + fineRidge * 0.28;
   const crest = Math.pow(Math.max(0, belt - 0.34), 1.72);
   const foothill = Math.pow(Math.max(0, belt - 0.22), 1.35);
   const continentalMask = THREE.MathUtils.smoothstep(continental, 0.53, 0.76);
@@ -394,8 +398,8 @@ function sampleTectonicUplift(worldX: number, worldZ: number, continental: numbe
 
 function sampleDrainageIncision(worldX: number, worldZ: number, moisture: number): number {
   // River courses follow low-frequency terrain contours, then branch into finer tributaries.
-  const basin = fbm2D(worldX * 0.00031 + 71.3, worldZ * 0.00031 - 29.1, 3);
-  const tributary = fbm2D(worldX * 0.00083 - 16.8, worldZ * 0.00083 + 53.2, 2);
+  const basin = valueNoise2D(worldX * 0.00031 + 71.3, worldZ * 0.00031 - 29.1);
+  const tributary = valueNoise2D(worldX * 0.00083 - 16.8, worldZ * 0.00083 + 53.2);
   const mainChannel = Math.min(Math.abs(basin - 0.37), Math.abs(basin - 0.55), Math.abs(basin - 0.71));
   const channelWidth = 0.012 + moisture * 0.018;
   const river = 1 - THREE.MathUtils.smoothstep(mainChannel, channelWidth, channelWidth + 0.028);
@@ -1149,8 +1153,8 @@ export function createInfiniteWorld(
 
     // Geological surface strata: exposed rock on steep/high terrain, mineral bands in arid
     // badlands, and damp alluvial sediment around the generated drainage network.
-    const rockField = ridgedFbm2D(gx * 0.00105 + 22.4, gz * 0.00105 - 41.8, 3);
-    const mineralField = fbm2D(gx * 0.0031 - 9.2, gz * 0.0031 + 17.6, 2);
+    const rockField = 1 - Math.abs(valueNoise2D(gx * 0.00105 + 22.4, gz * 0.00105 - 41.8) * 2 - 1);
+    const mineralField = valueNoise2D(gx * 0.0031 - 9.2, gz * 0.0031 + 17.6);
     const elevationExposure = THREE.MathUtils.smoothstep(y, 42, 138);
     const ridgeExposure = THREE.MathUtils.smoothstep(rockField, 0.54, 0.84);
     const dryRock = THREE.MathUtils.clamp(elevationExposure * 0.62 + ridgeExposure * 0.48, 0, 0.82);
