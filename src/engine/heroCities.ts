@@ -2158,7 +2158,9 @@ function populateExpandedUrbanDistrict(
   const archetypes = createImperfectBuildingArchetypes();
 
   const podiumMat = makeUrbanMat('#7a828c', uniforms, { roughness: 0.68, metalness: 0.16, style: 0.22, map: textures.concrete, normalMap: textures.concreteNormal });
-  const shaftMat = makeUrbanMat(config.baseColor, uniforms, { roughness: 0.5, metalness: 0.34, style: 0.52 });
+  const shaftMat = makeUrbanMat(config.baseColor, uniforms, { roughness: 0.78, metalness: 0.12, style: 0.52, map: textures.stuccoWall, normalMap: textures.concreteNormal });
+  const artDecoMat = makeUrbanMat('#b9ad9b', uniforms, { roughness: 0.88, metalness: 0.04, style: 0.24, map: textures.sandstone, normalMap: textures.concreteNormal });
+  const villaMat = makeUrbanMat('#c8b99f', uniforms, { roughness: 0.92, metalness: 0.01, style: 0.73, map: textures.stuccoWall, normalMap: textures.concreteNormal });
   const brickMat = makeUrbanMat('#b56e57', uniforms, { roughness: 0.78, metalness: 0.06, style: 0.12, map: textures.brick });
   const warehouseMat = makeMetalMat(textures, '#7d8a99', 0.45, 0.62);
   const mechMat = makeMetalMat(textures, '#5c6878', 0.4, 0.72);
@@ -2168,7 +2170,8 @@ function populateExpandedUrbanDistrict(
   const warehouseMax = Math.floor(config.buildingCount * 0.12);
 
   const podiumInst = new THREE.InstancedMesh(archetypes.weatheredPodium, podiumMat, towerMax);
-  const shaftInst = new THREE.InstancedMesh(archetypes.chamferedTower, shaftMat, towerMax);
+  const shaftVariants = [new THREE.InstancedMesh(archetypes.chamferedTower, shaftMat, towerMax),new THREE.InstancedMesh(archetypes.steppedArtDeco, artDecoMat, towerMax),new THREE.InstancedMesh(archetypes.stuccoVilla, villaMat, towerMax),new THREE.InstancedMesh(archetypes.gabledTownhouse, brickMat, towerMax)];
+  const shaftVariantCounts = [0, 0, 0, 0];
   const setbackInst = new THREE.InstancedMesh(
     config.haussmannMode ? archetypes.gabledTownhouse : archetypes.chamferedTower,
     shaftMat,
@@ -2183,8 +2186,11 @@ function populateExpandedUrbanDistrict(
   const warehouseInst = new THREE.InstancedMesh(archetypes.sawtoothWarehouse, warehouseMat, warehouseMax);
   podiumInst.castShadow = true;
   podiumInst.receiveShadow = true;
-  shaftInst.castShadow = true;
-  shaftInst.receiveShadow = true;
+  shaftVariants.forEach((mesh) => { mesh.castShadow = true; mesh.receiveShadow = true; });
+  mechInst.castShadow = true;
+  mechInst.receiveShadow = true;
+  warehouseInst.castShadow = true;
+  warehouseInst.receiveShadow = true;
   brickInst.castShadow = true;
   brickInst.receiveShadow = true;
 
@@ -2202,8 +2208,8 @@ function populateExpandedUrbanDistrict(
     attempts++;
     const angle = rand() * Math.PI * 2;
     const dist = Math.pow(rand(), 0.78) * Math.min(config.spreadRadius, 1180);
-    const x = Math.round((Math.cos(angle) * dist) / 34) * 34 + (rand() - 0.5) * 5;
-    const z = Math.round((Math.sin(angle) * dist) / 34) * 34 + (rand() - 0.5) * 5;
+    const x = Math.round((Math.cos(angle) * dist) / 27) * 27 + (rand() - 0.5) * 12;
+    const z = Math.round((Math.sin(angle) * dist) / 27) * 27 + (rand() - 0.5) * 12;
 
     let blocked = false;
     for (const c of config.clearCenters) {
@@ -2315,7 +2321,7 @@ function populateExpandedUrbanDistrict(
     });
 
     const baseTint = colors[Math.floor(rand() * colors.length)];
-    col.copy(baseTint).offsetHSL((rand() - 0.5) * 0.03, (rand() - 0.5) * 0.06, (rand() - 0.5) * 0.08);
+    col.copy(baseTint).offsetHSL((rand() - 0.5) * 0.075, (rand() - 0.5) * 0.14, (rand() - 0.5) * 0.19);
 
     // 1. Grounded Foundation Podium
     dummy.position.set(x, 0, z);
@@ -2329,8 +2335,11 @@ function populateExpandedUrbanDistrict(
     dummy.position.set(x, env.podiumH, z);
     dummy.scale.set(env.shaftW, env.shaftH, env.shaftD);
     dummy.updateMatrix();
-    shaftInst.setMatrixAt(tPlaced, dummy.matrix);
-    shaftInst.setColorAt(tPlaced, col);
+    const shaftVariant = config.haussmannMode ? 3 : Math.floor(rand() * shaftVariants.length);
+    const variantMesh = shaftVariants[shaftVariant];
+    const variantIndex = shaftVariantCounts[shaftVariant]++;
+    variantMesh.setMatrixAt(variantIndex, dummy.matrix);
+    variantMesh.setColorAt(variantIndex, col);
 
     // 3. Zoning Setback Tier (or Haussmann Mansard)
     let roofY = env.podiumH + env.shaftH;
@@ -2385,13 +2394,13 @@ function populateExpandedUrbanDistrict(
   }
 
   podiumInst.count = tPlaced;
-  shaftInst.count = tPlaced;
+  shaftVariants.forEach((mesh, index) => { mesh.count = shaftVariantCounts[index]; });
   setbackInst.count = sbPlaced;
   mechInst.count = tPlaced;
   brickInst.count = bPlaced;
   warehouseInst.count = wPlaced;
 
-  for (const inst of [podiumInst, shaftInst, setbackInst, mechInst, brickInst, warehouseInst]) {
+  for (const inst of [podiumInst, ...shaftVariants, setbackInst, mechInst, brickInst, warehouseInst]) {
     inst.instanceMatrix.needsUpdate = true;
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
     inst.computeBoundingSphere();
