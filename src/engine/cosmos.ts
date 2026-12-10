@@ -2661,6 +2661,8 @@ export function createProceduralPlanetarySurface(
     group.add(skyRing);
   }
 
+  applyCosmicSurfaceNormals(group);
+
   return {
     planetId: 'procedural',
     name:
