@@ -54,6 +54,37 @@ export interface BuildingCarveResult {
   chunks: GrabbableEntitySpec[];
 }
 
+function buildFracturedMasonryGeometry(): THREE.BufferGeometry {
+  // Shared chipped relief with deterministic offsets for coincident vertices.
+  const geo = new THREE.BoxGeometry(1, 1, 1, 3, 3, 3);
+  const positions = geo.getAttribute('position') as THREE.BufferAttribute;
+  const normals = geo.getAttribute('normal') as THREE.BufferAttribute;
+  const hash = (x: number, y: number, z: number): number => {
+    let h = Math.imul(Math.round(x * 100) + 17, 374761393);
+    h ^= Math.imul(Math.round(y * 100) + 31, 668265263);
+    h ^= Math.imul(Math.round(z * 100) + 47, 2147483647);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  };
+  for (let i = 0; i < positions.count; i++) {
+    const x = positions.getX(i);
+    const y = positions.getY(i);
+    const z = positions.getZ(i);
+    const relief = (hash(x, y, z) - 0.5) * 0.17;
+    const edgeFactor = 0.55 + 0.45 * Math.max(Math.abs(normals.getX(i)), Math.abs(normals.getY(i)), Math.abs(normals.getZ(i)));
+    positions.setXYZ(
+      i,
+      x + normals.getX(i) * relief * edgeFactor,
+      y + normals.getY(i) * relief * edgeFactor,
+      z + normals.getZ(i) * relief * edgeFactor
+    );
+  }
+  positions.needsUpdate = true;
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
 function buildRebarClusterGeo(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const offsets: Array<[number, number, number, number, number]> = [
@@ -136,12 +167,12 @@ export class BuildingDestructionSystem {
     this.intactInst.count = 0;
     this.group.add(this.intactInst);
 
-    const damagedGeo = new THREE.BoxGeometry(1, 1, 1);
+    const damagedGeo = buildFracturedMasonryGeometry();
     const damagedMat = new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      map: textures.alleyCobble,
-      roughness: 0.92,
-      metalness: 0.12,
+      color: '#d4d0c8',
+      map: textures.concrete,
+      roughness: 0.96,
+      metalness: 0.04,
     });
     this.disposables.push(damagedGeo, damagedMat);
     this.damagedInst = new THREE.InstancedMesh(damagedGeo, damagedMat, MAX_DAMAGED_CELLS);
@@ -338,27 +369,40 @@ export class BuildingDestructionSystem {
     let sampled = 0;
     this._raycaster.near = 0.001;
     this._raycaster.far = Math.max(w, h, d) * 2 + 10;
-    for (let iy = 0; iy < ny; iy++) {
-      for (let iz = 0; iz < nz; iz++) {
-        for (let ix = 0; ix < nx; ix++) {
-          const px = bounds.minX + (ix + 0.5) * (w / nx);
-          const py = bounds.minY + (iy + 0.5) * (h / ny);
-          const pz = bounds.minZ + (iz + 0.5) * (d / nz);
-          this._rayOrigin.set(px, py, pz);
-          this._rayDir.set(1, 0.00073, 0.00031).normalize();
-          this._raycaster.set(this._rayOrigin, this._rayDir);
-          this._intersectResults.length = 0;
-          this._raycaster.intersectObject(mesh, false, this._intersectResults);
-          let crossings = 0;
-          for (let hi = 0; hi < this._intersectResults.length; hi++) {
-            const crossing = this._intersectResults[hi];
-            if (instanceId !== undefined && crossing.instanceId !== instanceId) continue;
-            crossings++;
+
+    // Closed landmarks need both entry and exit intersections for parity sampling.
+    // FrontSide raycasts miss back faces from inside the mesh, which made the
+    // occupancy test fall back to a rectangular AABB and flatten pyramids/domes.
+    const sourceMaterials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const originalSides = sourceMaterials.map((material) => material.side);
+    for (const material of sourceMaterials) material.side = THREE.DoubleSide;
+    try {
+      for (let iy = 0; iy < ny; iy++) {
+        for (let iz = 0; iz < nz; iz++) {
+          for (let ix = 0; ix < nx; ix++) {
+            const px = bounds.minX + (ix + 0.5) * (w / nx);
+            const py = bounds.minY + (iy + 0.5) * (h / ny);
+            const pz = bounds.minZ + (iz + 0.5) * (d / nz);
+            this._rayOrigin.set(px, py, pz);
+            this._rayDir.set(1, 0.00073, 0.00031).normalize();
+            this._raycaster.set(this._rayOrigin, this._rayDir);
+            this._intersectResults.length = 0;
+            this._raycaster.intersectObject(mesh, false, this._intersectResults);
+            let crossings = 0;
+            for (let hi = 0; hi < this._intersectResults.length; hi++) {
+              const crossing = this._intersectResults[hi];
+              if (instanceId !== undefined && crossing.instanceId !== instanceId) continue;
+              crossings++;
+            }
+            sampled++;
+            if ((crossings & 1) === 1) occupied++;
+            else cells[(iy * nz + iz) * nx + ix] = 0;
           }
-          sampled++;
-          if ((crossings & 1) === 1) occupied++;
-          else cells[(iy * nz + iz) * nx + ix] = 0;
         }
+      }
+    } finally {
+      for (let i = 0; i < sourceMaterials.length; i++) {
+        sourceMaterials[i].side = originalSides[i];
       }
     }
     const occupancyRatio = sampled > 0 ? occupied / sampled : 1;
