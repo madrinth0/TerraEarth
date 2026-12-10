@@ -1182,13 +1182,14 @@ export function createInfiniteWorld(
     wx0: number,
     wz0: number,
     segs: number,
-    biome: InfiniteBiomeKind
-  ): { mesh: THREE.Mesh; geo: THREE.PlaneGeometry } {
-    // A consistent 28x28 grid keeps adjacent biome edges aligned and trims
-    // vertex work versus the old forced 32-42 segment meshes. Fine surface detail
-    // now comes from the PBR normal maps rather than extra terrain triangles.
-    void segs; // Retained in the signature so biome call sites stay self-documenting.
-    const denseSegs = 28;
+    biome: InfiniteBiomeKind,
+    detailScale = 1
+  ): { mesh: THREE.Mesh; geo: THREE.BufferGeometry } {
+    // Three geometry tiers: close terrain gets silhouette detail; medium/far
+    // chunks trade triangles for normal-map detail. Edge skirts hide T-junctions
+    // between adjacent tiers without forcing every streamed chunk to max density.
+    const densityFactor = detailScale >= 0.9 ? 0.86 : detailScale >= 0.7 ? 0.64 : 0.43;
+    const denseSegs = THREE.MathUtils.clamp(Math.round(segs * densityFactor), 14, 36);
     const geo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, denseSegs, denseSegs);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position as THREE.BufferAttribute;
@@ -1212,7 +1213,60 @@ export function createInfiniteWorld(
     }
 
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+    // Add downward skirts around all four chunk edges. They overlap lower LOD
+    // neighbours, preventing horizon cracks while retaining independently sized grids.
+    const baseIndex = geo.index ? Array.from(geo.index.array as ArrayLike<number>) : [];
+    const positionData = Array.from((geo.attributes.position as THREE.BufferAttribute).array as ArrayLike<number>);
+    const colorData = Array.from(colors);
+    const uvData = Array.from((geo.attributes.uv as THREE.BufferAttribute).array as ArrayLike<number>);
+    const skirtIndices: number[] = [];
+    const edgeEpsilon = 0.01;
+    const edges: Array<{ side: 'x' | 'z'; value: number; reverse: boolean }> = [
+      { side: 'z', value: -CHUNK_SIZE * 0.5, reverse: false },
+      { side: 'z', value: CHUNK_SIZE * 0.5, reverse: true },
+      { side: 'x', value: -CHUNK_SIZE * 0.5, reverse: true },
+      { side: 'x', value: CHUNK_SIZE * 0.5, reverse: false },
+    ];
+    const skirtDepth = biome === 'ocean' ? 36 : 22;
+    for (const edge of edges) {
+      const points: Array<{ index: number; along: number }> = [];
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const z = pos.getZ(i);
+        const edgeCoord = edge.side === 'x' ? x : z;
+        if (Math.abs(edgeCoord - edge.value) <= edgeEpsilon) {
+          points.push({ index: i, along: edge.side === 'x' ? z : x });
+        }
+      }
+      points.sort((a, b) => edge.reverse ? b.along - a.along : a.along - b.along);
+      const topIndices: number[] = [];
+      const bottomIndices: number[] = [];
+      for (const point of points) {
+        const i = point.index;
+        const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+        const c = i * 3, t = i * 2;
+        const top = positionData.length / 3;
+        positionData.push(x, y, z, x, y - skirtDepth, z);
+        const shade = 0.72;
+        colorData.push(colors[c], colors[c + 1], colors[c + 2], colors[c] * shade, colors[c + 1] * shade, colors[c + 2] * shade);
+        uvData.push(uv.getX(i), uv.getY(i), uv.getX(i), uv.getY(i) + skirtDepth / 42);
+        topIndices.push(top);
+        bottomIndices.push(top + 1);
+      }
+      for (let i = 0; i < topIndices.length - 1; i++) {
+        const a = topIndices[i], b = topIndices[i + 1], c = bottomIndices[i], d = bottomIndices[i + 1];
+        skirtIndices.push(a, c, b, b, c, d);
+      }
+    }
+    const oldVertexCount = pos.count;
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positionData, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colorData, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvData, 2));
+    geo.setIndex([...baseIndex, ...skirtIndices.map((index) => index + oldVertexCount)]);
     geo.computeVertexNormals();
+    geo.computeBoundingBox();
+    geo.computeBoundingSphere();
 
     const mat = biome === 'ocean' ? sharedMats.oceanFloor : sharedMats.seamlessTerrain;
     const mesh = new THREE.Mesh(geo, mat);
@@ -1337,7 +1391,7 @@ export function createInfiniteWorld(
     ) {
       const segs =
         biome === 'canyon' || biome === 'badlands-mesa' || biome === 'mountains' || biome === 'volcanic' ? 42 : 34;
-      const { mesh, geo } = buildHeightfieldMesh(wx0, wz0, segs, biome);
+      const { mesh, geo } = buildHeightfieldMesh(wx0, wz0, segs, biome, detailScale);
       disposableGeos.push(geo);
       cg.add(mesh);
       worldDetails.addGroundDetails(cg, { x: wx0, z: wz0, seed: chunkSeedBase + 1409, biome, size: CHUNK_SIZE, sampleHeight: sampleInfiniteGroundHeight, isClear: (x, z) => !isNearGlobalHighway(x, z, 12) });
