@@ -151,6 +151,8 @@ function makeBrushedMetal(
   return new THREE.MeshStandardMaterial({
     color,
     map: textures.metal,
+    normalMap: getProceduralNormalMap(textures.metal),
+    normalScale: new THREE.Vector2(0.22, 0.22),
     roughness,
     metalness,
   });
