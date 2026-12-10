@@ -348,13 +348,13 @@ export function createRealWorldVenue(
   if (placement.kind === 'ikea') {
     clearR = 40;
     const blueMat = new THREE.MeshStandardMaterial({
-      map: textures.corrugatedMetal,
+      map: textures.corrugatedMetal, normalMap: textures.corrugatedMetalNormal, normalScale: new THREE.Vector2(0.32, 0.32),
       color: '#0051ba',
       roughness: 0.52,
       metalness: 0.32,
     });
     const yellowMat = new THREE.MeshStandardMaterial({
-      map: textures.corrugatedMetal,
+      map: textures.corrugatedMetal, normalMap: textures.corrugatedMetalNormal, normalScale: new THREE.Vector2(0.32, 0.32),
       color: '#ffda1a',
       roughness: 0.44,
       metalness: 0.18,
@@ -416,8 +416,8 @@ export function createRealWorldVenue(
   } else if (placement.kind === 'tesco') {
     clearR = 36;
     const wallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#edf1f5', roughness: 0.72 });
-    const blueTrim = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#00539f', roughness: 0.45, metalness: 0.22 });
-    const redTrim = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#ee1c2e', roughness: 0.42, metalness: 0.18 });
+    const blueTrim = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, normalMap: textures.corrugatedMetalNormal, normalScale: new THREE.Vector2(0.32, 0.32), color: '#00539f', roughness: 0.45, metalness: 0.22 });
+    const redTrim = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, normalMap: textures.corrugatedMetalNormal, normalScale: new THREE.Vector2(0.32, 0.32), color: '#ee1c2e', roughness: 0.42, metalness: 0.18 });
 
     const store = new THREE.Mesh(new THREE.BoxGeometry(30, 8.8, 18), wallMat);
     store.position.set(0, 4.4, -6);
@@ -474,13 +474,13 @@ export function createRealWorldVenue(
   } else if (placement.kind === 'costco') {
     clearR = 40;
     const steelWall = new THREE.MeshStandardMaterial({
-      map: textures.corrugatedMetal,
+      map: textures.corrugatedMetal, normalMap: textures.corrugatedMetalNormal, normalScale: new THREE.Vector2(0.32, 0.32),
       color: '#d4dce4',
       roughness: 0.56,
       metalness: 0.38,
     });
-    const redMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#e31837', roughness: 0.42, metalness: 0.2 });
-    const navyMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#005daa', roughness: 0.45, metalness: 0.2 });
+    const redMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, normalMap: textures.corrugatedMetalNormal, normalScale: new THREE.Vector2(0.32, 0.32), color: '#e31837', roughness: 0.42, metalness: 0.2 });
+    const navyMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, normalMap: textures.corrugatedMetalNormal, normalScale: new THREE.Vector2(0.32, 0.32), color: '#005daa', roughness: 0.45, metalness: 0.2 });
 
     const warehouse = new THREE.Mesh(new THREE.BoxGeometry(36, 10.5, 22), steelWall);
     warehouse.position.set(0, 5.25, -7);
@@ -722,7 +722,7 @@ export function createRealWorldVenue(
       polygonOffsetUnits: -1,
     });
     const pillarMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#cbd5e1', roughness: 0.82 });
-    const blueSignTrim = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#1d4ed8', roughness: 0.42 });
+    const blueSignTrim = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, normalMap: textures.corrugatedMetalNormal, normalScale: new THREE.Vector2(0.32, 0.32), color: '#1d4ed8', roughness: 0.42 });
 
     const gW = 28;
     const gD = 22;
@@ -1108,7 +1108,7 @@ export function createRealWorldVenue(
     addPortal('shop', `Apple Flagship Store & Genius Bar${placement.cityTag ? ` (${placement.cityTag})` : ''}`, 0, 4.8);
   } else if (placement.kind === 'walmart') {
     clearR = 40;
-    const wmBlue = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#0071ce', roughness: 0.58 });
+    const wmBlue = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, normalMap: textures.corrugatedMetalNormal, normalScale: new THREE.Vector2(0.32, 0.32), color: '#0071ce', roughness: 0.58 });
     const wmGray = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#cbd5e1', roughness: 0.82 });
     const wmSpark = new THREE.MeshStandardMaterial({ color: '#ffc220', emissive: '#f59e0b', emissiveIntensity: 0.35 });
 
@@ -1151,7 +1151,7 @@ export function createRealWorldVenue(
   } else if (placement.kind === 'target') {
     clearR = 36;
     const tgtWhite = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#f8fafc', roughness: 0.78 });
-    const tgtRed = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#cc0000', roughness: 0.52 });
+    const tgtRed = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, normalMap: textures.corrugatedMetalNormal, normalScale: new THREE.Vector2(0.32, 0.32), color: '#cc0000', roughness: 0.52 });
 
     const box = new THREE.Mesh(new THREE.BoxGeometry(30, 9.8, 19), tgtWhite);
     box.position.set(0, 4.9, -6.0);
@@ -1629,7 +1629,7 @@ export function createRealWorldVenue(
     // 'diner' — Retro Chrome & Red Drive-Thru Burger Diner
     clearR = 24;
     const creamMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#fef3c7', roughness: 0.48 });
-    const redMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#dc2626', emissive: '#b91c1c', emissiveIntensity: 0.22, roughness: 0.42 });
+    const redMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, normalMap: textures.corrugatedMetalNormal, normalScale: new THREE.Vector2(0.32, 0.32), color: '#dc2626', emissive: '#b91c1c', emissiveIntensity: 0.22, roughness: 0.42 });
     const body = new THREE.Mesh(new THREE.BoxGeometry(16, 4.8, 10), creamMat);
     body.position.set(0, 2.4, -3.5);
     const roofBand = new THREE.Mesh(new THREE.BoxGeometry(16.5, 1.0, 10.5), redMat);
