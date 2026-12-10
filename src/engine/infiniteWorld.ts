@@ -6,6 +6,7 @@ import {
   buildDualLampGeo,
   buildSculptedCabinGeo,
   buildSculptedChassisGeo,
+  type RoadLaneSpec,
 } from './livingCity';
 import {
   createFireHydrantGeo,
@@ -66,7 +67,8 @@ export interface InfiniteWorldHandle {
     worldX: number,
     worldZ: number,
     activeHubId: DestinationId | null,
-    activeHubOrigin: [number, number] | null
+    activeHubOrigin: [number, number] | null,
+    activeHubRoads?: RoadLaneSpec[]
   ) => { biomeName: string; biomeKind: InfiniteBiomeKind; groundHeight: number };
   updateTraffic: (
     elapsed: number,
