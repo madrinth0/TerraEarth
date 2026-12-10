@@ -154,6 +154,14 @@ export interface ImperfectBuildingArchetypes {
   glassAtrium: THREE.BufferGeometry;
   /** Offset high-rise volumes with deep wraparound terrace plates */
   terraceTower: THREE.BufferGeometry;
+  /** Domed civic landmark with a columned drum, radial ribs and lantern. */
+  domedCivic: THREE.BufferGeometry;
+  /** Perimeter arcade with repeated deep arches, piers and a recessed upper loggia. */
+  arcadedMarket: THREE.BufferGeometry;
+  /** Dense timber-framed loft with exposed braces, gabled roof and projecting bays. */
+  timberLoft: THREE.BufferGeometry;
+  /** Four-wing courtyard block with a visible open central court and stepped roofline. */
+  courtyardBlock: THREE.BufferGeometry;
   dispose: () => void;
 }
 
@@ -549,6 +557,87 @@ export function createImperfectBuildingArchetypes(): ImperfectBuildingArchetypes
   const terraceTower = safeMergeGeometries(terraceTowerParts);
   terraceTowerParts.forEach((part) => part.dispose());
 
+  // Domed civic landmark: heavy plinth, columned drum, segmented dome and lantern.
+  const domeParts: THREE.BufferGeometry[] = [];
+  const domeBase = new THREE.BoxGeometry(0.96, 0.18, 0.96); domeBase.translate(0, 0.09, 0);
+  const domeDrum = new THREE.CylinderGeometry(0.37, 0.43, 0.38, 16, 2); domeDrum.translate(0, 0.37, 0);
+  const domeShell = new THREE.SphereGeometry(0.40, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.5);
+  domeShell.scale(1, 0.92, 1); domeShell.translate(0, 0.56, 0);
+  const domeLantern = new THREE.CylinderGeometry(0.10, 0.15, 0.12, 12); domeLantern.translate(0, 0.94, 0);
+  domeParts.push(domeBase, domeDrum, domeShell, domeLantern);
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    const col = new THREE.CylinderGeometry(0.022, 0.028, 0.34, 7);
+    col.position.set(Math.sin(a) * 0.39, 0.36, Math.cos(a) * 0.39);
+    domeParts.push(col);
+    const rib = new THREE.BoxGeometry(0.018, 0.32, 0.018);
+    rib.position.set(Math.sin(a) * 0.27, 0.72, Math.cos(a) * 0.27);
+    rib.rotation.y = a;
+    domeParts.push(rib);
+  }
+  const domedCivic = safeMergeGeometries(domeParts);
+  domeParts.forEach((part) => part.dispose());
+
+  // Arcaded market hall: deep ground-floor piers and individually modelled upper bays.
+  const arcadeParts: THREE.BufferGeometry[] = [];
+  const arcadeMass = new THREE.BoxGeometry(0.96, 0.78, 0.90); arcadeMass.translate(0, 0.39, 0);
+  arcadeParts.push(arcadeMass);
+  for (const x of [-0.39, -0.13, 0.13, 0.39]) {
+    for (const z of [-0.465, 0.465]) {
+      const pier = new THREE.BoxGeometry(0.075, 0.62, 0.075); pier.position.set(x, 0.31, z);
+      arcadeParts.push(pier);
+    }
+  }
+  for (const z of [-0.468, 0.468]) {
+    for (const x of [-0.26, 0, 0.26]) {
+      const arch = new THREE.TorusGeometry(0.105, 0.026, 6, 12, Math.PI);
+      arch.position.set(x, 0.60, z);
+      arcadeParts.push(arch);
+    }
+  }
+  const arcadeCornice = new THREE.BoxGeometry(1.04, 0.055, 0.98); arcadeCornice.translate(0, 0.82, 0);
+  arcadeParts.push(arcadeCornice);
+  const arcadedMarket = safeMergeGeometries(arcadeParts);
+  arcadeParts.forEach((part) => part.dispose());
+
+  // Timber loft: gabled roof, exposed corner posts, diagonal braces and projecting loading bay.
+  const timberParts: THREE.BufferGeometry[] = [];
+  const timberCore = new THREE.BoxGeometry(0.84, 0.70, 0.82); timberCore.translate(0, 0.35, 0);
+  const timberRoof = new THREE.ConeGeometry(0.72, 0.34, 4, 1); timberRoof.rotateY(Math.PI / 4); timberRoof.translate(0, 0.86, 0);
+  timberParts.push(timberCore, timberRoof);
+  for (const x of [-0.40, 0.40]) for (const z of [-0.40, 0.40]) {
+    const post = new THREE.BoxGeometry(0.055, 0.78, 0.055); post.position.set(x, 0.39, z);
+    timberParts.push(post);
+  }
+  for (const z of [-0.42, 0.42]) {
+    for (const x of [-0.25, 0.25]) {
+      const brace = new THREE.BoxGeometry(0.035, 0.46, 0.035);
+      brace.position.set(x, 0.38, z); brace.rotation.z = x < 0 ? -0.68 : 0.68;
+      timberParts.push(brace);
+    }
+  }
+  const loadingBay = new THREE.BoxGeometry(0.36, 0.24, 0.20); loadingBay.position.set(0.12, 0.48, 0.48);
+  timberParts.push(loadingBay);
+  const timberLoft = safeMergeGeometries(timberParts);
+  timberParts.forEach((part) => part.dispose());
+
+  // Courtyard block: four separated wings leave a real open void through the centre.
+  const courtParts: THREE.BufferGeometry[] = [];
+  const wings = [
+    [0, 0.34, -0.34, 0.96, 0.68, 0.28],
+    [0, 0.34, 0.34, 0.96, 0.68, 0.28],
+    [-0.34, 0.34, 0, 0.28, 0.68, 0.40],
+    [0.34, 0.34, 0, 0.28, 0.68, 0.40],
+  ];
+  for (const [x, y, z, sx, sy, sz] of wings) {
+    const wing = new THREE.BoxGeometry(sx, sy, sz); wing.position.set(x, y, z);
+    courtParts.push(wing);
+    const roof = new THREE.BoxGeometry(sx * 1.08, 0.045, sz * 1.08); roof.position.set(x, y + sy * 0.5 + 0.022, z);
+    courtParts.push(roof);
+  }
+  const courtyardBlock = safeMergeGeometries(courtParts);
+  courtParts.forEach((part) => part.dispose());
+
   return {
     chamferedTower,
     weatheredPodium,
@@ -563,6 +652,10 @@ export function createImperfectBuildingArchetypes(): ImperfectBuildingArchetypes
     gothicCivic,
     glassAtrium,
     terraceTower,
+    domedCivic,
+    arcadedMarket,
+    timberLoft,
+    courtyardBlock,
     dispose: () => {
       chamferedTower.dispose();
       weatheredPodium.dispose();
@@ -577,6 +670,10 @@ export function createImperfectBuildingArchetypes(): ImperfectBuildingArchetypes
       gothicCivic.dispose();
       glassAtrium.dispose();
       terraceTower.dispose();
+      domedCivic.dispose();
+      arcadedMarket.dispose();
+      timberLoft.dispose();
+      courtyardBlock.dispose();
     },
   };
 }
