@@ -1373,7 +1373,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
   earthGlobe.position.set(0, -1650, 0);
   earthGlobe.visible = false;
   group.add(earthGlobe);
-  rotatingCloudSpheres.push(earthClouds, earthHighClouds);
+  rotatingCloudSpheres.push(earthClouds);
 
   // Upgraded Orbital Research Station with rotating Centrifuge Habitat Ring & Beacon Lights
   const station = new THREE.Group();
