@@ -1182,6 +1182,10 @@ export function createCosmicSystem(): CosmicSystemHandle {
     { pos: [-34000, 52000, 26000], scale: 58000, tex: nebulaTexB },
     { pos: [14000, 96000, 38000], scale: 68000, tex: nebulaTexC },
     { pos: [-26000, 145000, -24000], scale: 72000, tex: nebulaTexA },
+    { pos: [-52000, 28500, -18000], scale: 36000, tex: nebulaTexC },
+    { pos: [54000, 72000, 42000], scale: 44000, tex: nebulaTexB },
+    { pos: [-18000, 116000, 52000], scale: 56000, tex: nebulaTexA },
+    { pos: [42000, 154000, -46000], scale: 62000, tex: nebulaTexC },
   ];
   for (const nd of nebDefs) {
     const spr = new THREE.Sprite(
@@ -1267,7 +1271,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
   group.add(sunMesh);
 
   // 2B. GPU-Instanced Spinning Solar System Asteroid Belt (180 perturbed rocky asteroids — 1 draw call!)
-  const ASTEROID_COUNT = 180;
+  const ASTEROID_COUNT = 320;
   const astGeo = perturbGeometryWatertight(new THREE.DodecahedronGeometry(95, 1), {
     amplitudeX: 28,
     amplitudeY: 22,
@@ -1291,8 +1295,11 @@ export function createCosmicSystem(): CosmicSystemHandle {
     astDummy.scale.set(s * (0.8 + astRand() * 0.5), s * (0.7 + astRand() * 0.4), s);
     astDummy.updateMatrix();
     asteroidBelt.setMatrixAt(i, astDummy.matrix);
+    const rockTint = new THREE.Color().setHSL(0.075 + astRand() * 0.055, 0.10 + astRand() * 0.14, 0.34 + astRand() * 0.22);
+    asteroidBelt.setColorAt(i, rockTint);
   }
   asteroidBelt.instanceMatrix.needsUpdate = true;
+  if (asteroidBelt.instanceColor) asteroidBelt.instanceColor.needsUpdate = true;
   asteroidBelt.frustumCulled = false;
   group.add(asteroidBelt);
 
@@ -1402,7 +1409,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
   const galaxyMeshes: THREE.Points[] = [];
   const localGalaxyAnchors: GalaxyAnchor[] = [];
   for (const gd of galaxyDefs) {
-    const pts = createSpiralGalaxyPoints(2400, gd.rad, gd.arms, gd.inner, gd.outer, spriteTex);
+    const pts = createSpiralGalaxyPoints(6400, gd.rad, gd.arms, gd.inner, gd.outer, spriteTex);
     pts.position.set(gd.pos[0], gd.pos[1], gd.pos[2]);
     pts.rotation.set(gd.tilt[0], gd.tilt[1], gd.tilt[2]);
     pts.frustumCulled = false;
@@ -1627,6 +1634,8 @@ export function createCosmicSystem(): CosmicSystemHandle {
 
     group.visible = y > 650 || landedPlanet !== 'earth';
     starField.position.copy(cameraPos);
+    nebulaGroup.rotation.y = elapsed * 0.00018;
+    nebulaGroup.rotation.x = Math.sin(elapsed * 0.00007) * 0.012;
     starMat.opacity = THREE.MathUtils.smoothstep(y, 650, 3800) * 0.94;
 
     const showOrbitalSpace = y > 2400 || landedPlanet !== 'earth';
