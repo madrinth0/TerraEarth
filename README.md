@@ -1,20 +1,18 @@
 # TerraEarth
 
-A little WebXR world to fly around in. Explore cities, landscapes, landmarks, planets and deep space, all in one place.
+A browser game where you can fly around a procedural Earth, visit cities, mess about in the countryside, and eventually head out into space. It's still a work in progress, so expect the odd weird bit.
 
 [**Play TerraEarth**](https://madrinth0.github.io/TerraEarth/)
 
-## What's in it
+## What can you do?
 
-- Procedural terrain and different biomes
-- Detailed cities, roads and real-world landmarks
-- Wildlife, traffic and crowds
-- Planets, stars, nebulae and other space stuff
-- VR support, including Meta Quest browsers
+- Fly around a streamed world with different biomes, roads, mountains and coastlines.
+- Visit detailed cities, landmarks and buildings.
+- Find wildlife, traffic and crowds going about their day.
+- Take off from Earth and explore planets, stars, galaxies and more.
+- Play on desktop or use a WebXR browser on a supported headset.
 
-It's still a work in progress, so expect things to change.
-
-## Running locally
+## Run it yourself
 
 You'll need Node.js and npm.
 
@@ -25,9 +23,9 @@ npm install
 npm run dev
 ```
 
-Open the local address Vite prints in your terminal.
+Vite will print the local address in your terminal.
 
-To make a production build:
+For a production build:
 
 ```bash
 npm run build
@@ -36,8 +34,8 @@ npm run preview
 
 ## VR
 
-Open the play link in a WebXR-compatible browser on your headset. VR needs a secure HTTPS connection and browser/device support.
+Open the Play link in a WebXR-compatible browser on your headset. VR needs HTTPS and browser/device support.
 
-## Project
+## Source
 
 [GitHub repository](https://github.com/madrinth0/TerraEarth)
