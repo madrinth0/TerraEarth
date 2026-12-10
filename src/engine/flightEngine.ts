@@ -74,6 +74,7 @@ import {
   syncUrbanShaderUniforms,
   type UrbanShaderUniforms,
 } from './urbanShader';
+import { applyVisualSurfaceOverhaul } from './visualSurfaceOverhaul';
 import { VrDialoguePanel } from './vrDialoguePanel';
 import { VrInteractiveMenu } from './vrMenu';
 import {
@@ -673,6 +674,9 @@ export class TerraFlightEngine {
     this.checkXrSupport();
     this.bindEvents();
 
+    // Apply the shared PBR finish after the initial world, wildlife and city systems exist.
+    applyVisualSurfaceOverhaul(this.scene, this.renderer.capabilities.getMaxAnisotropy());
+
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
     }
@@ -858,6 +862,7 @@ export class TerraFlightEngine {
     this.loadedHubOrigin = [dest.worldOrigin[0], dest.worldOrigin[1]];
     this.heroRoot.position.set(dest.worldOrigin[0], 0, dest.worldOrigin[1]);
     this.heroRoot.add(this.heroCity.group);
+    applyVisualSurfaceOverhaul(this.heroCity.group, this.renderer.capabilities.getMaxAnisotropy());
     this.crowdBehavior.bindCity(
       this.heroCity.crowdMetadata,
       this.heroCity.crowdAgents,
