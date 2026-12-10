@@ -478,8 +478,8 @@ function createPlanetaryRingTexture(tintHex: string, seed: number): THREE.Canvas
 
 /** Swirling Semi-Transparent Planetary Cloud Deck Texture */
 function createCloudLayerTexture(seed: number, tint = '#ffffff'): THREE.CanvasTexture {
-  const w = 1024;
-  const h = 512;
+  const w = 512;
+  const h = 256;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -593,8 +593,8 @@ function createProceduralPlanetTexture(spec: ProceduralPlanetSpec): THREE.Canvas
 function createPlanetTexture(
   kind: 'earth' | 'mars' | 'europa' | 'kepler' | 'titan' | 'moon'
 ): THREE.CanvasTexture {
-  const w = 512;
-  const h = 256;
+  const w = 1024;
+  const h = 512;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -734,15 +734,15 @@ function createNebulaCloudTexture(hexA: string, hexB: string): THREE.CanvasTextu
     const ry = 12 + rand() * 72;
     const alpha = 0.035 + rand() * 0.105;
     c.copy(cA).lerp(cB, rand());
-    const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(rx, ry));
     const rgb = `${Math.round(c.r * 255)},${Math.round(c.g * 255)},${Math.round(c.b * 255)}`;
-    grad.addColorStop(0, `rgba(${rgb},${alpha.toFixed(3)})`);
-    grad.addColorStop(0.46, `rgba(${rgb},${(alpha * 0.42).toFixed(3)})`);
-    grad.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate((rand() - 0.5) * 2.8);
     ctx.scale(1, ry / rx);
+    const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+    grad.addColorStop(0, `rgba(${rgb},${alpha.toFixed(3)})`);
+    grad.addColorStop(0.46, `rgba(${rgb},${(alpha * 0.42).toFixed(3)})`);
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.arc(0, 0, rx, 0, Math.PI * 2);
