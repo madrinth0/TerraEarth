@@ -74,7 +74,6 @@ import {
   syncUrbanShaderUniforms,
   type UrbanShaderUniforms,
 } from './urbanShader';
-import { applyVisualSurfaceOverhaul } from './visualSurfaceOverhaul';
 import { VrDialoguePanel } from './vrDialoguePanel';
 import { VrInteractiveMenu } from './vrMenu';
 import {
@@ -152,9 +151,9 @@ const PROFILE_SETTINGS: Record<
   { foveation: number; pixelRatioCap: number; cloudCount: number }
 > = {
   // Keep the standalone headset's render target conservative; foveation is already enabled at runtime.
-  'quest3-90hz': { foveation: 1.0, pixelRatioCap: 1.25, cloudCount: 72 },
-  balanced: { foveation: 0.4, pixelRatioCap: 1.85, cloudCount: 115 },
-  ultra: { foveation: 0.12, pixelRatioCap: 2.0, cloudCount: 160 },
+  'quest3-90hz': { foveation: 1.0, pixelRatioCap: 1.0, cloudCount: 48 },
+  balanced: { foveation: 0.55, pixelRatioCap: 1.35, cloudCount: 80 },
+  ultra: { foveation: 0.2, pixelRatioCap: 1.65, cloudCount: 120 },
 };
 
 function detectSoftwareWebGL(): boolean {
@@ -204,6 +203,15 @@ export class TerraFlightEngine {
   private crowdBehavior = new ProceduralCrowdBehavior();
   private crowdUpdateAccumulator = 0;
   private wildlifeUpdateAccumulator = 0;
+  private heroCityUpdateAccumulator = 0;
+  private trafficUpdateAccumulator = 0;
+  private worldEventsUpdateAccumulator = 0;
+  private portalScanAccumulator = 0;
+  private npcScanAccumulator = 0;
+  private cachedNearPortal: NearPortalInfo | null = null;
+  private cachedPortalDistance = 65;
+  private adaptiveQualityAccumulator = 0;
+  private adaptiveShadowsDisabled = false;
   private readonly sampleGroundHeightBound = (x: number, z: number) =>
     this.infiniteWorld.getGroundHeightAt(x, z);
   private readonly wildlifeCtx: WildlifeUpdateContext = {
@@ -430,7 +438,7 @@ export class TerraFlightEngine {
       Math.max(1, container.clientHeight)
     );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.xr.enabled = true;
     this.renderer.xr.setReferenceSpaceType('local-floor');
 
@@ -454,7 +462,7 @@ export class TerraFlightEngine {
     if (!this.isSoftwareGl) {
       const sun = this.atmosphere.sunLight;
       sun.castShadow = true;
-      const shadowSize = initialVr.profile === 'quest3-90hz' ? 512 : 1024;
+      const shadowSize = initialVr.profile === 'ultra' ? 768 : 512;
       sun.shadow.mapSize.set(shadowSize, shadowSize);
       sun.shadow.camera.left = -360; sun.shadow.camera.right = 360;
       sun.shadow.camera.top = 360; sun.shadow.camera.bottom = -360;
@@ -674,9 +682,6 @@ export class TerraFlightEngine {
     this.checkXrSupport();
     this.bindEvents();
 
-    // Apply the shared PBR finish after the initial world, wildlife and city systems exist.
-    applyVisualSurfaceOverhaul(this.scene, this.renderer.capabilities.getMaxAnisotropy());
-
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
     }
@@ -862,7 +867,12 @@ export class TerraFlightEngine {
     this.loadedHubOrigin = [dest.worldOrigin[0], dest.worldOrigin[1]];
     this.heroRoot.position.set(dest.worldOrigin[0], 0, dest.worldOrigin[1]);
     this.heroRoot.add(this.heroCity.group);
-    applyVisualSurfaceOverhaul(this.heroCity.group, this.renderer.capabilities.getMaxAnisotropy());
+    // City blocks contain thousands of architectural surfaces. Keep them out of the
+    // dynamic shadow-caster pass; terrain and selected world props still cast shadows.
+    this.heroCity.group.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (mesh.isMesh) mesh.castShadow = false;
+    });
     this.crowdBehavior.bindCity(
       this.heroCity.crowdMetadata,
       this.heroCity.crowdAgents,
@@ -1067,7 +1077,6 @@ export class TerraFlightEngine {
     this.activeInterior = type;
     this.activeBuildingLabel = nextLabel;
     this.interiorRoot.add(handle.group);
-    applyVisualSurfaceOverhaul(handle.group, this.renderer.capabilities.getMaxAnisotropy());
     this.interiorRoot.visible = true;
 
     const eyeH = this.getEffectiveEyeHeight(true);
@@ -1196,7 +1205,6 @@ export class TerraFlightEngine {
     this.landedPlanet = planetId;
     this.activeProceduralSpec = planetId === 'procedural' ? (proceduralSpec ?? null) : null;
     this.planetRoot.add(surface.group);
-    applyVisualSurfaceOverhaul(surface.group, this.renderer.capabilities.getMaxAnisotropy());
     this.planetRoot.visible = true;
     this.heroRoot.visible = false;
     this.infiniteWorld.group.visible = false;
@@ -3288,14 +3296,19 @@ export class TerraFlightEngine {
             this.loadedHubId,
             this.loadedHubOrigin
           );
-          this.infiniteWorld.updateTraffic(
-            elapsed,
-            simDt,
-            this._worldPos.x,
-            this._worldPos.z,
-            this.loadedHubId,
-            this.loadedHubOrigin
-          );
+          this.trafficUpdateAccumulator += simDt;
+          if (this.trafficUpdateAccumulator >= 1 / 12) {
+            const trafficDt = Math.min(this.trafficUpdateAccumulator, 0.12);
+            this.trafficUpdateAccumulator = 0;
+            this.infiniteWorld.updateTraffic(
+              elapsed,
+              trafficDt,
+              this._worldPos.x,
+              this._worldPos.z,
+              this.loadedHubId,
+              this.loadedHubOrigin
+            );
+          }
           const inHeroCore = nearest.distance < 1280;
           this.currentBiomeName = inHeroCore ? nearest.dest.name : chunkInfo.biomeName;
           const currentBiomeKind =
@@ -3325,51 +3338,48 @@ export class TerraFlightEngine {
                 currentBiomeKind
               );
             }
-            this.heroCity.update(elapsed, simDt, this._localHeroPos, true);
-
-            // Detect nearest walkable pedestrian NPC for interactive dialogue!
-            const snap = this.heroCity.getNearestNpc(this._localHeroPos, 6.2);
-            this.nearNpcSnapshot = snap;
-            if (snap) {
-              const persona = getNpcPersona(
-                this.loadedHubId ?? this.destination.id,
-                snap.npcId,
-                snap.archetype
-              );
-              this.nearNpcInfo = {
-                npcId: snap.npcId,
-                name: persona.name,
-                occupation: persona.occupation,
-                distance: Math.max(1, Math.round(snap.distance)),
-                mood: snap.mood,
-                wasBumped: snap.wasBumped,
-              };
-            } else {
-              this.nearNpcInfo = null;
+            this.heroCityUpdateAccumulator += simDt;
+            if (this.heroCityUpdateAccumulator >= 1 / 30) {
+              const cityDt = Math.min(this.heroCityUpdateAccumulator, 0.05);
+              this.heroCityUpdateAccumulator = 0;
+              this.heroCity.update(elapsed, cityDt, this._localHeroPos, true);
             }
 
-            if (this.activeDialogueSession) {
-              const stillClose = this.heroCity.getNearestNpc(this._localHeroPos, 16.0) !== null;
-              if (!stillClose) {
-                this.closeDialogue();
-              } else {
-                this.heroCity.setConversingNpc(
-                  this.activeDialogueSession.npcId,
-                  this._localHeroPos
+            // NPC proximity and dialogue queries are spatial scans; 10Hz is ample
+            // for interaction and avoids repeating the same search every render frame.
+            this.npcScanAccumulator += simDt;
+            if (this.npcScanAccumulator >= 0.1) {
+              this.npcScanAccumulator = 0;
+              const snap = this.heroCity.getNearestNpc(this._localHeroPos, 6.2);
+              this.nearNpcSnapshot = snap;
+              if (snap) {
+                const persona = getNpcPersona(
+                  this.loadedHubId ?? this.destination.id,
+                  snap.npcId,
+                  snap.archetype
                 );
-              }
-            }
-
-            for (const p of this.heroCity.portals) {
-              const dist = this._localHeroPos.distanceTo(p.position);
-              if (dist < bestPortalDist) {
-                bestPortalDist = dist;
-                bestPortal = {
-                  id: p.id,
-                  label: p.label,
-                  distance: Math.round(dist),
-                  seed: p.seed,
+                this.nearNpcInfo = {
+                  npcId: snap.npcId,
+                  name: persona.name,
+                  occupation: persona.occupation,
+                  distance: Math.max(1, Math.round(snap.distance)),
+                  mood: snap.mood,
+                  wasBumped: snap.wasBumped,
                 };
+              } else {
+                this.nearNpcInfo = null;
+              }
+
+              if (this.activeDialogueSession) {
+                const stillClose = this.heroCity.getNearestNpc(this._localHeroPos, 16.0) !== null;
+                if (!stillClose) {
+                  this.closeDialogue();
+                } else {
+                  this.heroCity.setConversingNpc(
+                    this.activeDialogueSession.npcId,
+                    this._localHeroPos
+                  );
+                }
               }
             }
           } else {
@@ -3384,19 +3394,34 @@ export class TerraFlightEngine {
             if (this.activeDialogueSession) this.closeDialogue();
           }
 
-          for (const wp of this.infiniteWorld.getActivePortals()) {
-            const dist = this._worldPos.distanceTo(wp.worldPos);
-            if (dist < bestPortalDist) {
-              bestPortalDist = dist;
-              bestPortal = {
-                id: wp.id,
-                label: wp.label,
-                distance: Math.round(dist),
-                seed: wp.seed,
-              };
+          // Portal lookup walks every active building entrance. Cache the nearest
+          // result briefly instead of scanning the full portal set on every frame.
+          this.portalScanAccumulator += simDt;
+          if (this.portalScanAccumulator >= 0.1) {
+            this.portalScanAccumulator = 0;
+            bestPortal = null;
+            bestPortalDist = 65;
+            if (this.heroCity && this.loadedHubOrigin) {
+              for (const p of this.heroCity.portals) {
+                const dist = this._localHeroPos.distanceTo(p.position);
+                if (dist < bestPortalDist) {
+                  bestPortalDist = dist;
+                  bestPortal = { id: p.id, label: p.label, distance: Math.round(dist), seed: p.seed };
+                }
+              }
             }
+            for (const wp of this.infiniteWorld.getActivePortals()) {
+              const dist = this._worldPos.distanceTo(wp.worldPos);
+              if (dist < bestPortalDist) {
+                bestPortalDist = dist;
+                bestPortal = { id: wp.id, label: wp.label, distance: Math.round(dist), seed: wp.seed };
+              }
+            }
+            this.cachedNearPortal = bestPortal;
+            this.cachedPortalDistance = bestPortalDist;
           }
-
+          bestPortal = this.cachedNearPortal;
+          bestPortalDist = this.cachedPortalDistance;
           this.nearPortal = this.gameMode === 'god-mode' ? null : bestPortal;
           if (this.gameMode !== 'god-mode' && bestPortal && bestPortalDist < 13 && this.doorCooldown <= 0) {
             this.enterInterior(bestPortal.id, bestPortal.seed ?? 1, bestPortal.label);
@@ -3464,9 +3489,14 @@ export class TerraFlightEngine {
           // 7. Dynamic World Events (Hot Air Balloons, Blimps, Airliners, Slewing Cranes, Fireworks & Flyby Crowd Reactions)
           const inUrbanZone =
             inHeroCore || currentBiomeKind === 'megacity' || currentBiomeKind === 'suburbs';
-          const worldReaction = this.worldEvents.update(
+          this.worldEventsUpdateAccumulator += simDt;
+          let worldReaction: ReturnType<WorldEventsHandle['update']> = null;
+          if (this.worldEventsUpdateAccumulator >= 1 / 20) {
+            const eventsDt = Math.min(this.worldEventsUpdateAccumulator, 0.08);
+            this.worldEventsUpdateAccumulator = 0;
+            worldReaction = this.worldEvents.update(
             elapsed,
-            simDt,
+            eventsDt,
             this._worldPos.x,
             this._worldPos.y,
             this._worldPos.z,
@@ -3480,7 +3510,8 @@ export class TerraFlightEngine {
               // Keep them out of canyons, deserts, forests, mountains, oceans and landmark terrain.
               return biome === 'suburbs' || biome === 'megacity';
             }
-          );
+            );
+          }
           if (worldReaction && this.heroCity && this.loadedHubOrigin) {
             this.crowdBehavior.applyExternalStimulus(this._localHeroPos, worldReaction);
             const reactNpc = this.heroCity.getNearestNpc(this._localHeroPos, 28);
@@ -3618,6 +3649,38 @@ export class TerraFlightEngine {
       this.currentFps = Math.round(this.fpsFrames / this.fpsAccum);
       this.fpsFrames = 0;
       this.fpsAccum = 0;
+    }
+
+    // Automatic quality governor: trade resolution and shadow cost before the city
+    // becomes unplayable. It changes quality slowly to avoid visible oscillation.
+    this.adaptiveQualityAccumulator += dt;
+    if (this.adaptiveQualityAccumulator >= 1.5) {
+      this.adaptiveQualityAccumulator = 0;
+      const profile = PROFILE_SETTINGS[this.vrConfig.profile];
+      const minRatio = this.xrSession ? 0.75 : 0.7;
+      const currentRatio = this.renderer.getPixelRatio();
+      if (this.currentFps < 27) {
+        if (currentRatio > minRatio + 0.02) {
+          this.renderer.setPixelRatio(Math.max(minRatio, currentRatio * 0.84));
+          this.updateResolutionUniform();
+        }
+        if (!this.adaptiveShadowsDisabled && this.renderer.shadowMap.enabled) {
+          this.renderer.shadowMap.enabled = false;
+          this.adaptiveShadowsDisabled = true;
+        }
+        if (this.xrSession && typeof this.renderer.xr.setFoveation === 'function') {
+          this.renderer.xr.setFoveation(1.0);
+        }
+      } else if (this.currentFps > 48) {
+        if (currentRatio < profile.pixelRatioCap - 0.02 && !this.xrSession) {
+          this.renderer.setPixelRatio(Math.min(profile.pixelRatioCap, currentRatio + 0.08));
+          this.updateResolutionUniform();
+        }
+        if (this.adaptiveShadowsDisabled && !this.isSoftwareGl) {
+          this.renderer.shadowMap.enabled = true;
+          this.adaptiveShadowsDisabled = false;
+        }
+      }
     }
 
     this.telemetryAccum += dt;
