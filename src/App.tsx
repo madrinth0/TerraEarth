@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { FlightHUD } from './components/FlightHUD';
 import { DESTINATIONS } from './data/destinations';
 import { TIME_OF_DAY_PRESETS } from './engine/atmosphere';
@@ -8,6 +8,7 @@ import type {
   AtmosphereConfig,
   CosmicRealm,
   DestinationConfig,
+  FlightBookmark,
   FlightTelemetry,
   GameMode,
   GodModeConfig,
@@ -113,6 +114,28 @@ const INITIAL_TELEMETRY: FlightTelemetry = {
 
 const FAVORITES_KEY = 'terraflight:favorites';
 const PREFS_KEY = 'terraflight:prefs';
+const BOOKMARKS_KEY = 'terraflight:bookmarks';
+
+function loadSavedBookmarks(): FlightBookmark[] {
+  try {
+    const raw = window.localStorage.getItem(BOOKMARKS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter(
+          (b): b is FlightBookmark =>
+            Boolean(b) &&
+            typeof b.id === 'string' &&
+            typeof b.name === 'string' &&
+            typeof b.worldX === 'number' &&
+            typeof b.worldY === 'number' &&
+            typeof b.worldZ === 'number'
+        )
+      : [];
+  } catch {
+    return [];
+  }
+}
 
 function loadSavedFavorites(): string[] {
   try {
@@ -143,6 +166,7 @@ export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<TerraFlightEngine | null>(null);
   const initialPrefsRef = useRef(loadSavedPrefs());
+  const photoTimerRef = useRef<number | null>(null);
 
   const [destination, setDestination] = useState<DestinationConfig>(DESTINATIONS[0]);
   const [gameMode, setGameMode] = useState<GameMode>('free-flight');
@@ -161,6 +185,7 @@ export default function App() {
   const [vrNotice, setVrNotice] = useState<string | null>(null);
   const [photoNotice, setPhotoNotice] = useState<string | null>(null);
   const [favoriteIds, setFavoriteIds] = useState<string[]>(loadSavedFavorites);
+  const [bookmarks, setBookmarks] = useState<FlightBookmark[]>(loadSavedBookmarks);
 
   useEffect(() => {
     const container = canvasMountRef.current;
@@ -197,6 +222,10 @@ export default function App() {
     engineRef.current = engine;
 
     return () => {
+      if (photoTimerRef.current !== null) {
+        window.clearTimeout(photoTimerRef.current);
+        photoTimerRef.current = null;
+      }
       engine.dispose();
       engineRef.current = null;
     };
@@ -209,6 +238,14 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [favoriteIds]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(bookmarks));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [bookmarks]);
 
   useEffect(() => {
     try {
@@ -272,10 +309,13 @@ export default function App() {
   }, []);
 
   const handleCapturePhoto = useCallback(() => {
+    if (photoTimerRef.current !== null) {
+      window.clearTimeout(photoTimerRef.current);
+    }
     const dataUrl = engineRef.current?.captureScreenshot();
     if (!dataUrl) {
       setPhotoNotice('Unable to capture screenshot right now.');
-      window.setTimeout(() => setPhotoNotice(null), 2600);
+      photoTimerRef.current = window.setTimeout(() => setPhotoNotice(null), 2600);
       return;
     }
     const slug = destination.id.replace(/[^a-z0-9-]/gi, '-').toLowerCase();
@@ -286,7 +326,7 @@ export default function App() {
     link.click();
     document.body.removeChild(link);
     setPhotoNotice(`Saved snapshot of ${destination.name}`);
-    window.setTimeout(() => setPhotoNotice(null), 2600);
+    photoTimerRef.current = window.setTimeout(() => setPhotoNotice(null), 2600);
   }, [destination.id, destination.name]);
 
   const handleChangeGameMode = useCallback((mode: GameMode) => {
@@ -369,6 +409,24 @@ export default function App() {
     engineRef.current?.closeDialogue();
   }, []);
 
+  const handleTogglePause = useCallback(() => {
+    engineRef.current?.togglePaused();
+  }, []);
+
+  const handleSaveBookmark = useCallback((customName?: string) => {
+    const snap = engineRef.current?.getCurrentBookmarkSnapshot(customName);
+    if (!snap) return;
+    setBookmarks((prev) => [snap, ...prev].slice(0, 24));
+  }, []);
+
+  const handleDeleteBookmark = useCallback((id: string) => {
+    setBookmarks((prev) => prev.filter((b) => b.id !== id));
+  }, []);
+
+  const handleWarpBookmark = useCallback((bm: FlightBookmark) => {
+    engineRef.current?.warpToBookmark(bm);
+  }, []);
+
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#070b14]">
       <div
@@ -388,11 +446,16 @@ export default function App() {
         vrNotice={vrNotice}
         photoNotice={photoNotice}
         favoriteIds={favoriteIds}
+        bookmarks={bookmarks}
         onSelectDestination={handleSelectDestination}
         onRandomCity={handleRandomCity}
         onToggleFavorite={handleToggleFavorite}
         onJumpCoordinates={handleJumpCoordinates}
         onCapturePhoto={handleCapturePhoto}
+        onTogglePause={handleTogglePause}
+        onSaveBookmark={handleSaveBookmark}
+        onDeleteBookmark={handleDeleteBookmark}
+        onWarpBookmark={handleWarpBookmark}
         onChangeGameMode={handleChangeGameMode}
         onChangeGodConfig={handleChangeGodConfig}
         onRebuildWorld={handleRebuildWorld}
