@@ -2536,7 +2536,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
             const distSq = dx * dx + dz * dz;
             if (distSq > 34 * 34) continue;
             prey.fleeTimer = Math.max(prey.fleeTimer, 2.4);
-            prey.targetHeading = Math.atan2(dx, dz);
+            prey.targetHeading = Math.atan2(-dx, -dz);
             predator.huntTimer = Math.max(predator.huntTimer, 1.8);
             predator.targetHeading = Math.atan2(dx, dz);
             break;
