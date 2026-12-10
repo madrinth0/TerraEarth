@@ -554,6 +554,7 @@ export function createInfiniteWorld(
   group.name = 'InfiniteProceduralWorld';
   // The active prebuilt city controls a density fade in the streamed fringe, so the two city systems overlap visually rather than ending at a hard radius.
   let activeHubBlendOrigin: [number, number] | null = null;
+  let activeCityRoads: RoadLaneSpec[] = [];
 
   const archetypes = createImperfectBuildingArchetypes();
   const organicTrees = createOrganicTreeGeometries();
@@ -3015,8 +3016,10 @@ export function createInfiniteWorld(
     worldX: number,
     worldZ: number,
     activeHubId: DestinationId | null,
-    activeHubOrigin: [number, number] | null
+    activeHubOrigin: [number, number] | null,
+    activeHubRoads: RoadLaneSpec[] = []
   ) => {
+    activeCityRoads = activeHubRoads;
     const isNaturalTerrainHub =
       activeHubId === 'grand-canyon' ||
       activeHubId === 'swiss-alps' ||
