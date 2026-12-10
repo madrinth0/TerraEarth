@@ -1067,6 +1067,7 @@ export class TerraFlightEngine {
     this.activeInterior = type;
     this.activeBuildingLabel = nextLabel;
     this.interiorRoot.add(handle.group);
+    applyVisualSurfaceOverhaul(handle.group, this.renderer.capabilities.getMaxAnisotropy());
     this.interiorRoot.visible = true;
 
     const eyeH = this.getEffectiveEyeHeight(true);
@@ -1195,6 +1196,7 @@ export class TerraFlightEngine {
     this.landedPlanet = planetId;
     this.activeProceduralSpec = planetId === 'procedural' ? (proceduralSpec ?? null) : null;
     this.planetRoot.add(surface.group);
+    applyVisualSurfaceOverhaul(surface.group, this.renderer.capabilities.getMaxAnisotropy());
     this.planetRoot.visible = true;
     this.heroRoot.visible = false;
     this.infiniteWorld.group.visible = false;
