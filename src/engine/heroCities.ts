@@ -2207,7 +2207,7 @@ function populateExpandedUrbanDistrict(
   const shaftMat = makeUrbanMat(config.baseColor, uniforms, { roughness: 0.78, metalness: 0.12, style: 0.52, map: textures.stuccoWall, normalMap: textures.stuccoWallNormal, facadeWindows: false });
   const artDecoMat = makeUrbanMat('#b9ad9b', uniforms, { roughness: 0.88, metalness: 0.04, style: 0.24, map: textures.sandstone, normalMap: textures.sandstoneNormal });
   const villaMat = makeUrbanMat('#c8b99f', uniforms, { roughness: 0.92, metalness: 0.01, style: 0.73, map: textures.stuccoWall, normalMap: textures.concreteNormal });
-  const brickMat = makeUrbanMat('#b56e57', uniforms, { roughness: 0.78, metalness: 0.06, style: 0.12, map: textures.brick });
+  const brickMat = makeUrbanMat('#b56e57', uniforms, { roughness: 0.78, metalness: 0.06, style: 0.12, map: textures.brick, normalMap: getProceduralNormalMap(textures.brick), normalScale: new THREE.Vector2(0.22, 0.22) });
   const warehouseMat = makeMetalMat(textures, '#7d8a99', 0.45, 0.62);
   const mechMat = makeMetalMat(textures, '#5c6878', 0.4, 0.72);
 
