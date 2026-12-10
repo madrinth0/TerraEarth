@@ -2039,7 +2039,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
         restDuration: 0,
         drinkTimer: 28 + (i % 17) * 2.7,
         drinkDuration: 0,
-        scale: 0.84 + (i % 6) * 0.065;
+        scale: 0.84 + (i % 6) * 0.065,
         coatTint: new THREE.Color('#9c6b43'),
         legTint: new THREE.Color('#704c2f'),
         active: false,
