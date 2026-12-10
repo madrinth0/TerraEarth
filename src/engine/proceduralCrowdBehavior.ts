@@ -386,6 +386,9 @@ export class ProceduralCrowdBehavior {
   private aStarClosed = new Uint8Array(0);
   private aStarOpen = new Int32Array(0);
   private readonly spatialGrid = new Map<number, number[]>();
+  // Keep the cell arrays alive between frames instead of allocating a fresh
+  // bucket for every occupied cell on every crowd update.
+  private readonly spatialGridBuckets: number[][] = [];
   private readonly _tmpSample: BuildingDensitySample = {
     density: 0,
     avgHeight: 0,
@@ -496,6 +499,7 @@ export class ProceduralCrowdBehavior {
     this.moodCountsRef = null;
     this.onMoodChanged = null;
     this.spatialGrid.clear();
+    this.spatialGridBuckets.length = 0;
     for (let i = 0; i < this.groups.length; i++) {
       this.groups[i].active = false;
       this.groups[i].members.length = 0;
@@ -1190,7 +1194,12 @@ export class ProceduralCrowdBehavior {
     }
 
     // 2. Build fast spatial hash grid for O(1) neighbor social-force & emergent group queries
-    this.spatialGrid.clear();
+    // Reuse occupied-cell arrays across frames. Clearing the map here used
+    // to throw away every bucket and allocate them again during busy city scenes.
+    for (let i = 0; i < this.spatialGridBuckets.length; i++) {
+      this.spatialGridBuckets[i].length = 0;
+    }
+    this.spatialGridBuckets.length = 0;
     const CELL = 4.5;
     const hashCell = (cx: number, cz: number) => ((cx + 2048) << 12) ^ (cz + 2048);
     for (let i = 0; i < pedN; i++) {
@@ -1202,6 +1211,7 @@ export class ProceduralCrowdBehavior {
         bucket = [];
         this.spatialGrid.set(k, bucket);
       }
+      if (bucket.length === 0) this.spatialGridBuckets.push(bucket);
       bucket.push(i);
     }
 
