@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { InteriorArchetype } from '../types';
 import type { StreetPortal } from './interiors';
-import type { ProceduralTextureBundle } from './proceduralTextures';
+import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
 import { applyUrbanFidelityShader, type UrbanShaderUniforms } from './urbanShader';
 
 export interface StructuralEnvelope {
@@ -127,11 +127,12 @@ export function createStrutBetween(
 function makeEngineeredMat(
   color: string,
   uniforms: UrbanShaderUniforms,
-  opts?: { roughness?: number; metalness?: number; style?: number; map?: THREE.Texture }
+  opts?: { roughness?: number; metalness?: number; style?: number; map?: THREE.Texture; normalMap?: THREE.Texture }
 ): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color,
     map: opts?.map ?? null,
+    normalMap: opts?.normalMap ?? getProceduralNormalMap(opts?.map),
     roughness: opts?.roughness ?? 0.84,
     metalness: opts?.metalness ?? 0.14,
   });
