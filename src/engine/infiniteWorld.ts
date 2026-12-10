@@ -331,10 +331,10 @@ export function sampleInfiniteBiome(worldX: number, worldZ: number): InfiniteBio
     const dz = Math.abs(worldZ - d.worldOrigin[1]);
     if (dx > 2250 || dz > 2250) continue;
     const dist = Math.hypot(dx, dz);
-    if (dist < HERO_CITY_CORE_RADIUS) return 'suburbs';
-    if (dist < 1800) return 'megacity';
-    if (dist < 2200) return 'suburbs';
-    if (dist < 2450) return 'farmland';
+    if (dist < HERO_CITY_CORE_RADIUS) return 'megacity';
+    if (dist < 1780) return 'megacity';
+    if (dist < 2220) return 'suburbs';
+    if (dist < 2520) return 'farmland';
   }
 
   // Infinite deterministic 24-biome climate + geology noise!
@@ -1364,7 +1364,7 @@ export function createInfiniteWorld(
       : Number.POSITIVE_INFINITY;
     // Prebuilt districts taper into the streamed city over a kilometre instead of meeting it as a hard procedural seam.
     const hubTransitionWeight = activeHubBlendOrigin
-      ? THREE.MathUtils.smoothstep(hubDistance, HERO_CITY_CORE_RADIUS, HERO_CITY_CORE_RADIUS + 1000)
+      ? 1 - THREE.MathUtils.smoothstep(hubDistance, HERO_CITY_CORE_RADIUS, HERO_CITY_CORE_RADIUS + 1000)
       : 1;
     const rand = chunkRand(cx, cz, 19);
     const cg = new THREE.Group();
