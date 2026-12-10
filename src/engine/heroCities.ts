@@ -109,11 +109,13 @@ function mulberry32(seed: number): () => number {
 function makeUrbanMat(
   color: string,
   uniforms: UrbanShaderUniforms,
-  opts?: { roughness?: number; metalness?: number; style?: number; map?: THREE.Texture }
+  opts?: { roughness?: number; metalness?: number; style?: number; map?: THREE.Texture; normalMap?: THREE.Texture }
 ): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color,
     map: opts?.map ?? null,
+    normalMap: opts?.normalMap ?? null,
+    normalScale: opts?.normalMap ? new THREE.Vector2(0.2, 0.2) : new THREE.Vector2(1, 1),
     roughness: opts?.roughness ?? 0.84,
     metalness: opts?.metalness ?? 0.14,
   });
@@ -188,7 +190,7 @@ function addGrassPark(
   const border = new THREE.Mesh(
     new THREE.BoxGeometry(opts.width + 6, 0.04, opts.depth + 6),
     new THREE.MeshStandardMaterial({
-      map: textures.concrete,
+      map: textures.concrete, normalMap: textures.concreteNormal,
       color: '#9ca3af',
       roughness: 0.88,
       polygonOffset: true,
@@ -806,7 +808,7 @@ function addAvenueRoadGrid(
   const groundRoads = roads.filter((r) => (r.y ?? 0) < 2);
   // Layer 7: Raised sidewalks top at y = baseY + 0.16m
   const sidewalkMat = new THREE.MeshStandardMaterial({
-    map: textures.concrete,
+    map: textures.concrete, normalMap: textures.concreteNormal,
     color: '#88909a',
     roughness: 0.88,
     metalness: 0.04,
@@ -1262,7 +1264,7 @@ function createChryslerBuilding(
 function createStatueOfLiberty(textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
   const stoneMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#cfc5b4', roughness: 0.82 });
-  const graniteMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#9a9489', roughness: 0.86 });
+  const graniteMat = new THREE.MeshStandardMaterial({ map: textures.concrete, normalMap: textures.concreteNormal, color: '#9a9489', roughness: 0.86 });
   // Smooth oxidized verdigris copper patina (NO metal diamond-grid texture!)
   const copperMat = new THREE.MeshStandardMaterial({
     color: '#67b09a',
@@ -1704,7 +1706,7 @@ function createTowerBridge(uniforms: UrbanShaderUniforms, textures: ProceduralTe
 function createLondonEye(textures: ProceduralTextureBundle): { group: THREE.Group; wheel: THREE.Group } {
   const group = new THREE.Group();
   const steelMat = makeMetalMat(textures, '#e2e8f0', 0.22, 0.9);
-  const concreteMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#94a3b8', roughness: 0.85 });
+  const concreteMat = new THREE.MeshStandardMaterial({ map: textures.concrete, normalMap: textures.concreteNormal, color: '#94a3b8', roughness: 0.85 });
   const glassMat = new THREE.MeshPhysicalMaterial({ color: '#a5d8ff', roughness: 0.1, metalness: 0.35, clearcoat: 1 });
 
   // Grounded concrete riverfront abutment + EXACT connected A-frame steel legs & backstay tension cables!
@@ -2155,7 +2157,7 @@ function populateExpandedUrbanDistrict(
   // Chamfered settled towers, weathered colonnade podiums, gabled brownstones, sawtooth factories, & rooftop clutter!
   const archetypes = createImperfectBuildingArchetypes();
 
-  const podiumMat = makeUrbanMat('#7a828c', uniforms, { roughness: 0.68, metalness: 0.16, style: 0.22, map: textures.concrete });
+  const podiumMat = makeUrbanMat('#7a828c', uniforms, { roughness: 0.68, metalness: 0.16, style: 0.22, map: textures.concrete, normalMap: textures.concreteNormal });
   const shaftMat = makeUrbanMat(config.baseColor, uniforms, { roughness: 0.5, metalness: 0.34, style: 0.52 });
   const brickMat = makeUrbanMat('#b56e57', uniforms, { roughness: 0.78, metalness: 0.06, style: 0.12, map: textures.brick });
   const warehouseMat = makeMetalMat(textures, '#7d8a99', 0.45, 0.62);
@@ -2414,7 +2416,7 @@ function createGrandCanyonTerrain(
   // Structurally Grounded Horseshoe Glass Skywalk anchored directly into the high solid east rim cliff!
   const skywalk = new THREE.Group();
   const steelMat = makeMetalMat(textures, '#cbd5e1', 0.25, 0.88);
-  const concreteMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#9ca3af', roughness: 0.85 });
+  const concreteMat = new THREE.MeshStandardMaterial({ map: textures.concrete, normalMap: textures.concreteNormal, color: '#9ca3af', roughness: 0.85 });
   const rimX = 335;
   const rimZ = 45;
   const rimY = getGrandCanyonHeightAt(rimX, rimZ);
@@ -3393,7 +3395,7 @@ export function buildHeroCity(
       monument.add(t1, t2, obsRing, spire);
     } else {
       // 'nordic-harbor' | 'tropical-coastal'
-      const stoneMat = makeUrbanMat('#e2e8f0', uniforms, { roughness: 0.82, map: textures.concrete });
+      const stoneMat = makeUrbanMat('#e2e8f0', uniforms, { roughness: 0.82, map: textures.concrete, normalMap: textures.concreteNormal });
       const sail1 = new THREE.Mesh(new THREE.ConeGeometry(24, 58, 5), stoneMat);
       sail1.position.set(-10, 29, 0);
       sail1.rotation.z = -0.18;

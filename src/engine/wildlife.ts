@@ -503,6 +503,7 @@ interface LandAnimalAgent {
   speed: number;
   walkPhase: number;
   grazeTimer: number;
+  fleeTimer: number;
   scale: number;
   coatTint: THREE.Color;
   legTint: THREE.Color;
@@ -1955,6 +1956,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
         speed: 1.8 + (i % 6) * 0.45,
         walkPhase: i * 0.83,
         grazeTimer: 1.2 + (i % 7) * 0.65,
+        fleeTimer: 0,
         scale: 0.84 + (i % 6) * 0.065,
         coatTint: new THREE.Color('#9c6b43'),
         legTint: new THREE.Color('#704c2f'),
@@ -2050,7 +2052,9 @@ export class WildlifeManager implements WildlifeSystemHandle {
     const px = ctx.playerPos.x;
     const pz = ctx.playerPos.z;
 
-    if (!agent.active || Math.hypot(agent.x - px, agent.z - pz) > maxDistFromPlayer) {
+    const playerDx = agent.x - px;
+    const playerDz = agent.z - pz;
+    if (!agent.active || playerDx * playerDx + playerDz * playerDz > maxDistFromPlayer * maxDistFromPlayer) {
       agent.active = false;
       for (let attempt = 0; attempt < 5; attempt++) {
         const ang = (idx * 2.39996 + attempt * 1.0472 + ctx.elapsed * 0.04) % (Math.PI * 2);
@@ -2077,10 +2081,12 @@ export class WildlifeManager implements WildlifeSystemHandle {
     const lookDist = rule.lookAheadDistance;
     const probeX = agent.x + Math.sin(agent.heading) * lookDist;
     const probeZ = agent.z + Math.cos(agent.heading) * lookDist;
-    const distFromHome = Math.hypot(agent.x - agent.homeX, agent.z - agent.homeZ);
+    const homeDx = agent.x - agent.homeX;
+    const homeDz = agent.z - agent.homeZ;
+    const distFromHomeSq = homeDx * homeDx + homeDz * homeDz;
 
     if (
-      distFromHome > rule.territoryRadius ||
+      distFromHomeSq > rule.territoryRadius * rule.territoryRadius ||
       !this.isPointInsideHabitat(agent.species, probeX, probeZ, ctx, false)
     ) {
       const homeAngle = Math.atan2(agent.homeX - agent.x, agent.homeZ - agent.z);
@@ -2469,24 +2475,69 @@ export class WildlifeManager implements WildlifeSystemHandle {
           a.grazeTimer = 2.4 + ((i * 1.7) % 5.4);
           a.targetHeading = a.heading + Math.sin(elapsed + i * 3.1) * 1.35;
         }
-        const grazing = a.grazeTimer < 1.35;
+
+        // Low, close flybys startle nearby wildlife. Animals turn away and briefly
+        // accelerate, while distant animals continue their normal habitat behaviour.
+        const playerDx = a.x - px;
+        const playerDz = a.z - pz;
+        const playerDistSq = playerDx * playerDx + playerDz * playerDz;
+        if (playerPos.y < 24 && playerDistSq < 18 * 18 && a.species !== 'crocodile') {
+          a.fleeTimer = Math.max(a.fleeTimer, 1.65);
+          a.targetHeading = Math.atan2(playerDx, playerDz);
+        }
+        a.fleeTimer = Math.max(0, a.fleeTimer - dt);
+        const fleeing = a.fleeTimer > 0;
+        const grazing = a.grazeTimer < 1.35 && !fleeing;
+
+        // Small local herds form naturally for herd animals. The fixed six-agent
+        // neighbourhood avoids an all-to-all scan over the full wildlife population.
+        const isHerdAnimal =
+          a.species === 'deer' ||
+          a.species === 'zebra' ||
+          a.species === 'bison' ||
+          a.species === 'elephant' ||
+          a.species === 'giraffe';
+        if (isHerdAnimal && !fleeing) {
+          const herdStart = Math.floor(i / 6) * 6;
+          let herdX = 0;
+          let herdZ = 0;
+          let herdCount = 0;
+          for (let h = herdStart; h < Math.min(this.LAND_COUNT, herdStart + 6); h++) {
+            if (h === i) continue;
+            const peer = this.landAnimals[h];
+            if (!peer.active || peer.species !== a.species) continue;
+            const hx = peer.x - a.x;
+            const hz = peer.z - a.z;
+            if (hx * hx + hz * hz > 44 * 44) continue;
+            herdX += peer.x;
+            herdZ += peer.z;
+            herdCount++;
+          }
+          if (herdCount > 0) {
+            const herdHeading = Math.atan2(herdX / herdCount - a.x, herdZ / herdCount - a.z);
+            a.targetHeading += wrapAngleDiff(herdHeading, a.targetHeading) * 0.18;
+          }
+        }
 
         if (!grazing) {
-          const distFromHome = Math.hypot(a.x - a.homeX, a.z - a.homeZ);
+          const homeDx = a.x - a.homeX;
+          const homeDz = a.z - a.homeZ;
+          const distFromHomeSq = homeDx * homeDx + homeDz * homeDz;
           const lookX = a.x + Math.sin(a.heading) * rule.lookAheadDistance;
           const lookZ = a.z + Math.cos(a.heading) * rule.lookAheadDistance;
 
           if (
-            distFromHome > rule.territoryRadius ||
+            (!fleeing && distFromHomeSq > rule.territoryRadius * rule.territoryRadius) ||
             !this.isPointInsideHabitat(a.species, lookX, lookZ, ctx, true)
           ) {
-            a.targetHeading = Math.atan2(a.homeX - a.x, a.homeZ - a.z);
+            if (!fleeing) a.targetHeading = Math.atan2(a.homeX - a.x, a.homeZ - a.z);
           }
 
           const turnDelta = wrapAngleDiff(a.targetHeading, a.heading);
-          a.heading += turnDelta * Math.min(1, dt * 2.4);
+          a.heading += turnDelta * Math.min(1, dt * (fleeing ? 4.2 : 2.4));
 
-          const speedMult = a.species === 'penguin' || a.species === 'crocodile' ? 0.45 : a.species === 'elephant' ? 0.7 : 1.0;
+          const baseSpeedMult = a.species === 'penguin' || a.species === 'crocodile' ? 0.45 : a.species === 'elephant' ? 0.7 : 1.0;
+          const speedMult = fleeing ? Math.max(1.35, baseSpeedMult * 1.8) : baseSpeedMult;
           const nx = a.x + Math.sin(a.heading) * a.speed * speedMult * dt;
           const nz = a.z + Math.cos(a.heading) * a.speed * speedMult * dt;
           if (this.isPointInsideHabitat(a.species, nx, nz, ctx, true)) {
