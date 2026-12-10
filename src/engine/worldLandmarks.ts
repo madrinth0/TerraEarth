@@ -5,7 +5,7 @@ import {
   createOrganicTreeGeometries,
   perturbGeometryWatertight,
 } from './organicGeometry';
-import type { ProceduralTextureBundle } from './proceduralTextures';
+import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
 import { applyUrbanFidelityShader, type UrbanShaderUniforms } from './urbanShader';
 
 function makeUrbanMat(
@@ -16,7 +16,7 @@ function makeUrbanMat(
   const mat = new THREE.MeshStandardMaterial({
     color,
     map: opts?.map ?? null,
-    normalMap: opts?.normalMap ?? null,
+    normalMap: opts?.normalMap ?? getProceduralNormalMap(opts?.map),
     roughness: opts?.roughness ?? 0.62,
     metalness: opts?.metalness ?? 0.18,
   });
