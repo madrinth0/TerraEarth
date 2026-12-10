@@ -525,6 +525,7 @@ interface LandAnimalAgent {
   restDuration: number;
   drinkTimer: number;
   drinkDuration: number;
+  huntTimer: number;
   scale: number;
   coatTint: THREE.Color;
   legTint: THREE.Color;
@@ -1705,6 +1706,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
   private legMat: THREE.MeshStandardMaterial;
   private legInst: THREE.InstancedMesh;
   private landAnimals: LandAnimalAgent[] = [];
+  private predatorScanTimer = 0;
 
   // Reusable zero-GC math helpers
   private readonly _dummy = new THREE.Object3D();
@@ -2039,6 +2041,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
         restDuration: 0,
         drinkTimer: 28 + (i % 17) * 2.7,
         drinkDuration: 0,
+        huntTimer: 0,
         scale: 0.84 + (i % 6) * 0.065,
         coatTint: new THREE.Color('#9c6b43'),
         legTint: new THREE.Color('#704c2f'),
@@ -2515,6 +2518,32 @@ export class WildlifeManager implements WildlifeSystemHandle {
     if (showLand) {
       let legIdx = 0;
 
+      // A low-frequency local predator/prey pass creates believable threat responses
+      // without an all-to-all scan on every headset frame.
+      this.predatorScanTimer -= dt;
+      if (this.predatorScanTimer <= 0) {
+        this.predatorScanTimer = 0.85;
+        for (let p = 0; p < this.LAND_COUNT; p++) {
+          const predator = this.landAnimals[p];
+          if (!predator.active || (predator.species !== 'wolf' && predator.species !== 'lion' && predator.species !== 'tiger' && predator.species !== 'lynx' && predator.species !== 'bear')) continue;
+          for (let q = 0; q < this.LAND_COUNT; q++) {
+            const prey = this.landAnimals[q];
+            if (!prey.active || q === p) continue;
+            const isPrey = prey.species === 'deer' || prey.species === 'zebra' || prey.species === 'rabbit' || prey.species === 'bison' || prey.species === 'boar' || prey.species === 'moose' || prey.species === 'bighorn-sheep' || prey.species === 'cow' || prey.species === 'horse';
+            if (!isPrey) continue;
+            const dx = prey.x - predator.x;
+            const dz = prey.z - predator.z;
+            const distSq = dx * dx + dz * dz;
+            if (distSq > 34 * 34) continue;
+            prey.fleeTimer = Math.max(prey.fleeTimer, 2.4);
+            prey.targetHeading = Math.atan2(dx, dz);
+            predator.huntTimer = Math.max(predator.huntTimer, 1.8);
+            predator.targetHeading = Math.atan2(dx, dz);
+            break;
+          }
+        }
+      }
+
       for (let i = 0; i < this.LAND_COUNT; i++) {
         const a = this.landAnimals[i];
 
@@ -2545,6 +2574,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
               a.restDuration = 0;
               a.drinkTimer = 24 + ((i * 11 + attempt * 5) % 16) * 2.8;
               a.drinkDuration = 0;
+              a.huntTimer = 0;
               a.active = true;
               a.coatTint.set(resolveCoatColor(candidateSpecies, candidateBiome, i));
               a.legTint.copy(a.coatTint).multiplyScalar(candidateSpecies === 'zebra' ? 0.55 : 0.76);
@@ -2573,6 +2603,8 @@ export class WildlifeManager implements WildlifeSystemHandle {
         }
         a.fleeTimer = Math.max(0, a.fleeTimer - dt);
         const fleeing = a.fleeTimer > 0;
+        a.huntTimer = Math.max(0, a.huntTimer - dt);
+        const stalking = a.huntTimer > 0 && (a.species === 'wolf' || a.species === 'lion' || a.species === 'tiger' || a.species === 'lynx' || a.species === 'bear');
         a.restTimer -= dt;
         if (a.restTimer <= 0 && !fleeing && a.restDuration <= 0) {
           a.restDuration = 2.8 + (i % 5) * 1.15;
@@ -2596,7 +2628,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
         const resting = a.restDuration > 0 && !fleeing;
         const drinking = a.drinkDuration > 0 && !fleeing;
         const grazing = a.grazeTimer < 1.35 && !fleeing && !resting && !drinking;
-        const stationary = grazing || resting || drinking;
+        const stationary = (grazing || resting || drinking) && !stalking;
 
         // Small local herds form naturally for herd animals. The fixed six-agent
         // neighbourhood avoids an all-to-all scan over the full wildlife population.
@@ -2646,7 +2678,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
           a.heading += turnDelta * Math.min(1, dt * (fleeing ? 4.2 : 2.4));
 
           const baseSpeedMult = a.species === 'penguin' || a.species === 'crocodile' ? 0.45 : a.species === 'elephant' ? 0.7 : 1.0;
-          const speedMult = fleeing ? Math.max(1.35, baseSpeedMult * 1.8) : baseSpeedMult;
+          const speedMult = fleeing ? Math.max(1.35, baseSpeedMult * 1.8) : stalking ? baseSpeedMult * 1.22 : baseSpeedMult;
           const nx = a.x + Math.sin(a.heading) * a.speed * speedMult * dt;
           const nz = a.z + Math.cos(a.heading) * a.speed * speedMult * dt;
           if (this.isPointInsideHabitat(a.species, nx, nz, ctx, true)) {
