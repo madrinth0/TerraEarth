@@ -144,6 +144,10 @@ export interface ImperfectBuildingArchetypes {
   steppedArtDeco: THREE.BufferGeometry;
   /** Vernacular Desert Adobe & Thatch Hut with battered mud-brick walls, protruding vigas, reed shade porch & clay beehive oven */
   desertAdobeHut: THREE.BufferGeometry;
+  /** Heavy stepped concrete tower with deep slab edges, vertical fins and recessed bays */
+  brutalistTower: THREE.BufferGeometry;
+  /** Setback mid-rise with layered terraces, roof gardens and pronounced floor plates */
+  terracedMidrise: THREE.BufferGeometry;
   dispose: () => void;
 }
 
@@ -440,6 +444,49 @@ export function createImperfectBuildingArchetypes(): ImperfectBuildingArchetypes
   const desertAdobeHut = safeMergeGeometries(hutParts);
   hutParts.forEach((p) => p.dispose());
 
+  // Brutalist tower: deep floor plates, vertical piers and inset facade bays.
+  const brutalistParts: THREE.BufferGeometry[] = [];
+  const brutalistCore = new THREE.BoxGeometry(0.82, 0.94, 0.82);
+  brutalistCore.translate(0, 0.47, 0);
+  brutalistParts.push(brutalistCore);
+  for (const y of [0.12, 0.31, 0.50, 0.69, 0.88]) {
+    const slab = new THREE.BoxGeometry(1.0, 0.045, 1.0);
+    slab.translate(0, y, 0);
+    brutalistParts.push(slab);
+  }
+  for (const x of [-0.43, -0.22, 0.22, 0.43]) {
+    const fin = new THREE.BoxGeometry(0.055, 0.96, 0.94);
+    fin.translate(x, 0.48, 0);
+    brutalistParts.push(fin);
+  }
+  for (const z of [-0.43, 0.43]) {
+    const spine = new THREE.BoxGeometry(0.94, 0.96, 0.055);
+    spine.translate(0, 0.48, z);
+    brutalistParts.push(spine);
+  }
+  const brutalistTower = safeMergeGeometries(brutalistParts);
+  brutalistParts.forEach((part) => part.dispose());
+
+  // Terraced mid-rise: offset upper volumes, roof decks and thick balcony bands.
+  const terraceParts: THREE.BufferGeometry[] = [];
+  const lowerWing = new THREE.BoxGeometry(0.96, 0.54, 0.96);
+  lowerWing.translate(0, 0.27, 0);
+  const upperWing = new THREE.BoxGeometry(0.72, 0.38, 0.74);
+  upperWing.translate(0.08, 0.73, -0.04);
+  const crown = new THREE.BoxGeometry(0.46, 0.12, 0.48);
+  crown.translate(-0.06, 0.98, 0.05);
+  terraceParts.push(lowerWing, upperWing, crown);
+  for (const y of [0.16, 0.34, 0.52, 0.70, 0.88]) {
+    const frontDeck = new THREE.BoxGeometry(1.04, 0.035, 0.16);
+    frontDeck.translate(0, y, 0.49);
+    const sideDeck = new THREE.BoxGeometry(0.16, 0.035, 0.96);
+    sideDeck.translate(0.49, y, 0);
+    terraceParts.push(frontDeck, sideDeck);
+  }
+  const terracedMidrise = safeMergeGeometries(terraceParts);
+  terraceParts.forEach((part) => part.dispose());
+
+
   return {
     chamferedTower,
     weatheredPodium,
@@ -449,6 +496,8 @@ export function createImperfectBuildingArchetypes(): ImperfectBuildingArchetypes
     stuccoVilla,
     steppedArtDeco,
     desertAdobeHut,
+    brutalistTower,
+    terracedMidrise,
     dispose: () => {
       chamferedTower.dispose();
       weatheredPodium.dispose();
@@ -458,6 +507,8 @@ export function createImperfectBuildingArchetypes(): ImperfectBuildingArchetypes
       stuccoVilla.dispose();
       steppedArtDeco.dispose();
       desertAdobeHut.dispose();
+      brutalistTower.dispose();
+      terracedMidrise.dispose();
     },
   };
 }
