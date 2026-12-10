@@ -3433,6 +3433,11 @@ export function createInfiniteWorld(
       disposeChunk(ch);
     }
     chunks.clear();
+    cityRoadConnectorGroup.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (mesh.geometry) mesh.geometry.dispose();
+    });
+    cityRoadConnectorGroup.clear();
     archetypes.dispose();
     organicTrees.dispose();
     boulderGeo.dispose();
