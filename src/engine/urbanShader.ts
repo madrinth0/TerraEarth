@@ -25,6 +25,7 @@ export interface UrbanShaderUniforms {
   uUfFogColor: { value: THREE.Color };
   uUfFogDensity: { value: number };
   uUfSpaceFactor: { value: number };
+  uUfFacadeWindows: { value: number };
 }
 
 export function createUrbanShaderUniforms(
@@ -53,6 +54,7 @@ export function createUrbanShaderUniforms(
     uUfFogColor: { value: new THREE.Color('#c89c7e') },
     uUfFogDensity: { value: 0.00038 },
     uUfSpaceFactor: { value: 0.0 },
+    uUfFacadeWindows: { value: 1.0 },
   };
 }
 
@@ -258,7 +260,7 @@ void ufComputeParallaxInterior(
 export function applyUrbanFidelityShader(
   material: THREE.MeshStandardMaterial,
   uniforms: UrbanShaderUniforms,
-  options?: { isPhotogrammetryTile?: boolean; architecturalStyle?: number }
+  options?: { isPhotogrammetryTile?: boolean; architecturalStyle?: number; facadeWindows?: boolean }
 ): THREE.MeshStandardMaterial {
   if (material.userData.__ufEnhanced) {
     return material;
@@ -266,22 +268,25 @@ export function applyUrbanFidelityShader(
 
   const isTile = options?.isPhotogrammetryTile ? 1.0 : 0.0;
   const styleBias = options?.architecturalStyle ?? 0.0;
+  const facadeWindows = options?.facadeWindows === false ? 0.0 : 1.0;
 
   material.userData.__ufEnhanced = true;
   material.customProgramCacheKey = () =>
-    `terraflight-urban-photogrammetry-v4-${isTile}-${styleBias.toFixed(1)}`;
+    `terraflight-urban-photogrammetry-v5-${isTile}-${styleBias.toFixed(1)}-${facadeWindows}`;
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.uniforms.uUfIsTile = { value: isTile };
     shader.uniforms.uUfStyleBias = { value: styleBias };
+    shader.uniforms.uUfFacadeWindows = { value: facadeWindows };
 
     // --- Vertex Shader Injection ---
     shader.vertexShader = shader.vertexShader.replace(
       '#include <common>',
       `#include <common>
       varying vec3 vUfWorldPos;
-      varying vec3 vUfWorldNormal;`
+      varying vec3 vUfWorldNormal;
+      varying vec3 vUfBuildingOrigin;`
     );
 
     shader.vertexShader = shader.vertexShader.replace(
@@ -293,6 +298,11 @@ export function applyUrbanFidelityShader(
       #endif
       ufWorldPosition = modelMatrix * ufWorldPosition;
       vUfWorldPos = ufWorldPosition.xyz;
+      vec4 ufBuildingOrigin = vec4(0.0, 0.0, 0.0, 1.0);
+      #ifdef USE_INSTANCING
+        ufBuildingOrigin = instanceMatrix * ufBuildingOrigin;
+      #endif
+      vUfBuildingOrigin = (modelMatrix * ufBuildingOrigin).xyz;
 
       // Subtle Planetary Horizon Curvature past 1680m when flying high (zero near-field sag on city ground slabs)
       vec2 ufHorizDelta = ufWorldPosition.xz - cameraPosition.xz;
@@ -317,6 +327,8 @@ export function applyUrbanFidelityShader(
       `#include <common>
       uniform float uUfIsTile;
       uniform float uUfStyleBias;
+      varying vec3 vUfBuildingOrigin;
+      uniform float uUfFacadeWindows;
       ${URBAN_SHADER_GLSL_HELPERS}`
     );
 
@@ -348,8 +360,9 @@ export function applyUrbanFidelityShader(
         vec3 ufAbsN = abs(ufN);
 
         // 3-Tier Distance-Adaptive Shader LOD for silky Quest 3 / busy-city FPS!
-        float ufNearLod = 1.0 - smoothstep(135.0, 210.0, ufCamDist);
-        float ufMidLod  = 1.0 - smoothstep(320.0, 520.0, ufCamDist);
+        float ufNearLod = 1.0 - smoothstep(92.0, 168.0, ufCamDist);
+        float ufMidLod  = 1.0 - smoothstep(260.0, 440.0, ufCamDist);
+        float ufParallaxLod = 1.0 - smoothstep(42.0, 78.0, ufCamDist);
 
         float ufFacadeMask = 1.0 - smoothstep(0.32, 0.58, ufAbsN.y);
         float ufUpMask = smoothstep(0.62, 0.86, ufN.y);
@@ -359,7 +372,8 @@ export function applyUrbanFidelityShader(
         float ufGreenHue = clamp((diffuseColor.g - max(diffuseColor.r, diffuseColor.b)) * 5.0, 0.0, 1.0);
         float ufBlueWater = clamp((diffuseColor.b - diffuseColor.r) * 3.5, 0.0, 1.0) * (1.0 - smoothstep(2.0, 8.0, vUfWorldPos.y));
         float ufUrbanValid = clamp(1.0 - ufGreenHue * 1.4 - ufBlueWater * 1.6, 0.0, 1.0);
-        ufFacadeMask *= ufUrbanValid * smoothstep(1.8, 5.2, vUfWorldPos.y);
+        float ufLocalBuildingHeight = vUfWorldPos.y - vUfBuildingOrigin.y;
+        ufFacadeMask *= ufUrbanValid * smoothstep(2.2, 4.6, ufLocalBuildingHeight) * uUfFacadeWindows;
 
         // Subtle photogrammetry contrast & micro-tone sharpening
         float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
@@ -370,7 +384,7 @@ export function applyUrbanFidelityShader(
         );
 
         // Per-building deterministic architectural identity (18m spatial cells for rich variety!)
-        vec2 ufBlockId = floor(vUfWorldPos.xz / 18.0);
+        vec2 ufBlockId = floor(vUfBuildingOrigin.xz / 18.0);
         float ufBldSeed = ufHash21(ufBlockId + vec2(3.7, 11.3));
         float ufStyleHash = fract(ufBldSeed + uUfStyleBias);
         // 6 distinct real-world photogrammetry material archetypes (0..5)
@@ -393,11 +407,11 @@ export function applyUrbanFidelityShader(
           vec3 ufWallT;
           vec3 ufWallB = vec3(0.0, 1.0, 0.0);
           if (ufAbsN.x > ufAbsN.z) {
-            ufWallCoord = vec2(vUfWorldPos.z, vUfWorldPos.y);
             ufWallT = vec3(0.0, 0.0, sign(ufN.x));
+            ufWallCoord = vec2(dot(vUfWorldPos - vUfBuildingOrigin, ufWallT), vUfWorldPos.y - vUfBuildingOrigin.y);
           } else {
-            ufWallCoord = vec2(vUfWorldPos.x, vUfWorldPos.y);
             ufWallT = vec3(-sign(ufN.z), 0.0, 0.0);
+            ufWallCoord = vec2(dot(vUfWorldPos - vUfBuildingOrigin, ufWallT), vUfWorldPos.y - vUfBuildingOrigin.y);
           }
 
           // Far-distance fast skyline path (>520m): clean glowing skyline & glass sheen at 1/10th GPU cost!
@@ -470,7 +484,7 @@ export function applyUrbanFidelityShader(
             vec3 roomCol = vec3(0.10, 0.14, 0.19);
             vec3 roomEmit = vec3(0.0);
             if (inWindow > 0.5) {
-              if (ufNearLod > 0.04) {
+              if (ufParallaxLod > 0.04) {
                 vec3 ufViewTan = vec3(
                   dot(ufViewWorld, ufWallT),
                   dot(ufViewWorld, ufWallB),
@@ -480,7 +494,7 @@ export function applyUrbanFidelityShader(
                   clamp(winUv, 0.001, 0.999),
                   cellId,
                   ufViewTan,
-                  uUfParallaxDepth * ufNearLod,
+                  uUfParallaxDepth * ufParallaxLod,
                   uUfNightFactor,
                   uUfWindowGlow,
                   isBrick + isStucco,
@@ -592,7 +606,7 @@ export function applyUrbanFidelityShader(
         }
 
         // ==================== DYNAMIC WET WEATHER REFLECTIONS & PUDDLES ====================
-        if (uUfWetness > 0.01 && ufCamDist < 540.0) {
+        if (uUfWetness > 0.16 && ufCamDist < 300.0) {
           float flatSurface = smoothstep(0.92, 0.985, ufN.y) * ufUrbanValid;
           float puddleNoise = ufFbm2(vUfWorldPos.xz * 0.08);
           ufPuddleMask = flatSurface * smoothstep(0.56 - uUfWetness * 0.28, 0.74 - uUfWetness * 0.20, puddleNoise) * uUfWetness;
@@ -688,7 +702,7 @@ export function applyUrbanFidelityShader(
 
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <fog_fragment>',
-      `gl_FragColor.rgb = ufApplyAtmosphericScattering(gl_FragColor.rgb, vUfWorldPos, cameraPosition);`
+      `if (ufCamDist > 110.0) { gl_FragColor.rgb = ufApplyAtmosphericScattering(gl_FragColor.rgb, vUfWorldPos, cameraPosition); }`
     );
   };
 

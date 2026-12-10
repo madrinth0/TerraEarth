@@ -110,7 +110,7 @@ function mulberry32(seed: number): () => number {
 function makeUrbanMat(
   color: string,
   uniforms: UrbanShaderUniforms,
-  opts?: { roughness?: number; metalness?: number; style?: number; map?: THREE.Texture; normalMap?: THREE.Texture; normalScale?: THREE.Vector2 }
+  opts?: { roughness?: number; metalness?: number; style?: number; map?: THREE.Texture; normalMap?: THREE.Texture; normalScale?: THREE.Vector2; facadeWindows?: boolean }
 ): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color,
@@ -123,6 +123,7 @@ function makeUrbanMat(
   return applyUrbanFidelityShader(mat, uniforms, {
     isPhotogrammetryTile: false,
     architecturalStyle: opts?.style ?? 0.0,
+    facadeWindows: opts?.facadeWindows ?? true,
   });
 }
 
@@ -2099,7 +2100,7 @@ function populateExpandedUrbanDistrict(
   const clippedRoads = clipRoadSpecsOutsideParks(config.roads, config.parkZones);
 
   // Layer 0: Urban base slab top at y = -0.02m (height 7.0, center -3.52) with positive polygonOffset so outer terrain chunks never Z-fight
-  const landMat = makeUrbanMat('#2b313a', uniforms, { roughness: 0.9, metalness: 0.04, style: 0.0 });
+  const landMat = makeUrbanMat('#2b313a', uniforms, { roughness: 0.9, metalness: 0.04, style: 0.0, facadeWindows: false });
   landMat.polygonOffset = true;
   landMat.polygonOffsetFactor = 1;
   landMat.polygonOffsetUnits = 1;
@@ -2178,6 +2179,9 @@ function populateExpandedUrbanDistrict(
     new THREE.InstancedMesh(archetypes.gabledTownhouse, brickMat, towerMax),
     new THREE.InstancedMesh(archetypes.brutalistTower, mechMat, towerMax),
     new THREE.InstancedMesh(archetypes.terracedMidrise, villaMat, towerMax),
+    new THREE.InstancedMesh(archetypes.gothicCivic, artDecoMat, towerMax),
+    new THREE.InstancedMesh(archetypes.glassAtrium, shaftMat, towerMax),
+    new THREE.InstancedMesh(archetypes.terraceTower, villaMat, towerMax),
   ];
   const shaftVariantCounts = [0, 0, 0, 0, 0, 0];
   const setbackInst = new THREE.InstancedMesh(
@@ -2212,6 +2216,7 @@ function populateExpandedUrbanDistrict(
   let wPlaced = 0;
   let attempts = 0;
   const acceptedBuildingFootprints: Array<{ x: number; z: number; halfW: number; halfD: number }> = [];
+  const facadeSpecs: Array<{ x: number; z: number; width: number; depth: number; y: number; height: number; rotation: number; floorStep: number; seed: number }> = [];
   const footprintBlocked = (x: number, z: number, width: number, depth: number): boolean =>
     acceptedBuildingFootprints.some((f) => Math.abs(x - f.x) < width * 0.5 + f.halfW + 7 && Math.abs(z - f.z) < depth * 0.5 + f.halfD + 7);
 
@@ -2283,6 +2288,7 @@ function populateExpandedUrbanDistrict(
       dummy.updateMatrix();
       warehouseInst.setMatrixAt(wPlaced++, dummy.matrix);
       activeBuildingCollector?.push({ x, z, width: ww, depth: wd, height: wh, rotation: rotY, kind: 'warehouse' });
+      facadeSpecs.push({ x, z, width: ww, depth: wd, y: 1.4, height: wh, rotation: rotY, floorStep: 3.8, seed: config.seed + wPlaced * 17 });
       continue;
     }
 
@@ -2300,6 +2306,7 @@ function populateExpandedUrbanDistrict(
       col.set('#b87058').offsetHSL((rand() - 0.5) * 0.05, 0, (rand() - 0.5) * 0.14);
       brickInst.setColorAt(bPlaced, col);
       activeBuildingCollector?.push({ x, z, width: bw, depth: bd, height: bh, rotation: rotY, kind: 'residential' });
+      facadeSpecs.push({ x, z, width: bw, depth: bd, y: 1.2, height: bh, rotation: rotY, floorStep: 3.2, seed: config.seed + bPlaced * 23 });
 
       // Register enterable townhouses, cafés, shops & libraries directly on real city blocks!
       if (config.outPortals && config.outPortals.length < 36 && bPlaced % 4 === 0) {
@@ -2387,6 +2394,7 @@ function populateExpandedUrbanDistrict(
       rotation: rotY,
       kind: roofY > 42 ? 'tower' : 'commercial',
     });
+    facadeSpecs.push({ x, z, width: env.shaftW, depth: env.shaftD, y: env.podiumH + 1.4, height: env.shaftH, rotation: rotY, floorStep: 4.2, seed: config.seed + tPlaced * 31 });
 
     // Register enterable skyscraper lobbies, sky penthouses, offices, museums & cafés!
     if (config.outPortals && config.outPortals.length < 36 && tPlaced % 14 === 2) {
@@ -2411,7 +2419,78 @@ function populateExpandedUrbanDistrict(
     tPlaced++;
   }
 
-  podiumInst.count = tPlaced;
+
+  // Real facade construction pass. The previous skyline silhouettes were mostly bare
+  // massing shells; these inset glazing bays, stone surrounds and floor spandrels give
+  // every generated structure an actual readable facade at city scale.
+  const maxFacadeWindows = 26000;
+  const windowGeo = new THREE.BoxGeometry(1, 1, 0.16);
+  const frameGeo = new THREE.BoxGeometry(1.18, 1.32, 0.22);
+  const windowMat = new THREE.MeshPhysicalMaterial({
+    color: '#8eabc0', roughness: 0.19, metalness: 0.58,
+    clearcoat: 0.85, clearcoatRoughness: 0.16,
+    emissive: '#152536', emissiveIntensity: 0.12,
+  });
+  const frameMat = new THREE.MeshStandardMaterial({ color: '#69727d', roughness: 0.72, metalness: 0.28, map: textures.concrete, normalMap: textures.concreteNormal });
+  const windowInst = new THREE.InstancedMesh(windowGeo, windowMat, maxFacadeWindows);
+  const frameInst = new THREE.InstancedMesh(frameGeo, frameMat, maxFacadeWindows);
+  windowInst.name = 'RevampedFacadeGlazing';
+  frameInst.name = 'RevampedFacadeStoneFrames';
+  windowInst.castShadow = false; windowInst.receiveShadow = true;
+  frameInst.castShadow = true; frameInst.receiveShadow = true;
+  const facadeDummy = new THREE.Object3D();
+  const facadeColor = new THREE.Color();
+  let facadeCount = 0;
+  for (const spec of facadeSpecs) {
+    const cos = Math.cos(spec.rotation), sin = Math.sin(spec.rotation);
+    const floors = Math.max(1, Math.floor((spec.height - 1.5) / spec.floorStep));
+    const sides: Array<{ axis: 'x' | 'z'; sign: number; span: number; offset: number }> = [
+      { axis: 'z', sign: 1, span: spec.width, offset: spec.depth * 0.5 },
+      { axis: 'z', sign: -1, span: spec.width, offset: -spec.depth * 0.5 },
+      { axis: 'x', sign: 1, span: spec.depth, offset: spec.width * 0.5 },
+      { axis: 'x', sign: -1, span: spec.depth, offset: -spec.width * 0.5 },
+    ];
+    for (let sideIndex = 0; sideIndex < sides.length && facadeCount < maxFacadeWindows; sideIndex++) {
+      const side = sides[sideIndex];
+      const cols = Math.max(2, Math.min(12, Math.floor(side.span / (spec.width > 36 ? 4.8 : 3.4))));
+      for (let row = 0; row < floors && facadeCount < maxFacadeWindows; row++) {
+        for (let colIndex = 0; colIndex < cols && facadeCount < maxFacadeWindows; colIndex++) {
+          const along = ((colIndex + 0.5) / cols - 0.5) * side.span;
+          const localX = side.axis === 'z' ? along : side.offset;
+          const localZ = side.axis === 'z' ? side.offset : along;
+          const wx = spec.x + localX * cos + localZ * sin;
+          const wz = spec.z - localX * sin + localZ * cos;
+          const wy = spec.y + 0.92 + row * spec.floorStep;
+          const faceYaw = spec.rotation + (side.axis === 'z' ? (side.sign > 0 ? 0 : Math.PI) : (side.sign > 0 ? Math.PI / 2 : -Math.PI / 2));
+          const width = side.span > 36 ? 1.55 : 1.08;
+          const height = side.span > 36 ? 2.25 : 1.95;
+          facadeDummy.position.set(wx, wy, wz);
+          facadeDummy.rotation.set(0, faceYaw, 0);
+          facadeDummy.scale.set(width, height, 1);
+          facadeDummy.updateMatrix();
+          windowInst.setMatrixAt(facadeCount, facadeDummy.matrix);
+          facadeDummy.position.set(wx, wy, wz);
+          facadeDummy.scale.set(width, height, 1);
+          facadeDummy.updateMatrix();
+          frameInst.setMatrixAt(facadeCount, facadeDummy.matrix);
+          const lit = ((spec.seed + row * 13 + colIndex * 7 + sideIndex * 5) % 19) < 3;
+          facadeColor.set(lit ? '#e8c98b' : (row % 3 === 0 ? '#7793a8' : '#526f86'));
+          facadeColor.offsetHSL(0, 0, (((spec.seed + colIndex * 3) % 7) - 3) * 0.012);
+          windowInst.setColorAt(facadeCount, facadeColor);
+          facadeCount++;
+        }
+      }
+    }
+  }
+  windowInst.count = facadeCount;
+  frameInst.count = facadeCount;
+  windowInst.instanceMatrix.needsUpdate = true;
+  frameInst.instanceMatrix.needsUpdate = true;
+  if (windowInst.instanceColor) windowInst.instanceColor.needsUpdate = true;
+  windowInst.computeBoundingSphere(); frameInst.computeBoundingSphere();
+  if (facadeCount > 0) parent.add(frameInst, windowInst);
+
+    podiumInst.count = tPlaced;
   shaftVariants.forEach((mesh, index) => { mesh.count = shaftVariantCounts[index]; });
   setbackInst.count = sbPlaced;
   mechInst.count = tPlaced;

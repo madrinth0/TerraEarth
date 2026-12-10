@@ -148,6 +148,12 @@ export interface ImperfectBuildingArchetypes {
   brutalistTower: THREE.BufferGeometry;
   /** Setback mid-rise with layered terraces, roof gardens and pronounced floor plates */
   terracedMidrise: THREE.BufferGeometry;
+  /** Gothic civic block with buttresses, lancet ribs and corner pinnacles */
+  gothicCivic: THREE.BufferGeometry;
+  /** Octagonal glass atrium tower with exposed vertical fins and floor bands */
+  glassAtrium: THREE.BufferGeometry;
+  /** Offset high-rise volumes with deep wraparound terrace plates */
+  terraceTower: THREE.BufferGeometry;
   dispose: () => void;
 }
 
@@ -486,6 +492,62 @@ export function createImperfectBuildingArchetypes(): ImperfectBuildingArchetypes
   const terracedMidrise = safeMergeGeometries(terraceParts);
   terraceParts.forEach((part) => part.dispose());
 
+  // Gothic civic archetype: deep buttresses, pointed roofline and corner pinnacles.
+  const gothicParts: THREE.BufferGeometry[] = [];
+  const gothicBody = new THREE.BoxGeometry(0.84, 0.78, 0.84, 4, 3, 4);
+  gothicBody.translate(0, 0.39, 0);
+  gothicParts.push(gothicBody);
+  for (const x of [-0.43, 0.43]) for (const z of [-0.43, 0.43]) {
+    const buttress = new THREE.BoxGeometry(0.13, 0.98, 0.13);
+    buttress.translate(x, 0.49, z); gothicParts.push(buttress);
+    const pinnacle = new THREE.ConeGeometry(0.10, 0.22, 4);
+    pinnacle.translate(x, 1.08, z); gothicParts.push(pinnacle);
+  }
+  for (const z of [-0.445, 0.445]) {
+    for (const x of [-0.28, 0, 0.28]) {
+      const lancet = new THREE.BoxGeometry(0.10, 0.62, 0.035);
+      lancet.translate(x, 0.48, z); gothicParts.push(lancet);
+      const hood = new THREE.ConeGeometry(0.075, 0.16, 4);
+      hood.rotateZ(Math.PI); hood.translate(x, 0.87, z); gothicParts.push(hood);
+    }
+  }
+  const gothicCornice = new THREE.BoxGeometry(1.02, 0.055, 1.02);
+  gothicCornice.translate(0, 0.91, 0); gothicParts.push(gothicCornice);
+  const gothicCivic = safeMergeGeometries(gothicParts);
+  gothicParts.forEach((part) => part.dispose());
+
+  // Glass atrium archetype: tapered octagonal curtain wall, floor spandrels and external fins.
+  const atriumParts: THREE.BufferGeometry[] = [];
+  const atriumCore = new THREE.CylinderGeometry(0.42, 0.56, 0.94, 8, 3, false);
+  atriumCore.translate(0, 0.47, 0); atriumParts.push(atriumCore);
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const fin = new THREE.BoxGeometry(0.045, 0.98, 0.08);
+    fin.position.set(Math.sin(a) * 0.48, 0.49, Math.cos(a) * 0.48);
+    fin.rotation.y = a; atriumParts.push(fin);
+  }
+  for (const y of [0.12, 0.30, 0.48, 0.66, 0.84, 0.98]) {
+    const band = new THREE.TorusGeometry(0.49 - y * 0.08, 0.025, 5, 8);
+    band.rotateX(Math.PI / 2); band.translate(0, y, 0); atriumParts.push(band);
+  }
+  const atriumCrown = new THREE.CylinderGeometry(0.16, 0.30, 0.15, 8);
+  atriumCrown.translate(0, 1.04, 0); atriumParts.push(atriumCrown);
+  const glassAtrium = safeMergeGeometries(atriumParts);
+  atriumParts.forEach((part) => part.dispose());
+
+  // Offset terrace tower: three asymmetrical masses with projecting floor plates.
+  const terraceTowerParts: THREE.BufferGeometry[] = [];
+  const massA = new THREE.BoxGeometry(0.92, 0.42, 0.90); massA.translate(-0.02, 0.21, 0);
+  const massB = new THREE.BoxGeometry(0.68, 0.34, 0.70); massB.translate(0.11, 0.59, -0.06);
+  const massC = new THREE.BoxGeometry(0.42, 0.20, 0.46); massC.translate(-0.08, 0.86, 0.10);
+  terraceTowerParts.push(massA, massB, massC);
+  for (const y of [0.12, 0.34, 0.54, 0.73, 0.96]) {
+    const front = new THREE.BoxGeometry(1.04, 0.035, 0.16); front.translate(0, y, 0.47);
+    const side = new THREE.BoxGeometry(0.16, 0.035, 0.98); side.translate(0.48, y, 0);
+    terraceTowerParts.push(front, side);
+  }
+  const terraceTower = safeMergeGeometries(terraceTowerParts);
+  terraceTowerParts.forEach((part) => part.dispose());
 
   return {
     chamferedTower,
@@ -498,6 +560,9 @@ export function createImperfectBuildingArchetypes(): ImperfectBuildingArchetypes
     desertAdobeHut,
     brutalistTower,
     terracedMidrise,
+    gothicCivic,
+    glassAtrium,
+    terraceTower,
     dispose: () => {
       chamferedTower.dispose();
       weatheredPodium.dispose();
@@ -509,6 +574,9 @@ export function createImperfectBuildingArchetypes(): ImperfectBuildingArchetypes
       desertAdobeHut.dispose();
       brutalistTower.dispose();
       terracedMidrise.dispose();
+      gothicCivic.dispose();
+      glassAtrium.dispose();
+      terraceTower.dispose();
     },
   };
 }

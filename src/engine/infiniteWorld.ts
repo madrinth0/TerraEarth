@@ -526,7 +526,7 @@ export function createInfiniteWorld(
     seed: 551,
   });
 
-  const makeUrban = (color: string, style: number, map?: THREE.Texture) => {
+  const makeUrban = (color: string, style: number, map?: THREE.Texture, facadeWindows = true) => {
     const mat = new THREE.MeshStandardMaterial({
       color,
       map: map ?? null,
@@ -538,6 +538,7 @@ export function createInfiniteWorld(
     return applyUrbanFidelityShader(mat, uniforms, {
       isPhotogrammetryTile: false,
       architecturalStyle: style,
+      facadeWindows,
     });
   };
 
@@ -582,7 +583,7 @@ export function createInfiniteWorld(
       clearcoat: 0.75,
     }),
     boulder: makeSurface(new THREE.MeshStandardMaterial({ map: textures.mountainRock, normalMap: textures.mountainRockNormal, normalScale: new THREE.Vector2(0.3, 0.3), color: '#7a756c', roughness: 0.94 }), { puddleBias: 0.28 }),
-    urbanPad: makeUrban('#303742', 0.0),
+    urbanPad: makeUrban('#303742', 0.0, undefined, false),
     asphalt: makeSurface(
       new THREE.MeshStandardMaterial({
         map: textures.asphalt,

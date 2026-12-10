@@ -76,7 +76,9 @@ function createNormalTexture(
   const sourcePixels = ctx.getImageData(0, 0, size, size).data;
   const output = ctx.createImageData(size, size);
   const heightAt = (x: number, y: number): number => {
-    const px = ((Math.max(0, Math.min(size - 1, y)) * size + Math.max(0, Math.min(size - 1, x))) * 4);
+    const wrappedX = (x + size) % size;
+    const wrappedY = (y + size) % size;
+    const px = (wrappedY * size + wrappedX) * 4;
     return (sourcePixels[px] * 0.2126 + sourcePixels[px + 1] * 0.7152 + sourcePixels[px + 2] * 0.0722) / 255;
   };
 
@@ -1152,29 +1154,123 @@ function createScorchDecalCanvas(): HTMLCanvasElement {
   return canvas;
 }
 
+
+/**
+ * Material-specific microstructure pass. The old surfaces relied on broad,
+ * low-frequency blotches; this adds layered grain, pores, edge wear and
+ * directional marks before normal maps are derived from the height signal.
+ * Seeded output keeps the same world/material stable between launches.
+ */
+function applySurfaceMicrodetail(canvas: HTMLCanvasElement, seed: number, family: 'masonry' | 'concrete' | 'metal' | 'road' | 'stone' | 'organic' | 'sand'): void {
+  const size = canvas.width;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+  let state = seed >>> 0;
+  const rnd = () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const pixels = ctx.getImageData(0, 0, size, size);
+  const data = pixels.data;
+  // Multi-scale deterministic grain, with a lower contrast at broad scales.
+  for (let y = 0; y < size; y++) {
+    const band = Math.sin(y * (family === 'metal' ? 0.19 : 0.071) + seed) * (family === 'metal' ? 4.2 : 1.8);
+    for (let x = 0; x < size; x++) {
+      const i = (y * size + x) * 4;
+      const n = (rnd() - 0.5) * (family === 'organic' ? 20 : family === 'sand' ? 13 : 17);
+      const coarse = Math.sin(x * 0.037 + seed * 0.13) * Math.cos(y * 0.029 - seed * 0.07) * 3.2;
+      const v = n + coarse + band;
+      data[i] = Math.max(0, Math.min(255, data[i] + v));
+      data[i + 1] = Math.max(0, Math.min(255, data[i + 1] + v * 0.92));
+      data[i + 2] = Math.max(0, Math.min(255, data[i + 2] + v * 0.82));
+    }
+  }
+  ctx.putImageData(pixels, 0, 0);
+  // Pores, mineral flecks and scratches are deliberately material-specific.
+  const count = family === 'road' ? 5200 : family === 'concrete' ? 3900 : family === 'masonry' ? 2600 : 1800;
+  for (let i = 0; i < count; i++) {
+    const x = rnd() * size, y = rnd() * size;
+    if (family === 'metal') {
+      const alpha = 0.035 + rnd() * 0.09;
+      ctx.strokeStyle = rnd() > 0.5 ? `rgba(255,255,255,${alpha})` : `rgba(18,25,34,${alpha})`;
+      ctx.lineWidth = 0.35 + rnd() * 1.15;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 5 + rnd() * 46, y + (rnd() - 0.5) * 0.8); ctx.stroke();
+    } else {
+      const r = family === 'stone' || family === 'concrete' ? 0.5 + rnd() * 2.2 : 0.45 + rnd() * 1.3;
+      const bright = rnd() > 0.52;
+      ctx.fillStyle = bright ? `rgba(245,238,222,${0.035 + rnd() * 0.13})` : `rgba(15,18,22,${0.035 + rnd() * 0.14})`;
+      ctx.fillRect(x, y, r, r);
+    }
+  }
+  if (family === 'masonry' || family === 'stone' || family === 'concrete') {
+    // Fine hairline fissures and chipped aggregate, never a repeated checker pattern.
+    for (let i = 0; i < 34; i++) {
+      let x = rnd() * size, y = rnd() * size;
+      ctx.strokeStyle = family === 'masonry' ? 'rgba(38,24,20,0.22)' : 'rgba(35,38,42,0.19)';
+      ctx.lineWidth = 0.45 + rnd() * 0.7;
+      ctx.beginPath(); ctx.moveTo(x, y);
+      for (let s = 0; s < 4; s++) { x += (rnd() - 0.5) * 13; y += 3 + rnd() * 12; ctx.lineTo(x, y); }
+      ctx.stroke();
+    }
+  }
+  if (family === 'organic') {
+    // Broken leaf-like flecks and irregular fibers.
+    for (let i = 0; i < 900; i++) {
+      const x = rnd() * size, y = rnd() * size;
+      ctx.strokeStyle = rnd() > 0.5 ? 'rgba(205,220,155,0.18)' : 'rgba(22,48,24,0.2)';
+      ctx.lineWidth = 0.5 + rnd() * 1.1;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + (rnd() - 0.5) * 5, y - 1 - rnd() * 7); ctx.stroke();
+    }
+  }
+}
+
 export function createProceduralTextureBundle(
   maxAnisotropy: number
 ): ProceduralTextureBundle {
   const grassCanvas = createGrassCanvas();
+  // Authored surface finish pass: each material gets a distinct microstructure.
+  applySurfaceMicrodetail(grassCanvas, 101, 'organic');
+
   const concreteCanvas = createConcreteCanvas();
+  applySurfaceMicrodetail(concreteCanvas, 202, 'concrete');
   const asphaltCanvas = createAsphaltCanvas();
+  applySurfaceMicrodetail(asphaltCanvas, 303, 'road');
   const sandCanvas = createDesertSandCanvas();
+  applySurfaceMicrodetail(sandCanvas, 404, 'sand');
   const mountainRockCanvas = createMountainRockCanvas();
+  applySurfaceMicrodetail(mountainRockCanvas, 505, 'stone');
   const grass = finalizeTexture(grassCanvas, 24, 24, maxAnisotropy);
-  const dirt = finalizeTexture(createDirtCanvas(), 18, 18, maxAnisotropy);
-  const hay = finalizeTexture(createHayCanvas(), 3, 3, maxAnisotropy);
+  const dirtCanvas = createDirtCanvas();
+  applySurfaceMicrodetail(dirtCanvas, 1203, 'organic');
+  const dirt = finalizeTexture(dirtCanvas, 18, 18, maxAnisotropy);
+  const hayCanvas = createHayCanvas();
+  applySurfaceMicrodetail(hayCanvas, 1204, 'organic');
+  const hay = finalizeTexture(hayCanvas, 3, 3, maxAnisotropy);
   const brickCanvas = createBrickCanvas();
+  applySurfaceMicrodetail(brickCanvas, 606, 'masonry');
   const brick = finalizeTexture(brickCanvas, 4, 4, maxAnisotropy);
   const concrete = finalizeTexture(concreteCanvas, 6, 6, maxAnisotropy);
-  const alleyCobble = finalizeTexture(createAlleyCobbleCanvas(), 4, 18, maxAnisotropy);
-  const metal = finalizeTexture(createBrushedMetalCanvas(), 4, 8, maxAnisotropy);
+  const alleyCanvas = createAlleyCobbleCanvas();
+  applySurfaceMicrodetail(alleyCanvas, 1205, 'stone');
+  const alleyCobble = finalizeTexture(alleyCanvas, 4, 18, maxAnisotropy);
+  const metalCanvas = createBrushedMetalCanvas();
+  applySurfaceMicrodetail(metalCanvas, 1206, 'metal');
+  const metal = finalizeTexture(metalCanvas, 4, 8, maxAnisotropy);
   const asphalt = finalizeTexture(asphaltCanvas, 1, 28, maxAnisotropy);
   const sandstoneCanvas = createSandstoneCanvas();
+  applySurfaceMicrodetail(sandstoneCanvas, 707, 'stone');
   const sandstone = finalizeTexture(sandstoneCanvas, 14, 14, maxAnisotropy);
   const sand = finalizeTexture(sandCanvas, 36, 36, maxAnisotropy);
-  const woodFloor = finalizeTexture(createWoodFloorCanvas(), 6, 6, maxAnisotropy);
-  const officeCarpet = finalizeTexture(createOfficeCarpetCanvas(), 10, 10, maxAnisotropy);
-  const tileFloor = finalizeTexture(createTileFloorCanvas(), 8, 8, maxAnisotropy);
+  const woodCanvas = createWoodFloorCanvas();
+  applySurfaceMicrodetail(woodCanvas, 1207, 'organic');
+  const woodFloor = finalizeTexture(woodCanvas, 6, 6, maxAnisotropy);
+  const carpetCanvas = createOfficeCarpetCanvas();
+  applySurfaceMicrodetail(carpetCanvas, 1208, 'organic');
+  const officeCarpet = finalizeTexture(carpetCanvas, 10, 10, maxAnisotropy);
+  const tileCanvas = createTileFloorCanvas();
+  applySurfaceMicrodetail(tileCanvas, 1209, 'stone');
+  const tileFloor = finalizeTexture(tileCanvas, 8, 8, maxAnisotropy);
   const grimeDecal = finalizeTexture(createGrimeDecalCanvas(), 1, 1, maxAnisotropy, true);
   const mountainRock = finalizeTexture(mountainRockCanvas, 10, 10, maxAnisotropy);
   const grassNormal = createNormalTexture(grassCanvas, 24, 24, maxAnisotropy, 3.2);
@@ -1185,11 +1281,15 @@ export function createProceduralTextureBundle(
   const brickNormal = createNormalTexture(brickCanvas, 4, 4, maxAnisotropy, 3.8);
   const sandstoneNormal = createNormalTexture(sandstoneCanvas, 14, 14, maxAnisotropy, 3.4);
   const stuccoCanvas = createStuccoWallCanvas();
+  applySurfaceMicrodetail(stuccoCanvas, 808, 'concrete');
   const stuccoWallNormal = createNormalTexture(stuccoCanvas, 3, 3, maxAnisotropy, 4.2);
   const planetRegolith = finalizeTexture(createPlanetRegolithCanvas(), 16, 16, maxAnisotropy);
   const barkCanvas = createBarkCanvas();
+  applySurfaceMicrodetail(barkCanvas, 909, 'organic');
   const foliageCanvas = createFoliageCanvas();
+  applySurfaceMicrodetail(foliageCanvas, 1001, 'organic');
   const corrugatedMetalCanvas = createCorrugatedMetalCanvas();
+  applySurfaceMicrodetail(corrugatedMetalCanvas, 1102, 'metal');
   const bark = finalizeTexture(barkCanvas, 2, 3, maxAnisotropy);
   const foliage = finalizeTexture(foliageCanvas, 2, 2, maxAnisotropy);
   const stuccoWall = finalizeTexture(stuccoCanvas, 3, 3, maxAnisotropy);
