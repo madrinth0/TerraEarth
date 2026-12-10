@@ -1105,6 +1105,7 @@ export function createInfiniteWorld(
     // A consistent 28x28 grid keeps adjacent biome edges aligned and trims
     // vertex work versus the old forced 32-42 segment meshes. Fine surface detail
     // now comes from the PBR normal maps rather than extra terrain triangles.
+    void segs; // Retained in the signature so biome call sites stay self-documenting.
     const denseSegs = 28;
     const geo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, denseSegs, denseSegs);
     geo.rotateX(-Math.PI / 2);
