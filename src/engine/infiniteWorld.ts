@@ -83,6 +83,7 @@ export interface InfiniteWorldHandle {
 const CHUNK_SIZE = 320;
 const STREAM_RADIUS = 3; // 7x7 chunks around camera (~2,240m span)
 const EVICT_RADIUS = 4;
+const HERO_CITY_CORE_RADIUS = 1040;
 
 function hash2(ix: number, iz: number): number {
   let h = Math.imul(ix, 374761393) + Math.imul(iz, 668265263);
@@ -526,6 +527,8 @@ export function createInfiniteWorld(
     seamlessTerrain: makeSurface(
       new THREE.MeshStandardMaterial({
         map: textures.mountainRock,
+        normalMap: textures.mountainRockNormal,
+        normalScale: new THREE.Vector2(0.34, 0.34),
         vertexColors: true,
         roughness: 0.91,
         metalness: 0.03,
@@ -535,6 +538,8 @@ export function createInfiniteWorld(
     oceanFloor: makeSurface(
       new THREE.MeshStandardMaterial({
         map: textures.sand,
+        normalMap: textures.sandNormal,
+        normalScale: new THREE.Vector2(0.22, 0.22),
         color: '#2c4654',
         roughness: 0.94,
       }),
@@ -553,11 +558,13 @@ export function createInfiniteWorld(
       metalness: 0.08,
       clearcoat: 0.75,
     }),
-    boulder: makeSurface(new THREE.MeshStandardMaterial({ map: textures.mountainRock, color: '#7a756c', roughness: 0.94 }), { puddleBias: 0.28 }),
+    boulder: makeSurface(new THREE.MeshStandardMaterial({ map: textures.mountainRock, normalMap: textures.mountainRockNormal, normalScale: new THREE.Vector2(0.3, 0.3), color: '#7a756c', roughness: 0.94 }), { puddleBias: 0.28 }),
     urbanPad: makeUrban('#303742', 0.0),
     asphalt: makeSurface(
       new THREE.MeshStandardMaterial({
         map: textures.asphalt,
+        normalMap: textures.asphaltNormal,
+        normalScale: new THREE.Vector2(0.2, 0.2),
         roughness: 0.88,
         metalness: 0.05,
         polygonOffset: true,
@@ -569,6 +576,8 @@ export function createInfiniteWorld(
     intersectionCap: makeSurface(
       new THREE.MeshStandardMaterial({
         map: textures.asphalt,
+        normalMap: textures.asphaltNormal,
+        normalScale: new THREE.Vector2(0.2, 0.2),
         color: '#343b45',
         roughness: 0.88,
         polygonOffset: true,
@@ -587,6 +596,8 @@ export function createInfiniteWorld(
     sidewalk: makeSurface(
       new THREE.MeshStandardMaterial({
         map: textures.concrete,
+        normalMap: textures.concreteNormal,
+        normalScale: new THREE.Vector2(0.18, 0.18),
         color: '#8e96a0',
         roughness: 0.88,
         polygonOffset: true,
@@ -1090,7 +1101,10 @@ export function createInfiniteWorld(
     segs: number,
     biome: InfiniteBiomeKind
   ): { mesh: THREE.Mesh; geo: THREE.PlaneGeometry } {
-    const denseSegs = Math.max(segs, 32);
+    // A consistent 28x28 grid keeps adjacent biome edges aligned and trims
+    // vertex work versus the old forced 32-42 segment meshes. Fine surface detail
+    // now comes from the PBR normal maps rather than extra terrain triangles.
+    const denseSegs = 28;
     const geo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, denseSegs, denseSegs);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position as THREE.BufferAttribute;
@@ -1202,7 +1216,7 @@ export function createInfiniteWorld(
   const timberCabinMat = new THREE.MeshStandardMaterial({ map: textures.bark, color: '#875c3c', roughness: 0.9 });
   const geothermalOutpostMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#475569', roughness: 0.62, metalness: 0.45 });
 
-  function buildChunk(cx: number, cz: number): StreamedChunk {
+  function buildChunk(cx: number, cz: number, detailScale = 1): StreamedChunk {
     const key = `${cx},${cz}`;
     const wx0 = cx * CHUNK_SIZE;
     const wz0 = cz * CHUNK_SIZE;
@@ -1249,7 +1263,7 @@ export function createInfiniteWorld(
         biome === 'canyon' ||
         biome === 'badlands-mesa'
       ) {
-        const treeTarget =
+        const baseTreeTarget =
           biome === 'rainforest'
             ? 210
             : biome === 'redwood-forest'
@@ -1263,6 +1277,10 @@ export function createInfiniteWorld(
                     : biome === 'tundra'
                       ? 34
                       : 26;
+        // Distant chunks keep their silhouettes but use fewer instances. When the
+        // player approaches, the streamer rebuilds them at full detail on the next
+        // chunk-window shift rather than paying close-range costs across the horizon.
+        const treeTarget = Math.max(12, Math.round(baseTreeTarget * detailScale));
 
         // Generate 4–7 dense grove/jungle cluster centers inside the chunk so trees form realistic natural forests!
         const groveCount = biome === 'rainforest' || biome === 'redwood-forest' ? 7 : biome === 'forest' || biome === 'cherry-blossom' ? 5 : 4;
@@ -2097,7 +2115,7 @@ export function createInfiniteWorld(
         }
       }
 
-      const bldgTarget = isMega ? 24 : 20;
+      const bldgTarget = Math.max(8, Math.round((isMega ? 24 : 20) * detailScale));
       const shaftGeo = isMega
         ? ((cx + cz) & 1) === 0
           ? archetypes.chamferedTower
@@ -2778,7 +2796,7 @@ export function createInfiniteWorld(
   let lastPlayerCz = Number.NaN;
   let lastHubKey = '';
   let initialSpawnBuilt = false;
-  const pendingChunks: Array<{ cx: number; cz: number; key: string; distSq: number }> = [];
+  const pendingChunks: Array<{ cx: number; cz: number; key: string; distSq: number; detailScale: number }> = [];
 
   let activePortalsCache: ProceduralChunkPortal[] = [];
   let portalsDirty = true;
@@ -2819,14 +2837,14 @@ export function createInfiniteWorld(
 
     const isInsideFlatUrbanHub = (cx: number, cz: number): boolean => {
       if (!activeHubOrigin || isNaturalTerrainHub) return false;
-      const dx = cx * CHUNK_SIZE - activeHubOrigin[0];
-      const dz = cz * CHUNK_SIZE - activeHubOrigin[1];
-      // Use the same radial city footprint in every streaming decision. The old
-      // axis-aligned square removed large corner areas and left a visible terrain cutout.
-      // The radius includes the chunk half-diagonal so the procedural mesh does not
-      // poke through the centre of the hero-city ground plane.
-      const chunkHalfDiagonal = CHUNK_SIZE * Math.SQRT1_2;
-      return Math.hypot(dx, dz) < 1040 + chunkHalfDiagonal;
+      const dx = Math.abs(cx * CHUNK_SIZE - activeHubOrigin[0]);
+      const dz = Math.abs(cz * CHUNK_SIZE - activeHubOrigin[1]);
+      // Test the nearest point of the chunk square against the round city footprint.
+      // This excludes chunks that actually overlap the prebuilt city, but keeps the
+      // diagonal countryside chunks alive instead of carving a giant square hole.
+      const nearestX = Math.max(0, dx - CHUNK_SIZE * 0.5);
+      const nearestZ = Math.max(0, dz - CHUNK_SIZE * 0.5);
+      return nearestX * nearestX + nearestZ * nearestZ < HERO_CITY_CORE_RADIUS * HERO_CITY_CORE_RADIUS;
     };
 
     if (pcx !== lastPlayerCx || pcz !== lastPlayerCz || hubKey !== lastHubKey) {
@@ -2867,7 +2885,8 @@ export function createInfiniteWorld(
             chunks.set(key, buildChunk(cx, cz));
             portalsDirty = true;
           } else {
-            pendingChunks.push({ cx, cz, key, distSq });
+            const detailScale = distSq <= 2 ? 1 : distSq <= 8 ? 0.78 : 0.56;
+            pendingChunks.push({ cx, cz, key, distSq, detailScale });
           }
         }
       }
@@ -2879,7 +2898,7 @@ export function createInfiniteWorld(
     if (pendingChunks.length > 0) {
       const next = pendingChunks.shift()!;
       if (!chunks.has(next.key) && !isInsideFlatUrbanHub(next.cx, next.cz)) {
-        chunks.set(next.key, buildChunk(next.cx, next.cz));
+        chunks.set(next.key, buildChunk(next.cx, next.cz, next.detailScale));
         portalsDirty = true;
       }
     }
@@ -2933,7 +2952,7 @@ export function createInfiniteWorld(
       const inHeroFlatCore =
         !isNaturalHub &&
         activeHubOrigin !== null &&
-        Math.hypot(rawX - activeHubOrigin[0], rawZ - activeHubOrigin[1]) < 1080;
+        (rawX - activeHubOrigin[0]) ** 2 + (rawZ - activeHubOrigin[1]) ** 2 < 1080 * 1080;
 
       const latCenter = getGlobalCorridorOffset(c.pos, c.corridorIdx);
       const wx = c.axis === 'z' ? activeRoadLine + latCenter + laneOff : c.pos;
