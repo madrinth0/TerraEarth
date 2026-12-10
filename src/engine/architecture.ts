@@ -618,7 +618,7 @@ export function addWaterfrontSeawalls(
   channel: { axis: 'x' | 'z'; center: number; halfWidth: number }
 ): void {
   const wallMat = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#8e9399',
     roughness: 0.86,
     metalness: 0.08,
@@ -703,7 +703,7 @@ export function createGroundedPortalBuilding(
   });
   const metalMat = makeBrushedMetal(textures, st.metal, 0.28, 0.8);
   const concreteMat = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#9ca3af',
     roughness: 0.86,
   });
