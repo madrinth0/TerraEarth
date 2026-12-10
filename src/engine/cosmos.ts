@@ -478,8 +478,8 @@ function createPlanetaryRingTexture(tintHex: string, seed: number): THREE.Canvas
 
 /** Swirling Semi-Transparent Planetary Cloud Deck Texture */
 function createCloudLayerTexture(seed: number, tint = '#ffffff'): THREE.CanvasTexture {
-  const w = 512;
-  const h = 256;
+  const w = 1024;
+  const h = 512;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -619,6 +619,7 @@ function createPlanetTexture(
 
       const n1 = planetFbm(sx + sy * 0.6, sz - sy * 0.4, seed, 4);
       const n2 = planetFbm(sx * 2.8 + 4.3, sz * 2.8 - 2.9 + sy * 1.6, seed + 59, 3);
+      const micro = planetFbm(sx * 10.5 + 13.7, sz * 10.5 - 8.1 + sy * 5.2, seed + 127, 2);
       const ridge = 1.0 - Math.abs(n2 * 2 - 1);
 
       if (kind === 'earth') {
@@ -659,7 +660,9 @@ function createPlanetTexture(
         if (stormD < 0.38) cTmp.lerp(cScratch.set('#e08b4a'), (1 - stormD / 0.38) * 0.72);
       }
 
-      const shade = 0.88 + n2 * 0.24;
+      // High-frequency mineral grain and cloud breakup keeps the enlarged map from looking airbrushed.
+      cTmp.offsetHSL((micro - 0.5) * 0.018, (micro - 0.5) * 0.045, (micro - 0.5) * 0.12);
+      const shade = 0.82 + n2 * 0.24 + (micro - 0.5) * 0.16;
       const idx = (y * w + x) * 4;
       data[idx] = Math.min(255, Math.round(cTmp.r * shade * 255));
       data[idx + 1] = Math.min(255, Math.round(cTmp.g * shade * 255));
@@ -678,25 +681,42 @@ function createPlanetTexture(
 }
 
 function createStarSpriteTexture(): THREE.CanvasTexture {
-  const size = 64;
+  const size = 96;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
-  const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-  grad.addColorStop(0, 'rgba(255,255,255,1)');
-  grad.addColorStop(0.28, 'rgba(255,255,255,0.75)');
-  grad.addColorStop(0.65, 'rgba(180,210,255,0.18)');
-  grad.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = grad;
+  const center = size * 0.5;
+  const halo = ctx.createRadialGradient(center, center, 0, center, center, center);
+  halo.addColorStop(0, 'rgba(255,255,255,1)');
+  halo.addColorStop(0.12, 'rgba(255,255,255,0.92)');
+  halo.addColorStop(0.34, 'rgba(205,225,255,0.42)');
+  halo.addColorStop(0.72, 'rgba(125,165,255,0.09)');
+  halo.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = halo;
   ctx.fillRect(0, 0, size, size);
+  // Four restrained diffraction spikes give bright stars a crisp optical point rather than a soft blob.
+  ctx.save();
+  ctx.translate(center, center);
+  for (let axis = 0; axis < 2; axis++) {
+    ctx.rotate(Math.PI * 0.5);
+    const spike = ctx.createLinearGradient(0, -center, 0, center);
+    spike.addColorStop(0, 'rgba(255,255,255,0)');
+    spike.addColorStop(0.43, 'rgba(230,242,255,0.02)');
+    spike.addColorStop(0.5, 'rgba(255,255,255,0.72)');
+    spike.addColorStop(0.57, 'rgba(230,242,255,0.02)');
+    spike.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = spike;
+    ctx.fillRect(-1.2, -center, 2.4, center * 2);
+  }
+  ctx.restore();
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
 function createNebulaCloudTexture(hexA: string, hexB: string): THREE.CanvasTexture {
-  const size = 256;
+  const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -706,17 +726,48 @@ function createNebulaCloudTexture(hexA: string, hexB: string): THREE.CanvasTextu
   const cB = new THREE.Color(hexB);
   const c = new THREE.Color();
 
-  for (let i = 0; i < 24; i++) {
-    const cx = 64 + rand() * 128;
-    const cy = 64 + rand() * 128;
-    const r = 34 + rand() * 72;
+  // Broad molecular clouds first, then smaller overlapping knots and stretched dust filaments.
+  for (let i = 0; i < 46; i++) {
+    const cx = 54 + rand() * (size - 108);
+    const cy = 54 + rand() * (size - 108);
+    const rx = 18 + rand() * 116;
+    const ry = 12 + rand() * 72;
+    const alpha = 0.035 + rand() * 0.105;
     c.copy(cA).lerp(cB, rand());
-    const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
-    grad.addColorStop(0, `rgba(${Math.round(c.r * 255)},${Math.round(c.g * 255)},${Math.round(c.b * 255)},0.22)`);
+    const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(rx, ry));
+    const rgb = `${Math.round(c.r * 255)},${Math.round(c.g * 255)},${Math.round(c.b * 255)}`;
+    grad.addColorStop(0, `rgba(${rgb},${alpha.toFixed(3)})`);
+    grad.addColorStop(0.46, `rgba(${rgb},${(alpha * 0.42).toFixed(3)})`);
     grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate((rand() - 0.5) * 2.8);
+    ctx.scale(1, ry / rx);
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, size, size);
+    ctx.beginPath();
+    ctx.arc(0, 0, rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
+  // Fine dark lanes carve structure into the gas instead of leaving a collection of circular blobs.
+  ctx.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 18; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const length = 48 + rand() * 210;
+    const width = 2 + rand() * 11;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate((rand() - 0.5) * 2.4);
+    const fade = ctx.createLinearGradient(-length * 0.5, 0, length * 0.5, 0);
+    fade.addColorStop(0, 'rgba(0,0,0,0)');
+    fade.addColorStop(0.5, `rgba(0,0,0,${(0.12 + rand() * 0.28).toFixed(2)})`);
+    fade.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = fade;
+    ctx.fillRect(-length * 0.5, -width * 0.5, length, width);
+    ctx.restore();
+  }
+  ctx.globalCompositeOperation = 'source-over';
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -732,21 +783,22 @@ function createSpiralGalaxyPoints(
 ): THREE.Points {
   const positions = new Float32Array(starCount * 3);
   const colors = new Float32Array(starCount * 3);
+  const rand = seededRand(Math.floor(radius * 0.37) ^ (starCount * 7919) ^ (arms * 104729));
   const innerCol = new THREE.Color(innerHex);
   const outerCol = new THREE.Color(outerHex);
   const tmp = new THREE.Color();
 
   for (let i = 0; i < starCount; i++) {
-    const r = Math.pow(Math.random(), 1.45) * radius;
+    const r = Math.pow(rand(), 1.45) * radius;
     const armIdx = i % arms;
     const branchAngle = (armIdx / arms) * Math.PI * 2;
     const spin = r * 0.00055 * (16000 / Math.max(4000, radius));
-    const scatter = (Math.random() - 0.5) * radius * 0.16 * (0.25 + r / radius);
-    const scatterY = (Math.random() - 0.5) * radius * 0.08 * (1 - (r / radius) * 0.5);
+    const scatter = (rand() - 0.5) * radius * 0.16 * (0.25 + r / radius);
+    const scatterY = (rand() - 0.5) * radius * 0.08 * (1 - (r / radius) * 0.5);
 
     positions[i * 3] = Math.cos(branchAngle + spin) * r + scatter;
     positions[i * 3 + 1] = scatterY;
-    positions[i * 3 + 2] = Math.sin(branchAngle + spin) * r + (Math.random() - 0.5) * radius * 0.14;
+    positions[i * 3 + 2] = Math.sin(branchAngle + spin) * r + (rand() - 0.5) * radius * 0.14;
 
     tmp.copy(innerCol).lerp(outerCol, r / radius);
     colors[i * 3] = tmp.r;
@@ -1088,7 +1140,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
   const accretionDiskMats: THREE.ShaderMaterial[] = [];
 
   // 1. Camera-Following 3D Deep-Space Starfield Shell (4,400 multi-spectral stars)
-  const starCount = 4400;
+  const starCount = 14000;
   const starRand = seededRand(4400);
   const starPos = new Float32Array(starCount * 3);
   const starCol = new Float32Array(starCount * 3);
@@ -1111,7 +1163,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
   starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
   starGeo.setAttribute('color', new THREE.BufferAttribute(starCol, 3));
   const starMat = new THREE.PointsMaterial({
-    size: 520,
+    size: 260,
     map: spriteTex,
     vertexColors: true,
     transparent: true,
