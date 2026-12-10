@@ -90,7 +90,7 @@ export interface InfiniteWorldHandle {
 const CHUNK_SIZE = 320;
 const STREAM_RADIUS = 3; // 7x7 chunks around camera (~2,240m span)
 const EVICT_RADIUS = 4;
-const HERO_CITY_CORE_RADIUS = 1040;
+const HERO_CITY_CORE_RADIUS = 1200;
 
 function hash2(ix: number, iz: number): number {
   let h = Math.imul(ix, 374761393) + Math.imul(iz, 668265263);
@@ -508,6 +508,8 @@ export function createInfiniteWorld(
 ): InfiniteWorldHandle {
   const group = new THREE.Group();
   group.name = 'InfiniteProceduralWorld';
+  // The active prebuilt city controls a density fade in the streamed fringe, so the two city systems overlap visually rather than ending at a hard radius.
+  let activeHubBlendOrigin: [number, number] | null = null;
 
   const archetypes = createImperfectBuildingArchetypes();
   const organicTrees = createOrganicTreeGeometries();
@@ -1246,6 +1248,13 @@ export function createInfiniteWorld(
     const wx0 = cx * CHUNK_SIZE;
     const wz0 = cz * CHUNK_SIZE;
     const biome = sampleInfiniteBiome(wx0, wz0);
+    const hubDistance = activeHubBlendOrigin
+      ? Math.hypot(wx0 + CHUNK_SIZE * 0.5 - activeHubBlendOrigin[0], wz0 + CHUNK_SIZE * 0.5 - activeHubBlendOrigin[1])
+      : Number.POSITIVE_INFINITY;
+    // Prebuilt districts taper into the streamed city over a kilometre instead of meeting it as a hard procedural seam.
+    const hubTransitionWeight = activeHubBlendOrigin
+      ? THREE.MathUtils.smoothstep(hubDistance, HERO_CITY_CORE_RADIUS, HERO_CITY_CORE_RADIUS + 1000)
+      : 1;
     const rand = chunkRand(cx, cz, 19);
     const cg = new THREE.Group();
     const disposableGeos: THREE.BufferGeometry[] = [];
@@ -2055,7 +2064,7 @@ export function createInfiniteWorld(
       }
     } else {
       // 'suburbs' or 'megacity' — Continuous stitched terrain mesh + crisp streets + enterable houses/offices!
-      const isMega = biome === 'megacity';
+      const isMega = biome === 'megacity' && hubTransitionWeight > 0.68;
       const { mesh: terrainMesh, geo: terrainGeo } = buildHeightfieldMesh(wx0, wz0, 14, biome);
       disposableGeos.push(terrainGeo);
       cg.add(terrainMesh);
@@ -2150,7 +2159,7 @@ export function createInfiniteWorld(
         }
       }
 
-      const bldgTarget = Math.max(8, Math.round((isMega ? 24 : 20) * detailScale));
+      const bldgTarget = Math.max(1, Math.round((isMega ? 24 : 20) * detailScale * hubTransitionWeight));
       const styleSeed = Math.abs((cx * 73856093) ^ (cz * 19349663));
       const towerStyles = [
         archetypes.chamferedTower,
@@ -2881,6 +2890,12 @@ export function createInfiniteWorld(
     activeHubId: DestinationId | null,
     activeHubOrigin: [number, number] | null
   ) => {
+    const isNaturalTerrainHub =
+      activeHubId === 'grand-canyon' ||
+      activeHubId === 'swiss-alps' ||
+      activeHubId === 'great-wall' ||
+      activeHubId === 'giza';
+    activeHubBlendOrigin = activeHubOrigin && !isNaturalTerrainHub ? activeHubOrigin : null;
     // Hide horizon guide threads within 2,400m so ZERO orange beams ever loom behind landmarks!
     for (const b of beaconEntries) {
       b.mesh.visible = Math.hypot(worldX - b.x, worldZ - b.z) > 2400;
@@ -2888,11 +2903,6 @@ export function createInfiniteWorld(
 
     const pcx = Math.round(worldX / CHUNK_SIZE);
     const pcz = Math.round(worldZ / CHUNK_SIZE);
-    const isNaturalTerrainHub =
-      activeHubId === 'grand-canyon' ||
-      activeHubId === 'swiss-alps' ||
-      activeHubId === 'great-wall' ||
-      activeHubId === 'giza';
     const hubKey =
       activeHubId && activeHubOrigin ? `${activeHubId}:${activeHubOrigin[0]},${activeHubOrigin[1]}` : 'none';
 
