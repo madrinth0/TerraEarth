@@ -2908,11 +2908,13 @@ export function createInfiniteWorld(
 
     const isInsideFlatUrbanHub = (cx: number, cz: number): boolean => {
       if (!activeHubOrigin || isNaturalTerrainHub) return false;
-      const dx = Math.abs(cx * CHUNK_SIZE - activeHubOrigin[0]);
-      const dz = Math.abs(cz * CHUNK_SIZE - activeHubOrigin[1]);
+      const chunkCenterX = (cx + 0.5) * CHUNK_SIZE;
+      const chunkCenterZ = (cz + 0.5) * CHUNK_SIZE;
+      const dx = Math.abs(chunkCenterX - activeHubOrigin[0]);
+      const dz = Math.abs(chunkCenterZ - activeHubOrigin[1]);
       // Test the nearest point of the chunk square against the round city footprint.
-      // This excludes chunks that actually overlap the prebuilt city, but keeps the
-      // diagonal countryside chunks alive instead of carving a giant square hole.
+      // Use the actual chunk centre; treating its lower-left corner as the centre
+      // accidentally suppresses an extra half-chunk of streamed countryside.
       const nearestX = Math.max(0, dx - CHUNK_SIZE * 0.5);
       const nearestZ = Math.max(0, dz - CHUNK_SIZE * 0.5);
       return nearestX * nearestX + nearestZ * nearestZ < HERO_CITY_CORE_RADIUS * HERO_CITY_CORE_RADIUS;
