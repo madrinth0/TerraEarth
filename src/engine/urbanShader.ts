@@ -373,7 +373,7 @@ export function applyUrbanFidelityShader(
         float ufBlueWater = clamp((diffuseColor.b - diffuseColor.r) * 3.5, 0.0, 1.0) * (1.0 - smoothstep(2.0, 8.0, vUfWorldPos.y));
         float ufUrbanValid = clamp(1.0 - ufGreenHue * 1.4 - ufBlueWater * 1.6, 0.0, 1.0);
         float ufLocalBuildingHeight = vUfWorldPos.y - vUfBuildingOrigin.y;
-        ufFacadeMask *= ufUrbanValid * smoothstep(2.2, 4.6, ufLocalBuildingHeight) * uUfFacadeWindows;
+        ufFacadeMask *= ufUrbanValid * smoothstep(2.2, 4.6, ufLocalBuildingHeight);
 
         // Subtle photogrammetry contrast & micro-tone sharpening
         float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
@@ -418,7 +418,7 @@ export function applyUrbanFidelityShader(
           if (ufMidLod < 0.02) {
             float farRow = step(0.32, fract(ufWallCoord.y * 0.26));
             float farCol = step(0.24, fract(ufWallCoord.x * 0.28 + ufBldSeed));
-            float farWin = farRow * farCol;
+            float farWin = farRow * farCol * uUfFacadeWindows;
             float farLit = step(1.0 - mix(0.14, 0.68, uUfNightFactor) * uUfWindowGlow, ufHash21(floor(ufWallCoord * 0.25)));
             vec3 skyMix = mix(uUfSkyHorizon, uUfSkyZenith, 0.45);
             vec3 farFacade = mix(finalRgb * groundWeather, mix(vec3(0.12, 0.18, 0.26), skyMix, 0.42 * uUfGlassReflectivity), farWin * (0.45 + 0.42 * isCurtainWall));
@@ -446,6 +446,7 @@ export function applyUrbanFidelityShader(
 
             vec2 winUv = (cellUv - frameBorder) / max(vec2(0.05), 1.0 - 2.0 * frameBorder);
             inWindow = step(0.0, winUv.x) * step(winUv.x, 1.0) * step(0.0, winUv.y) * step(winUv.y, 1.0);
+            inWindow *= uUfFacadeWindows;
             // Architectural double-pane window muntin bar on historic brick & ashlar buildings
             float muntin = (isBrick + isAshlar) * smoothstep(0.045, 0.015, abs(winUv.x - 0.5)) * inWindow;
             inWindow *= (1.0 - muntin * 0.85);
