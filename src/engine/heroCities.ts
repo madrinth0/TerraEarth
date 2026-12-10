@@ -478,7 +478,7 @@ function addOutskirtFarmAndHay(
   // Packed dirt farmyard + grass field border
   const dirtPad = new THREE.Mesh(
     new THREE.BoxGeometry(115, 0.34, 92),
-    new THREE.MeshStandardMaterial({ map: textures.dirt, roughness: 0.96 })
+    new THREE.MeshStandardMaterial({ map: textures.dirt, normalMap: getProceduralNormalMap(textures.dirt), normalScale: new THREE.Vector2(0.24, 0.24), roughness: 0.96 })
   );
   dirtPad.position.y = 0.17;
   dirtPad.receiveShadow = true;
@@ -505,7 +505,7 @@ function addOutskirtFarmAndHay(
   g.add(barnBase, roof, silo, siloDome);
 
   // Golden Hay Bales (Cylindrical Rolled Bales + Stacked Rectangular Hay Bales!)
-  const hayMat = new THREE.MeshStandardMaterial({ map: textures.hay, roughness: 0.94, metalness: 0.02 });
+  const hayMat = new THREE.MeshStandardMaterial({ map: textures.hay, normalMap: getProceduralNormalMap(textures.hay), normalScale: new THREE.Vector2(0.24, 0.24), roughness: 0.94, metalness: 0.02 });
   const roundGeo = new THREE.CylinderGeometry(1.45, 1.45, 2.2, 14);
   roundGeo.rotateZ(Math.PI / 2);
   const roundBales = new THREE.InstancedMesh(roundGeo, hayMat, 22);
@@ -578,21 +578,21 @@ function addUrbanGritAlleywaysAndLitter(
 
   // 1. Cobble Service Alleyways branching off main avenues with detailed corrugated Dumpsters, Slatted Crates & Hydrants!
   const alleyMat = new THREE.MeshStandardMaterial({
-    map: textures.alleyCobble,
+    map: textures.alleyCobble, normalMap: getProceduralNormalMap(textures.alleyCobble), normalScale: new THREE.Vector2(0.24, 0.24),
     roughness: 0.90,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
   const dumpsterMat = new THREE.MeshStandardMaterial({
-    map: textures.metal,
+    map: textures.metal, normalMap: getProceduralNormalMap(textures.metal), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#1e4a3b',
     roughness: 0.56,
     metalness: 0.52,
   });
-  const lidMat = new THREE.MeshStandardMaterial({ map: textures.metal, color: '#24272c', roughness: 0.72, metalness: 0.35 });
+  const lidMat = new THREE.MeshStandardMaterial({ map: textures.metal, normalMap: getProceduralNormalMap(textures.metal), normalScale: new THREE.Vector2(0.24, 0.24), color: '#24272c', roughness: 0.72, metalness: 0.35 });
   const crateMat = new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.4, 0.4), color: '#a88154', roughness: 0.88 });
-  const hydrantMat = new THREE.MeshStandardMaterial({ map: textures.metal, color: '#b91c1c', roughness: 0.42, metalness: 0.55 });
+  const hydrantMat = new THREE.MeshStandardMaterial({ map: textures.metal, normalMap: getProceduralNormalMap(textures.metal), normalScale: new THREE.Vector2(0.24, 0.24), color: '#b91c1c', roughness: 0.42, metalness: 0.55 });
   const dumpsterGeo = createDetailedDumpsterGeo();
   const crateGeo = createSlattedCrateGeo();
   const hydrantGeo = createFireHydrantGeo();
@@ -665,7 +665,7 @@ function addUrbanGritAlleywaysAndLitter(
   const grimeGeo = new THREE.PlaneGeometry(1, 1);
   grimeGeo.rotateX(-Math.PI / 2);
   const grimeMat = new THREE.MeshStandardMaterial({
-    map: textures.grimeDecal,
+    map: textures.grimeDecal, normalMap: getProceduralNormalMap(textures.grimeDecal), normalScale: new THREE.Vector2(0.24, 0.24),
     transparent: true,
     opacity: 0.62,
     depthWrite: false,
@@ -3513,7 +3513,7 @@ export function buildHeroCity(
         { roughness: 0.86, map: textures.sandstone }
       );
       const domeMat = new THREE.MeshStandardMaterial({
-        map: textures.metal,
+        map: textures.metal, normalMap: getProceduralNormalMap(textures.metal), normalScale: new THREE.Vector2(0.24, 0.24),
         color: theme === 'mediterranean' ? '#2563eb' : '#4a7c66',
         roughness: 0.42,
         metalness: 0.58,
