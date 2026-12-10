@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyModelSurfaceRelief } from './organicGeometry';
 import type { InteriorArchetype } from '../types';
 import { createLandmarkDoorPortal } from './architecture';
 import type { StreetPortal } from './interiors';
@@ -1667,6 +1668,8 @@ export function createRealWorldVenue(
     addPortal('cafe', `Star Burger Drive-Thru Diner${placement.cityTag ? ` (${placement.cityTag})` : ''}`, 0, 3.0);
   }
 
+  applyModelSurfaceRelief(root, placement.seed + 501);
+
   return {
     group: root,
     portals,
@@ -1863,6 +1866,8 @@ export function createRealLifeBeach(
       g.add(palm);
     }
   }
+
+  applyModelSurfaceRelief(g, opts.seed + 701);
 
   return {
     group: g,
