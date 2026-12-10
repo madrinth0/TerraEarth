@@ -157,6 +157,56 @@ export interface ImperfectBuildingArchetypes {
   dispose: () => void;
 }
 
+function addArchitecturalSurfaceRelief(geometry: THREE.BufferGeometry, floors: number): void {
+  geometry.computeBoundingBox();
+  const bounds = geometry.boundingBox;
+  if (!bounds) return;
+  const top = Math.max(0.62, Math.min(1.22, bounds.max.y));
+  const detailParts: THREE.BufferGeometry[] = [];
+  const bandYs: number[] = [];
+  for (let floor = 1; floor < floors; floor++) {
+    const y = THREE.MathUtils.lerp(0.10, top - 0.07, floor / floors);
+    bandYs.push(y);
+    // Thin projecting belt courses catch light and break up the old uninterrupted plastic-looking walls.
+    detailParts.push(
+      new THREE.BoxGeometry(1.035, 0.018, 0.034),
+      new THREE.BoxGeometry(1.035, 0.018, 0.034),
+      new THREE.BoxGeometry(0.034, 0.018, 1.035),
+      new THREE.BoxGeometry(0.034, 0.018, 1.035)
+    );
+    detailParts[detailParts.length - 4].position.set(0, y, 0.492);
+    detailParts[detailParts.length - 3].position.set(0, y, -0.492);
+    detailParts[detailParts.length - 2].position.set(0.492, y, 0);
+    detailParts[detailParts.length - 1].position.set(-0.492, y, 0);
+    // Individual sill lines create a finer rhythm than one continuous slab around the whole facade.
+    for (const x of [-0.28, 0, 0.28]) {
+      const sillFront = new THREE.BoxGeometry(0.17, 0.012, 0.022);
+      sillFront.position.set(x, y + 0.055, 0.505);
+      const sillSide = new THREE.BoxGeometry(0.022, 0.012, 0.17);
+      sillSide.position.set(0.505, y + 0.055, x);
+      detailParts.push(sillFront, sillSide);
+    }
+  }
+  // Reinforced corner pilasters and a restrained roof cornice give every existing archetype real edge definition.
+  for (const x of [-0.47, 0.47]) {
+    for (const z of [-0.47, 0.47]) {
+      const pier = new THREE.BoxGeometry(0.028, top, 0.028);
+      pier.position.set(x, top * 0.5, z);
+      detailParts.push(pier);
+    }
+  }
+  const cornice = new THREE.BoxGeometry(1.045, 0.026, 1.045);
+  cornice.position.y = top - 0.012;
+  detailParts.push(cornice);
+
+  const merged = safeMergeGeometries([geometry, ...detailParts]);
+  geometry.copy(merged);
+  merged.dispose();
+  detailParts.forEach((part) => part.dispose());
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+}
+
 export function createImperfectBuildingArchetypes(): ImperfectBuildingArchetypes {
   // 1. Chamfered Tower Shaft (deep facade mullions, corner chamfer piers, setback bay wings, spandrel ledges & crown spire)
   const towerParts: THREE.BufferGeometry[] = [];
@@ -549,6 +599,21 @@ export function createImperfectBuildingArchetypes(): ImperfectBuildingArchetypes
   const terraceTower = safeMergeGeometries(terraceTowerParts);
   terraceTowerParts.forEach((part) => part.dispose());
 
+
+  // Apply the same physical-detail pass to every existing model family. This improves the actual instanced meshes rather than adding new archetype names.
+  addArchitecturalSurfaceRelief(chamferedTower, 7);
+  addArchitecturalSurfaceRelief(weatheredPodium, 3);
+  addArchitecturalSurfaceRelief(gabledTownhouse, 3);
+  addArchitecturalSurfaceRelief(sawtoothWarehouse, 4);
+  addArchitecturalSurfaceRelief(rooftopClutter, 2);
+  addArchitecturalSurfaceRelief(stuccoVilla, 3);
+  addArchitecturalSurfaceRelief(steppedArtDeco, 7);
+  addArchitecturalSurfaceRelief(desertAdobeHut, 2);
+  addArchitecturalSurfaceRelief(brutalistTower, 7);
+  addArchitecturalSurfaceRelief(terracedMidrise, 5);
+  addArchitecturalSurfaceRelief(gothicCivic, 4);
+  addArchitecturalSurfaceRelief(glassAtrium, 7);
+  addArchitecturalSurfaceRelief(terraceTower, 6);
 
   return {
     chamferedTower,
