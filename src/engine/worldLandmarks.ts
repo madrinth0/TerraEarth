@@ -4,6 +4,7 @@ import {
   createImperfectBuildingArchetypes,
   createOrganicTreeGeometries,
   perturbGeometryWatertight,
+  applyModelSurfaceRelief,
 } from './organicGeometry';
 import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
 import { applyUrbanFidelityShader, type UrbanShaderUniforms } from './urbanShader';
@@ -199,6 +200,7 @@ export function createRioLandmarks(textures: ProceduralTextureBundle): THREE.Gro
   sugarloaf.castShadow = true;
   g.add(sugarloaf);
 
+  applyModelSurfaceRelief(g, 901);
   return g;
 }
 
@@ -320,6 +322,7 @@ export function createRomeLandmarks(textures: ProceduralTextureBundle): THREE.Gr
   pantheon.position.set(-210, 0, -145);
   g.add(pantheon);
 
+  applyModelSurfaceRelief(g, 1001);
   return g;
 }
 
@@ -475,6 +478,7 @@ export function createAthensLandmarks(textures: ProceduralTextureBundle): THREE.
   parthenon.position.set(0, 73.2, -15);
   parthenon.rotation.y = 0.24;
   g.add(parthenon);
+  applyModelSurfaceRelief(g, 1103);
   return g;
 }
 
@@ -589,6 +593,7 @@ export function createSwissAlpsTerrainAndLandmarks(textures: ProceduralTextureBu
   pines.computeBoundingSphere();
   g.add(trunks, pines);
 
+  applyModelSurfaceRelief(g, 1201);
   return g;
 }
 
@@ -682,6 +687,7 @@ export function createDubaiLandmarks(
   sailGroup.position.set(320, 0, 210);
   g.add(sailGroup);
 
+  applyModelSurfaceRelief(g, 1301);
   return g;
 }
 
@@ -772,6 +778,7 @@ export function createTajMahalLandmarks(textures: ProceduralTextureBundle): THRE
   gate.position.set(0, 12, 290);
   g.add(pool, gate);
 
+  applyModelSurfaceRelief(g, 1409);
   return g;
 }
 
@@ -840,6 +847,7 @@ export function createGreatWallTerrainAndLandmarks(textures: ProceduralTextureBu
     }
   }
 
+  applyModelSurfaceRelief(g, 1511);
   return g;
 }
 
@@ -994,6 +1002,7 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
   bridge.position.set(-75, 0, -25);
   g.add(bridge);
 
+  applyModelSurfaceRelief(g, 1601);
   return g;
 }
 
@@ -1057,5 +1066,6 @@ export function createReykjavikLandmarks(textures: ProceduralTextureBundle): THR
     g.add(berg);
   }
 
+  applyModelSurfaceRelief(g, 1709);
   return g;
 }
