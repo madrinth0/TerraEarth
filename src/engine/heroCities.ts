@@ -328,22 +328,40 @@ function addGrassPark(
     parent.add(benchInst);
   }
 
-  // Multi-part Organic Imperfect Instanced Trees — strictly excluded from pond & walking paths!
+  // Species-mixed instancing: one shared mesh per species keeps draw calls low while
+  // avoiding the old forest of identical broadleaf crowns.
   const orgTrees = createOrganicTreeGeometries();
-  const trunkGeo = opts.palmStyle ? orgTrees.palmTrunk : orgTrees.trunk;
-  const trunks = new THREE.InstancedMesh(
-    trunkGeo,
-    new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.4, 0.4), color: '#7a5946', roughness: 0.92 }),
+  const treeTrunkMeshes = [
+    new THREE.InstancedMesh(orgTrees.trunk, new THREE.MeshStandardMaterial({
+      map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.34, 0.34),
+      color: '#7a5946', roughness: 0.94,
+    }), opts.treeCount),
+    new THREE.InstancedMesh(orgTrees.palmTrunk, new THREE.MeshStandardMaterial({
+      map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.34, 0.34),
+      color: '#8a6747', roughness: 0.92,
+    }), opts.treeCount),
+  ];
+  const canopySpecs = opts.palmStyle
+    ? [
+        { geo: orgTrees.palmFronds, color: '#4d8a3a', weight: 1 },
+      ]
+    : [
+        { geo: orgTrees.broadCanopy, color: '#3d7c3b', weight: 0.43 },
+        { geo: orgTrees.pineCanopy, color: '#285d38', weight: 0.25 },
+        { geo: orgTrees.acaciaCanopy, color: '#6d9142', weight: 0.16 },
+        { geo: orgTrees.weepingWillowCanopy, color: '#4d8550', weight: 0.16 },
+      ];
+  const canopyMeshes = canopySpecs.map((spec) => new THREE.InstancedMesh(
+    spec.geo,
+    new THREE.MeshStandardMaterial({
+      map: textures.foliage, normalMap: textures.foliageNormal,
+      normalScale: new THREE.Vector2(0.22, 0.22), color: spec.color,
+      roughness: 0.9, metalness: 0.0,
+    }),
     opts.treeCount
-  );
-
-  const canopyGeo = opts.palmStyle ? orgTrees.palmFronds : orgTrees.broadCanopy;
-  const canopies = new THREE.InstancedMesh(
-    canopyGeo,
-    new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.2, 0.2), color: '#4d9247', roughness: 0.86, metalness: 0.02 }),
-    opts.treeCount
-  );
-
+  ));
+  const trunkCounts = [0, 0];
+  const canopyCounts = canopyMeshes.map(() => 0);
   const dummy = new THREE.Object3D();
   const col = new THREE.Color();
   let placed = 0;
@@ -358,21 +376,45 @@ function addGrassPark(
     dummy.rotation.set((rand() - 0.5) * 0.1, rand() * Math.PI * 2, (rand() - 0.5) * 0.1);
     dummy.scale.set(s * (0.9 + rand() * 0.22), s * (0.85 + rand() * 0.42), s * (0.9 + rand() * 0.22));
     dummy.updateMatrix();
-    trunks.setMatrixAt(placed, dummy.matrix);
-    canopies.setMatrixAt(placed, dummy.matrix);
 
-    col.set(opts.palmStyle ? '#4d8a3a' : '#357437').offsetHSL((rand() - 0.5) * 0.07, (rand() - 0.5) * 0.08, (rand() - 0.5) * 0.14);
-    canopies.setColorAt(placed, col);
+    const canopyRoll = rand();
+    let canopyIndex = 0;
+    if (canopySpecs.length > 1) {
+      let cumulative = 0;
+      for (let si = 0; si < canopySpecs.length; si++) {
+        cumulative += canopySpecs[si].weight;
+        if (canopyRoll <= cumulative) { canopyIndex = si; break; }
+      }
+    }
+    const trunkIndex = opts.palmStyle ? 1 : 0;
+    const ti = trunkCounts[trunkIndex]++;
+    const ci = canopyCounts[canopyIndex]++;
+    treeTrunkMeshes[trunkIndex].setMatrixAt(ti, dummy.matrix);
+    canopyMeshes[canopyIndex].setMatrixAt(ci, dummy.matrix);
+
+    col.set(canopySpecs[canopyIndex].color).offsetHSL(
+      (rand() - 0.5) * 0.065,
+      (rand() - 0.5) * 0.08,
+      (rand() - 0.5) * 0.16
+    );
+    canopyMeshes[canopyIndex].setColorAt(ci, col);
     placed++;
   }
-  trunks.count = placed;
-  canopies.count = placed;
-  trunks.instanceMatrix.needsUpdate = true;
-  canopies.instanceMatrix.needsUpdate = true;
-  if (canopies.instanceColor) canopies.instanceColor.needsUpdate = true;
-  trunks.computeBoundingSphere();
-  canopies.computeBoundingSphere();
-  parent.add(trunks, canopies);
+  for (let i = 0; i < treeTrunkMeshes.length; i++) {
+    const inst = treeTrunkMeshes[i];
+    inst.count = trunkCounts[i];
+    inst.instanceMatrix.needsUpdate = true;
+    inst.computeBoundingSphere();
+    if (inst.count > 0) parent.add(inst);
+  }
+  for (let i = 0; i < canopyMeshes.length; i++) {
+    const inst = canopyMeshes[i];
+    inst.count = canopyCounts[i];
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    inst.computeBoundingSphere();
+    if (inst.count > 0) parent.add(inst);
+  }
 
   // Botanical Park Undergrowth: Lush Fern/Shrub Clusters, Wildflower Beds & Shaded Woodland Mushroom/Fungi Colonies
   const shrubCount = Math.max(18, Math.round(opts.treeCount * 0.45));
