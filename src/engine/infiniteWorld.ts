@@ -1249,7 +1249,7 @@ export function createInfiniteWorld(
       for (const point of points) {
         const i = point.index;
         const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-        const c = i * 3, t = i * 2;
+        const c = i * 3;
         const top = positionData.length / 3;
         positionData.push(x, y, z, x, y - skirtDepth, z);
         const shade = 0.72;
