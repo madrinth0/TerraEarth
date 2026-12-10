@@ -5,6 +5,8 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    // GitHub Pages hosts this project under /TerraEarth/; local dev and other hosts use /.
+    base: process.env.GITHUB_ACTIONS === 'true' ? '/TerraEarth/' : '/',
     plugins: [
       react(),
       tailwindcss(),

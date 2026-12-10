@@ -2819,10 +2819,14 @@ export function createInfiniteWorld(
 
     const isInsideFlatUrbanHub = (cx: number, cz: number): boolean => {
       if (!activeHubOrigin || isNaturalTerrainHub) return false;
-      const dx = Math.abs(cx * CHUNK_SIZE - activeHubOrigin[0]);
-      const dz = Math.abs(cz * CHUNK_SIZE - activeHubOrigin[1]);
-      // Hero city slabs extend to ±1360m so tightening chunk exclusion to 1040m seals every edge with zero blue water seams!
-      return dx < 1040 && dz < 1040;
+      const dx = cx * CHUNK_SIZE - activeHubOrigin[0];
+      const dz = cz * CHUNK_SIZE - activeHubOrigin[1];
+      // Use the same radial city footprint in every streaming decision. The old
+      // axis-aligned square removed large corner areas and left a visible terrain cutout.
+      // The radius includes the chunk half-diagonal so the procedural mesh does not
+      // poke through the centre of the hero-city ground plane.
+      const chunkHalfDiagonal = CHUNK_SIZE * Math.SQRT1_2;
+      return Math.hypot(dx, dz) < 1040 + chunkHalfDiagonal;
     };
 
     if (pcx !== lastPlayerCx || pcz !== lastPlayerCz || hubKey !== lastHubKey) {
@@ -2929,8 +2933,7 @@ export function createInfiniteWorld(
       const inHeroFlatCore =
         !isNaturalHub &&
         activeHubOrigin !== null &&
-        Math.abs(rawX - activeHubOrigin[0]) < 1080 &&
-        Math.abs(rawZ - activeHubOrigin[1]) < 1080;
+        Math.hypot(rawX - activeHubOrigin[0], rawZ - activeHubOrigin[1]) < 1080;
 
       const latCenter = getGlobalCorridorOffset(c.pos, c.corridorIdx);
       const wx = c.axis === 'z' ? activeRoadLine + latCenter + laneOff : c.pos;

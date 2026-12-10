@@ -2138,7 +2138,9 @@ export class WildlifeManager implements WildlifeSystemHandle {
     let birdColorsDirty = false;
     for (let i = 0; i < this.BIRD_COUNT; i++) {
       const b = this.birds[i];
-      if (!b.active || Math.hypot(b.homeX - px, b.homeZ - pz) > 960) {
+      const birdDx = b.homeX - px;
+      const birdDz = b.homeZ - pz;
+      if (!b.active || birdDx * birdDx + birdDz * birdDz > 960 * 960) {
         const ang = (i * 1.61803 + elapsed * 0.02) % (Math.PI * 2);
         const dist = 95 + (i % 9) * 68;
         b.homeX = px + Math.cos(ang) * dist;
@@ -2349,7 +2351,9 @@ export class WildlifeManager implements WildlifeSystemHandle {
         const fishRule = WILDLIFE_HABITAT_RULES.fish;
         for (let s = 0; s < this.FISH_SCHOOL_COUNT; s++) {
           const sc = this.fishSchools[s];
-          if (!sc.active || Math.hypot(sc.x - px, sc.z - pz) > 420) {
+          const schoolDx = sc.x - px;
+          const schoolDz = sc.z - pz;
+          if (!sc.active || schoolDx * schoolDx + schoolDz * schoolDz > 420 * 420) {
             sc.active = false;
             for (let attempt = 0; attempt < 5; attempt++) {
               const ang = (s * 1.87 + attempt * 1.25 + elapsed * 0.05) % (Math.PI * 2);
@@ -2370,8 +2374,10 @@ export class WildlifeManager implements WildlifeSystemHandle {
           if (!sc.active) continue;
           const probeX = sc.x + Math.sin(sc.heading) * fishRule.lookAheadDistance;
           const probeZ = sc.z + Math.cos(sc.heading) * fishRule.lookAheadDistance;
+          const homeDx = sc.x - sc.homeX;
+          const homeDz = sc.z - sc.homeZ;
           if (
-            Math.hypot(sc.x - sc.homeX, sc.z - sc.homeZ) > fishRule.territoryRadius ||
+            homeDx * homeDx + homeDz * homeDz > fishRule.territoryRadius * fishRule.territoryRadius ||
             !this.isPointInsideHabitat('fish', probeX, probeZ, ctx, false)
           ) {
             sc.heading = Math.atan2(sc.homeX - sc.x, sc.homeZ - sc.z);
@@ -2424,7 +2430,9 @@ export class WildlifeManager implements WildlifeSystemHandle {
       for (let i = 0; i < this.LAND_COUNT; i++) {
         const a = this.landAnimals[i];
 
-        if (!a.active || Math.hypot(a.x - px, a.z - pz) > 540) {
+        const animalDx = a.x - px;
+        const animalDz = a.z - pz;
+        if (!a.active || animalDx * animalDx + animalDz * animalDz > 540 * 540) {
           a.active = false;
           for (let attempt = 0; attempt < 5; attempt++) {
             const ang = (i * 2.39996 + attempt * 1.0472 + elapsed * 0.03) % (Math.PI * 2);

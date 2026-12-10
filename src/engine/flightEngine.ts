@@ -150,7 +150,8 @@ const PROFILE_SETTINGS: Record<
   PerformanceProfile,
   { foveation: number; pixelRatioCap: number; cloudCount: number }
 > = {
-  'quest3-90hz': { foveation: 1.0, pixelRatioCap: 1.5, cloudCount: 72 },
+  // Keep the standalone headset's render target conservative; foveation is already enabled at runtime.
+  'quest3-90hz': { foveation: 1.0, pixelRatioCap: 1.25, cloudCount: 72 },
   balanced: { foveation: 0.4, pixelRatioCap: 1.85, cloudCount: 115 },
   ultra: { foveation: 0.12, pixelRatioCap: 2.0, cloudCount: 160 },
 };
