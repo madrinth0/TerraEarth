@@ -1259,11 +1259,11 @@ export function createInfiniteWorld(
         skirtIndices.push(a, c, b, b, c, d);
       }
     }
-    const oldVertexCount = pos.count;
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positionData, 3));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(colorData, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvData, 2));
-    geo.setIndex([...baseIndex, ...skirtIndices.map((index) => index + oldVertexCount)]);
+    // skirt indices were authored against the already-appended vertex array.
+    geo.setIndex([...baseIndex, ...skirtIndices]);
     geo.computeVertexNormals();
     geo.computeBoundingBox();
     geo.computeBoundingSphere();
