@@ -32,6 +32,9 @@ export interface ProceduralTextureBundle {
   asphaltNormal: THREE.CanvasTexture;
   sandNormal: THREE.CanvasTexture;
   mountainRockNormal: THREE.CanvasTexture;
+  barkNormal: THREE.CanvasTexture;
+  foliageNormal: THREE.CanvasTexture;
+  corrugatedMetalNormal: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -1184,10 +1187,16 @@ export function createProceduralTextureBundle(
   const stuccoCanvas = createStuccoWallCanvas();
   const stuccoWallNormal = createNormalTexture(stuccoCanvas, 3, 3, maxAnisotropy, 4.2);
   const planetRegolith = finalizeTexture(createPlanetRegolithCanvas(), 16, 16, maxAnisotropy);
-  const bark = finalizeTexture(createBarkCanvas(), 2, 3, maxAnisotropy);
-  const foliage = finalizeTexture(createFoliageCanvas(), 2, 2, maxAnisotropy);
+  const barkCanvas = createBarkCanvas();
+  const foliageCanvas = createFoliageCanvas();
+  const corrugatedMetalCanvas = createCorrugatedMetalCanvas();
+  const bark = finalizeTexture(barkCanvas, 2, 3, maxAnisotropy);
+  const foliage = finalizeTexture(foliageCanvas, 2, 2, maxAnisotropy);
   const stuccoWall = finalizeTexture(stuccoCanvas, 3, 3, maxAnisotropy);
-  const corrugatedMetal = finalizeTexture(createCorrugatedMetalCanvas(), 4, 2, maxAnisotropy);
+  const corrugatedMetal = finalizeTexture(corrugatedMetalCanvas, 4, 2, maxAnisotropy);
+  const barkNormal = createNormalTexture(barkCanvas, 2, 3, maxAnisotropy, 4.8);
+  const foliageNormal = createNormalTexture(foliageCanvas, 2, 2, maxAnisotropy, 2.4);
+  const corrugatedMetalNormal = createNormalTexture(corrugatedMetalCanvas, 4, 2, maxAnisotropy, 4.2);
   const animalHide = finalizeTexture(createAnimalHideCanvas(), 2, 2, maxAnisotropy);
   const bloodSplatter = finalizeTexture(createBloodSplatterCanvas(), 1, 1, maxAnisotropy, true);
   const scorchDecal = finalizeTexture(createScorchDecalCanvas(), 1, 1, maxAnisotropy, true);
@@ -1224,6 +1233,9 @@ export function createProceduralTextureBundle(
     asphaltNormal,
     sandNormal,
     mountainRockNormal,
+    barkNormal,
+    foliageNormal,
+    corrugatedMetalNormal,
     dispose: () => {
       grass.dispose();
       dirt.dispose();
@@ -1256,6 +1268,9 @@ export function createProceduralTextureBundle(
       asphaltNormal.dispose();
       sandNormal.dispose();
       mountainRockNormal.dispose();
+      barkNormal.dispose();
+      foliageNormal.dispose();
+      corrugatedMetalNormal.dispose();
     },
   };
 }
