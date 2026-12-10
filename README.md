@@ -2,7 +2,13 @@
 
 A browser game where you can fly around a procedural Earth, visit cities, mess about in the countryside, and eventually head out into space. It's still a work in progress, so expect the odd weird bit.
 
-[**Play TerraEarth**](https://madrinth0.github.io/TerraEarth/)
+## Play
+
+TerraEarth is hosted on Vercel. The first time, import the repository using the button below. Vercel will build it and give you a public URL.
+
+[**Deploy TerraEarth to Vercel**](https://vercel.com/new/import?s=https%3A%2F%2Fgithub.com%2Fmadrinth0%2FTerraEarth)
+
+After that, pushes to the connected GitHub repository deploy automatically.
 
 ## What can you do?
 
@@ -34,7 +40,7 @@ npm run preview
 
 ## VR
 
-Open the Play link in a WebXR-compatible browser on your headset. VR needs HTTPS and browser/device support.
+Open your Vercel deployment in a WebXR-compatible browser on your headset. VR needs HTTPS and browser/device support.
 
 ## Source
 
