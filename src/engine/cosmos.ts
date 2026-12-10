@@ -595,6 +595,7 @@ function createPlanetTexture(
   const data = img.data;
   const seed = kind.length * 1013 + kind.charCodeAt(0) * 37;
   const cTmp = new THREE.Color();
+  const cScratch = new THREE.Color();
 
   for (let y = 0; y < h; y++) {
     const v = y / h;
@@ -619,25 +620,25 @@ function createPlanetTexture(
         } else {
           const landT = THREE.MathUtils.clamp((n1 - 0.5) * 3.2, 0, 1);
           const dry = THREE.MathUtils.clamp(1.0 - Math.abs(lat - 0.28) * 3.2, 0, 1) * n2;
-          cTmp.setRGB(0.16, 0.42, 0.2).lerp(new THREE.Color('#c2a773'), dry * 0.85);
-          if (landT > 0.62) cTmp.lerp(new THREE.Color('#6b6359'), (landT - 0.62) * 2.0);
+          cTmp.setRGB(0.16, 0.42, 0.2).lerp(cScratch.set('#c2a773'), dry * 0.85);
+          if (landT > 0.62) cTmp.lerp(cScratch.set('#6b6359'), (landT - 0.62) * 2.0);
         }
-        if (lat > 0.82 - n2 * 0.1) cTmp.lerp(new THREE.Color('#f4f9ff'), 0.92);
+        if (lat > 0.82 - n2 * 0.1) cTmp.lerp(cScratch.set('#f4f9ff'), 0.92);
       } else if (kind === 'mars') {
-        cTmp.set('#a84628').lerp(new THREE.Color('#6e2b18'), n1 * 0.72).lerp(new THREE.Color('#d98454'), ridge * 0.34);
+        cTmp.set('#a84628').lerp(cScratch.set('#6e2b18'), n1 * 0.72).lerp(cScratch.set('#d98454'), ridge * 0.34);
         // Valles Marineris canyon scar near equator
         if (Math.abs(v - 0.52) < 0.035 && u > 0.25 && u < 0.58) cTmp.multiplyScalar(0.55);
-        if (lat > 0.88 - n2 * 0.06) cTmp.lerp(new THREE.Color('#f0e6de'), 0.85);
+        if (lat > 0.88 - n2 * 0.06) cTmp.lerp(cScratch.set('#f0e6de'), 0.85);
       } else if (kind === 'europa') {
         const crack = Math.pow(ridge, 5.0);
-        cTmp.set('#d8eaf8').lerp(new THREE.Color('#8bb4d6'), n1 * 0.45).lerp(new THREE.Color('#7a4e38'), crack * 0.82);
+        cTmp.set('#d8eaf8').lerp(cScratch.set('#8bb4d6'), n1 * 0.45).lerp(cScratch.set('#7a4e38'), crack * 0.82);
       } else if (kind === 'kepler') {
         if (n1 < 0.48) {
-          cTmp.set('#0a4654').lerp(new THREE.Color('#148794'), n1 * 1.9);
+          cTmp.set('#0a4654').lerp(cScratch.set('#148794'), n1 * 1.9);
         } else {
-          cTmp.set('#188a68').lerp(new THREE.Color('#34d399'), ridge * 0.65).lerp(new THREE.Color('#0f5e4b'), (n1 - 0.48) * 1.5);
+          cTmp.set('#188a68').lerp(cScratch.set('#34d399'), ridge * 0.65).lerp(cScratch.set('#0f5e4b'), (n1 - 0.48) * 1.5);
         }
-        if (lat > 0.85) cTmp.lerp(new THREE.Color('#e0f7fa'), 0.82);
+        if (lat > 0.85) cTmp.lerp(cScratch.set('#e0f7fa'), 0.82);
       } else if (kind === 'moon') {
         const maria = n1 < 0.44 ? 0.58 : 0.92;
         const g = (0.58 + n2 * 0.32) * maria;
@@ -645,9 +646,9 @@ function createPlanetTexture(
       } else {
         // Saturn / Titan rich banded atmosphere + storm oval!
         const shear = Math.sin(v * Math.PI * 14.0 + n1 * 3.5) * 0.5 + 0.5;
-        cTmp.set('#d9b677').lerp(new THREE.Color('#9e743c'), shear * 0.68).lerp(new THREE.Color('#f5deb0'), ridge * 0.24);
+        cTmp.set('#d9b677').lerp(cScratch.set('#9e743c'), shear * 0.68).lerp(cScratch.set('#f5deb0'), ridge * 0.24);
         const stormD = Math.hypot((u - 0.62) * 3.2, (v - 0.64) * 6.5);
-        if (stormD < 0.38) cTmp.lerp(new THREE.Color('#e08b4a'), (1 - stormD / 0.38) * 0.72);
+        if (stormD < 0.38) cTmp.lerp(cScratch.set('#e08b4a'), (1 - stormD / 0.38) * 0.72);
       }
 
       const shade = 0.88 + n2 * 0.24;

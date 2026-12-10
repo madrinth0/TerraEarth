@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Bookmark,
   Building2,
   Camera,
   ChevronDown,
@@ -18,7 +19,9 @@ import {
   MapPin,
   MessageCircle,
   Orbit,
+  Pause,
   Plane,
+  Play,
   RefreshCw,
   RotateCcw,
   Shuffle,
@@ -42,6 +45,7 @@ import type {
   AtmosphereConfig,
   CosmicRealm,
   DestinationConfig,
+  FlightBookmark,
   FlightTelemetry,
   GameMode,
   GodModeConfig,
@@ -115,11 +119,16 @@ interface FlightHUDProps {
   vrNotice: string | null;
   photoNotice: string | null;
   favoriteIds: string[];
+  bookmarks: FlightBookmark[];
   onSelectDestination: (dest: DestinationConfig) => void;
   onRandomCity: () => void;
   onToggleFavorite: (id: string) => void;
   onJumpCoordinates: (lat: number, lng: number) => void;
   onCapturePhoto: () => void;
+  onTogglePause: () => void;
+  onSaveBookmark: (customName?: string) => void;
+  onDeleteBookmark: (id: string) => void;
+  onWarpBookmark: (bm: FlightBookmark) => void;
   onChangeGameMode: (mode: GameMode) => void;
   onChangeGodConfig: (next: GodModeConfig) => void;
   onRebuildWorld: () => void;
@@ -161,11 +170,16 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
   vrNotice,
   photoNotice,
   favoriteIds,
+  bookmarks,
   onSelectDestination,
   onRandomCity,
   onToggleFavorite,
   onJumpCoordinates,
   onCapturePhoto,
+  onTogglePause,
+  onSaveBookmark,
+  onDeleteBookmark,
+  onWarpBookmark,
   onChangeGameMode,
   onChangeGodConfig,
   onRebuildWorld,
@@ -213,6 +227,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       if (e.code === 'KeyH') setDockOpen((prev) => !prev);
@@ -393,6 +408,20 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
 
           <button
             type="button"
+            onClick={onTogglePause}
+            aria-label={telemetry.paused ? 'Resume simulation' : 'Pause simulation'}
+            title={telemetry.paused ? 'Resume (K)' : 'Pause / Freeze (K)'}
+            className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
+              telemetry.paused
+                ? 'border-amber-400 bg-amber-500/20 text-amber-300'
+                : 'border-white/15 bg-[#0e1526] text-slate-200 hover:border-white/30'
+            }`}
+          >
+            {telemetry.paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+          </button>
+
+          <button
+            type="button"
             onClick={onResetCamera}
             aria-label="Reset camera"
             title="Reset Viewpoint"
@@ -454,6 +483,13 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                 {formatCoord(telemetry.lat, 'N', 'S')} {formatCoord(telemetry.lng, 'E', 'W')}
               </span>
             )}
+          </div>
+        )}
+
+        {telemetry.paused && (
+          <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-amber-400/55 bg-[#120e05]/94 px-3.5 py-1 text-xs font-semibold text-amber-200 shadow-lg">
+            <Pause className="h-3.5 w-3.5 text-amber-400" />
+            <span>Simulation Paused · Press K to Resume (Free Look Active)</span>
           </div>
         )}
 
@@ -1209,6 +1245,41 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onSaveBookmark()}
+                          disabled={activeInterior !== 'none' || telemetry.landedPlanet !== 'earth'}
+                          title="Pin your exact current world coordinates & heading"
+                          className="flex items-center gap-1 rounded-md border border-sky-400/40 bg-sky-500/12 px-2 py-1 text-[11px] font-medium text-sky-200 transition-colors hover:bg-sky-500/25 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <Bookmark className="h-3 w-3" />
+                          <span>Pin Current Spot</span>
+                        </button>
+                        {bookmarks.map((bm) => (
+                          <div
+                            key={bm.id}
+                            className="flex items-center rounded-md border border-sky-400/25 bg-sky-500/8 text-sky-100"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => onWarpBookmark(bm)}
+                              title={`Warp to ${bm.name}`}
+                              className="px-2 py-1 text-[11px] font-medium hover:text-white"
+                            >
+                              {bm.name}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteBookmark(bm.id)}
+                              aria-label={`Delete bookmark ${bm.name}`}
+                              className="pr-1.5 text-sky-300/60 hover:text-red-300"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
                       <span className="text-[11px] text-slate-400">
                         124 real-world cities · 18 biomes · 30 wildlife species · 22 real-life brands & social meetups across 1 continuous globe
                       </span>
@@ -1697,7 +1768,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                   <li><strong className="text-white">Shift / Scroll</strong>: Boost / Throttle Speed</li>
                   <li><strong className="text-white">Space</strong>: Air Brake (Fly) / Jump (Walk)</li>
                   <li><strong className="text-white">T / F</strong>: Talk to NPC / Enter Door</li>
-                  <li><strong className="text-white">H / P / ?</strong>: Hide HUD / Snapshot / Help</li>
+                  <li><strong className="text-white">K / H / P / ?</strong>: Pause / Hide HUD / Snapshot / Help</li>
                 </ul>
               </div>
 

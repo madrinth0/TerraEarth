@@ -253,7 +253,6 @@ export class GodModePhysicsSystem {
   private readonly _tmpQuat = new THREE.Quaternion();
   private readonly _tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly _localOff = new THREE.Vector3();
-  private readonly _color = new THREE.Color();
 
   private readonly disposables: Array<{ dispose: () => void }> = [];
   private readonly audio: FlightAudioEngine;

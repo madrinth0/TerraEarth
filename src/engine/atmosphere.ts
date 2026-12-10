@@ -584,6 +584,8 @@ export function createAtmosphereSystem(
   const _hemiSky = new THREE.Color();
   const _hemiGnd = new THREE.Color();
   const _cloudTint = new THREE.Color();
+  const _tmpCol = new THREE.Color();
+  const _tmpColB = new THREE.Color();
 
   let currentCloudsEnabled = true;
   let currentWaterEnabled = true;
@@ -671,32 +673,32 @@ export function createAtmosphereSystem(
     cloudUniforms.uSunDir.value.copy(_sunVec);
     cloudUniforms.uFogColor.value.copy(_fogCol);
     if (isStorm) {
-      _cloudTint.set('#5b6a80').lerp(new THREE.Color('#1e293b'), nightF);
+      _cloudTint.set('#5b6a80').lerp(_tmpCol.set('#1e293b'), nightF);
       cloudUniforms.uCloudTopColor.value.copy(_cloudTint).multiplyScalar(1.12);
-      cloudUniforms.uCloudBaseColor.value.set('#283344').lerp(new THREE.Color('#0f172a'), nightF);
+      cloudUniforms.uCloudBaseColor.value.set('#283344').lerp(_tmpCol.set('#0f172a'), nightF);
       cloudUniforms.uOpacity.value = 0.9;
     } else if (isRain || isOvercast) {
-      _cloudTint.set('#9aa8bc').lerp(new THREE.Color('#283344'), nightF);
+      _cloudTint.set('#9aa8bc').lerp(_tmpCol.set('#283344'), nightF);
       cloudUniforms.uCloudTopColor.value.copy(_cloudTint).multiplyScalar(1.08);
-      cloudUniforms.uCloudBaseColor.value.set('#55657c').lerp(new THREE.Color('#151f30'), nightF);
+      cloudUniforms.uCloudBaseColor.value.set('#55657c').lerp(_tmpCol.set('#151f30'), nightF);
       cloudUniforms.uOpacity.value = 0.84;
     } else if (isFog) {
-      _cloudTint.set('#dce5f0').lerp(new THREE.Color('#334155'), nightF);
+      _cloudTint.set('#dce5f0').lerp(_tmpCol.set('#334155'), nightF);
       cloudUniforms.uCloudTopColor.value.copy(_cloudTint);
-      cloudUniforms.uCloudBaseColor.value.set('#9bb0c7').lerp(new THREE.Color('#1e293b'), nightF);
+      cloudUniforms.uCloudBaseColor.value.set('#9bb0c7').lerp(_tmpCol.set('#1e293b'), nightF);
       cloudUniforms.uOpacity.value = 0.74;
     } else if (isSand) {
-      _cloudTint.set('#e5c393').lerp(new THREE.Color('#4a3c28'), nightF);
+      _cloudTint.set('#e5c393').lerp(_tmpCol.set('#4a3c28'), nightF);
       cloudUniforms.uCloudTopColor.value.copy(_cloudTint);
-      cloudUniforms.uCloudBaseColor.value.set('#a8865c').lerp(new THREE.Color('#292014'), nightF);
+      cloudUniforms.uCloudBaseColor.value.set('#a8865c').lerp(_tmpCol.set('#292014'), nightF);
       cloudUniforms.uOpacity.value = 0.7;
     } else {
-      _cloudTint.copy(_horizon).lerp(new THREE.Color('#ffffff'), 0.72 * (1 - nightF));
+      _cloudTint.copy(_horizon).lerp(_tmpCol.set('#ffffff'), 0.72 * (1 - nightF));
       cloudUniforms.uCloudTopColor.value.copy(_cloudTint);
       cloudUniforms.uCloudBaseColor.value
         .copy(_zenith)
-        .lerp(new THREE.Color('#8ea5c4'), 0.62 * (1 - nightF))
-        .lerp(new THREE.Color('#10192b'), nightF);
+        .lerp(_tmpCol.set('#8ea5c4'), 0.62 * (1 - nightF))
+        .lerp(_tmpColB.set('#10192b'), nightF);
       cloudUniforms.uOpacity.value = THREE.MathUtils.lerp(0.82, 0.34, nightF);
     }
   };
@@ -741,35 +743,35 @@ export function createAtmosphereSystem(
       _sunCol.set(planetOverride.sunColor);
     } else {
       _zenith.set('#1c5bb5');
-      _zenith.lerp(new THREE.Color('#1d3a75'), goldenFactor * 0.75);
-      _zenith.lerp(new THREE.Color('#040814'), nightFactor);
+      _zenith.lerp(_tmpCol.set('#1d3a75'), goldenFactor * 0.75);
+      _zenith.lerp(_tmpCol.set('#040814'), nightFactor);
 
       _horizon.set('#a8d1f2');
-      _horizon.lerp(new THREE.Color('#f49f5e'), goldenFactor * 0.92);
-      _horizon.lerp(new THREE.Color('#0d1629'), nightFactor);
+      _horizon.lerp(_tmpCol.set('#f49f5e'), goldenFactor * 0.92);
+      _horizon.lerp(_tmpCol.set('#0d1629'), nightFactor);
 
       _ground.set('#384454');
-      _ground.lerp(new THREE.Color('#2d252b'), goldenFactor * 0.7);
-      _ground.lerp(new THREE.Color('#060911'), nightFactor);
+      _ground.lerp(_tmpCol.set('#2d252b'), goldenFactor * 0.7);
+      _ground.lerp(_tmpCol.set('#060911'), nightFactor);
 
       _fogCol.copy(_horizon).lerp(_zenith, 0.16);
       if (effectiveWeather === 'sandstorm') {
-        _fogCol.lerp(new THREE.Color('#d2a467'), 0.72);
+        _fogCol.lerp(_tmpCol.set('#d2a467'), 0.72);
       } else if (effectiveWeather === 'storm' || effectiveWeather === 'rain') {
-        _fogCol.lerp(new THREE.Color('#475569'), 0.64);
+        _fogCol.lerp(_tmpCol.set('#475569'), 0.64);
       } else if (effectiveWeather === 'fog') {
-        _fogCol.lerp(new THREE.Color('#c8d5e3'), 0.68);
+        _fogCol.lerp(_tmpCol.set('#c8d5e3'), 0.68);
       } else if (effectiveWeather === 'snow') {
-        _fogCol.lerp(new THREE.Color('#cbd5e1'), 0.58);
+        _fogCol.lerp(_tmpCol.set('#cbd5e1'), 0.58);
       }
 
       _sunCol.set('#ffeedd');
-      _sunCol.lerp(new THREE.Color('#ffb56b'), goldenFactor * 0.72);
-      _sunCol.lerp(new THREE.Color('#3b5a94'), nightFactor);
+      _sunCol.lerp(_tmpCol.set('#ffb56b'), goldenFactor * 0.72);
+      _sunCol.lerp(_tmpCol.set('#3b5a94'), nightFactor);
     }
 
-    _hemiSky.set('#fff5e4').lerp(_zenith, 0.22).lerp(new THREE.Color('#1a2844'), nightFactor);
-    _hemiGnd.set('#4a4238').lerp(_ground, 0.25).lerp(new THREE.Color('#0b0f19'), nightFactor);
+    _hemiSky.set('#fff5e4').lerp(_zenith, 0.22).lerp(_tmpCol.set('#1a2844'), nightFactor);
+    _hemiGnd.set('#4a4238').lerp(_ground, 0.25).lerp(_tmpCol.set('#0b0f19'), nightFactor);
 
     skyUniforms.uSunDir.value.copy(_sunVec);
     skyUniforms.uZenithColor.value.copy(_zenith);

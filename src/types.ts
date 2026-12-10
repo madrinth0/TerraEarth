@@ -307,4 +307,17 @@ export interface FlightTelemetry {
   godStats: GodModeStats;
   contextLost?: boolean;
   gamepadConnected?: boolean;
+  paused?: boolean;
+}
+
+export interface FlightBookmark {
+  id: string;
+  name: string;
+  biome: string;
+  worldX: number;
+  worldY: number;
+  worldZ: number;
+  yaw: number;
+  pitch: number;
+  createdAt: number;
 }

@@ -11,6 +11,7 @@ import type {
   CosmicRealm,
   DestinationConfig,
   DestinationId,
+  FlightBookmark,
   FlightTelemetry,
   GameMode,
   GodModeConfig,
@@ -355,6 +356,7 @@ export class TerraFlightEngine {
   private fpsFrames = 0;
   private fpsAccum = 0;
   private currentFps = 60;
+  private paused = false;
   private contextLost = false;
   private cameraShake = 0;
   private walkVerticalVel = 0;
@@ -862,11 +864,23 @@ export class TerraFlightEngine {
     this.loadedHubOrigin = null;
   }
 
-  private buildCourseRings(dest: DestinationConfig): void {
+  private disposeRings(): void {
+    for (const r of this.ringMeshes) {
+      r.outer.geometry.dispose();
+      (r.outer.material as THREE.Material).dispose();
+      r.inner.geometry.dispose();
+      (r.inner.material as THREE.Material).dispose();
+      r.beacon.geometry.dispose();
+      (r.beacon.material as THREE.Material).dispose();
+    }
     while (this.ringsGroup.children.length > 0) {
       this.ringsGroup.remove(this.ringsGroup.children[0]);
     }
     this.ringMeshes = [];
+  }
+
+  private buildCourseRings(dest: DestinationConfig): void {
+    this.disposeRings();
     this.activeRingIndex = 0;
     this.ringsCollected = 0;
     this.score = 0;
@@ -1064,8 +1078,8 @@ export class TerraFlightEngine {
     }
     this.yaw = this.savedOutdoorYaw;
     this.targetYaw = this.savedOutdoorYaw;
-    this.pitch = -0.08;
-    this.targetPitch = -0.08;
+    this.pitch = THREE.MathUtils.clamp(this.savedOutdoorPitch, -Math.PI * 0.45, Math.PI * 0.45);
+    this.targetPitch = this.pitch;
     this.velocity.set(0, 0, 0);
     this.vrMenu.markDirty();
     this.callbacks.onInteriorChange('none');
@@ -1548,6 +1562,56 @@ export class TerraFlightEngine {
     };
   }
 
+  public setPaused(next: boolean): void {
+    this.paused = next;
+    this.telemetryAccum = 1;
+  }
+
+  public togglePaused(): boolean {
+    this.setPaused(!this.paused);
+    return this.paused;
+  }
+
+  public getCurrentBookmarkSnapshot(customName?: string): FlightBookmark {
+    const pos = this.flightRig.position;
+    const alt = Math.round(Math.max(0, pos.y));
+    const fallbackName = `${this.currentBiomeName} · ${alt}m`;
+    return {
+      id: `bm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: customName?.trim() || fallbackName,
+      biome: this.currentBiomeName,
+      worldX: pos.x,
+      worldY: pos.y,
+      worldZ: pos.z,
+      yaw: this.yaw,
+      pitch: this.pitch,
+      createdAt: Date.now(),
+    };
+  }
+
+  public warpToBookmark(bm: FlightBookmark): void {
+    this.audio.playTeleportWhoosh();
+    this.startSpatialPortalDissolve('#fbbf24', () => {
+      if (this.activeInterior !== 'none') this.applyExitInteriorImmediate();
+      if (this.activePlanetSurface) {
+        this.planetRoot.remove(this.activePlanetSurface.group);
+        this.activePlanetSurface.dispose();
+        this.activePlanetSurface = null;
+      }
+      this.landedPlanet = 'earth';
+      this.activeProceduralSpec = null;
+      this.atmosphere.setPlanetOverride(null);
+      this.flightRig.position.set(bm.worldX, bm.worldY, bm.worldZ);
+      this.yaw = bm.yaw;
+      this.targetYaw = bm.yaw;
+      this.pitch = THREE.MathUtils.clamp(bm.pitch, -Math.PI * 0.45, Math.PI * 0.45);
+      this.targetPitch = this.pitch;
+      this.velocity.set(0, 0, 0);
+      this.manualOverride = true;
+      this.vrMenu.markDirty();
+    });
+  }
+
   public jumpToCosmicRealm(realm: CosmicRealm): void {
     if (this.activeInterior !== 'none') this.exitInterior();
 
@@ -2017,6 +2081,11 @@ export class TerraFlightEngine {
 
     const code = e.code;
     this.keys.add(code);
+
+    if (code === 'KeyK' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      this.togglePaused();
+      return;
+    }
 
     if (code === 'KeyM') {
       this.toggleVrMenu();
@@ -3027,7 +3096,15 @@ export class TerraFlightEngine {
     if (this.portalDissolve) {
       this.updateSpatialPortalDissolve(dt);
     }
-    if (this.planetTransition) {
+    if (this.paused) {
+      if (!this.xrSession) {
+        this.yaw = THREE.MathUtils.damp(this.yaw, this.targetYaw, 10, dt);
+        this.pitch = THREE.MathUtils.damp(this.pitch, this.targetPitch, 10, dt);
+        this.roll = THREE.MathUtils.damp(this.roll, 0, 8, dt);
+        this._euler.set(this.pitch, this.yaw, this.roll, 'YXZ');
+        this.camera.quaternion.setFromEuler(this._euler);
+      }
+    } else if (this.planetTransition) {
       this.updatePlanetTransition(dt);
       // Keep camera smoothly aligned during atmospheric entry/exit
       if (!this.xrSession) {
@@ -3042,7 +3119,9 @@ export class TerraFlightEngine {
     }
     this.camera.getWorldPosition(this._worldPos);
 
-    const simDt = dt * (this.gameMode === 'god-mode' ? this.godConfig.timeScale : 1.0);
+    const simDt = this.paused
+      ? 0
+      : dt * (this.gameMode === 'god-mode' ? this.godConfig.timeScale : 1.0);
     const isInside = this.activeInterior !== 'none';
 
     if (isInside) {
@@ -3563,6 +3642,7 @@ export class TerraFlightEngine {
         godStats: this.godPhysics.getStats(),
         contextLost: this.contextLost,
         gamepadConnected: this.gamepadConnected,
+        paused: this.paused,
       });
     }
   }
@@ -3618,6 +3698,17 @@ export class TerraFlightEngine {
     dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
 
     this.unmountHeroHub();
+    this.disposeRings();
+    this.flightRig.traverse((obj) => {
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.Line) {
+        obj.geometry?.dispose();
+        if (Array.isArray(obj.material)) {
+          obj.material.forEach((m) => m.dispose());
+        } else if (obj.material) {
+          obj.material.dispose();
+        }
+      }
+    });
     this.infiniteWorld.dispose();
     this.activePlanetSurface?.dispose();
     this.cosmos.dispose();
