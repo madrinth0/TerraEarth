@@ -1015,7 +1015,7 @@ export function createInfiniteWorld(
         if (seenEndpoints.has(endpointKey)) continue;
         seenEndpoints.add(endpointKey);
 
-        let target: { x: number; z: number; axis: 'x' | 'z' } | null = null;
+        let target: { x: number; z: number; axis: 'x' | 'z'; corridorIdx: number } | null = null;
         let bestDistanceSq = Number.POSITIVE_INFINITY;
         const baseX = Math.round(startX / (CHUNK_SIZE * 2)) * 2;
         const baseZ = Math.round(startZ / (CHUNK_SIZE * 2)) * 2;
@@ -1029,7 +1029,7 @@ export function createInfiniteWorld(
             const d2 = dx * dx + dz * dz;
             if (d2 < bestDistanceSq) {
               bestDistanceSq = d2;
-              target = { x: xRoad, z: startZ, axis: 'z' };
+              target = { x: xRoad, z: startZ, axis: 'z', corridorIdx: xCorridor };
             }
           }
 
@@ -1042,14 +1042,20 @@ export function createInfiniteWorld(
             const d2 = dx * dx + dz * dz;
             if (d2 < bestDistanceSq) {
               bestDistanceSq = d2;
-              target = { x: startX, z: zRoad, axis: 'x' };
+              target = { x: startX, z: zRoad, axis: 'x', corridorIdx: zCorridor };
             }
           }
         }
         if (!target || bestDistanceSq < 65 * 65 || bestDistanceSq > 1050 * 1050) continue;
+        if (sampleInfiniteBiome(target.x, target.z) === 'ocean' || sampleInfiniteGroundHeight(target.x, target.z) < -1.25) continue;
 
         const start = new THREE.Vector3(startX, sampleInfiniteGroundHeight(startX, startZ) + 0.34, startZ);
-        const end = new THREE.Vector3(target.x, sampleInfiniteGroundHeight(target.x, target.z) + 0.34, target.z);
+        const targetAlong = target.axis === 'z' ? target.z : target.x;
+        const end = new THREE.Vector3(
+          target.x,
+          sampleRoadDeckHeight(target.x, target.z, targetAlong, target.corridorIdx),
+          target.z
+        );
         const dx = end.x - start.x;
         const dz = end.z - start.z;
         const distance = Math.hypot(dx, dz);
