@@ -201,6 +201,8 @@ export class TerraFlightEngine {
   private wildlife: WildlifeSystemHandle;
   private worldEvents: WorldEventsHandle;
   private crowdBehavior = new ProceduralCrowdBehavior();
+  private crowdUpdateAccumulator = 0;
+  private wildlifeUpdateAccumulator = 0;
   private readonly sampleGroundHeightBound = (x: number, z: number) =>
     this.infiniteWorld.getGroundHeightAt(x, z);
   private readonly wildlifeCtx: WildlifeUpdateContext = {
@@ -3198,6 +3200,7 @@ export class TerraFlightEngine {
         this.wildlifeCtx.waterLevel = -100;
         this.wildlifeCtx.hasWater = false;
         this.wildlifeCtx.visible = false;
+        this.wildlifeUpdateAccumulator = 0;
         this.wildlife.update(this.wildlifeCtx);
 
         if (!this.planetTransition && !this.portalDissolve) {
@@ -3281,13 +3284,20 @@ export class TerraFlightEngine {
               this._worldPos.y,
               this._worldPos.z - this.loadedHubOrigin[1]
             );
-            this.crowdBehavior.update(
-              elapsed,
-              simDt,
-              this._localHeroPos,
-              this.activeDialogueSession?.npcId ?? null,
-              currentBiomeKind
-            );
+            // Pedestrian decision/pathfinding runs at 36Hz instead of every render
+            // frame. The city visuals still update at display rate using the latest state.
+            this.crowdUpdateAccumulator += simDt;
+            if (this.crowdUpdateAccumulator >= 1 / 36) {
+              const crowdDt = Math.min(this.crowdUpdateAccumulator, 0.05);
+              this.crowdUpdateAccumulator = 0;
+              this.crowdBehavior.update(
+                elapsed,
+                crowdDt,
+                this._localHeroPos,
+                this.activeDialogueSession?.npcId ?? null,
+                currentBiomeKind
+              );
+            }
             this.heroCity.update(elapsed, simDt, this._localHeroPos, true);
 
             // Detect nearest walkable pedestrian NPC for interactive dialogue!
@@ -3336,7 +3346,12 @@ export class TerraFlightEngine {
               }
             }
           } else {
-            this.crowdBehavior.update(elapsed, simDt, this._worldPos, null, currentBiomeKind);
+            this.crowdUpdateAccumulator += simDt;
+            if (this.crowdUpdateAccumulator >= 1 / 36) {
+              const crowdDt = Math.min(this.crowdUpdateAccumulator, 0.05);
+              this.crowdUpdateAccumulator = 0;
+              this.crowdBehavior.update(elapsed, crowdDt, this._worldPos, null, currentBiomeKind);
+            }
             this.nearNpcSnapshot = null;
             this.nearNpcInfo = null;
             if (this.activeDialogueSession) this.closeDialogue();
@@ -3405,13 +3420,19 @@ export class TerraFlightEngine {
 
           // 6. Per-Coordinate Wildlife Management System (biome-native spawning + strict geographic boundary containment)
           this.wildlifeCtx.elapsed = elapsed;
-          this.wildlifeCtx.dt = simDt;
           this.wildlifeCtx.playerPos.copy(this._worldPos);
           this.wildlifeCtx.playerBiome = currentBiomeKind;
           this.wildlifeCtx.waterLevel = effectiveWaterY;
           this.wildlifeCtx.hasWater = effectiveHasWater;
           this.wildlifeCtx.visible = true;
-          this.wildlife.update(this.wildlifeCtx);
+          // Wildlife steering and habitat probes are simulation work, not render
+          // work. Run them at 45Hz and keep rendering the last transforms in between.
+          this.wildlifeUpdateAccumulator += simDt;
+          if (this.wildlifeUpdateAccumulator >= 1 / 45) {
+            this.wildlifeCtx.dt = Math.min(this.wildlifeUpdateAccumulator, 0.05);
+            this.wildlifeUpdateAccumulator = 0;
+            this.wildlife.update(this.wildlifeCtx);
+          }
 
           // 7. Dynamic World Events (Hot Air Balloons, Blimps, Airliners, Slewing Cranes, Fireworks & Flyby Crowd Reactions)
           const inUrbanZone =
@@ -3489,6 +3510,7 @@ export class TerraFlightEngine {
           this.wildlifeCtx.waterLevel = -2;
           this.wildlifeCtx.hasWater = false;
           this.wildlifeCtx.visible = false;
+          this.wildlifeUpdateAccumulator = 0;
           this.wildlife.update(this.wildlifeCtx);
 
           // Smooth atmospheric approach & seamless landing on EITHER Solar System OR SpaceEngine Procedural Galaxy Planets!
