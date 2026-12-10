@@ -512,8 +512,10 @@ export function createInfiniteWorld(
     const mat = new THREE.MeshStandardMaterial({
       color,
       map: map ?? null,
-      roughness: 0.84,
-      metalness: 0.14,
+      normalMap: style % 3 === 0 ? textures.concreteNormal : style % 3 === 1 ? textures.brickNormal : textures.stuccoWallNormal,
+      normalScale: new THREE.Vector2(0.22, 0.22),
+      roughness: 0.91,
+      metalness: 0.07,
     });
     return applyUrbanFidelityShader(mat, uniforms, {
       isPhotogrammetryTile: false,
@@ -617,10 +619,10 @@ export function createInfiniteWorld(
     barnWood: new THREE.MeshStandardMaterial({ map: textures.brick, color: '#9c362c', roughness: 0.86 }),
     roofMetal: new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#64748b', roughness: 0.42, metalness: 0.68 }),
     hay: new THREE.MeshStandardMaterial({ map: textures.hay, roughness: 0.94 }),
-    trunk: new THREE.MeshStandardMaterial({ map: textures.bark, color: '#7a5944', roughness: 0.92 }),
-    foliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#4c8e45', roughness: 0.86 }),
-    jungleFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#2b7d40', roughness: 0.84 }),
-    acaciaFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#829c46', roughness: 0.88 }),
+    trunk: new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.42, 0.42), color: '#7a5944', roughness: 0.96 }),
+    foliage: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#4c8e45', roughness: 0.94 }),
+    jungleFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#2b7d40', roughness: 0.94 }),
+    acaciaFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#829c46', roughness: 0.95 }),
     pine: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#336d45', roughness: 0.88 }),
     cherryBlossomFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#f9a8d4', roughness: 0.84 }),
     redwoodFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#245836', roughness: 0.86 }),
