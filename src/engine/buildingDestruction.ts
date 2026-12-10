@@ -338,27 +338,43 @@ export class BuildingDestructionSystem {
     let sampled = 0;
     this._raycaster.near = 0.001;
     this._raycaster.far = Math.max(w, h, d) * 2 + 10;
-    for (let iy = 0; iy < ny; iy++) {
-      for (let iz = 0; iz < nz; iz++) {
-        for (let ix = 0; ix < nx; ix++) {
-          const px = bounds.minX + (ix + 0.5) * (w / nx);
-          const py = bounds.minY + (iy + 0.5) * (h / ny);
-          const pz = bounds.minZ + (iz + 0.5) * (d / nz);
-          this._rayOrigin.set(px, py, pz);
-          this._rayDir.set(1, 0.00073, 0.00031).normalize();
-          this._raycaster.set(this._rayOrigin, this._rayDir);
-          this._intersectResults.length = 0;
-          this._raycaster.intersectObject(mesh, false, this._intersectResults);
-          let crossings = 0;
-          for (let hi = 0; hi < this._intersectResults.length; hi++) {
-            const crossing = this._intersectResults[hi];
-            if (instanceId !== undefined && crossing.instanceId !== instanceId) continue;
-            crossings++;
+
+    // Silhouette parity must see BOTH sides of a closed surface. Three.js raycasting
+    // respects Material.side, so FrontSide materials hide exit faces from rays that
+    // begin inside a pyramid, dome, statue, or other solid landmark. That produced a
+    // near-zero occupancy ratio and triggered the old AABB fallback (a glassy cube).
+    // Temporarily use DoubleSide only during this synchronous sampling pass, then
+    // restore every original material setting before the scene renders again.
+    const sourceMaterials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const originalSides = sourceMaterials.map((material) => material.side);
+    for (const material of sourceMaterials) material.side = THREE.DoubleSide;
+    try {
+      for (let iy = 0; iy < ny; iy++) {
+        for (let iz = 0; iz < nz; iz++) {
+          for (let ix = 0; ix < nx; ix++) {
+            const px = bounds.minX + (ix + 0.5) * (w / nx);
+            const py = bounds.minY + (iy + 0.5) * (h / ny);
+            const pz = bounds.minZ + (iz + 0.5) * (d / nz);
+            this._rayOrigin.set(px, py, pz);
+            this._rayDir.set(1, 0.00073, 0.00031).normalize();
+            this._raycaster.set(this._rayOrigin, this._rayDir);
+            this._intersectResults.length = 0;
+            this._raycaster.intersectObject(mesh, false, this._intersectResults);
+            let crossings = 0;
+            for (let hi = 0; hi < this._intersectResults.length; hi++) {
+              const crossing = this._intersectResults[hi];
+              if (instanceId !== undefined && crossing.instanceId !== instanceId) continue;
+              crossings++;
+            }
+            sampled++;
+            if ((crossings & 1) === 1) occupied++;
+            else cells[(iy * nz + iz) * nx + ix] = 0;
           }
-          sampled++;
-          if ((crossings & 1) === 1) occupied++;
-          else cells[(iy * nz + iz) * nx + ix] = 0;
         }
+      }
+    } finally {
+      for (let i = 0; i < sourceMaterials.length; i++) {
+        sourceMaterials[i].side = originalSides[i];
       }
     }
     const occupancyRatio = sampled > 0 ? occupied / sampled : 1;
