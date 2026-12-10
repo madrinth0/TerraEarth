@@ -58,6 +58,7 @@ import {
 } from './worldLandmarks';
 
 import type { GrabbableEntitySpec } from './godModeEffects';
+import { createWorldDetailKit } from './worldDetail';
 import type {
   BuildingFootprintMeta,
   CrowdAgentView,
@@ -109,13 +110,13 @@ function mulberry32(seed: number): () => number {
 function makeUrbanMat(
   color: string,
   uniforms: UrbanShaderUniforms,
-  opts?: { roughness?: number; metalness?: number; style?: number; map?: THREE.Texture; normalMap?: THREE.Texture }
+  opts?: { roughness?: number; metalness?: number; style?: number; map?: THREE.Texture; normalMap?: THREE.Texture; normalScale?: THREE.Vector2 }
 ): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color,
     map: opts?.map ?? null,
     normalMap: opts?.normalMap ?? null,
-    normalScale: opts?.normalMap ? new THREE.Vector2(0.2, 0.2) : new THREE.Vector2(1, 1),
+    normalScale: opts?.normalScale ?? (opts?.normalMap ? new THREE.Vector2(0.2, 0.2) : new THREE.Vector2(1, 1)),
     roughness: opts?.roughness ?? 0.84,
     metalness: opts?.metalness ?? 0.14,
   });
@@ -254,7 +255,7 @@ function addGrassPark(
     rimCurbGeo.scale(1, 0.42, 1);
     const pondRim = new THREE.Mesh(
       rimCurbGeo,
-      new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#9c968d', roughness: 0.9 })
+      new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#9c968d', roughness: 0.9 })
     );
     pondRim.position.set(pondX, 0.24, pondZ);
 
@@ -307,7 +308,7 @@ function addGrassPark(
 
     // Park benches & rustic stone/timber viewing deck facing the pond
     const benchGeo = createParkBenchGeo();
-    const benchMat = new THREE.MeshStandardMaterial({ map: textures.bark, color: '#785138', roughness: 0.86 });
+    const benchMat = new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.4, 0.4), color: '#785138', roughness: 0.86 });
     const benchInst = new THREE.InstancedMesh(benchGeo, benchMat, 6);
     const bDummy = new THREE.Object3D();
     for (let bi = 0; bi < 6; bi++) {
@@ -329,14 +330,14 @@ function addGrassPark(
   const trunkGeo = opts.palmStyle ? orgTrees.palmTrunk : orgTrees.trunk;
   const trunks = new THREE.InstancedMesh(
     trunkGeo,
-    new THREE.MeshStandardMaterial({ map: textures.bark, color: '#7a5946', roughness: 0.92 }),
+    new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.4, 0.4), color: '#7a5946', roughness: 0.92 }),
     opts.treeCount
   );
 
   const canopyGeo = opts.palmStyle ? orgTrees.palmFronds : orgTrees.broadCanopy;
   const canopies = new THREE.InstancedMesh(
     canopyGeo,
-    new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#4d9247', roughness: 0.86, metalness: 0.02 }),
+    new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.2, 0.2), color: '#4d9247', roughness: 0.86, metalness: 0.02 }),
     opts.treeCount
   );
 
@@ -374,18 +375,18 @@ function addGrassPark(
   const shrubCount = Math.max(18, Math.round(opts.treeCount * 0.45));
   const shrubs = new THREE.InstancedMesh(
     orgTrees.fernShrubCluster,
-    new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#3f8a42', roughness: 0.86 }),
+    new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.2, 0.2), color: '#3f8a42', roughness: 0.86 }),
     shrubCount
   );
   const flowers = new THREE.InstancedMesh(
     orgTrees.wildflowerPatch,
-    new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#ffffff', roughness: 0.82 }),
+    new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.2, 0.2), color: '#ffffff', roughness: 0.82 }),
     shrubCount
   );
   const fungiCount = Math.max(12, Math.round(opts.treeCount * 0.25));
   const fungi = new THREE.InstancedMesh(
     orgTrees.fungiMushroomCluster,
-    new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#ffffff', roughness: 0.78 }),
+    new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#ffffff', roughness: 0.78 }),
     fungiCount
   );
   const bloomColors = ['#f472b6', '#facc15', '#c084fc', '#fb7185', '#60a5fa', '#fb923c'];
@@ -481,7 +482,7 @@ function addOutskirtFarmAndHay(
   g.add(dirtPad);
 
   // Classic Red Timber Barn with Pitched Corrugated Metal Roof
-  const barnWood = new THREE.MeshStandardMaterial({ map: textures.brick, color: '#9c362c', roughness: 0.86 });
+  const barnWood = new THREE.MeshStandardMaterial({ map: textures.brick, normalMap: textures.brickNormal, normalScale: new THREE.Vector2(0.28, 0.28), color: '#9c362c', roughness: 0.86 });
   const roofMetal = makeMetalMat(textures, '#64748b', 0.42, 0.72);
   const barnBase = new THREE.Mesh(new THREE.BoxGeometry(26, 11, 18), barnWood);
   barnBase.position.set(-22, 5.5, -16);
@@ -587,7 +588,7 @@ function addUrbanGritAlleywaysAndLitter(
     metalness: 0.52,
   });
   const lidMat = new THREE.MeshStandardMaterial({ map: textures.metal, color: '#24272c', roughness: 0.72, metalness: 0.35 });
-  const crateMat = new THREE.MeshStandardMaterial({ map: textures.bark, color: '#a88154', roughness: 0.88 });
+  const crateMat = new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.4, 0.4), color: '#a88154', roughness: 0.88 });
   const hydrantMat = new THREE.MeshStandardMaterial({ map: textures.metal, color: '#b91c1c', roughness: 0.42, metalness: 0.55 });
   const dumpsterGeo = createDetailedDumpsterGeo();
   const crateGeo = createSlattedCrateGeo();
@@ -834,7 +835,7 @@ function addAvenueRoadGrid(
     polygonOffsetUnits: -5,
   });
   const planterGrassMat = new THREE.MeshStandardMaterial({
-    map: textures.grass,
+    map: textures.grass, normalMap: textures.grassNormal, normalScale: new THREE.Vector2(0.18, 0.18),
     color: '#5a8f48',
     roughness: 0.9,
   });
@@ -1082,10 +1083,10 @@ function createEmpireStateBuilding(
     roughness: 0.62,
     metalness: 0.12,
     style: 0.16,
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24),
   });
   const darkLimestone = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#b8afa0',
     roughness: 0.72,
     metalness: 0.1,
@@ -1263,7 +1264,7 @@ function createChryslerBuilding(
 
 function createStatueOfLiberty(textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
-  const stoneMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#cfc5b4', roughness: 0.82 });
+  const stoneMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#cfc5b4', roughness: 0.82 });
   const graniteMat = new THREE.MeshStandardMaterial({ map: textures.concrete, normalMap: textures.concreteNormal, color: '#9a9489', roughness: 0.86 });
   // Smooth oxidized verdigris copper patina (NO metal diamond-grid texture!)
   const copperMat = new THREE.MeshStandardMaterial({
@@ -1292,7 +1293,7 @@ function createStatueOfLiberty(textures: ProceduralTextureBundle): THREE.Group {
   // Liberty Island + 11-pointed Fort Wood Star Bastion + Stepped Granite Pedestal
   const island = new THREE.Mesh(
     new THREE.CylinderGeometry(58, 72, 9, 16),
-    new THREE.MeshStandardMaterial({ map: textures.grass, roughness: 0.9 })
+    new THREE.MeshStandardMaterial({ map: textures.grass, normalMap: textures.grassNormal, normalScale: new THREE.Vector2(0.18, 0.18), roughness: 0.9 })
   );
   island.position.y = 0.5;
   const seawall = new THREE.Mesh(new THREE.CylinderGeometry(59, 61, 3.2, 16), graniteMat);
@@ -1446,10 +1447,10 @@ function createBigBen(uniforms: UrbanShaderUniforms, textures: ProceduralTexture
     roughness: 0.7,
     metalness: 0.1,
     style: 0.12,
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24),
   });
   const trimStone = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#c7b48b',
     roughness: 0.78,
   });
@@ -1592,7 +1593,7 @@ function createTowerBridge(uniforms: UrbanShaderUniforms, textures: ProceduralTe
     roughness: 0.74,
     metalness: 0.08,
     style: 0.1,
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24),
   });
   const slateMat = makeMetalMat(textures, '#395570', 0.42, 0.45);
   const steelBlue = makeMetalMat(textures, '#5294cf', 0.34, 0.7);
@@ -1774,7 +1775,7 @@ function createLatticeTower(
     0.32,
     0.68
   );
-  const concreteMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#cbc2b2', roughness: 0.86 });
+  const concreteMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#cbc2b2', roughness: 0.86 });
 
   const radiusAtT = (t: number): number => {
     if (isSkytree) return THREE.MathUtils.lerp(baseRadius, 4.8, Math.pow(t, 0.72));
@@ -1887,7 +1888,7 @@ function createLatticeTower(
 function createArcDeTriomphe(textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
   const stoneMat = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#dfd5c0',
     roughness: 0.78,
   });
@@ -1960,8 +1961,8 @@ function buildGizaPlateau(
 
   // Weathered Sculpted Great Sphinx of Giza (eroded limestone bedrock strata + masonry-patched paws!)
   const sphinx = new THREE.Group();
-  const sphinxMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#d4ae76', roughness: 0.9 });
-  const repairMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#c49d68', roughness: 0.92 });
+  const sphinxMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#d4ae76', roughness: 0.9 });
+  const repairMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#c49d68', roughness: 0.92 });
   const bodyGeo = perturbGeometryWatertight(new THREE.BoxGeometry(16, 13, 44, 4, 4, 6), {
     amplitudeX: 0.9,
     amplitudeY: 0.65,
@@ -2269,7 +2270,7 @@ function populateExpandedUrbanDistrict(
       dummy.scale.set(ww, wh, wd);
       dummy.updateMatrix();
       warehouseInst.setMatrixAt(wPlaced++, dummy.matrix);
-      activeBuildingCollector?.push({ x, z, width: ww, depth: wd, height: wh, kind: 'warehouse' });
+      activeBuildingCollector?.push({ x, z, width: ww, depth: wd, height: wh, rotation: rotY, kind: 'warehouse' });
       continue;
     }
 
@@ -2284,7 +2285,7 @@ function populateExpandedUrbanDistrict(
       brickInst.setMatrixAt(bPlaced, dummy.matrix);
       col.set('#b87058').offsetHSL((rand() - 0.5) * 0.05, 0, (rand() - 0.5) * 0.14);
       brickInst.setColorAt(bPlaced, col);
-      activeBuildingCollector?.push({ x, z, width: bw, depth: bd, height: bh, kind: 'residential' });
+      activeBuildingCollector?.push({ x, z, width: bw, depth: bd, height: bh, rotation: rotY, kind: 'residential' });
 
       // Register enterable townhouses, cafés, shops & libraries directly on real city blocks!
       if (config.outPortals && config.outPortals.length < 36 && bPlaced % 4 === 0) {
@@ -2367,6 +2368,7 @@ function populateExpandedUrbanDistrict(
       width: env.podiumW,
       depth: env.podiumD,
       height: roofY + env.mechH,
+      rotation: rotY,
       kind: roofY > 42 ? 'tower' : 'commercial',
     });
 
@@ -2457,6 +2459,7 @@ export function buildHeroCity(
 ): HeroCityHandle {
   const group = new THREE.Group();
   group.name = `HeroCity_${destinationId}`;
+  const cityDetailKit = createWorldDetailKit();
 
   let londonEyeWheel: THREE.Group | null = null;
   let livingCity: LivingCityHandle | null = null;
@@ -2961,7 +2964,7 @@ export function buildHeroCity(
     const alcatraz = new THREE.Group();
     const rock = new THREE.Mesh(
       new THREE.CylinderGeometry(52, 66, 16, 12),
-      new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#8f897d', roughness: 0.92 })
+      new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#8f897d', roughness: 0.92 })
     );
     rock.position.y = 6;
     const cellhouse = new THREE.Mesh(
@@ -3628,6 +3631,16 @@ export function buildHeroCity(
     livingCity.group.position.y = getGizaDesertHeightAt(245, 0);
   }
   group.add(livingCity.group);
+  // Facade glazing and masonry surrounds are instanced across the generated district,
+  // not individually attached to every building (keeps the city to three extra draw calls).
+  cityDetailKit.addFacadeDetails(group, cityBuildings
+    .filter((building, index) => index % 3 === 0 && building.width > 13 && building.depth > 13 && building.height > 20)
+    .slice(0, 220)
+    .map((building, index) => ({
+      x: building.x, y: 0, z: building.z,
+      width: building.width, depth: building.depth, height: building.height,
+      rotation: building.rotation ?? 0, tower: building.kind === 'tower' || building.height > 58, seed: index * 37 + destinationId.length,
+    })));
 
   const crowdMetadata: CrowdCityMetadata = {
     cityId: destinationId,
@@ -3663,6 +3676,7 @@ export function buildHeroCity(
         }
       }
     });
+    cityDetailKit.dispose();
   };
 
   return {

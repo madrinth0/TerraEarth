@@ -419,7 +419,7 @@ export class TerraFlightEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.0;
     const cap = PROFILE_SETTINGS[initialVr.profile].pixelRatioCap;
     this.renderer.setPixelRatio(
       this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, cap)
@@ -437,7 +437,8 @@ export class TerraFlightEngine {
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.48;
+    // Keep image-based lighting as a soft fill, not a second sun, to avoid plastic-looking surfaces.
+    this.scene.environmentIntensity = 0.32;
     pmrem.dispose();
 
     this.textures = createProceduralTextureBundle(
@@ -454,9 +455,9 @@ export class TerraFlightEngine {
       sun.castShadow = true;
       const shadowSize = initialVr.profile === 'quest3-90hz' ? 512 : 1024;
       sun.shadow.mapSize.set(shadowSize, shadowSize);
-      sun.shadow.camera.left = -520; sun.shadow.camera.right = 520;
-      sun.shadow.camera.top = 520; sun.shadow.camera.bottom = -520;
-      sun.shadow.camera.near = 1; sun.shadow.camera.far = 1500;
+      sun.shadow.camera.left = -360; sun.shadow.camera.right = 360;
+      sun.shadow.camera.top = 360; sun.shadow.camera.bottom = -360;
+      sun.shadow.camera.near = 1; sun.shadow.camera.far = 1200;
       sun.shadow.bias = -0.00012; sun.shadow.normalBias = 0.035;
     }
     this.atmosphere.updateConfig(this.atmosphereConfig, this.urbanUniforms);

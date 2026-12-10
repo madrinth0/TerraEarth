@@ -27,6 +27,7 @@ export interface BuildingFootprintMeta {
   width: number;
   depth: number;
   height: number;
+  rotation?: number;
   kind: 'tower' | 'residential' | 'commercial' | 'warehouse';
 }
 

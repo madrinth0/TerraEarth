@@ -22,6 +22,7 @@ import {
   type UrbanShaderUniforms,
 } from './urbanShader';
 import type { GrabbableEntityKind, GrabbableEntitySpec } from './godModeEffects';
+import { createWorldDetailKit, type FacadeBuildingSpec } from './worldDetail';
 
 export type InfiniteBiomeKind =
   | 'suburbs'
@@ -492,6 +493,7 @@ export function createInfiniteWorld(
 
   const archetypes = createImperfectBuildingArchetypes();
   const organicTrees = createOrganicTreeGeometries();
+  const worldDetails = createWorldDetailKit();
 
   const boulderGeo = perturbGeometryWatertight(new THREE.IcosahedronGeometry(3.2, 2), {
     amplitudeX: 0.72,
@@ -510,8 +512,10 @@ export function createInfiniteWorld(
     const mat = new THREE.MeshStandardMaterial({
       color,
       map: map ?? null,
-      roughness: 0.84,
-      metalness: 0.14,
+      normalMap: style % 3 === 0 ? textures.concreteNormal : style % 3 === 1 ? textures.brickNormal : textures.stuccoWallNormal,
+      normalScale: new THREE.Vector2(0.22, 0.22),
+      roughness: 0.91,
+      metalness: 0.07,
     });
     return applyUrbanFidelityShader(mat, uniforms, {
       isPhotogrammetryTile: false,
@@ -612,13 +616,13 @@ export function createInfiniteWorld(
     brick: makeUrban('#b56e57', 0.14, textures.brick),
     sandstoneBldg: makeUrban('#d4be98', 0.18, textures.sandstone),
     stuccoBldg: makeUrban('#dfd8ce', 0.16, textures.stuccoWall),
-    barnWood: new THREE.MeshStandardMaterial({ map: textures.brick, color: '#9c362c', roughness: 0.86 }),
+    barnWood: new THREE.MeshStandardMaterial({ map: textures.brick, normalMap: textures.brickNormal, normalScale: new THREE.Vector2(0.28, 0.28), color: '#9c362c', roughness: 0.86 }),
     roofMetal: new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#64748b', roughness: 0.42, metalness: 0.68 }),
     hay: new THREE.MeshStandardMaterial({ map: textures.hay, roughness: 0.94 }),
-    trunk: new THREE.MeshStandardMaterial({ map: textures.bark, color: '#7a5944', roughness: 0.92 }),
-    foliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#4c8e45', roughness: 0.86 }),
-    jungleFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#2b7d40', roughness: 0.84 }),
-    acaciaFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#829c46', roughness: 0.88 }),
+    trunk: new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.42, 0.42), color: '#7a5944', roughness: 0.96 }),
+    foliage: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#4c8e45', roughness: 0.94 }),
+    jungleFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#2b7d40', roughness: 0.94 }),
+    acaciaFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#829c46', roughness: 0.95 }),
     pine: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#336d45', roughness: 0.88 }),
     cherryBlossomFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#f9a8d4', roughness: 0.84 }),
     redwoodFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#245836', roughness: 0.86 }),
@@ -627,8 +631,8 @@ export function createInfiniteWorld(
     fernFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#3b823e', roughness: 0.86 }),
     cactusFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#3d7844', roughness: 0.84 }),
     wildflowerMat: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#ffffff', roughness: 0.82 }),
-    fungiMat: new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#ffffff', roughness: 0.78 }),
-    adobeHut: new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#c89d70', roughness: 0.93, metalness: 0.02 }),
+    fungiMat: new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#ffffff', roughness: 0.78 }),
+    adobeHut: new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#c89d70', roughness: 0.93, metalness: 0.02 }),
     beaconLight: new THREE.MeshBasicMaterial({
       color: '#fbbf24',
       transparent: true,
@@ -646,7 +650,7 @@ export function createInfiniteWorld(
   // Rustic mountain pathway gravel/asphalt + highway embankment materials (strong polygonOffset prevents ALL terrain Z-fighting!)
   const mountainRoadMat = makeSurface(
     new THREE.MeshStandardMaterial({
-      map: textures.asphalt,
+      map: textures.asphalt, normalMap: textures.asphaltNormal, normalScale: new THREE.Vector2(0.18, 0.18),
       color: '#787f8a',
       roughness: 0.88,
       metalness: 0.04,
@@ -658,7 +662,7 @@ export function createInfiniteWorld(
   );
   const wildHighwayMat = makeSurface(
     new THREE.MeshStandardMaterial({
-      map: textures.asphalt,
+      map: textures.asphalt, normalMap: textures.asphaltNormal, normalScale: new THREE.Vector2(0.18, 0.18),
       color: '#464e59',
       roughness: 0.88,
       metalness: 0.05,
@@ -670,14 +674,14 @@ export function createInfiniteWorld(
   );
   const embankmentMat = makeSurface(
     new THREE.MeshStandardMaterial({
-      map: textures.mountainRock,
+      map: textures.mountainRock, normalMap: textures.mountainRockNormal, normalScale: new THREE.Vector2(0.28, 0.28),
       color: '#6b675e',
       roughness: 0.94,
     }),
     { puddleBias: 0.25 }
   );
   const guardrailMat = new THREE.MeshStandardMaterial({ map: textures.metal, color: '#b4bcc8', roughness: 0.55, metalness: 0.52 });
-  const beachSandMat = new THREE.MeshStandardMaterial({ map: textures.sand, color: '#ecd5a4', roughness: 0.92 });
+  const beachSandMat = new THREE.MeshStandardMaterial({ map: textures.sand, normalMap: textures.sandNormal, normalScale: new THREE.Vector2(0.2, 0.2), color: '#ecd5a4', roughness: 0.92 });
   const beachUmbMat = new THREE.MeshStandardMaterial({ color: '#0ea5e9', roughness: 0.72 });
 
   // Continuous global multi-octave winding highway curve — bends, sweeps, & S-turns for miles on end!
@@ -1250,6 +1254,7 @@ export function createInfiniteWorld(
       const { mesh, geo } = buildHeightfieldMesh(wx0, wz0, segs, biome);
       disposableGeos.push(geo);
       cg.add(mesh);
+      worldDetails.addGroundDetails(cg, { x: wx0, z: wz0, seed: chunkSeedBase + 1409, biome, size: CHUNK_SIZE, sampleHeight: sampleInfiniteGroundHeight, isClear: (x, z) => !isNearGlobalHighway(x, z, 12) });
 
       // LARGE DENSE TREE & JUNGLE CLUSTERS across all forested & highland biomes (90fps InstancedMesh!)
       if (
@@ -2027,6 +2032,7 @@ export function createInfiniteWorld(
       const { mesh: terrainMesh, geo: terrainGeo } = buildHeightfieldMesh(wx0, wz0, 14, biome);
       disposableGeos.push(terrainGeo);
       cg.add(terrainMesh);
+      worldDetails.addGroundDetails(cg, { x: wx0, z: wz0, seed: chunkSeedBase + 1409, biome, size: CHUNK_SIZE, sampleHeight: sampleInfiniteGroundHeight, isClear: (x, z) => !isNearAnyRoadInChunk(x, z, cx, cz, true, 12) && !isNearGlobalHighway(x, z, 12) });
 
       const centerY = sampleInfiniteGroundHeight(wx0, wz0);
 
@@ -2118,13 +2124,22 @@ export function createInfiniteWorld(
       }
 
       const bldgTarget = Math.max(8, Math.round((isMega ? 24 : 20) * detailScale));
+      const styleSeed = Math.abs((cx * 73856093) ^ (cz * 19349663));
+      const towerStyles = [
+        archetypes.chamferedTower,
+        archetypes.steppedArtDeco,
+        archetypes.brutalistTower,
+        archetypes.terracedMidrise,
+      ];
+      const neighborhoodStyles = [
+        archetypes.gabledTownhouse,
+        archetypes.stuccoVilla,
+        archetypes.terracedMidrise,
+        archetypes.sawtoothWarehouse,
+      ];
       const shaftGeo = isMega
-        ? ((cx + cz) & 1) === 0
-          ? archetypes.chamferedTower
-          : archetypes.steppedArtDeco
-        : ((cx + cz) & 1) === 0
-          ? archetypes.gabledTownhouse
-          : archetypes.stuccoVilla;
+        ? towerStyles[styleSeed % towerStyles.length]
+        : neighborhoodStyles[styleSeed % neighborhoodStyles.length];
       const podiumInst = new THREE.InstancedMesh(archetypes.weatheredPodium, sharedMats.podium, bldgTarget);
       const shaftInst = new THREE.InstancedMesh(
         shaftGeo,
@@ -2137,6 +2152,7 @@ export function createInfiniteWorld(
       const spireSpots: Array<{ x: number; y: number; z: number; s: number }> = [];
       const awningSpots: Array<{ x: number; y: number; z: number; rotY: number; color: string }> = [];
       const neonSpots: Array<{ x: number; y: number; z: number; rotY: number; color: string }> = [];
+      const facadeBuildings: FacadeBuildingSpec[] = [];
 
       const megaArchetypes: InteriorArchetype[] = ['office', 'penthouse', 'cafe', 'shop', 'museum', 'apartment'];
       const suburbArchetypes: InteriorArchetype[] = ['house', 'apartment', 'cafe', 'shop', 'library'];
@@ -2187,6 +2203,7 @@ export function createInfiniteWorld(
             dummy.scale.set(env.shaftW, env.shaftH, env.shaftD);
             dummy.updateMatrix();
             shaftInst.setMatrixAt(placed, dummy.matrix);
+            facadeBuildings.push({ x: gx, y: gy + env.podiumH, z: gz, width: env.shaftW, depth: env.shaftD, height: env.shaftH, rotation: rotY, tower: isMega, seed: chunkSeedBase + placed * 31 });
 
             if (isMega) {
               dummy.position.set(gx, roofTopY, gz);
@@ -2284,6 +2301,7 @@ export function createInfiniteWorld(
       podiumInst.computeBoundingSphere();
       shaftInst.computeBoundingSphere();
       cg.add(podiumInst, shaftInst);
+      worldDetails.addFacadeDetails(cg, facadeBuildings);
       if (isMega) {
         clutterInst.computeBoundingSphere();
         cg.add(clutterInst);
@@ -3106,6 +3124,7 @@ export function createInfiniteWorld(
   };
 
   const dispose = () => {
+    worldDetails.dispose();
     for (const ch of chunks.values()) {
       disposeChunk(ch);
     }

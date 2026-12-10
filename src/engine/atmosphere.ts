@@ -366,15 +366,15 @@ export function createAtmosphereSystem(
   group.add(veilMesh);
 
   // Quest 3-Safe Lighting: warm directional sun (#ffeedd) + warm HemisphereLight (#fff5e4 sky / #4a4238 ground), no real-time shadow maps
-  const sunLight = new THREE.DirectionalLight('#ffeedd', 2.4);
+  const sunLight = new THREE.DirectionalLight('#ffe5ca', 2.55);
   sunLight.position.set(420, 260, 480);
   sunLight.castShadow = false;
   group.add(sunLight);
 
-  const hemiLight = new THREE.HemisphereLight('#fff5e4', '#4a4238', 1.05);
+  const hemiLight = new THREE.HemisphereLight('#dce8f2', '#403a34', 0.86);
   group.add(hemiLight);
 
-  const rimLight = new THREE.DirectionalLight('#7db4ff', 0.55);
+  const rimLight = new THREE.DirectionalLight('#8baecb', 0.34);
   rimLight.position.set(-380, 160, -420);
   group.add(rimLight);
 
@@ -825,10 +825,10 @@ export function createAtmosphereSystem(
 
     hemiLight.color.copy(_hemiSky);
     hemiLight.groundColor.copy(_hemiGnd);
-    baseHemiIntensity = THREE.MathUtils.lerp(1.08, 0.4, planetOverride ? 0.15 : nightFactor);
+    baseHemiIntensity = THREE.MathUtils.lerp(0.9, 0.34, planetOverride ? 0.15 : nightFactor);
     hemiLight.intensity = baseHemiIntensity;
 
-    rimLight.intensity = THREE.MathUtils.lerp(0.55, 0.3, nightFactor);
+    rimLight.intensity = THREE.MathUtils.lerp(0.36, 0.18, nightFactor);
 
     urbanUniforms.uUfSunDir.value.copy(_sunVec);
     urbanUniforms.uUfSkyHorizon.value.copy(_horizon);
