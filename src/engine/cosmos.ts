@@ -1311,8 +1311,9 @@ export function createCosmicSystem(): CosmicSystemHandle {
   // 2. High-Detail Receding Earth Globe (Cloud Layer + Fresnel Blue Limb Scattering + Orbiting Moon + Centrifuge Station!)
   const earthTex = createPlanetTexture('earth');
   const earthCloudTex = createCloudLayerTexture(77, '#ffffff');
+  const earthHighCloudTex = createCloudLayerTexture(143, '#dbeafe');
   const earthCityLightsTex = createEarthCityLightsTexture(20261210);
-  disposableTextures.push(earthTex, earthCloudTex, earthCityLightsTex);
+  disposableTextures.push(earthTex, earthCloudTex, earthHighCloudTex, earthCityLightsTex);
   const earthGlobe = new THREE.Group();
   const earthSphere = new THREE.Mesh(
     new THREE.SphereGeometry(2800, 64, 48),
@@ -1321,6 +1322,10 @@ export function createCosmicSystem(): CosmicSystemHandle {
   const earthClouds = new THREE.Mesh(
     new THREE.SphereGeometry(2842, 56, 40),
     new THREE.MeshStandardMaterial({ map: earthCloudTex, transparent: true, opacity: 0.84, depthWrite: false, roughness: 0.9 })
+  );
+  const earthHighClouds = new THREE.Mesh(
+    new THREE.SphereGeometry(2870, 48, 32),
+    new THREE.MeshStandardMaterial({ map: earthHighCloudTex, transparent: true, opacity: 0.34, depthWrite: false, roughness: 1 })
   );
   const earthCityLightsMat = new THREE.ShaderMaterial({
     uniforms: {
@@ -1364,11 +1369,11 @@ export function createCosmicSystem(): CosmicSystemHandle {
     new THREE.MeshStandardMaterial({ map: moonTex, roughness: 0.9 })
   );
   earthMoon.position.set(4900, 1200, -3200);
-  earthGlobe.add(earthSphere, earthClouds, earthCityLights, earthAtmo, earthMoon);
+  earthGlobe.add(earthSphere, earthClouds, earthHighClouds, earthCityLights, earthAtmo, earthMoon);
   earthGlobe.position.set(0, -1650, 0);
   earthGlobe.visible = false;
   group.add(earthGlobe);
-  rotatingCloudSpheres.push(earthClouds);
+  rotatingCloudSpheres.push(earthClouds, earthHighClouds);
 
   // Upgraded Orbital Research Station with rotating Centrifuge Habitat Ring & Beacon Lights
   const station = new THREE.Group();
@@ -1799,6 +1804,8 @@ export function createCosmicSystem(): CosmicSystemHandle {
     earthGlobe.position.z = cameraPos.z * 0.85;
     earthSphere.rotation.y = elapsed * 0.015;
     earthCityLights.rotation.y = earthSphere.rotation.y;
+    earthHighClouds.rotation.y = elapsed * 0.0105;
+    earthHighClouds.rotation.x = Math.sin(elapsed * 0.0017) * 0.012;
     (earthCityLightsMat.uniforms.uSunDirection.value as THREE.Vector3).set(
       Math.cos(-elapsed * 0.015) * 0.82,
       0.24,
