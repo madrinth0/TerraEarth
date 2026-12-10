@@ -1316,6 +1316,13 @@ export function createProceduralTextureBundle(
   const grimeDecal = finalizeTexture(createGrimeDecalCanvas(), 1, 1, maxAnisotropy, true);
   const mountainRock = finalizeTexture(mountainRockCanvas, 10, 10, maxAnisotropy);
   const grassNormal = createNormalTexture(grassCanvas, 24, 24, maxAnisotropy, 3.2);
+  const dirtNormal = createNormalTexture(dirtCanvas, 18, 18, maxAnisotropy, 3.4);
+  const hayNormal = createNormalTexture(hayCanvas, 3, 3, maxAnisotropy, 2.6);
+  const alleyCobbleNormal = createNormalTexture(alleyCanvas, 4, 18, maxAnisotropy, 5.0);
+  const metalNormal = createNormalTexture(metalCanvas, 4, 8, maxAnisotropy, 2.8);
+  const woodFloorNormal = createNormalTexture(woodCanvas, 6, 6, maxAnisotropy, 3.2);
+  const officeCarpetNormal = createNormalTexture(carpetCanvas, 10, 10, maxAnisotropy, 1.8);
+  const tileFloorNormal = createNormalTexture(tileCanvas, 8, 8, maxAnisotropy, 3.4);
   const concreteNormal = createNormalTexture(concreteCanvas, 6, 6, maxAnisotropy, 4.0);
   const asphaltNormal = createNormalTexture(asphaltCanvas, 1, 28, maxAnisotropy, 5.0);
   const sandNormal = createNormalTexture(sandCanvas, 36, 36, maxAnisotropy, 3.6);
