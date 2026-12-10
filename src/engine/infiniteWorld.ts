@@ -376,6 +376,36 @@ export function sampleInfiniteBiome(worldX: number, worldZ: number): InfiniteBio
  * 100% Continuous, C1-smooth planetary heightfield across ALL 24 biomes & 124 hero hubs!
  * Every adjacent chunk edge evaluates the exact same continuous function — ZERO 100m cliff walls or gaps!
  */
+/**
+ * Continuous geological fields shared by every chunk and by all terrain queries.
+ * The warped ridge field creates connected mountain belts; contour-based drainage
+ * cuts broad river valleys and smaller tributaries into the same height function.
+ * All inputs are absolute world coordinates, so chunk borders are deterministic.
+ */
+function sampleTectonicUplift(worldX: number, worldZ: number, continental: number): number {
+  const warpX = (fbm2D(worldX * 0.000115 + 31.7, worldZ * 0.000115 - 8.4, 3) - 0.5) * 820;
+  const warpZ = (fbm2D(worldX * 0.000115 - 17.2, worldZ * 0.000115 + 42.1, 3) - 0.5) * 820;
+  const belt = ridgedFbm2D((worldX + warpX) * 0.00052 + 4.8, (worldZ + warpZ) * 0.00052 - 12.6, 4);
+  const crest = Math.pow(Math.max(0, belt - 0.34), 1.72);
+  const foothill = Math.pow(Math.max(0, belt - 0.22), 1.35);
+  const continentalMask = THREE.MathUtils.smoothstep(continental, 0.53, 0.76);
+  return (crest * 235 + foothill * 34) * continentalMask;
+}
+
+function sampleDrainageIncision(worldX: number, worldZ: number, moisture: number): number {
+  // River courses follow low-frequency terrain contours, then branch into finer tributaries.
+  const basin = fbm2D(worldX * 0.00031 + 71.3, worldZ * 0.00031 - 29.1, 3);
+  const tributary = fbm2D(worldX * 0.00083 - 16.8, worldZ * 0.00083 + 53.2, 2);
+  const mainChannel = Math.min(Math.abs(basin - 0.37), Math.abs(basin - 0.55), Math.abs(basin - 0.71));
+  const channelWidth = 0.012 + moisture * 0.018;
+  const river = 1 - THREE.MathUtils.smoothstep(mainChannel, channelWidth, channelWidth + 0.028);
+  const tributaryChannel = 1 - THREE.MathUtils.smoothstep(Math.abs(tributary - 0.5), 0.018, 0.065);
+  const network = Math.max(river, tributaryChannel * river * 0.42);
+  const incision = (4.5 + moisture * 13.5) * network;
+  const floodplain = (1 - THREE.MathUtils.smoothstep(mainChannel, channelWidth + 0.02, channelWidth + 0.12)) * (1.2 + moisture * 2.4);
+  return incision + floodplain;
+}
+
 export function sampleInfiniteGroundHeight(worldX: number, worldZ: number): number {
   // 1. Base continuous procedural Earth topography (multi-octave ridged mountains + rolling valleys + atolls)
   const continental = fbm2D(worldX * 0.0002 + 11.3, worldZ * 0.0002 - 7.1, 3);
@@ -392,6 +422,9 @@ export function sampleInfiniteGroundHeight(worldX: number, worldZ: number): numb
   const mtnWeight = THREE.MathUtils.smoothstep(continental, 0.65, 0.79);
   const ridgeNoise = ridgedFbm2D(worldX * 0.00085 + 5, worldZ * 0.00085 - 9, 4);
   const ridgeH = Math.pow(Math.max(0, ridgeNoise - 0.18), 1.55) * 285;
+  const moisture = fbm2D(worldX * 0.00019 + 47.9, worldZ * 0.00019 - 28.6, 2);
+  const tectonicUplift = sampleTectonicUplift(worldX, worldZ, continental);
+  const drainageIncision = sampleDrainageIncision(worldX, worldZ, moisture);
 
   // Urban valleys gently flatten toward 2.2m dry elevation so procedural suburbs/megacities never sit below water
   const urbanFlat =
@@ -403,9 +436,12 @@ export function sampleInfiniteGroundHeight(worldX: number, worldZ: number): numb
 
   let h = THREE.MathUtils.lerp(
     oceanBase,
-    1.8 + roll * 26 + ridgeH * mtnWeight - tundraDepress,
+    1.8 + roll * 26 + ridgeH * mtnWeight + tectonicUplift - tundraDepress,
     landMask
   );
+  // Fluvial erosion is strongest in moist, elevated terrain and fades naturally across dry basins.
+  const drainageWeight = landMask * (1 - urbanFlat) * THREE.MathUtils.smoothstep(continental, 0.31, 0.48);
+  h -= drainageIncision * drainageWeight;
   h = THREE.MathUtils.lerp(h, 2.2, urbanFlat * 0.92);
 
   // 2. Smoothly blend each hero region's signature terrain over a generous 650m transition skirt!
