@@ -616,7 +616,7 @@ export function createInfiniteWorld(
     brick: makeUrban('#b56e57', 0.14, textures.brick),
     sandstoneBldg: makeUrban('#d4be98', 0.18, textures.sandstone),
     stuccoBldg: makeUrban('#dfd8ce', 0.16, textures.stuccoWall),
-    barnWood: new THREE.MeshStandardMaterial({ map: textures.brick, color: '#9c362c', roughness: 0.86 }),
+    barnWood: new THREE.MeshStandardMaterial({ map: textures.brick, normalMap: textures.brickNormal, normalScale: new THREE.Vector2(0.28, 0.28), color: '#9c362c', roughness: 0.86 }),
     roofMetal: new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#64748b', roughness: 0.42, metalness: 0.68 }),
     hay: new THREE.MeshStandardMaterial({ map: textures.hay, roughness: 0.94 }),
     trunk: new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.42, 0.42), color: '#7a5944', roughness: 0.96 }),
@@ -631,8 +631,8 @@ export function createInfiniteWorld(
     fernFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#3b823e', roughness: 0.86 }),
     cactusFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#3d7844', roughness: 0.84 }),
     wildflowerMat: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#ffffff', roughness: 0.82 }),
-    fungiMat: new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#ffffff', roughness: 0.78 }),
-    adobeHut: new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#c89d70', roughness: 0.93, metalness: 0.02 }),
+    fungiMat: new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#ffffff', roughness: 0.78 }),
+    adobeHut: new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#c89d70', roughness: 0.93, metalness: 0.02 }),
     beaconLight: new THREE.MeshBasicMaterial({
       color: '#fbbf24',
       transparent: true,
@@ -650,7 +650,7 @@ export function createInfiniteWorld(
   // Rustic mountain pathway gravel/asphalt + highway embankment materials (strong polygonOffset prevents ALL terrain Z-fighting!)
   const mountainRoadMat = makeSurface(
     new THREE.MeshStandardMaterial({
-      map: textures.asphalt,
+      map: textures.asphalt, normalMap: textures.asphaltNormal, normalScale: new THREE.Vector2(0.18, 0.18),
       color: '#787f8a',
       roughness: 0.88,
       metalness: 0.04,
@@ -662,7 +662,7 @@ export function createInfiniteWorld(
   );
   const wildHighwayMat = makeSurface(
     new THREE.MeshStandardMaterial({
-      map: textures.asphalt,
+      map: textures.asphalt, normalMap: textures.asphaltNormal, normalScale: new THREE.Vector2(0.18, 0.18),
       color: '#464e59',
       roughness: 0.88,
       metalness: 0.05,
@@ -674,14 +674,14 @@ export function createInfiniteWorld(
   );
   const embankmentMat = makeSurface(
     new THREE.MeshStandardMaterial({
-      map: textures.mountainRock,
+      map: textures.mountainRock, normalMap: textures.mountainRockNormal, normalScale: new THREE.Vector2(0.28, 0.28),
       color: '#6b675e',
       roughness: 0.94,
     }),
     { puddleBias: 0.25 }
   );
   const guardrailMat = new THREE.MeshStandardMaterial({ map: textures.metal, color: '#b4bcc8', roughness: 0.55, metalness: 0.52 });
-  const beachSandMat = new THREE.MeshStandardMaterial({ map: textures.sand, color: '#ecd5a4', roughness: 0.92 });
+  const beachSandMat = new THREE.MeshStandardMaterial({ map: textures.sand, normalMap: textures.sandNormal, normalScale: new THREE.Vector2(0.2, 0.2), color: '#ecd5a4', roughness: 0.92 });
   const beachUmbMat = new THREE.MeshStandardMaterial({ color: '#0ea5e9', roughness: 0.72 });
 
   // Continuous global multi-octave winding highway curve — bends, sweeps, & S-turns for miles on end!
