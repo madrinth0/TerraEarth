@@ -272,7 +272,7 @@ export function applyUrbanFidelityShader(
 
   material.userData.__ufEnhanced = true;
   material.customProgramCacheKey = () =>
-    `terraflight-urban-photogrammetry-v5-${isTile}-${styleBias.toFixed(1)}-${facadeWindows}`;
+    `terraflight-urban-photogrammetry-v6-${isTile}-${styleBias.toFixed(1)}-${facadeWindows}`;
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
