@@ -1313,7 +1313,7 @@ export function createProceduralTextureBundle(
   const tileCanvas = withSeededRandom(1304, createTileFloorCanvas);
   applySurfaceMicrodetail(tileCanvas, 1209, 'stone');
   const tileFloor = finalizeTexture(tileCanvas, 8, 8, maxAnisotropy);
-  const grimeDecal = finalizeTexture(createGrimeDecalCanvas(), 1, 1, maxAnisotropy, true);
+  const grimeDecal = finalizeTexture(withSeededRandom(2314, createGrimeDecalCanvas), 1, 1, maxAnisotropy, true);
   const mountainRock = finalizeTexture(mountainRockCanvas, 10, 10, maxAnisotropy);
   const grassNormal = createNormalTexture(grassCanvas, 24, 24, maxAnisotropy, 3.2);
   const dirtNormal = createNormalTexture(dirtCanvas, 18, 18, maxAnisotropy, 3.4);
