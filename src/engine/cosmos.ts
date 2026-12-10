@@ -494,6 +494,51 @@ function createPlanetaryRingTexture(tintHex: string, seed: number): THREE.Canvas
 }
 
 /** Swirling Semi-Transparent Planetary Cloud Deck Texture */
+function createEarthCityLightsTexture(seed: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D context unavailable for Earth city lights');
+  const rand = seededRand(seed);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  for (let cluster = 0; cluster < 185; cluster++) {
+    const cx = 24 + rand() * 976;
+    const cy = 78 + rand() * 356;
+    const radiusX = 3 + rand() * 17;
+    const radiusY = 2 + rand() * 9;
+    const strength = 0.12 + rand() * 0.42;
+    const radius = Math.max(radiusX, radiusY) * 2.8;
+    const gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+    gradient.addColorStop(0, `rgba(255, 202, 116, ${strength})`);
+    gradient.addColorStop(0.28, `rgba(255, 178, 92, ${strength * 0.56})`);
+    gradient.addColorStop(1, 'rgba(255, 164, 72, 0)');
+    ctx.fillStyle = gradient;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(radiusX / Math.max(radiusX, radiusY), radiusY / Math.max(radiusX, radiusY));
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    const cityCount = 4 + Math.floor(rand() * 16);
+    for (let i = 0; i < cityCount; i++) {
+      const angle = rand() * Math.PI * 2;
+      const distance = Math.sqrt(rand()) * Math.max(radiusX, radiusY);
+      const x = cx + Math.cos(angle) * distance;
+      const y = cy + Math.sin(angle) * distance * 0.55;
+      const r = 0.45 + rand() * 1.05;
+      ctx.fillStyle = `rgba(255, ${190 + Math.floor(rand() * 55)}, ${112 + Math.floor(rand() * 60)}, ${0.22 + rand() * 0.62})`;
+      ctx.fillRect(x, y, r, r);
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.anisotropy = 2;
+  return texture;
+}
+
 function createCloudLayerTexture(seed: number, tint = '#ffffff'): THREE.CanvasTexture {
   const w = 512;
   const h = 256;
@@ -1266,7 +1311,8 @@ export function createCosmicSystem(): CosmicSystemHandle {
   // 2. High-Detail Receding Earth Globe (Cloud Layer + Fresnel Blue Limb Scattering + Orbiting Moon + Centrifuge Station!)
   const earthTex = createPlanetTexture('earth');
   const earthCloudTex = createCloudLayerTexture(77, '#ffffff');
-  disposableTextures.push(earthTex, earthCloudTex);
+  const earthCityLightsTex = createEarthCityLightsTexture(20261210);
+  disposableTextures.push(earthTex, earthCloudTex, earthCityLightsTex);
   const earthGlobe = new THREE.Group();
   const earthSphere = new THREE.Mesh(
     new THREE.SphereGeometry(2800, 64, 48),
@@ -1276,6 +1322,39 @@ export function createCosmicSystem(): CosmicSystemHandle {
     new THREE.SphereGeometry(2842, 56, 40),
     new THREE.MeshStandardMaterial({ map: earthCloudTex, transparent: true, opacity: 0.84, depthWrite: false, roughness: 0.9 })
   );
+  const earthCityLightsMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uCityLights: { value: earthCityLightsTex },
+      uSunDirection: { value: new THREE.Vector3(0.82, 0.24, 0.52).normalize() },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vLocalNormal;
+      void main() {
+        vUv = uv;
+        vLocalNormal = normalize(normal);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uCityLights;
+      uniform vec3 uSunDirection;
+      varying vec2 vUv;
+      varying vec3 vLocalNormal;
+      void main() {
+        float daylight = dot(normalize(vLocalNormal), normalize(uSunDirection));
+        float nightMask = 1.0 - smoothstep(-0.10, 0.16, daylight);
+        vec4 lights = texture2D(uCityLights, vUv);
+        float glow = lights.a * nightMask;
+        gl_FragColor = vec4(lights.rgb * 1.35, glow);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.FrontSide,
+  });
+  const earthCityLights = new THREE.Mesh(new THREE.SphereGeometry(2804, 64, 48), earthCityLightsMat);
   const earthAtmo = new THREE.Mesh(
     new THREE.SphereGeometry(2980, 48, 32),
     createAtmosphereShaderMaterial('#38bdf8', 3.4, 1.05)
@@ -1285,7 +1364,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
     new THREE.MeshStandardMaterial({ map: moonTex, roughness: 0.9 })
   );
   earthMoon.position.set(4900, 1200, -3200);
-  earthGlobe.add(earthSphere, earthClouds, earthAtmo, earthMoon);
+  earthGlobe.add(earthSphere, earthClouds, earthCityLights, earthAtmo, earthMoon);
   earthGlobe.position.set(0, -1650, 0);
   earthGlobe.visible = false;
   group.add(earthGlobe);
@@ -1719,6 +1798,12 @@ export function createCosmicSystem(): CosmicSystemHandle {
     earthGlobe.position.x = cameraPos.x * 0.85;
     earthGlobe.position.z = cameraPos.z * 0.85;
     earthSphere.rotation.y = elapsed * 0.015;
+    earthCityLights.rotation.y = earthSphere.rotation.y;
+    (earthCityLightsMat.uniforms.uSunDirection.value as THREE.Vector3).set(
+      Math.cos(-elapsed * 0.015) * 0.82,
+      0.24,
+      Math.sin(-elapsed * 0.015) * 0.52
+    ).normalize();
     station.visible = showOrbitalSpace;
     centrifugeRing.rotation.x = elapsed * 0.35;
     station.rotation.y = elapsed * 0.032;
