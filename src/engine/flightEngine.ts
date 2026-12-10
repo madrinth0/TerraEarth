@@ -863,6 +863,12 @@ export class TerraFlightEngine {
     this.loadedHubOrigin = [dest.worldOrigin[0], dest.worldOrigin[1]];
     this.heroRoot.position.set(dest.worldOrigin[0], 0, dest.worldOrigin[1]);
     this.heroRoot.add(this.heroCity.group);
+    // City blocks contain thousands of architectural surfaces. Keep them out of the
+    // dynamic shadow-caster pass; terrain and selected world props still cast shadows.
+    this.heroCity.group.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (mesh.isMesh) mesh.castShadow = false;
+    });
     this.crowdBehavior.bindCity(
       this.heroCity.crowdMetadata,
       this.heroCity.crowdAgents,
