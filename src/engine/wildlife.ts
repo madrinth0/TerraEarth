@@ -2494,7 +2494,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
         const isHerdAnimal =
           a.species === 'deer' ||
           a.species === 'zebra' ||
-          a.species === 'buffalo' ||
+          a.species === 'bison' ||
           a.species === 'elephant' ||
           a.species === 'giraffe';
         if (isHerdAnimal && !fleeing) {
