@@ -554,7 +554,6 @@ export function createInfiniteWorld(
   group.name = 'InfiniteProceduralWorld';
   // The active prebuilt city controls a density fade in the streamed fringe, so the two city systems overlap visually rather than ending at a hard radius.
   let activeHubBlendOrigin: [number, number] | null = null;
-  let activeCityRoads: RoadLaneSpec[] = [];
 
   const archetypes = createImperfectBuildingArchetypes();
   const organicTrees = createOrganicTreeGeometries();
@@ -981,6 +980,125 @@ export function createInfiniteWorld(
   };
 
   const chunks = new Map<string, StreamedChunk>();
+  const cityRoadConnectorGroup = new THREE.Group();
+  cityRoadConnectorGroup.name = 'PrebuiltToProceduralRoadConnectors';
+  group.add(cityRoadConnectorGroup);
+  let roadConnectorHubKey = '';
+
+  const rebuildCityRoadConnectors = (origin: [number, number] | null, roads: RoadLaneSpec[]): void => {
+    for (const child of [...cityRoadConnectorGroup.children]) {
+      cityRoadConnectorGroup.remove(child);
+      const mesh = child as THREE.Mesh;
+      if (mesh.geometry) mesh.geometry.dispose();
+    }
+    if (!origin || roads.length === 0) return;
+
+    const seenEndpoints = new Set<string>();
+    const roadWidth = 8.8;
+    for (const road of roads) {
+      const endpoints: Array<{ x: number; z: number; outX: number; outZ: number }> = road.axis === 'x'
+        ? [
+            { x: road.min, z: road.center, outX: -1, outZ: 0 },
+            { x: road.max, z: road.center, outX: 1, outZ: 0 },
+          ]
+        : [
+            { x: road.center, z: road.min, outX: 0, outZ: -1 },
+            { x: road.center, z: road.max, outX: 0, outZ: 1 },
+          ];
+
+      for (const endpoint of endpoints) {
+        const startX = origin[0] + endpoint.x;
+        const startZ = origin[1] + endpoint.z;
+        const startRadius = Math.hypot(startX - origin[0], startZ - origin[1]);
+        if (startRadius < 820 || startRadius > 1420) continue;
+        const endpointKey = `${Math.round(startX / 5)},${Math.round(startZ / 5)}`;
+        if (seenEndpoints.has(endpointKey)) continue;
+        seenEndpoints.add(endpointKey);
+
+        let target: { x: number; z: number; axis: 'x' | 'z' } | null = null;
+        let bestDistanceSq = Number.POSITIVE_INFINITY;
+        const baseX = Math.round(startX / (CHUNK_SIZE * 2)) * 2;
+        const baseZ = Math.round(startZ / (CHUNK_SIZE * 2)) * 2;
+        for (let offset = -4; offset <= 4; offset += 2) {
+          const xCorridor = baseX + offset;
+          const xRoad = xCorridor * CHUNK_SIZE + getGlobalCorridorOffset(startZ, xCorridor);
+          const xTargetRadius = Math.hypot(xRoad - origin[0], startZ - origin[1]);
+          if (xTargetRadius > HERO_CITY_CORE_RADIUS + 55 && xTargetRadius < HERO_CITY_CORE_RADIUS + 1050) {
+            const dx = xRoad - startX;
+            const dz = 0;
+            const d2 = dx * dx + dz * dz;
+            if (d2 < bestDistanceSq) {
+              bestDistanceSq = d2;
+              target = { x: xRoad, z: startZ, axis: 'z' };
+            }
+          }
+
+          const zCorridor = baseZ + offset;
+          const zRoad = zCorridor * CHUNK_SIZE + getGlobalCorridorOffset(startX, zCorridor);
+          const zTargetRadius = Math.hypot(startX - origin[0], zRoad - origin[1]);
+          if (zTargetRadius > HERO_CITY_CORE_RADIUS + 55 && zTargetRadius < HERO_CITY_CORE_RADIUS + 1050) {
+            const dx = 0;
+            const dz = zRoad - startZ;
+            const d2 = dx * dx + dz * dz;
+            if (d2 < bestDistanceSq) {
+              bestDistanceSq = d2;
+              target = { x: startX, z: zRoad, axis: 'x' };
+            }
+          }
+        }
+        if (!target || bestDistanceSq < 65 * 65 || bestDistanceSq > 1050 * 1050) continue;
+
+        const start = new THREE.Vector3(startX, sampleInfiniteGroundHeight(startX, startZ) + 0.34, startZ);
+        const end = new THREE.Vector3(target.x, sampleInfiniteGroundHeight(target.x, target.z) + 0.34, target.z);
+        const dx = end.x - start.x;
+        const dz = end.z - start.z;
+        const distance = Math.hypot(dx, dz);
+        const outLength = Math.min(190, distance * 0.38);
+        const control1 = start.clone().add(new THREE.Vector3(endpoint.outX * outLength, 0, endpoint.outZ * outLength));
+        const targetDirection = target.axis === 'x'
+          ? new THREE.Vector3(Math.sign(dx) || 1, 0, 0)
+          : new THREE.Vector3(0, 0, Math.sign(dz) || 1);
+        const control2 = end.clone().addScaledVector(targetDirection, -Math.min(150, distance * 0.3));
+        const curve = new THREE.CubicBezierCurve3(start, control1, control2, end);
+        const points = curve.getPoints(Math.max(18, Math.ceil(distance / 18)));
+        const positions: number[] = [];
+        const uvs: number[] = [];
+        const indices: number[] = [];
+        for (let i = 0; i < points.length; i++) {
+          const point = points[i];
+          const tangent = curve.getTangent(i / (points.length - 1)).normalize();
+          const perpX = -tangent.z;
+          const perpZ = tangent.x;
+          const leftX = point.x + perpX * roadWidth * 0.5;
+          const leftZ = point.z + perpZ * roadWidth * 0.5;
+          const rightX = point.x - perpX * roadWidth * 0.5;
+          const rightZ = point.z - perpZ * roadWidth * 0.5;
+          const leftY = sampleInfiniteGroundHeight(leftX, leftZ) + 0.38;
+          const rightY = sampleInfiniteGroundHeight(rightX, rightZ) + 0.38;
+          positions.push(leftX, leftY, leftZ, rightX, rightY, rightZ);
+          const v = i * distance / Math.max(1, points.length - 1) / 18;
+          uvs.push(0, v, 1, v);
+          if (i > 0) {
+            const a = (i - 1) * 2;
+            const b = a + 1;
+            const c = i * 2;
+            const d = c + 1;
+            indices.push(a, b, c, b, d, c);
+          }
+        }
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+        geometry.setIndex(indices);
+        geometry.computeVertexNormals();
+        geometry.computeBoundingSphere();
+        const connector = new THREE.Mesh(geometry, sharedMats.asphalt);
+        connector.name = 'CityToGlobalRoadConnector';
+        connector.receiveShadow = true;
+        cityRoadConnectorGroup.add(connector);
+      }
+    }
+  };
   const dummy = new THREE.Object3D();
   const col = new THREE.Color();
 
@@ -3019,7 +3137,6 @@ export function createInfiniteWorld(
     activeHubOrigin: [number, number] | null,
     activeHubRoads: RoadLaneSpec[] = []
   ) => {
-    activeCityRoads = activeHubRoads;
     const isNaturalTerrainHub =
       activeHubId === 'grand-canyon' ||
       activeHubId === 'swiss-alps' ||
@@ -3035,6 +3152,10 @@ export function createInfiniteWorld(
     const pcz = Math.round(worldZ / CHUNK_SIZE);
     const hubKey =
       activeHubId && activeHubOrigin ? `${activeHubId}:${activeHubOrigin[0]},${activeHubOrigin[1]}` : 'none';
+    if (hubKey !== roadConnectorHubKey) {
+      rebuildCityRoadConnectors(activeHubOrigin, activeHubRoads);
+      roadConnectorHubKey = hubKey;
+    }
 
     const isInsideFlatUrbanHub = (cx: number, cz: number): boolean => {
       if (!activeHubOrigin || isNaturalTerrainHub) return false;
