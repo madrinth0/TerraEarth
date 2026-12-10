@@ -25,6 +25,15 @@ export interface ProceduralTextureBundle {
   bloodSplatter: THREE.CanvasTexture;
   scorchDecal: THREE.CanvasTexture;
   grassNormal: THREE.CanvasTexture;
+  dirtNormal: THREE.CanvasTexture;
+  hayNormal: THREE.CanvasTexture;
+  alleyCobbleNormal: THREE.CanvasTexture;
+  metalNormal: THREE.CanvasTexture;
+  woodFloorNormal: THREE.CanvasTexture;
+  officeCarpetNormal: THREE.CanvasTexture;
+  tileFloorNormal: THREE.CanvasTexture;
+  planetRegolithNormal: THREE.CanvasTexture;
+  animalHideNormal: THREE.CanvasTexture;
   brickNormal: THREE.CanvasTexture;
   sandstoneNormal: THREE.CanvasTexture;
   stuccoWallNormal: THREE.CanvasTexture;
@@ -1274,6 +1283,15 @@ export function createProceduralTextureBundle(
   const grimeDecal = finalizeTexture(createGrimeDecalCanvas(), 1, 1, maxAnisotropy, true);
   const mountainRock = finalizeTexture(mountainRockCanvas, 10, 10, maxAnisotropy);
   const grassNormal = createNormalTexture(grassCanvas, 24, 24, maxAnisotropy, 3.2);
+  const dirtNormal = createNormalTexture(dirtCanvas, 18, 18, maxAnisotropy, 3.4);
+  const hayNormal = createNormalTexture(hayCanvas, 3, 3, maxAnisotropy, 2.6);
+  const alleyCobbleNormal = createNormalTexture(alleyCanvas, 4, 18, maxAnisotropy, 5.0);
+  const metalNormal = createNormalTexture(metalCanvas, 4, 8, maxAnisotropy, 2.8);
+  const woodFloorNormal = createNormalTexture(woodCanvas, 6, 6, maxAnisotropy, 3.2);
+  const officeCarpetNormal = createNormalTexture(carpetCanvas, 10, 10, maxAnisotropy, 1.8);
+  const tileFloorNormal = createNormalTexture(tileCanvas, 8, 8, maxAnisotropy, 3.4);
+  const planetRegolithNormal = createNormalTexture(planetRegolithCanvas, 16, 16, maxAnisotropy, 4.8);
+  const animalHideNormal = createNormalTexture(animalHideCanvas, 2, 2, maxAnisotropy, 2.2);
   const concreteNormal = createNormalTexture(concreteCanvas, 6, 6, maxAnisotropy, 4.0);
   const asphaltNormal = createNormalTexture(asphaltCanvas, 1, 28, maxAnisotropy, 5.0);
   const sandNormal = createNormalTexture(sandCanvas, 36, 36, maxAnisotropy, 3.6);
@@ -1283,7 +1301,9 @@ export function createProceduralTextureBundle(
   const stuccoCanvas = createStuccoWallCanvas();
   applySurfaceMicrodetail(stuccoCanvas, 808, 'concrete');
   const stuccoWallNormal = createNormalTexture(stuccoCanvas, 3, 3, maxAnisotropy, 4.2);
-  const planetRegolith = finalizeTexture(createPlanetRegolithCanvas(), 16, 16, maxAnisotropy);
+  const planetRegolith = finalizeTexture(planetRegolithCanvas, 16, 16, maxAnisotropy);
+  const planetRegolithCanvas = createPlanetRegolithCanvas();
+  applySurfaceMicrodetail(planetRegolithCanvas, 1301, 'stone');
   const barkCanvas = createBarkCanvas();
   applySurfaceMicrodetail(barkCanvas, 909, 'organic');
   const foliageCanvas = createFoliageCanvas();
@@ -1297,7 +1317,9 @@ export function createProceduralTextureBundle(
   const barkNormal = createNormalTexture(barkCanvas, 2, 3, maxAnisotropy, 4.8);
   const foliageNormal = createNormalTexture(foliageCanvas, 2, 2, maxAnisotropy, 2.4);
   const corrugatedMetalNormal = createNormalTexture(corrugatedMetalCanvas, 4, 2, maxAnisotropy, 4.2);
-  const animalHide = finalizeTexture(createAnimalHideCanvas(), 2, 2, maxAnisotropy);
+  const animalHide = finalizeTexture(animalHideCanvas, 2, 2, maxAnisotropy);
+  const animalHideCanvas = createAnimalHideCanvas();
+  applySurfaceMicrodetail(animalHideCanvas, 1401, 'organic');
   const bloodSplatter = finalizeTexture(createBloodSplatterCanvas(), 1, 1, maxAnisotropy, true);
   const scorchDecal = finalizeTexture(createScorchDecalCanvas(), 1, 1, maxAnisotropy, true);
 
@@ -1326,6 +1348,15 @@ export function createProceduralTextureBundle(
     bloodSplatter,
     scorchDecal,
     grassNormal,
+    dirtNormal,
+    hayNormal,
+    alleyCobbleNormal,
+    metalNormal,
+    woodFloorNormal,
+    officeCarpetNormal,
+    tileFloorNormal,
+    planetRegolithNormal,
+    animalHideNormal,
     brickNormal,
     sandstoneNormal,
     stuccoWallNormal,
@@ -1361,6 +1392,15 @@ export function createProceduralTextureBundle(
       bloodSplatter.dispose();
       scorchDecal.dispose();
       grassNormal.dispose();
+      dirtNormal.dispose();
+      hayNormal.dispose();
+      alleyCobbleNormal.dispose();
+      metalNormal.dispose();
+      woodFloorNormal.dispose();
+      officeCarpetNormal.dispose();
+      tileFloorNormal.dispose();
+      planetRegolithNormal.dispose();
+      animalHideNormal.dispose();
       brickNormal.dispose();
       sandstoneNormal.dispose();
       stuccoWallNormal.dispose();
