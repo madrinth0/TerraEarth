@@ -331,7 +331,8 @@ export function sampleInfiniteBiome(worldX: number, worldZ: number): InfiniteBio
     const dz = Math.abs(worldZ - d.worldOrigin[1]);
     if (dx > 2250 || dz > 2250) continue;
     const dist = Math.hypot(dx, dz);
-    if (dist < 1640) return 'suburbs';
+    if (dist < HERO_CITY_CORE_RADIUS) return 'suburbs';
+    if (dist < 1640) return 'megacity';
     if (dist < 2180) return 'farmland';
   }
 
@@ -2064,7 +2065,7 @@ export function createInfiniteWorld(
       }
     } else {
       // 'suburbs' or 'megacity' — Continuous stitched terrain mesh + crisp streets + enterable houses/offices!
-      const isMega = biome === 'megacity' && hubTransitionWeight > 0.68;
+      const isMega = biome === 'megacity' && hubTransitionWeight > 0.32;
       const { mesh: terrainMesh, geo: terrainGeo } = buildHeightfieldMesh(wx0, wz0, 14, biome);
       disposableGeos.push(terrainGeo);
       cg.add(terrainMesh);
