@@ -100,8 +100,16 @@ function createNormalTexture(
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      const dx = (heightAt(x + 1, y) - heightAt(x - 1, y)) * strength;
-      const dy = (heightAt(x, y + 1) - heightAt(x, y - 1)) * strength;
+      // 3x3 Sobel gradients retain pores and chips without turning every pixel
+      // into a hard plastic-looking normal discontinuity.
+      const dx = (
+        heightAt(x + 1, y - 1) + 2 * heightAt(x + 1, y) + heightAt(x + 1, y + 1) -
+        heightAt(x - 1, y - 1) - 2 * heightAt(x - 1, y) - heightAt(x - 1, y + 1)
+      ) * (strength * 0.25);
+      const dy = (
+        heightAt(x - 1, y + 1) + 2 * heightAt(x, y + 1) + heightAt(x + 1, y + 1) -
+        heightAt(x - 1, y - 1) - 2 * heightAt(x, y - 1) - heightAt(x + 1, y - 1)
+      ) * (strength * 0.25);
       let nx = -dx;
       let ny = -dy;
       let nz = 1;
