@@ -2183,7 +2183,7 @@ function populateExpandedUrbanDistrict(
     new THREE.InstancedMesh(archetypes.glassAtrium, shaftMat, towerMax),
     new THREE.InstancedMesh(archetypes.terraceTower, villaMat, towerMax),
   ];
-  const shaftVariantCounts = [0, 0, 0, 0, 0, 0];
+  const shaftVariantCounts = shaftVariants.map(() => 0);
   const setbackInst = new THREE.InstancedMesh(
     config.haussmannMode ? archetypes.gabledTownhouse : archetypes.chamferedTower,
     shaftMat,
