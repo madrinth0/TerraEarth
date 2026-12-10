@@ -14,7 +14,7 @@ import {
   createParkBenchGeo,
   perturbGeometryWatertight,
 } from './organicGeometry';
-import type { ProceduralTextureBundle } from './proceduralTextures';
+import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
 import { createRealWorldVenue, type RealWorldVenueKind } from './realWorldPlaces';
 import {
   applyUrbanFidelityShader,
@@ -644,10 +644,10 @@ export function createInfiniteWorld(
     foliage: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#4c8e45', roughness: 0.94 }),
     jungleFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#2b7d40', roughness: 0.94 }),
     acaciaFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#829c46', roughness: 0.95 }),
-    pine: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#336d45', roughness: 0.88 }),
-    cherryBlossomFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#f9a8d4', roughness: 0.84 }),
-    redwoodFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#245836', roughness: 0.86 }),
-    cypressFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#5c7a3e', roughness: 0.86 }),
+    pine: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: getProceduralNormalMap(textures.foliage), normalScale: new THREE.Vector2(0.18, 0.18), color: '#336d45', roughness: 0.88 }),
+    cherryBlossomFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: getProceduralNormalMap(textures.foliage), normalScale: new THREE.Vector2(0.18, 0.18), color: '#f9a8d4', roughness: 0.84 }),
+    redwoodFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: getProceduralNormalMap(textures.foliage), normalScale: new THREE.Vector2(0.18, 0.18), color: '#245836', roughness: 0.86 }),
+    cypressFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: getProceduralNormalMap(textures.foliage), normalScale: new THREE.Vector2(0.18, 0.18), color: '#5c7a3e', roughness: 0.86 }),
     willowFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#5fa348', roughness: 0.85 }),
     fernFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#3b823e', roughness: 0.86 }),
     cactusFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#3d7844', roughness: 0.84 }),
@@ -1233,15 +1233,15 @@ export function createInfiniteWorld(
   const lampPoleMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.52, metalness: 0.68 });
   const lampGlowMat = new THREE.MeshBasicMaterial({ color: '#fef08a' });
   const hydrantMat = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.48, metalness: 0.22 });
-  const benchMat = new THREE.MeshStandardMaterial({ map: textures.bark, color: '#8d6442', roughness: 0.86 });
-  const waterTowerMat = new THREE.MeshStandardMaterial({ map: textures.bark, color: '#9c7856', roughness: 0.88 });
+  const benchMat = new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: getProceduralNormalMap(textures.bark), normalScale: new THREE.Vector2(0.22, 0.22), color: '#8d6442', roughness: 0.86 });
+  const waterTowerMat = new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: getProceduralNormalMap(textures.bark), normalScale: new THREE.Vector2(0.22, 0.22), color: '#9c7856', roughness: 0.88 });
   const awningMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.82 });
   const neonSignMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
   const pedBodyMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.84 });
   const pedHeadMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.82 });
-  const bambooHutMat = new THREE.MeshStandardMaterial({ map: textures.hay, color: '#c4a66a', roughness: 0.92 });
-  const timberCabinMat = new THREE.MeshStandardMaterial({ map: textures.bark, color: '#875c3c', roughness: 0.9 });
-  const geothermalOutpostMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#475569', roughness: 0.62, metalness: 0.45 });
+  const bambooHutMat = new THREE.MeshStandardMaterial({ map: textures.hay, normalMap: getProceduralNormalMap(textures.hay), normalScale: new THREE.Vector2(0.2, 0.2), color: '#c4a66a', roughness: 0.92 });
+  const timberCabinMat = new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: getProceduralNormalMap(textures.bark), normalScale: new THREE.Vector2(0.24, 0.24), color: '#875c3c', roughness: 0.9 });
+  const geothermalOutpostMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, normalMap: textures.corrugatedMetalNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#475569', roughness: 0.62, metalness: 0.45 });
 
   function buildChunk(cx: number, cz: number, detailScale = 1): StreamedChunk {
     const key = `${cx},${cz}`;
