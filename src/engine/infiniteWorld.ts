@@ -1147,6 +1147,25 @@ export function createInfiniteWorld(
       out.setRGB(accR / 6.0, accG / 6.0, accB / 6.0);
     }
 
+    // Geological surface strata: exposed rock on steep/high terrain, mineral bands in arid
+    // badlands, and damp alluvial sediment around the generated drainage network.
+    const rockField = ridgedFbm2D(gx * 0.00105 + 22.4, gz * 0.00105 - 41.8, 3);
+    const mineralField = fbm2D(gx * 0.0031 - 9.2, gz * 0.0031 + 17.6, 2);
+    const elevationExposure = THREE.MathUtils.smoothstep(y, 42, 138);
+    const ridgeExposure = THREE.MathUtils.smoothstep(rockField, 0.54, 0.84);
+    const dryRock = THREE.MathUtils.clamp(elevationExposure * 0.62 + ridgeExposure * 0.48, 0, 0.82);
+    if (bCenter === 'mountains' || bCenter === 'alpine-meadow' || bCenter === 'fjord' || bCenter === 'badlands-mesa' || bCenter === 'canyon') {
+      const rockTint = bCenter === 'canyon' || bCenter === 'badlands-mesa'
+        ? _tmpColB.set('#98745a')
+        : _tmpColB.set('#777b7b');
+      out.lerp(rockTint, dryRock * (bCenter === 'canyon' || bCenter === 'badlands-mesa' ? 0.48 : 0.58));
+      out.offsetHSL((mineralField - 0.5) * 0.018, 0, (rockField - 0.5) * 0.12);
+    }
+    const alluvial = (1 - THREE.MathUtils.smoothstep(Math.abs(y - 1.4), 0.4, 5.5)) * THREE.MathUtils.smoothstep(micro, 0.38, 0.68);
+    if (bCenter !== 'megacity' && bCenter !== 'suburbs' && bCenter !== 'farmland') {
+      out.lerp(_tmpColB.set('#9a8969'), alluvial * 0.16);
+    }
+
     // True coastal beach sand ONLY right at ocean shoreline (y < 0.55m, NEVER over dry inland plains or farmland!)
     if (y < 0.55 && bCenter !== 'megacity' && bCenter !== 'tundra' && bCenter !== 'farmland' && bCenter !== 'suburbs') {
       const sandT = THREE.MathUtils.clamp((0.55 - y) / 1.45, 0, 1);
