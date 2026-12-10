@@ -2270,7 +2270,7 @@ function populateExpandedUrbanDistrict(
       dummy.scale.set(ww, wh, wd);
       dummy.updateMatrix();
       warehouseInst.setMatrixAt(wPlaced++, dummy.matrix);
-      activeBuildingCollector?.push({ x, z, width: ww, depth: wd, height: wh, kind: 'warehouse' });
+      activeBuildingCollector?.push({ x, z, width: ww, depth: wd, height: wh, rotation: rotY, kind: 'warehouse' });
       continue;
     }
 
@@ -2285,7 +2285,7 @@ function populateExpandedUrbanDistrict(
       brickInst.setMatrixAt(bPlaced, dummy.matrix);
       col.set('#b87058').offsetHSL((rand() - 0.5) * 0.05, 0, (rand() - 0.5) * 0.14);
       brickInst.setColorAt(bPlaced, col);
-      activeBuildingCollector?.push({ x, z, width: bw, depth: bd, height: bh, kind: 'residential' });
+      activeBuildingCollector?.push({ x, z, width: bw, depth: bd, height: bh, rotation: rotY, kind: 'residential' });
 
       // Register enterable townhouses, cafés, shops & libraries directly on real city blocks!
       if (config.outPortals && config.outPortals.length < 36 && bPlaced % 4 === 0) {
@@ -2368,6 +2368,7 @@ function populateExpandedUrbanDistrict(
       width: env.podiumW,
       depth: env.podiumD,
       height: roofY + env.mechH,
+      rotation: rotY,
       kind: roofY > 42 ? 'tower' : 'commercial',
     });
 
@@ -3638,7 +3639,7 @@ export function buildHeroCity(
     .map((building, index) => ({
       x: building.x, y: 0, z: building.z,
       width: building.width, depth: building.depth, height: building.height,
-      rotation: 0, tower: building.kind === 'tower' || building.height > 58, seed: index * 37 + destinationId.length,
+      rotation: building.rotation ?? 0, tower: building.kind === 'tower' || building.height > 58, seed: index * 37 + destinationId.length,
     })));
 
   const crowdMetadata: CrowdCityMetadata = {
