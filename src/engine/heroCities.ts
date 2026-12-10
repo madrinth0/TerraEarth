@@ -58,6 +58,7 @@ import {
 } from './worldLandmarks';
 
 import type { GrabbableEntitySpec } from './godModeEffects';
+import { createWorldDetailKit } from './worldDetail';
 import type {
   BuildingFootprintMeta,
   CrowdAgentView,
@@ -2457,6 +2458,7 @@ export function buildHeroCity(
 ): HeroCityHandle {
   const group = new THREE.Group();
   group.name = `HeroCity_${destinationId}`;
+  const cityDetailKit = createWorldDetailKit();
 
   let londonEyeWheel: THREE.Group | null = null;
   let livingCity: LivingCityHandle | null = null;
@@ -3628,6 +3630,16 @@ export function buildHeroCity(
     livingCity.group.position.y = getGizaDesertHeightAt(245, 0);
   }
   group.add(livingCity.group);
+  // Facade glazing and masonry surrounds are instanced across the generated district,
+  // not individually attached to every building (keeps the city to three extra draw calls).
+  cityDetailKit.addFacadeDetails(group, cityBuildings
+    .filter((building, index) => index % 2 === 0 && building.width > 13 && building.depth > 13 && building.height > 12)
+    .slice(0, 360)
+    .map((building, index) => ({
+      x: building.x, y: 0, z: building.z,
+      width: building.width, depth: building.depth, height: building.height,
+      rotation: 0, tower: building.kind === 'tower' || building.height > 58, seed: index * 37 + destinationId.length,
+    })));
 
   const crowdMetadata: CrowdCityMetadata = {
     cityId: destinationId,
@@ -3663,6 +3675,7 @@ export function buildHeroCity(
         }
       }
     });
+    cityDetailKit.dispose();
   };
 
   return {
