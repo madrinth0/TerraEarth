@@ -6,7 +6,24 @@ import type {
   ProceduralPlanetSpec,
 } from '../types';
 import { perturbGeometryWatertight, safeMergeGeometries } from './organicGeometry';
-import type { ProceduralTextureBundle } from './proceduralTextures';
+import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
+
+function applyCosmicSurfaceNormals(root: THREE.Object3D): void {
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.material) return;
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const material of materials) {
+      const standard = material as THREE.MeshStandardMaterial;
+      if (!standard.isMeshStandardMaterial || !standard.map || standard.normalMap) continue;
+      const normal = getProceduralNormalMap(standard.map);
+      if (!normal) continue;
+      standard.normalMap = normal;
+      standard.normalScale.set(0.42, 0.42);
+      standard.needsUpdate = true;
+    }
+  });
+}
 
 export type FixedPlanetId = Exclude<PlanetId, 'earth' | 'procedural'>;
 
@@ -1907,6 +1924,7 @@ export function createPlanetarySurface(
     const cont = planetFbm(x * 0.00055, z * 0.00055, cfg.seed, 3);
     const ridgeN = 1.0 - Math.abs(planetFbm(x * 0.0014 + 4.1, z * 0.0014 - 3.2, cfg.seed + 71, 3) * 2 - 1);
     const detail = planetFbm(x * 0.0055, z * 0.0055, cfg.seed + 131, 2) * 10;
+    const microRelief = planetFbm(x * 0.019, z * 0.019, cfg.seed + 307, 2) * 2.4;
     const mountains = Math.pow(ridgeN, 2.2) * cfg.ridgeScale * THREE.MathUtils.smoothstep(cont, 0.36, 0.78);
     const cellX = Math.round(x / 680);
     const cellZ = Math.round(z / 680);
@@ -1924,7 +1942,7 @@ export function createPlanetarySurface(
         crater = rim + bowl;
       }
     }
-    return ((cont - 0.38) * 44 + mountains + detail + crater) * flatCenter;
+    return ((cont - 0.38) * 44 + mountains + detail + microRelief + crater) * flatCenter;
   };
 
   const CHUNK_SIZE = 380;
@@ -1974,7 +1992,7 @@ export function createPlanetarySurface(
     const wx0 = cx * CHUNK_SIZE;
     const wz0 = cz * CHUNK_SIZE;
 
-    const geo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, 24, 24);
+    const geo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, 36, 36);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position as THREE.BufferAttribute;
     const uv = geo.attributes.uv as THREE.BufferAttribute;
@@ -1989,6 +2007,8 @@ export function createPlanetarySurface(
       const hT = THREE.MathUtils.clamp((y + 12) / 68, 0, 1);
       tmpC.copy(cPrim).lerp(cSec, hT);
       if (y > 38) tmpC.lerp(cAcc, THREE.MathUtils.clamp((y - 38) / 42, 0, 0.45));
+      const grain = planetFbm(gx * 0.012, gz * 0.012, cfg.seed + 401, 2);
+      tmpC.offsetHSL((grain - 0.5) * 0.025, 0, (grain - 0.5) * 0.10);
       cols[i * 3] = tmpC.r;
       cols[i * 3 + 1] = tmpC.g;
       cols[i * 3 + 2] = tmpC.b;
@@ -2001,7 +2021,7 @@ export function createPlanetarySurface(
     cg.add(mesh);
 
     const cRand = seededRand((Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663) ^ cfg.seed) >>> 0);
-    const pCount = 16;
+    const pCount = 24;
     const inst = new THREE.InstancedMesh(propGeo, propMat, pCount);
     let placed = 0;
     for (let i = 0; i < pCount; i++) {
@@ -2009,7 +2029,7 @@ export function createPlanetarySurface(
       const pz = wz0 + (cRand() - 0.5) * (CHUNK_SIZE - 26);
       if (Math.hypot(px, pz) < 82) continue;
       const py = sampleHeight(px, pz);
-      const s = 0.6 + cRand() * 1.35;
+      const s = 0.48 + cRand() * 1.55;
       dummy.position.set(px, py - 0.6, pz);
       dummy.rotation.set((cRand() - 0.5) * 0.16, cRand() * Math.PI * 2, (cRand() - 0.5) * 0.16);
       dummy.scale.set(s, s * (0.85 + cRand() * 0.55), s);
@@ -2113,6 +2133,8 @@ export function createPlanetarySurface(
     skySaturn.position.set(-900, 950, -1800);
     group.add(skySaturn);
   }
+
+  applyCosmicSurfaceNormals(group);
 
   return {
     planetId,
