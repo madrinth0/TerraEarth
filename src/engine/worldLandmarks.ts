@@ -11,11 +11,12 @@ import { applyUrbanFidelityShader, type UrbanShaderUniforms } from './urbanShade
 function makeUrbanMat(
   color: string,
   uniforms: UrbanShaderUniforms,
-  opts?: { roughness?: number; metalness?: number; style?: number; map?: THREE.Texture }
+  opts?: { roughness?: number; metalness?: number; style?: number; map?: THREE.Texture; normalMap?: THREE.Texture }
 ): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color,
     map: opts?.map ?? null,
+    normalMap: opts?.normalMap ?? null,
     roughness: opts?.roughness ?? 0.62,
     metalness: opts?.metalness ?? 0.18,
   });
@@ -46,6 +47,7 @@ export function createRioLandmarks(textures: ProceduralTextureBundle): THREE.Gro
   const g = new THREE.Group();
   const graniteMat = new THREE.MeshStandardMaterial({
     map: textures.sandstone,
+    normalMap: textures.sandstoneNormal,
     color: '#6b675e',
     roughness: 0.94,
   });
@@ -210,6 +212,7 @@ export function createRomeLandmarks(textures: ProceduralTextureBundle): THREE.Gr
   });
   const brickCore = new THREE.MeshStandardMaterial({
     map: textures.brick,
+    normalMap: textures.brickNormal,
     color: '#a86b51',
     roughness: 0.9,
   });
