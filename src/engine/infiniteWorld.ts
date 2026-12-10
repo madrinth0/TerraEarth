@@ -1256,7 +1256,7 @@ export function createInfiniteWorld(
       }
       for (let i = 0; i < topIndices.length - 1; i++) {
         const a = topIndices[i], b = topIndices[i + 1], c = bottomIndices[i], d = bottomIndices[i + 1];
-        skirtIndices.push(a, c, b, b, c, d);
+        skirtIndices.push(a, b, c, b, d, c);
       }
     }
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positionData, 3));
