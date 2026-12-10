@@ -472,6 +472,7 @@ interface StreamedChunk {
   cx: number;
   cz: number;
   biome: InfiniteBiomeKind;
+  detailScale: number;
   group: THREE.Group;
   disposableGeos: THREE.BufferGeometry[];
   portals: ProceduralChunkPortal[];
@@ -2784,7 +2785,7 @@ export function createInfiniteWorld(
     }
 
     group.add(cg);
-    return { key, cx, cz, biome, group: cg, disposableGeos, portals, grabbables };
+    return { key, cx, cz, biome, detailScale, group: cg, disposableGeos, portals, grabbables };
   }
 
   function disposeChunk(ch: StreamedChunk): void {
@@ -2860,9 +2861,12 @@ export function createInfiniteWorld(
       for (const [key, ch] of chunks.entries()) {
         const dx = Math.abs(ch.cx - pcx);
         const dz = Math.abs(ch.cz - pcz);
+        const distSq = dx * dx + dz * dz;
+        const desiredDetailScale = distSq <= 2 ? 1 : distSq <= 8 ? 0.78 : 0.56;
+        const needsDetailUpgrade = ch.detailScale + 0.01 < desiredDetailScale;
         const coveredByHero = isInsideFlatUrbanHub(ch.cx, ch.cz);
 
-        if (dx > EVICT_RADIUS || dz > EVICT_RADIUS || coveredByHero) {
+        if (dx > EVICT_RADIUS || dz > EVICT_RADIUS || coveredByHero || needsDetailUpgrade) {
           disposeChunk(ch);
           chunks.delete(key);
           portalsDirty = true;
