@@ -16,7 +16,8 @@ export interface WorldEventsHandle {
     speedKmh: number,
     timeOfDay: TimeOfDayPreset,
     groundHeightAt: (x: number, z: number) => number,
-    inUrbanZone: boolean
+    inUrbanZone: boolean,
+    isValidConstructionSite: (x: number, z: number) => boolean
   ) => WorldEventReaction;
   dispose: () => void;
 }
@@ -277,6 +278,7 @@ export function createWorldEventsSystem(textures: ProceduralTextureBundle): Worl
   let anchorZ = 0;
   let craneGrounded = false;
   const craneGroundYs = new Float32Array(CRANE_COUNT);
+  const craneSiteValid = new Uint8Array(CRANE_COUNT);
   let lastReactionTime = -10;
 
   const update = (
@@ -288,7 +290,8 @@ export function createWorldEventsSystem(textures: ProceduralTextureBundle): Worl
     speedKmh: number,
     timeOfDay: TimeOfDayPreset,
     groundHeightAt: (x: number, z: number) => number,
-    inUrbanZone: boolean
+    inUrbanZone: boolean,
+    isValidConstructionSite: (x: number, z: number) => boolean
   ): WorldEventReaction => {
     // Re-center world event ring smoothly whenever player travels > 900m into a new region or procedural town!
     if (!craneGrounded || Math.hypot(playerX - anchorX, playerZ - anchorZ) > 950) {
@@ -298,6 +301,13 @@ export function createWorldEventsSystem(textures: ProceduralTextureBundle): Worl
         const cx = anchorX + craneOffsets[i][0];
         const cz = anchorZ + craneOffsets[i][1];
         craneGroundYs[i] = groundHeightAt(cx, cz);
+        const h0 = craneGroundYs[i];
+        const slopeA = groundHeightAt(cx + 18, cz);
+        const slopeB = groundHeightAt(cx - 18, cz);
+        const slopeC = groundHeightAt(cx, cz + 18);
+        const slopeD = groundHeightAt(cx, cz - 18);
+        const maxSlope = Math.max(Math.abs(slopeA - h0), Math.abs(slopeB - h0), Math.abs(slopeC - h0), Math.abs(slopeD - h0));
+        craneSiteValid[i] = h0 > 0.8 && maxSlope < 3.2 && isValidConstructionSite(cx, cz) ? 1 : 0;
       }
       craneGrounded = true;
     }
@@ -372,7 +382,7 @@ export function createWorldEventsSystem(textures: ProceduralTextureBundle): Worl
         const gy = craneGroundYs[i];
         const cx = anchorX + craneOffsets[i][0];
         const cz = anchorZ + craneOffsets[i][1];
-        if (gy < -0.5) {
+        if (!craneSiteValid[i] || gy < -0.5) {
           _dummy.scale.setScalar(0.0001);
           _dummy.updateMatrix();
           craneMastInst.setMatrixAt(i, _dummy.matrix);

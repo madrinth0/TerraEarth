@@ -2171,8 +2171,15 @@ function populateExpandedUrbanDistrict(
   const warehouseMax = Math.floor(config.buildingCount * 0.12);
 
   const podiumInst = new THREE.InstancedMesh(archetypes.weatheredPodium, podiumMat, towerMax);
-  const shaftVariants = [new THREE.InstancedMesh(archetypes.chamferedTower, shaftMat, towerMax),new THREE.InstancedMesh(archetypes.steppedArtDeco, artDecoMat, towerMax),new THREE.InstancedMesh(archetypes.stuccoVilla, villaMat, towerMax),new THREE.InstancedMesh(archetypes.gabledTownhouse, brickMat, towerMax)];
-  const shaftVariantCounts = [0, 0, 0, 0];
+  const shaftVariants = [
+    new THREE.InstancedMesh(archetypes.chamferedTower, shaftMat, towerMax),
+    new THREE.InstancedMesh(archetypes.steppedArtDeco, artDecoMat, towerMax),
+    new THREE.InstancedMesh(archetypes.stuccoVilla, villaMat, towerMax),
+    new THREE.InstancedMesh(archetypes.gabledTownhouse, brickMat, towerMax),
+    new THREE.InstancedMesh(archetypes.brutalistTower, mechMat, towerMax),
+    new THREE.InstancedMesh(archetypes.terracedMidrise, villaMat, towerMax),
+  ];
+  const shaftVariantCounts = [0, 0, 0, 0, 0, 0];
   const setbackInst = new THREE.InstancedMesh(
     config.haussmannMode ? archetypes.gabledTownhouse : archetypes.chamferedTower,
     shaftMat,
@@ -2204,6 +2211,9 @@ function populateExpandedUrbanDistrict(
   let bPlaced = 0;
   let wPlaced = 0;
   let attempts = 0;
+  const acceptedBuildingFootprints: Array<{ x: number; z: number; halfW: number; halfD: number }> = [];
+  const footprintBlocked = (x: number, z: number, width: number, depth: number): boolean =>
+    acceptedBuildingFootprints.some((f) => Math.abs(x - f.x) < width * 0.5 + f.halfW + 7 && Math.abs(z - f.z) < depth * 0.5 + f.halfD + 7);
 
   while (tPlaced + bPlaced + wPlaced < config.buildingCount && attempts < config.buildingCount * 12) {
     attempts++;
@@ -2265,6 +2275,8 @@ function populateExpandedUrbanDistrict(
       const ww = 22 + rand() * 18;
       const wd = 16 + rand() * 14;
       const wh = 9 + rand() * 7;
+      if (footprintBlocked(x, z, ww, wd)) continue;
+      acceptedBuildingFootprints.push({ x, z, halfW: ww * 0.5, halfD: wd * 0.5 });
       dummy.position.set(x, 0, z);
       dummy.rotation.set(0, rotY, 0);
       dummy.scale.set(ww, wh, wd);
@@ -2278,6 +2290,8 @@ function populateExpandedUrbanDistrict(
       const bw = 14 + rand() * 12;
       const bd = 14 + rand() * 12;
       const bh = 14 + rand() * 20;
+      if (footprintBlocked(x, z, bw, bd)) continue;
+      acceptedBuildingFootprints.push({ x, z, halfW: bw * 0.5, halfD: bd * 0.5 });
       dummy.position.set(x, 0, z);
       dummy.rotation.set(0, rotY, 0);
       dummy.scale.set(bw, bh, bd);
@@ -2320,6 +2334,8 @@ function populateExpandedUrbanDistrict(
       targetHeight: rawH,
       haussmannMode: config.haussmannMode,
     });
+    if (footprintBlocked(x, z, env.podiumW, env.podiumD)) continue;
+    acceptedBuildingFootprints.push({ x, z, halfW: env.podiumW * 0.5, halfD: env.podiumD * 0.5 });
 
     const baseTint = colors[Math.floor(rand() * colors.length)];
     col.copy(baseTint).offsetHSL((rand() - 0.5) * 0.075, (rand() - 0.5) * 0.14, (rand() - 0.5) * 0.19);
@@ -2452,6 +2468,59 @@ function createGrandCanyonTerrain(
   return g;
 }
 
+const CITY_AD_CAMPAIGNS = [
+  { brand: 'NOVA MOBILE', line: 'MAKE EVERY MOMENT BIGGER', accent: '#7c3aed', product: 'PHONE' },
+  { brand: 'ORBITAL', line: 'A NEW KIND OF EVERYDAY', accent: '#0ea5e9', product: 'WATCH' },
+  { brand: 'BURST!', line: 'CRUNCH INTO SOMETHING GOOD', accent: '#f97316', product: 'SNACK' },
+  { brand: 'NORTHSTAR', line: 'GO FURTHER. STAY OUT LONGER.', accent: '#16a34a', product: 'SHOE' },
+  { brand: 'LUMEN', line: 'LIGHT THAT CHANGES EVERYTHING', accent: '#db2777', product: 'LAMP' },
+  { brand: 'DAYBREAK', line: 'YOUR MORNING, REIMAGINED', accent: '#eab308', product: 'CUP' },
+  { brand: 'VANTA', line: 'SOUND THAT TAKES YOU THERE', accent: '#2563eb', product: 'HEADPHONES' },
+  { brand: 'FRESHFIELD', line: 'REAL FOOD. NO SHORTCUTS.', accent: '#15803d', product: 'FOOD' },
+  { brand: 'SKYLINE', line: 'FIND YOUR NEXT PLACE', accent: '#0891b2', product: 'CITY' },
+  { brand: 'PLAYSTATE', line: 'MAKE ROOM FOR PLAY', accent: '#c026d3', product: 'GAME' },
+  { brand: 'EMBER', line: 'A LITTLE WARMTH GOES A LONG WAY', accent: '#b45309', product: 'COFFEE' },
+  { brand: 'CLEARWATER', line: 'TAKE A DEEPER BREATH', accent: '#0284c7', product: 'WATER' },
+];
+
+function createCityAdTexture(seed: number): THREE.CanvasTexture {
+  const campaign = CITY_AD_CAMPAIGNS[seed % CITY_AD_CAMPAIGNS.length];
+  const canvas = document.createElement('canvas'); canvas.width = 768; canvas.height = 384;
+  const ctx = canvas.getContext('2d')!;
+  const grad = ctx.createLinearGradient(0, 0, 768, 384);
+  grad.addColorStop(0, '#090d18'); grad.addColorStop(1, campaign.accent);
+  ctx.fillStyle = grad; ctx.fillRect(0, 0, 768, 384);
+  ctx.fillStyle = 'rgba(255,255,255,0.08)';
+  for (let i = 0; i < 9; i++) { ctx.beginPath(); ctx.arc(600 + (i % 3) * 42, 60 + Math.floor(i / 3) * 42, 16 + (i % 2) * 9, 0, Math.PI * 2); ctx.fill(); }
+  ctx.fillStyle = '#ffffff'; ctx.font = '900 66px sans-serif'; ctx.fillText(campaign.brand, 44, 112, 650);
+  ctx.font = '600 28px sans-serif'; ctx.fillStyle = '#f8fafc'; ctx.fillText(campaign.line, 48, 164, 660);
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(48, 202, 230, 5);
+  ctx.font = '800 23px sans-serif'; ctx.fillStyle = '#ffffff'; ctx.fillText(`INTRODUCING  ${campaign.product}`, 48, 260);
+  ctx.font = '500 17px sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.fillText('MADE FOR THE WAY YOU LIVE', 48, 310);
+  const tex = new THREE.CanvasTexture(canvas); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; return tex;
+}
+
+function addCityBillboards(group: THREE.Group, buildings: BuildingFootprintMeta[], seed: number, textures: THREE.Texture[]): void {
+  const candidates = buildings.filter((b) => b.height > 52 && b.width > 14 && b.depth > 14).sort((a, b) => b.height - a.height);
+  const count = Math.min(12, Math.max(4, Math.floor(candidates.length * 0.12)));
+  for (let i = 0; i < count; i++) {
+    const building = candidates[(i * 3 + seed) % candidates.length]; if (!building) continue;
+    const panel = new THREE.Group(); panel.name = `ProceduralCityAd_${i}`;
+    const w = Math.min(25, Math.max(13, building.width * 0.82)); const h = w * 0.5;
+    const frameMat = new THREE.MeshStandardMaterial({ color: '#273449', roughness: 0.34, metalness: 0.78 });
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(w + 0.7, h + 0.7, 0.48), frameMat);
+    const tex = createCityAdTexture(seed * 13 + i * 7); textures.push(tex);
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+    face.position.z = 0.255;
+    const glow = new THREE.Mesh(new THREE.PlaneGeometry(w + 0.24, h + 0.24), new THREE.MeshBasicMaterial({ color: '#dbeafe', transparent: true, opacity: 0.08, side: THREE.DoubleSide }));
+    glow.position.z = 0.24;
+    panel.add(frame, glow, face);
+    panel.position.set(building.x, Math.max(24, building.height * 0.58), building.z + building.depth * 0.5 + 0.8);
+    panel.rotation.y = building.rotation ?? 0;
+    group.add(panel);
+  }
+}
+
 export function buildHeroCity(
   destinationId: DestinationId,
   uniforms: UrbanShaderUniforms,
@@ -2460,6 +2529,7 @@ export function buildHeroCity(
   const group = new THREE.Group();
   group.name = `HeroCity_${destinationId}`;
   const cityDetailKit = createWorldDetailKit();
+  const cityAdTextures: THREE.Texture[] = [];
 
   let londonEyeWheel: THREE.Group | null = null;
   let livingCity: LivingCityHandle | null = null;
@@ -3642,6 +3712,11 @@ export function buildHeroCity(
       rotation: building.rotation ?? 0, tower: building.kind === 'tower' || building.height > 58, seed: index * 37 + destinationId.length,
     })));
 
+  // High-contrast, fictional commercial campaigns on real skyline facades.
+  if (['new-york', 'tokyo', 'london', 'san-francisco', 'dubai'].includes(destinationId)) {
+    addCityBillboards(group, cityBuildings, destinationId.length * 71, cityAdTextures);
+  }
+
   const crowdMetadata: CrowdCityMetadata = {
     cityId: destinationId,
     buildings: cityBuildings,
@@ -3677,6 +3752,7 @@ export function buildHeroCity(
       }
     });
     cityDetailKit.dispose();
+    cityAdTextures.forEach((texture) => texture.dispose());
   };
 
   return {

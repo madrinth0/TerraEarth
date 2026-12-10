@@ -2060,7 +2060,7 @@ export class TerraFlightEngine {
         this.godPhysics.releaseGrab(2, this._desktopAimDir, this.godConfig, this.godBridge);
         this.desktopGodHoldingGrab = false;
       }
-      if (this.godConfig.power === 'gravity-well') {
+      if (this.godConfig.power === 'gravity-well' || this.godConfig.power === 'black-hole') {
         this.godPhysics.releaseGravityWell(this.godConfig, this.godBridge);
       }
     }
@@ -2154,6 +2154,12 @@ export class TerraFlightEngine {
       }
       if (code === 'Digit5') {
         const nextGod: GodModeConfig = { ...this.godConfig, power: 'shockwave' };
+        this.updateGodConfig(nextGod);
+        this.callbacks.onSyncConfigs?.({ godConfig: nextGod });
+        return;
+      }
+      if (code === 'Digit6') {
+        const nextGod: GodModeConfig = { ...this.godConfig, power: 'black-hole' };
         this.updateGodConfig(nextGod);
         this.callbacks.onSyncConfigs?.({ godConfig: nextGod });
         return;
@@ -2299,7 +2305,7 @@ export class TerraFlightEngine {
         this.godPhysics.releaseGrab(2, this._desktopAimDir, this.godConfig, this.godBridge);
         this.desktopGodHoldingGrab = false;
       }
-      if (this.godConfig.power === 'gravity-well') {
+      if (this.godConfig.power === 'gravity-well' || this.godConfig.power === 'black-hole') {
         this.godPhysics.releaseGravityWell(this.godConfig, this.godBridge);
       }
     }
@@ -2990,9 +2996,9 @@ export class TerraFlightEngine {
             this.godPhysics.triggerGodPower('lightning', idx, pos, dir, true, trigJustPressed, this.godConfig, this.godBridge);
           } else {
             this.godPhysics.effects.setLightningBeam(idx, false, 0, 0, 0, 0, 0, 0);
-            if (this.godConfig.power === 'gravity-well' && trigDown) {
+            if ((this.godConfig.power === 'gravity-well' || this.godConfig.power === 'black-hole') && trigDown) {
               anyGravityWellHeld = true;
-              this.godPhysics.triggerGodPower('gravity-well', idx, pos, dir, true, trigJustPressed, this.godConfig, this.godBridge);
+              this.godPhysics.triggerGodPower(this.godConfig.power, idx, pos, dir, true, trigJustPressed, this.godConfig, this.godBridge);
             } else if ((this.godConfig.power === 'meteor' || this.godConfig.power === 'shockwave') && trigJustPressed) {
               this.godPhysics.triggerGodPower(this.godConfig.power, idx, pos, dir, trigDown, true, this.godConfig, this.godBridge);
             }
@@ -3000,7 +3006,7 @@ export class TerraFlightEngine {
         }
       }
 
-      if (!anyGravityWellHeld && this.godConfig.power === 'gravity-well') {
+      if (!anyGravityWellHeld && (this.godConfig.power === 'gravity-well' || this.godConfig.power === 'black-hole')) {
         this.godPhysics.releaseGravityWell(this.godConfig, this.godBridge);
       }
 
@@ -3460,7 +3466,13 @@ export class TerraFlightEngine {
             this.velocity.length() * 3.6,
             this.atmosphereConfig.preset,
             this.sampleGroundHeightBound,
-            inUrbanZone
+            inUrbanZone,
+            (x, z) => {
+              const biome = sampleInfiniteBiome(x, z);
+              // Tower cranes are construction-site props, never generic skyline decoration.
+              // Keep them out of canyons, deserts, forests, mountains, oceans and landmark terrain.
+              return biome === 'suburbs' || biome === 'megacity';
+            }
           );
           if (worldReaction && this.heroCity && this.loadedHubOrigin) {
             this.crowdBehavior.applyExternalStimulus(this._localHeroPos, worldReaction);

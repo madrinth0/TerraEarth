@@ -27,7 +27,15 @@ export type LandSpecies =
   | 'fox'
   | 'tiger'
   | 'bison'
-  | 'seal';
+  | 'seal'
+  | 'rabbit'
+  | 'otter'
+  | 'squirrel'
+  | 'boar'
+  | 'lynx'
+  | 'raccoon'
+  | 'bighorn-sheep'
+  | 'meerkat';
 
 export type MarineSpecies = 'shark' | 'dolphin' | 'whale' | 'orca' | 'manta' | 'turtle' | 'fish';
 export type WildlifeSpeciesId = LandSpecies | MarineSpecies | 'bird';
@@ -55,6 +63,7 @@ const ALL_LAND_SPECIES: readonly LandSpecies[] = [
   'tiger',
   'bison',
   'seal',
+  'rabbit', 'otter', 'squirrel', 'boar', 'lynx', 'raccoon', 'bighorn-sheep', 'meerkat',
 ];
 
 export interface SpeciesHabitatRule {
@@ -137,10 +146,18 @@ export const WILDLIFE_HABITAT_RULES: Record<WildlifeSpeciesId, SpeciesHabitatRul
     lookAheadDistance: 10,
     urbanExclusionRadius: 240,
   },
+  rabbit: { species: 'rabbit', domain: 'land', allowedBiomes: ['farmland','forest','alpine-meadow','mediterranean','suburbs','wetlands','steppe'], minGroundElevation: 0.35, maxGroundSlope: 0.42, territoryRadius: 42, lookAheadDistance: 7, urbanExclusionRadius: 160 },
+  otter: { species: 'otter', domain: 'land', allowedBiomes: ['ocean','coral-atoll','mediterranean','rainforest','forest','wetlands','mangrove','fjord'], minGroundElevation: 0.1, maxGroundSlope: 0.3, territoryRadius: 65, lookAheadDistance: 8, urbanExclusionRadius: 240 },
+  squirrel: { species: 'squirrel', domain: 'land', allowedBiomes: ['forest','redwood-forest','cherry-blossom','suburbs','cloud-forest'], minGroundElevation: 0.4, maxGroundSlope: 0.5, territoryRadius: 24, lookAheadDistance: 5, urbanExclusionRadius: 80 },
+  boar: { species: 'boar', domain: 'land', allowedBiomes: ['forest','rainforest','mediterranean','farmland','wetlands','cloud-forest'], minGroundElevation: 0.4, maxGroundSlope: 0.38, territoryRadius: 88, lookAheadDistance: 11, urbanExclusionRadius: 500 },
+  lynx: { species: 'lynx', domain: 'land', allowedBiomes: ['forest','mountains','tundra','redwood-forest','cloud-forest','fjord'], minGroundElevation: 0.65, maxGroundSlope: 0.42, territoryRadius: 155, lookAheadDistance: 14, urbanExclusionRadius: 1100 },
+  raccoon: { species: 'raccoon', domain: 'land', allowedBiomes: ['forest','suburbs','farmland','mediterranean','wetlands'], minGroundElevation: 0.2, maxGroundSlope: 0.5, territoryRadius: 48, lookAheadDistance: 7, urbanExclusionRadius: 90 },
+  'bighorn-sheep': { species: 'bighorn-sheep', domain: 'land', allowedBiomes: ['mountains','canyon','badlands-mesa','alpine-meadow'], minGroundElevation: 0.8, maxGroundSlope: 0.48, territoryRadius: 120, lookAheadDistance: 12, urbanExclusionRadius: 800 },
+  meerkat: { species: 'meerkat', domain: 'land', allowedBiomes: ['savanna','desert','badlands-mesa','steppe','salt-flat'], minGroundElevation: 0.35, maxGroundSlope: 0.32, territoryRadius: 58, lookAheadDistance: 8, urbanExclusionRadius: 450 },
   deer: {
     species: 'deer',
     domain: 'land',
-    allowedBiomes: ['forest', 'cherry-blossom', 'redwood-forest', 'mediterranean', 'alpine-meadow', 'rainforest', 'canyon', 'farmland', 'mountains', 'desert'],
+    allowedBiomes: ['forest', 'cherry-blossom', 'redwood-forest', 'mediterranean', 'alpine-meadow', 'rainforest', 'canyon', 'farmland', 'mountains', 'desert', 'wetlands', 'cloud-forest', 'fjord'],
     minGroundElevation: 0.55,
     maxGroundSlope: 0.36,
     territoryRadius: 120,
@@ -260,7 +277,7 @@ export const WILDLIFE_HABITAT_RULES: Record<WildlifeSpeciesId, SpeciesHabitatRul
   crocodile: {
     species: 'crocodile',
     domain: 'land',
-    allowedBiomes: ['rainforest', 'savanna', 'coral-atoll'],
+    allowedBiomes: ['rainforest', 'savanna', 'coral-atoll', 'mangrove'],
     minGroundElevation: 0.35,
     maxGroundSlope: 0.24,
     territoryRadius: 95,
@@ -280,7 +297,7 @@ export const WILDLIFE_HABITAT_RULES: Record<WildlifeSpeciesId, SpeciesHabitatRul
   flamingo: {
     species: 'flamingo',
     domain: 'land',
-    allowedBiomes: ['coral-atoll', 'rainforest', 'savanna', 'mediterranean'],
+    allowedBiomes: ['coral-atoll', 'rainforest', 'savanna', 'mediterranean', 'mangrove', 'wetlands'],
     minGroundElevation: 0.35,
     maxGroundSlope: 0.28,
     territoryRadius: 115,
@@ -350,7 +367,7 @@ export const WILDLIFE_HABITAT_RULES: Record<WildlifeSpeciesId, SpeciesHabitatRul
   seal: {
     species: 'seal',
     domain: 'land',
-    allowedBiomes: ['coral-atoll', 'tundra', 'redwood-forest'],
+    allowedBiomes: ['coral-atoll', 'tundra', 'redwood-forest', 'mangrove', 'fjord'],
     minGroundElevation: 0.3,
     maxGroundSlope: 0.3,
     territoryRadius: 95,
@@ -1199,6 +1216,39 @@ function buildLandSpeciesBodyGeometry(kind: LandSpecies): THREE.BufferGeometry {
       parts.push(horn);
     }
     parts.push(torso, shoulderHump, head);
+  } else if (kind === 'rabbit' || kind === 'squirrel' || kind === 'otter' || kind === 'boar' || kind === 'lynx' || kind === 'raccoon' || kind === 'bighorn-sheep' || kind === 'meerkat') {
+    const compact = kind === 'rabbit' || kind === 'squirrel' || kind === 'raccoon' || kind === 'meerkat';
+    const torso = new THREE.SphereGeometry(kind === 'boar' ? 0.56 : compact ? 0.3 : 0.43, 18, 14);
+    torso.scale(kind === 'boar' ? 1.12 : 0.9, kind === 'boar' ? 0.92 : 0.86, kind === 'otter' ? 1.9 : 1.55);
+    torso.translate(0, kind === 'boar' ? 0.92 : compact ? 0.58 : 0.86, 0);
+    const head = new THREE.SphereGeometry(kind === 'boar' ? 0.34 : compact ? 0.19 : 0.27, 16, 12);
+    head.scale(kind === 'boar' ? 1.0 : 0.92, 0.94, kind === 'boar' ? 1.35 : 1.12);
+    head.translate(0, kind === 'boar' ? 1.02 : compact ? 0.82 : 1.08, kind === 'boar' ? 1.02 : 0.82);
+    parts.push(torso, head);
+    for (const side of [-1, 1]) {
+      if (kind === 'rabbit') {
+        const ear = new THREE.CapsuleGeometry(0.065, 0.38, 4, 8); ear.rotateZ(-side * 0.18); ear.translate(side * 0.13, 1.18, 0.8); parts.push(ear);
+      } else if (kind === 'lynx') {
+        const ear = new THREE.ConeGeometry(0.075, 0.28, 10); ear.translate(side * 0.2, 1.42, 0.78); parts.push(ear);
+        const cheek = new THREE.SphereGeometry(0.12, 10, 8); cheek.scale(0.7, 1.0, 1.4); cheek.translate(side * 0.22, 0.98, 0.9); parts.push(cheek);
+      } else if (kind === 'bighorn-sheep') {
+        const horn = new THREE.TorusGeometry(0.22, 0.065, 8, 16, Math.PI * 1.55); horn.rotateY(side * 0.45); horn.rotateX(Math.PI * 0.5); horn.translate(side * 0.25, 1.28, 0.88); parts.push(horn);
+      } else if (kind === 'boar') {
+        const tusk = new THREE.ConeGeometry(0.065, 0.28, 10); tusk.rotateX(Math.PI * 0.82); tusk.translate(side * 0.22, 0.9, 1.18); parts.push(tusk);
+      } else if (kind === 'meerkat') {
+        const arm = new THREE.CapsuleGeometry(0.065, 0.42, 4, 8); arm.rotateZ(side * 0.15); arm.translate(side * 0.22, 0.48, 0.42); parts.push(arm);
+      }
+    }
+    if (kind === 'squirrel' || kind === 'raccoon' || kind === 'otter') {
+      const tail = new THREE.TorusGeometry(kind === 'squirrel' ? 0.34 : 0.18, kind === 'squirrel' ? 0.16 : 0.09, 10, 18, Math.PI * 1.65);
+      tail.rotateX(Math.PI * 0.5); tail.rotateZ(kind === 'squirrel' ? -0.35 : 0.1); tail.translate(0, kind === 'squirrel' ? 0.78 : 0.52, -0.92); parts.push(tail);
+    }
+    if (kind === 'raccoon') {
+      const mask = new THREE.SphereGeometry(0.2, 12, 8); mask.scale(1.3, 0.52, 0.35); mask.translate(0, 0.83, 1.0); parts.push(mask);
+    }
+    if (kind === 'meerkat') {
+      const uprightChest = new THREE.SphereGeometry(0.2, 12, 10); uprightChest.scale(0.8, 1.45, 0.7); uprightChest.translate(0, 0.82, 0.16); parts.push(uprightChest);
+    }
   } else if (kind === 'seal') {
     const body = new THREE.SphereGeometry(0.38, 16, 12);
     body.scale(0.95, 0.68, 2.05);
@@ -1353,19 +1403,27 @@ function buildSculptedLegGeometry(): THREE.BufferGeometry {
 
 const BIOME_LAND_POOLS: Partial<Record<InfiniteBiomeKind, readonly LandSpecies[]>> = {
   savanna: ['giraffe', 'elephant', 'zebra', 'lion', 'rhino', 'kangaroo', 'flamingo', 'bison', 'crocodile'],
-  forest: ['deer', 'wolf', 'bear', 'moose', 'fox', 'horse'],
+  forest: ['deer', 'wolf', 'bear', 'moose', 'fox', 'horse', 'rabbit', 'squirrel', 'boar', 'lynx', 'raccoon'],
+  wetlands: ['otter', 'boar', 'deer', 'raccoon', 'rabbit'],
+  mangrove: ['otter', 'crocodile', 'flamingo', 'seal'],
+  steppe: ['bison', 'horse', 'rabbit', 'meerkat', 'fox'],
+  'salt-flat': ['camel', 'meerkat', 'fox'],
+  'cloud-forest': ['lynx', 'deer', 'bear', 'squirrel', 'boar'],
+  fjord: ['seal', 'otter', 'bear', 'moose', 'fox'],
   'cherry-blossom': ['panda', 'deer', 'fox', 'tiger'],
   'redwood-forest': ['moose', 'bear', 'deer', 'fox', 'wolf'],
   mediterranean: ['deer', 'horse', 'fox', 'flamingo', 'kangaroo'],
   'coral-atoll': ['flamingo', 'seal', 'crocodile'],
   'alpine-meadow': ['bison', 'moose', 'deer', 'horse', 'bear', 'fox'],
-  'badlands-mesa': ['bison', 'camel', 'kangaroo', 'horse', 'lion', 'wolf'],
+  'badlands-mesa': ['bison', 'camel', 'kangaroo', 'horse', 'lion', 'wolf', 'meerkat', 'bighorn-sheep'],
   rainforest: ['gorilla', 'tiger', 'panda', 'flamingo', 'crocodile', 'elephant', 'deer'],
   farmland: ['cow', 'horse', 'deer', 'bison', 'fox'],
   desert: ['camel', 'kangaroo', 'wolf', 'deer'],
   mountains: ['bear', 'moose', 'wolf', 'bison', 'deer', 'horse'],
   tundra: ['penguin', 'seal', 'bear', 'moose', 'wolf', 'fox'],
-  canyon: ['deer', 'wolf', 'lion', 'horse'],
+  canyon: ['deer', 'wolf', 'lion', 'horse', 'bighorn-sheep'],
+  suburbs: ['rabbit', 'squirrel', 'raccoon', 'fox', 'deer'],
+  volcanic: ['lynx', 'bighorn-sheep'],
 };
 
 function resolveLandSpeciesForBiome(biome: InfiniteBiomeKind, seedIdx: number): LandSpecies | null {
@@ -1405,7 +1463,15 @@ function resolveCoatColor(species: LandSpecies, biome: InfiniteBiomeKind, seedId
     case 'bison':
       return ['#3f2b1e', '#332217', '#4c3425', '#2e1e14'][vary];
     case 'seal':
+    case 'otter':
       return ['#64748b', '#475569', '#94a3b8', '#526071'][vary];
+    case 'rabbit': return ['#d6d3d1','#f5f5f4','#a8a29e','#8b8178'][vary];
+    case 'squirrel': return ['#a16207','#92400e','#b45309','#78350f'][vary];
+    case 'boar': return ['#57534e','#44403c','#78716c','#3f3f46'][vary];
+    case 'lynx': return ['#c4a484','#a78b70','#d6c2a5','#9a826a'][vary];
+    case 'raccoon': return ['#6b7280','#52525b','#78716c','#64748b'][vary];
+    case 'bighorn-sheep': return ['#a8a29e','#d6d3d1','#78716c','#b7a99a'][vary];
+    case 'meerkat': return ['#c69c6d','#b8895a','#d6ad78','#a8794e'][vary];
     case 'wolf':
       if (biome === 'tundra') return ['#e5ebf0', '#d8e0e8', '#f1f5f9', '#cbd5e1'][vary];
       if (biome === 'desert') return ['#d4a46a', '#c49258', '#deb47e', '#b8864c'][vary];
@@ -1471,6 +1537,14 @@ const SPECIES_RIG_SPEC: Record<
   tiger: { hipY: 0.9, legScaleY: 0.88, legThickness: 1.18, legXOff: 0.25, frontZOff: 0.54, rearZOff: -0.58, hasLegs: true },
   bison: { hipY: 1.18, legScaleY: 1.16, legThickness: 1.42, legXOff: 0.36, frontZOff: 0.64, rearZOff: -0.64, hasLegs: true },
   seal: { hipY: 0.15, legScaleY: 0.15, legThickness: 1.0, legXOff: 0.2, frontZOff: 0, rearZOff: 0, hasLegs: false },
+  rabbit: { hipY: 0.38, legScaleY: 0.36, legThickness: 0.52, legXOff: 0.12, frontZOff: 0.24, rearZOff: -0.25, hasLegs: true },
+  otter: { hipY: 0.34, legScaleY: 0.3, legThickness: 0.65, legXOff: 0.16, frontZOff: 0.32, rearZOff: -0.34, hasLegs: true },
+  squirrel: { hipY: 0.28, legScaleY: 0.27, legThickness: 0.42, legXOff: 0.1, frontZOff: 0.18, rearZOff: -0.2, hasLegs: true },
+  boar: { hipY: 0.78, legScaleY: 0.76, legThickness: 0.92, legXOff: 0.22, frontZOff: 0.4, rearZOff: -0.42, hasLegs: true },
+  lynx: { hipY: 0.7, legScaleY: 0.68, legThickness: 0.76, legXOff: 0.18, frontZOff: 0.4, rearZOff: -0.42, hasLegs: true },
+  raccoon: { hipY: 0.38, legScaleY: 0.36, legThickness: 0.55, legXOff: 0.13, frontZOff: 0.26, rearZOff: -0.28, hasLegs: true },
+  'bighorn-sheep': { hipY: 0.86, legScaleY: 0.84, legThickness: 0.82, legXOff: 0.22, frontZOff: 0.44, rearZOff: -0.45, hasLegs: true },
+  meerkat: { hipY: 0.42, legScaleY: 0.4, legThickness: 0.42, legXOff: 0.1, frontZOff: 0.22, rearZOff: -0.22, hasLegs: true },
 };
 
 /**

@@ -904,6 +904,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                               { id: 'lightning', label: '3 · Lightning', icon: Zap },
                               { id: 'gravity-well', label: '4 · Gravity Well', icon: Orbit },
                               { id: 'shockwave', label: '5 · Shockwave Slam', icon: Waves },
+                              { id: 'black-hole', label: '6 · Black Hole', icon: Orbit },
                             ] as Array<{ id: GodPowerMode; label: string; icon: React.ComponentType<{ className?: string }> }>
                           ).map((pow) => {
                             const Icon = pow.icon;
@@ -1281,7 +1282,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                         ))}
                       </div>
                       <span className="text-[11px] text-slate-400">
-                        124 real-world cities · 18 biomes · 30 wildlife species · 22 real-life brands & social meetups across 1 continuous globe
+                        124 real-world cities · 24 biomes · 38 wildlife species · 22 real-life brands & social meetups across 1 continuous globe
                       </span>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button

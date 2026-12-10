@@ -581,6 +581,8 @@ type SpecializedVenueTheme =
   | 'supermarket'
   | 'coffee-chain'
   | 'diner'
+  | 'fast-food'
+  | 'restaurant'
   | 'gym'
   | 'cinema'
   | 'mall'
@@ -607,6 +609,8 @@ function detectSpecializedVenueTheme(label?: string): SpecializedVenueTheme {
   if (l.includes('ikea')) return 'ikea';
   if (l.includes('tesco') || l.includes('costco') || l.includes('wholesale') || l.includes('superstore')) return 'supermarket';
   if (l.includes('starbucks') || l.includes('roastery')) return 'coffee-chain';
+  if (l.includes('mcdonald') || l.includes('burger king') || l.includes('wendy') || l.includes('kfc') || l.includes('taco bell') || l.includes('five guys') || l.includes('fast food') || l.includes('drive thru')) return 'fast-food';
+  if (l.includes('restaurant') || l.includes('bistro') || l.includes('pizzeria') || l.includes('pizza')) return 'restaurant';
   if (l.includes('diner') || l.includes('burger') || l.includes('grill')) return 'diner';
   if (l.includes('gym') || l.includes('fitness')) return 'gym';
   if (l.includes('cinema') || l.includes('imax') || l.includes('theater')) return 'cinema';
@@ -640,6 +644,8 @@ function buildProceduralUniqueInterior(
     venueTheme === 'supermarket' ||
     venueTheme === 'coffee-chain' ||
     venueTheme === 'diner' ||
+    venueTheme === 'fast-food' ||
+    venueTheme === 'restaurant' ||
     venueTheme === 'gym' ||
     venueTheme === 'cinema' ||
     venueTheme === 'mall' ||
@@ -692,11 +698,12 @@ function buildProceduralUniqueInterior(
 
   const disposableTextures: THREE.Texture[] = [];
   const animatedPeople: Array<{
+    group: THREE.Group;
     head: THREE.Object3D;
     leftArm: THREE.Object3D;
     rightArm: THREE.Object3D;
     phase: number;
-    role: 'wave' | 'talk' | 'read' | 'type' | 'workout';
+    role: 'wave' | 'talk' | 'read' | 'type' | 'workout' | 'eat' | 'serve' | 'cook' | 'customer-route';
   }> = [];
   const flickeringLights: Array<{ light: THREE.PointLight; baseIntensity: number; phase: number }> = [];
   const rotatingMeshes: Array<{ obj: THREE.Object3D; speed: number }> = [];
@@ -777,6 +784,11 @@ function buildProceduralUniqueInterior(
     wallMat = new THREE.MeshStandardMaterial({ map: textures.brick, color: '#d4b8a8', roughness: 0.8 });
     accentWallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#064e3b', roughness: 0.65 });
     accentHex = '#10b981';
+  } else if (venueTheme === 'fast-food' || venueTheme === 'restaurant') {
+    floorMat = new THREE.MeshStandardMaterial({ map: textures.tileFloor, color: venueTheme === 'fast-food' ? '#e7e5e4' : '#c8b6a6', roughness: 0.38 });
+    wallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: venueTheme === 'fast-food' ? '#f5f5f4' : '#e7d8c8', roughness: 0.72 });
+    accentWallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: venueTheme === 'fast-food' ? '#b91c1c' : '#36534b', roughness: 0.58 });
+    accentHex = venueTheme === 'fast-food' ? '#facc15' : '#d6a56f';
   } else if (venueTheme === 'diner') {
     floorMat = new THREE.MeshStandardMaterial({ map: textures.tileFloor, color: '#e2e8f0', roughness: 0.25 });
     wallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#fef2f2', roughness: 0.65 });
@@ -1059,7 +1071,7 @@ function buildProceduralUniqueInterior(
     z: number,
     rotY: number,
     seated: boolean,
-    role: 'wave' | 'talk' | 'read' | 'type' | 'workout',
+    role: 'wave' | 'talk' | 'read' | 'type' | 'workout' | 'eat' | 'serve' | 'cook' | 'customer-route',
     shirtOverride?: string
   ) => {
     const p = createAnimatedPerson({
@@ -1072,7 +1084,7 @@ function buildProceduralUniqueInterior(
     p.group.position.set(x, y, z);
     p.group.rotation.y = rotY;
     group.add(p.group);
-    animatedPeople.push({ head: p.head, leftArm: p.leftArm, rightArm: p.rightArm, phase: rand() * 6, role });
+    animatedPeople.push({ group: p.group, head: p.head, leftArm: p.leftArm, rightArm: p.rightArm, phase: rand() * 6, role });
   };
 
   // Header Signboard (skipped in vernacular huts so they have zero modern digital billboards!)
@@ -1301,6 +1313,65 @@ function buildProceduralUniqueInterior(
         }
       }
     }
+  } else if (venueTheme === 'fast-food' || venueTheme === 'restaurant') {
+    // Full quick-service restaurant: visible menu boards, order counter, kitchen pass,
+    // pickup shelf, queue rails, tables, seated customers and staff performing tasks.
+    const quick = venueTheme === 'fast-food';
+    const steel = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.24, metalness: 0.82 });
+    const counterMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: quick ? '#b91c1c' : '#36534b', roughness: 0.52 });
+    const menuCanvas = document.createElement('canvas'); menuCanvas.width = 768; menuCanvas.height = 384;
+    const mctx = menuCanvas.getContext('2d')!;
+    mctx.fillStyle = '#111827'; mctx.fillRect(0, 0, 768, 384);
+    mctx.fillStyle = quick ? '#facc15' : '#d6a56f'; mctx.font = 'bold 46px sans-serif'; mctx.fillText(quick ? 'TODAYS MENU' : 'KITCHEN MENU', 34, 62);
+    const menuLines = quick ? ['CLASSIC BURGER     8.50', 'CRISPY CHICKEN     7.90', 'FRIES + DRINK      3.50', 'VEGGIE STACK       7.20', 'MILKSHAKE          3.20'] : ['ROASTED VEGETABLES  12', 'HOUSE PASTA         15', 'GRILLED FISH        18', 'SEASONAL SPECIAL    16', 'DESSERT             7'];
+    mctx.font = '600 29px sans-serif'; mctx.fillStyle = '#f8fafc'; menuLines.forEach((line, i) => mctx.fillText(line, 38, 126 + i * 48));
+    const menuTex = new THREE.CanvasTexture(menuCanvas); menuTex.colorSpace = THREE.SRGBColorSpace; disposableTextures.push(menuTex);
+    for (let board = 0; board < 3; board++) {
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(3.5, 1.95, 0.16), steel);
+      frame.position.set(mainCenterX - 3.8 + board * 3.8, FH * 0.78, -D * 0.43);
+      const face = new THREE.Mesh(new THREE.PlaneGeometry(3.28, 1.72), new THREE.MeshBasicMaterial({ map: menuTex }));
+      face.position.set(frame.position.x, frame.position.y, frame.position.z + 0.095);
+      group.add(frame, face);
+    }
+    const counter = new THREE.Mesh(new THREE.BoxGeometry(W * 0.76, 1.08, 1.2), counterMat);
+    counter.position.set(mainCenterX, 0.54, -D * 0.24);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(W * 0.78, 0.12, 1.34), steel);
+    top.position.set(mainCenterX, 1.12, -D * 0.24);
+    group.add(counter, top);
+    const pass = new THREE.Mesh(new THREE.BoxGeometry(W * 0.52, 0.12, 0.9), steel);
+    pass.position.set(mainCenterX, 2.25, -D * 0.38); group.add(pass);
+    // Kitchen equipment, hot holding lamps and pickup cubbies.
+    for (let k = 0; k < 3; k++) {
+      const fryer = new THREE.Mesh(new THREE.BoxGeometry(1.25, 1.35, 0.95), steel);
+      fryer.position.set(mainCenterX - 3.3 + k * 2.8, 0.68, -D * 0.42); group.add(fryer);
+      const lamp = new THREE.PointLight('#fbbf24', 5, 5); lamp.position.set(fryer.position.x, 2.0, fryer.position.z + 0.3); group.add(lamp);
+    }
+    for (let q = 0; q < 3; q++) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 1.0, 8), steel);
+      pole.position.set(mainCenterX - 3.5 + q * 3.5, 0.5, D * 0.1); group.add(pole);
+    }
+    const pickup = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.9, 0.7), counterMat);
+    pickup.position.set(mainCenterX + W * 0.29, 0.45, -D * 0.1); group.add(pickup);
+    // Table clusters and customers actually seated with eating gestures.
+    for (let t = 0; t < 4; t++) {
+      const tx = mainCenterX - 4.5 + (t % 2) * 8.5;
+      const tz = -D * 0.02 + Math.floor(t / 2) * 4.2;
+      const table = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 0.82, 0.12, 20), steel);
+      table.position.set(tx, 0.78, tz); group.add(table);
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.16, 0.72, 10), steel);
+      stem.position.set(tx, 0.38, tz); group.add(stem);
+      const tray = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.06, 0.42), new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.42 }));
+      tray.position.set(tx, 0.9, tz); group.add(tray);
+      const food = new THREE.Mesh(new THREE.SphereGeometry(0.17, 10, 8), new THREE.MeshStandardMaterial({ color: quick ? '#b45309' : '#a16207', roughness: 0.9 }));
+      food.scale.set(1.35, 0.65, 1); food.position.set(tx - 0.12, 1.02, tz); group.add(food);
+      spawnNpc(tx - 0.9, 0, tz + 0.75, Math.PI, true, 'eat');
+      if (t % 2 === 0) spawnNpc(tx + 0.9, 0, tz - 0.75, 0, true, 'talk');
+    }
+    spawnNpc(mainCenterX - 1.8, 0, -D * 0.3, 0, false, 'serve', quick ? '#facc15' : '#36534b');
+    spawnNpc(mainCenterX + 1.8, 0, -D * 0.3, 0, false, 'cook', '#f8fafc');
+    spawnNpc(mainCenterX + W * 0.29, 0, -D * 0.02, Math.PI, false, 'wave', '#facc15');
+    spawnNpc(mainCenterX - W * 0.24, 0, D * 0.39, 0, false, 'customer-route', '#2563eb');
+    spawnNpc(mainCenterX + W * 0.24, 0, D * 0.39, Math.PI, false, 'customer-route', '#0f766e');
   } else if (venueTheme === 'diner') {
     // Classic Red-Vinyl Booths, Chrome Counter & Jukebox!
     const redVinyl = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.32, metalness: 0.12 });
@@ -2094,6 +2165,27 @@ function buildProceduralUniqueInterior(
 
   const update = (elapsed: number) => {
     for (const p of animatedPeople) {
+      if (p.role === 'customer-route') {
+        const t = (elapsed * 0.045 + p.phase * 0.037) % 1;
+        const route = [
+          [p.phase % 2 < 1 ? -W * 0.24 : W * 0.24, D * 0.39],
+          [p.phase % 2 < 1 ? -W * 0.19 : W * 0.19, -D * 0.02],
+          [p.phase % 2 < 1 ? -W * 0.19 : W * 0.19, -D * 0.24],
+          [p.phase % 2 < 1 ? W * 0.22 : -W * 0.22, -D * 0.12],
+          [p.phase % 2 < 1 ? W * 0.25 : -W * 0.25, D * 0.39],
+        ];
+        const scaled = t * (route.length - 1); const seg = Math.min(route.length - 2, Math.floor(scaled)); const f = scaled - seg;
+        const a = route[seg]; const b = route[seg + 1];
+        p.group.position.x = mainCenterX + a[0] + (b[0] - a[0]) * f;
+        p.group.position.z = a[1] + (b[1] - a[1]) * f;
+        p.group.rotation.y = Math.atan2(b[0] - a[0], b[1] - a[1]);
+        const walking = seg === 0 || seg === 3;
+        p.group.position.y = walking ? Math.abs(Math.sin(elapsed * 5 + p.phase)) * 0.045 : 0;
+        p.leftArm.rotation.x = -0.3 + Math.sin(elapsed * 4 + p.phase) * 0.16;
+        p.rightArm.rotation.x = -0.28 - Math.sin(elapsed * 4 + p.phase) * 0.16;
+        p.head.rotation.y = Math.sin(elapsed * 1.2 + p.phase) * 0.12;
+        continue;
+      }
       p.head.rotation.y = Math.sin(elapsed * 1.1 + p.phase) * 0.32;
       if (p.role === 'wave') {
         p.rightArm.rotation.x = -2.25;
@@ -2107,6 +2199,14 @@ function buildProceduralUniqueInterior(
       } else if (p.role === 'talk') {
         p.rightArm.rotation.x = -0.78 + Math.sin(elapsed * 3.1 + p.phase) * 0.25;
         p.leftArm.rotation.x = -0.65 + Math.cos(elapsed * 2.8 + p.phase) * 0.2;
+      } else if (p.role === 'eat') {
+        const bite = Math.max(0, Math.sin(elapsed * 1.8 + p.phase));
+        p.rightArm.rotation.x = -0.5 - bite * 0.72; p.rightArm.rotation.z = -0.12;
+        p.leftArm.rotation.x = -0.25 + Math.sin(elapsed * 0.8 + p.phase) * 0.08; p.head.rotation.x = 0.18 + bite * 0.18;
+      } else if (p.role === 'serve' || p.role === 'cook') {
+        p.leftArm.rotation.x = -0.8 + Math.sin(elapsed * 2.8 + p.phase) * 0.28;
+        p.rightArm.rotation.x = -0.9 + Math.cos(elapsed * 2.4 + p.phase) * 0.3;
+        p.head.rotation.x = 0.12 + Math.sin(elapsed * 1.4 + p.phase) * 0.12;
       } else {
         p.head.rotation.x = 0.22;
       }

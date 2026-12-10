@@ -19,10 +19,10 @@ import type { BuildingFootprintMeta } from './proceduralCrowdBehavior';
 import type { ProceduralTextureBundle } from './proceduralTextures';
 import { buildCompleteAnimalGrabGeometry } from './wildlife';
 
-const BODY_POOL_MAX = 96;
-const RAGDOLL_POOL_MAX = 32;
-const ANIMAL_MESH_POOL_MAX = 20;
-const METEOR_POOL_MAX = 12;
+const BODY_POOL_MAX = 160;
+const RAGDOLL_POOL_MAX = 48;
+const ANIMAL_MESH_POOL_MAX = 32;
+const METEOR_POOL_MAX = 20;
 const VEL_HISTORY_LEN = 8;
 const HASH_TABLE_SIZE = 512;
 const HASH_CELL_SIZE = 10.0;
@@ -225,6 +225,7 @@ export class GodModePhysicsSystem {
 
   // Gravity Well state
   private gravityWellActive = false;
+  private blackHoleActive = false;
   private gravityWellPos = new THREE.Vector3();
   private gravityWellAge = 0;
 
@@ -1287,9 +1288,10 @@ export class GodModePhysicsSystem {
         this.applyLightningStrike(tx, ty + 0.5, tz, config, bridge);
         if (handIdx === 0 || handIdx === 1) bridge.pulseHaptic?.(handIdx, 0.45, 35);
       }
-    } else if (power === 'gravity-well') {
+    } else if (power === 'gravity-well' || power === 'black-hole') {
       if (holding) {
         this.gravityWellActive = true;
+        this.blackHoleActive = power === 'black-hole';
         this.gravityWellPos.set(
           origin.x + rayDir.x * Math.min(75, targetDist * 0.7),
           Math.max(ty + 14, origin.y + rayDir.y * Math.min(75, targetDist * 0.7)),
@@ -1312,12 +1314,13 @@ export class GodModePhysicsSystem {
       this.gravityWellPos.x,
       this.gravityWellPos.y,
       this.gravityWellPos.z,
-      68,
-      54,
+      this.blackHoleActive ? 118 : 68,
+      this.blackHoleActive ? 92 : 54,
       config,
       bridge
     );
     this.gravityWellAge = 0;
+    this.blackHoleActive = false;
   }
 
   public spawnMeteorStrike(targetX: number, targetY: number, targetZ: number): void {
@@ -1608,7 +1611,7 @@ export class GodModePhysicsSystem {
     if (this.gravityWellActive) {
       this.gravityWellAge += dt;
       if (Math.floor(this.gravityWellAge * 4) !== Math.floor((this.gravityWellAge - dt) * 4)) {
-        const spec = bridge.hijackNearestWorldEntity(this.gravityWellPos, null, 58);
+        const spec = bridge.hijackNearestWorldEntity(this.gravityWellPos, null, this.blackHoleActive ? 110 : 58);
         if (spec) {
           this.spawnBodyFromSpec(spec);
         }
@@ -1620,10 +1623,11 @@ export class GodModePhysicsSystem {
         const dy = this.gravityWellPos.y - b.y;
         const dz = this.gravityWellPos.z - b.z;
         const dist = Math.hypot(dx, dy, dz) || 1;
-        if (dist < 85) {
+        const wellRadius = this.blackHoleActive ? 165 : 85;
+        if (dist < wellRadius) {
           b.sleeping = false;
           b.sleepTimer = 0;
-          const pull = (48 * (1 - dist / 85) + 12) * dt;
+          const pull = ((this.blackHoleActive ? 118 : 48) * (1 - dist / wellRadius) + (this.blackHoleActive ? 38 : 12)) * dt;
           b.vx += (dx / dist) * pull - (dz / dist) * pull * 0.45;
           b.vy += (dy / dist) * pull + 4 * dt;
           b.vz += (dz / dist) * pull + (dx / dist) * pull * 0.45;
@@ -2282,6 +2286,7 @@ export class GodModePhysicsSystem {
       h.superCharge = 0;
     }
     this.gravityWellActive = false;
+    this.blackHoleActive = false;
     this.chaosScore = 0;
     this.chaosCombo = 1;
     this.chaosLevel = 0;
