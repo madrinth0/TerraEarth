@@ -521,6 +521,10 @@ interface LandAnimalAgent {
   walkPhase: number;
   grazeTimer: number;
   fleeTimer: number;
+  restTimer: number;
+  restDuration: number;
+  drinkTimer: number;
+  drinkDuration: number;
   scale: number;
   coatTint: THREE.Color;
   legTint: THREE.Color;
@@ -2031,7 +2035,11 @@ export class WildlifeManager implements WildlifeSystemHandle {
         walkPhase: i * 0.83,
         grazeTimer: 1.2 + (i % 7) * 0.65,
         fleeTimer: 0,
-        scale: 0.84 + (i % 6) * 0.065,
+        restTimer: 18 + (i % 13) * 3.2,
+        restDuration: 0,
+        drinkTimer: 28 + (i % 17) * 2.7,
+        drinkDuration: 0,
+        scale: 0.84 + (i % 6) * 0.065;
         coatTint: new THREE.Color('#9c6b43'),
         legTint: new THREE.Color('#704c2f'),
         active: false,
@@ -2533,6 +2541,10 @@ export class WildlifeManager implements WildlifeSystemHandle {
               a.homeZ = cz;
               a.heading = (ang + Math.PI * 0.65) % (Math.PI * 2);
               a.targetHeading = a.heading;
+              a.restTimer = 16 + ((i * 7 + attempt * 3) % 14) * 2.4;
+              a.restDuration = 0;
+              a.drinkTimer = 24 + ((i * 11 + attempt * 5) % 16) * 2.8;
+              a.drinkDuration = 0;
               a.active = true;
               a.coatTint.set(resolveCoatColor(candidateSpecies, candidateBiome, i));
               a.legTint.copy(a.coatTint).multiplyScalar(candidateSpecies === 'zebra' ? 0.55 : 0.76);
@@ -2561,7 +2573,30 @@ export class WildlifeManager implements WildlifeSystemHandle {
         }
         a.fleeTimer = Math.max(0, a.fleeTimer - dt);
         const fleeing = a.fleeTimer > 0;
-        const grazing = a.grazeTimer < 1.35 && !fleeing;
+        a.restTimer -= dt;
+        if (a.restTimer <= 0 && !fleeing && a.restDuration <= 0) {
+          a.restDuration = 2.8 + (i % 5) * 1.15;
+          a.restTimer = 25 + (i % 9) * 3.4;
+        }
+        a.drinkTimer -= dt;
+        if (a.drinkTimer <= 0 && !fleeing && a.drinkDuration <= 0) {
+          const waterNearby =
+            ctx.sampleBiomeAt(a.x + 22, a.z) === 'ocean' ||
+            ctx.sampleBiomeAt(a.x - 22, a.z) === 'ocean' ||
+            ctx.sampleBiomeAt(a.x, a.z + 22) === 'ocean' ||
+            ctx.sampleBiomeAt(a.x, a.z - 22) === 'ocean' ||
+            ctx.sampleBiomeAt(a.x + 18, a.z + 18) === 'wetlands' ||
+            ctx.sampleBiomeAt(a.x - 18, a.z - 18) === 'mangrove' ||
+            ctx.sampleBiomeAt(a.x + 18, a.z - 18) === 'fjord';
+          if (waterNearby) a.drinkDuration = 2.2 + (i % 4) * 0.45;
+          a.drinkTimer = 34 + (i % 11) * 3.1;
+        }
+        a.restDuration = Math.max(0, a.restDuration - dt);
+        a.drinkDuration = Math.max(0, a.drinkDuration - dt);
+        const resting = a.restDuration > 0 && !fleeing;
+        const drinking = a.drinkDuration > 0 && !fleeing;
+        const grazing = a.grazeTimer < 1.35 && !fleeing && !resting && !drinking;
+        const stationary = grazing || resting || drinking;
 
         // Small local herds form naturally for herd animals. The fixed six-agent
         // neighbourhood avoids an all-to-all scan over the full wildlife population.
@@ -2593,7 +2628,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
           }
         }
 
-        if (!grazing) {
+        if (!stationary) {
           const homeDx = a.x - a.homeX;
           const homeDz = a.z - a.homeZ;
           const distFromHomeSq = homeDx * homeDx + homeDz * homeDz;
@@ -2635,8 +2670,8 @@ export class WildlifeManager implements WildlifeSystemHandle {
 
         const gy = ctx.getGroundHeightAt(a.x, a.z);
         a.lastY = gy;
-        const bob = grazing ? -0.02 : Math.abs(Math.sin(a.walkPhase)) * 0.055;
-        const waddle = a.species === 'penguin' && !grazing ? Math.sin(a.walkPhase * 1.4) * 0.16 : 0;
+        const bob = resting || drinking ? -0.075 : grazing ? -0.02 : Math.abs(Math.sin(a.walkPhase)) * 0.055;
+        const waddle = a.species === 'penguin' && !stationary ? Math.sin(a.walkPhase * 1.4) * 0.16 : 0;
 
         this._dummy.position.set(a.x, gy + bob * a.scale, a.z);
         this._dummy.rotation.set(0, a.heading, waddle, 'YXZ');
@@ -2661,7 +2696,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
             const lx = li === 0 || li === 2 ? -rig.legXOff : rig.legXOff;
             const lz = li < 2 ? rig.frontZOff : rig.rearZOff;
             const ph = li === 0 || li === 3 ? 0 : Math.PI;
-            const swing = grazing ? 0 : Math.sin(a.walkPhase + ph) * 0.36;
+            const swing = stationary ? 0 : Math.sin(a.walkPhase + ph) * 0.36;
             const wx = a.x + (lx * cosH + lz * sinH) * a.scale;
             const wz = a.z + (-lx * sinH + lz * cosH) * a.scale;
             this._legDummy.position.set(wx, gy + (rig.hipY + bob) * a.scale, wz);
