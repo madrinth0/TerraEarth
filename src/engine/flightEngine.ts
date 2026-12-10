@@ -3294,7 +3294,8 @@ export class TerraFlightEngine {
             this._worldPos.x,
             this._worldPos.z,
             this.loadedHubId,
-            this.loadedHubOrigin
+            this.loadedHubOrigin,
+            this.heroCity?.roadSpecs
           );
           this.trafficUpdateAccumulator += simDt;
           if (this.trafficUpdateAccumulator >= 1 / 12) {
