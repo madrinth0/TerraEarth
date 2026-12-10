@@ -54,6 +54,38 @@ export interface BuildingCarveResult {
   chunks: GrabbableEntitySpec[];
 }
 
+function buildFracturedMasonryGeometry(): THREE.BufferGeometry {
+  // A shared, watertight subdivided block with deterministic chipped relief.
+  // Identical vertex positions receive identical offsets, including across face seams.
+  const geo = new THREE.BoxGeometry(1, 1, 1, 3, 3, 3);
+  const positions = geo.getAttribute('position') as THREE.BufferAttribute;
+  const normals = geo.getAttribute('normal') as THREE.BufferAttribute;
+  const hash = (x: number, y: number, z: number): number => {
+    let h = Math.imul(Math.round(x * 100) + 17, 374761393);
+    h ^= Math.imul(Math.round(y * 100) + 31, 668265263);
+    h ^= Math.imul(Math.round(z * 100) + 47, 2147483647);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  };
+  for (let i = 0; i < positions.count; i++) {
+    const x = positions.getX(i);
+    const y = positions.getY(i);
+    const z = positions.getZ(i);
+    const relief = (hash(x, y, z) - 0.5) * 0.17;
+    const edgeFactor = 0.55 + 0.45 * Math.max(Math.abs(normals.getX(i)), Math.abs(normals.getY(i)), Math.abs(normals.getZ(i)));
+    positions.setXYZ(
+      i,
+      x + normals.getX(i) * relief * edgeFactor,
+      y + normals.getY(i) * relief * edgeFactor,
+      z + normals.getZ(i) * relief * edgeFactor
+    );
+  }
+  positions.needsUpdate = true;
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
 function buildRebarClusterGeo(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const offsets: Array<[number, number, number, number, number]> = [
@@ -136,12 +168,12 @@ export class BuildingDestructionSystem {
     this.intactInst.count = 0;
     this.group.add(this.intactInst);
 
-    const damagedGeo = new THREE.BoxGeometry(1, 1, 1);
+    const damagedGeo = buildFracturedMasonryGeometry();
     const damagedMat = new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      map: textures.alleyCobble,
-      roughness: 0.92,
-      metalness: 0.12,
+      color: '#d4d0c8',
+      map: textures.concrete,
+      roughness: 0.96,
+      metalness: 0.04,
     });
     this.disposables.push(damagedGeo, damagedMat);
     this.damagedInst = new THREE.InstancedMesh(damagedGeo, damagedMat, MAX_DAMAGED_CELLS);
