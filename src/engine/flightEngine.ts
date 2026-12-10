@@ -428,7 +428,8 @@ export class TerraFlightEngine {
       Math.max(1, container.clientWidth),
       Math.max(1, container.clientHeight)
     );
-    this.renderer.shadowMap.enabled = false;
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.xr.enabled = true;
     this.renderer.xr.setReferenceSpaceType('local-floor');
 
@@ -436,6 +437,7 @@ export class TerraFlightEngine {
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.48;
     pmrem.dispose();
 
     this.textures = createProceduralTextureBundle(
@@ -446,6 +448,17 @@ export class TerraFlightEngine {
     this.updateResolutionUniform();
 
     this.atmosphere = createAtmosphereSystem(this.scene, this.isSoftwareGl);
+    // Restore contact shadows without imposing a large shadow-map cost on Quest 3.
+    if (!this.isSoftwareGl) {
+      const sun = this.atmosphere.sunLight;
+      sun.castShadow = true;
+      const shadowSize = initialVr.profile === 'quest3-90hz' ? 512 : 1024;
+      sun.shadow.mapSize.set(shadowSize, shadowSize);
+      sun.shadow.camera.left = -520; sun.shadow.camera.right = 520;
+      sun.shadow.camera.top = 520; sun.shadow.camera.bottom = -520;
+      sun.shadow.camera.near = 1; sun.shadow.camera.far = 1500;
+      sun.shadow.bias = -0.00012; sun.shadow.normalBias = 0.035;
+    }
     this.atmosphere.updateConfig(this.atmosphereConfig, this.urbanUniforms);
     this.atmosphere.setCloudCount(PROFILE_SETTINGS[initialVr.profile].cloudCount);
 
