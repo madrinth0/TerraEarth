@@ -2178,6 +2178,9 @@ function populateExpandedUrbanDistrict(
     new THREE.InstancedMesh(archetypes.gabledTownhouse, brickMat, towerMax),
     new THREE.InstancedMesh(archetypes.brutalistTower, mechMat, towerMax),
     new THREE.InstancedMesh(archetypes.terracedMidrise, villaMat, towerMax),
+    new THREE.InstancedMesh(archetypes.gothicCivic, artDecoMat, towerMax),
+    new THREE.InstancedMesh(archetypes.glassAtrium, shaftMat, towerMax),
+    new THREE.InstancedMesh(archetypes.terraceTower, villaMat, towerMax),
   ];
   const shaftVariantCounts = [0, 0, 0, 0, 0, 0];
   const setbackInst = new THREE.InstancedMesh(
