@@ -2159,7 +2159,8 @@ export function createInfiniteWorld(
         }
       }
 
-      const bldgTarget = Math.max(1, Math.round((isMega ? 24 : 20) * detailScale * hubTransitionWeight));
+      const targetBuildings = biome === 'megacity' ? THREE.MathUtils.lerp(20, 24, hubTransitionWeight) : 20;
+      const bldgTarget = Math.max(1, Math.round(targetBuildings * detailScale * hubTransitionWeight));
       const styleSeed = Math.abs((cx * 73856093) ^ (cz * 19349663));
       const towerStyles = [
         archetypes.chamferedTower,
@@ -2173,7 +2174,10 @@ export function createInfiniteWorld(
         archetypes.terracedMidrise,
         archetypes.sawtoothWarehouse,
       ];
-      const shaftGeo = isMega
+      // Mix tower and neighbourhood silhouettes probabilistically across the fringe instead of switching archetype sets at one distance.
+      const towerStyleBlend = biome === 'megacity' ? hubTransitionWeight : 0;
+      const useTowerStyle = rand() < towerStyleBlend;
+      const shaftGeo = useTowerStyle
         ? towerStyles[styleSeed % towerStyles.length]
         : neighborhoodStyles[styleSeed % neighborhoodStyles.length];
       const podiumInst = new THREE.InstancedMesh(archetypes.weatheredPodium, sharedMats.podium, bldgTarget);
@@ -2228,7 +2232,13 @@ export function createInfiniteWorld(
             const maxCornerY = Math.max(gy, c1, c2, c3, c4);
             if (minCornerY < 1.6 || maxCornerY - minCornerY > 3.2) continue;
 
-            const rawH = isMega ? 34 + rand() * 135 : 9 + rand() * 21;
+            const suburbanHeight = 9 + rand() * 21;
+            const towerHeight = 34 + rand() * 135;
+            const rawH = THREE.MathUtils.lerp(
+              suburbanHeight,
+              towerHeight,
+              biome === 'megacity' ? hubTransitionWeight : 0
+            );
             const env = computeStructuralEnvelope({
               rawWidth: 14 + rand() * 12,
               rawDepth: 14 + rand() * 12,
@@ -2753,7 +2763,7 @@ export function createInfiniteWorld(
 
       // Street & Park Trees in BOTH Suburbs (34) AND Megacity (18 NYC boulevard trees!)
       {
-        const tCount = isMega ? 18 : 34;
+        const tCount = Math.round(THREE.MathUtils.lerp(34, 18, biome === 'megacity' ? hubTransitionWeight : 0));
         const trunks = new THREE.InstancedMesh(organicTrees.trunk, sharedMats.trunk, tCount);
         const leaves = new THREE.InstancedMesh(organicTrees.broadCanopy, sharedMats.foliage, tCount);
         let tPlaced = 0;
