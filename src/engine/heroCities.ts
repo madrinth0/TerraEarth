@@ -67,6 +67,8 @@ import type {
 
 export interface HeroCityHandle {
   group: THREE.Group;
+  /** Local-coordinate road graph used to join the prebuilt district to streamed roads. */
+  roadSpecs: RoadLaneSpec[];
   portals: StreetPortal[];
   carCount: number;
   pedestrianCount: number;
@@ -3880,6 +3882,7 @@ export function buildHeroCity(
 
   return {
     group,
+    roadSpecs: finalRoads,
     portals,
     carCount: livingCity.carCount,
     pedestrianCount: livingCity.pedestrianCount,
