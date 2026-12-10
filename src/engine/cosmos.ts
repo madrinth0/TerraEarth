@@ -1081,18 +1081,19 @@ export function createCosmicSystem(): CosmicSystemHandle {
 
   // 1. Camera-Following 3D Deep-Space Starfield Shell (4,400 multi-spectral stars)
   const starCount = 4400;
+  const starRand = seededRand(4400);
   const starPos = new Float32Array(starCount * 3);
   const starCol = new Float32Array(starCount * 3);
   const sColor = new THREE.Color();
   for (let i = 0; i < starCount; i++) {
-    const theta = Math.random() * Math.PI * 2;
-    const phi = Math.acos(2 * Math.random() - 1);
-    const rad = 45000 + Math.random() * 195000;
+    const theta = starRand() * Math.PI * 2;
+    const phi = Math.acos(2 * starRand() - 1);
+    const rad = 45000 + starRand() * 195000;
     starPos[i * 3] = rad * Math.sin(phi) * Math.cos(theta);
     starPos[i * 3 + 1] = rad * Math.cos(phi);
     starPos[i * 3 + 2] = rad * Math.sin(phi) * Math.sin(theta);
 
-    const tint = Math.random();
+    const tint = starRand();
     sColor.set(tint < 0.25 ? '#93c5fd' : tint < 0.65 ? '#f8fafc' : tint < 0.88 ? '#fde68a' : '#fca5a5');
     starCol[i * 3] = sColor.r;
     starCol[i * 3 + 1] = sColor.g;
@@ -1596,8 +1597,8 @@ export function createCosmicSystem(): CosmicSystemHandle {
       p.mesh.visible = showOrbitalSpace;
       p.mesh.rotation.y = elapsed * 0.026;
       if (showOrbitalSpace) {
-        const dist = cameraPos.distanceTo(p.position);
-        if (dist < p.radius * 2.35) {
+        const distSq = cameraPos.distanceToSquared(p.position);
+        if (distSq < (p.radius * 2.35) ** 2) {
           nearPlanet = p;
         }
       }
@@ -1613,7 +1614,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
     if (showMultiverse) {
       for (const u of universes) {
         u.mesh.rotation.y = elapsed * 0.018 * (u.index % 2 === 0 ? 1 : -1);
-        if (cameraPos.distanceTo(u.position) < u.radius * 1.15) {
+        if (cameraPos.distanceToSquared(u.position) < (u.radius * 1.15) ** 2) {
           enteredUniverse = u;
         }
       }
@@ -1633,17 +1634,17 @@ export function createCosmicSystem(): CosmicSystemHandle {
 
     if (y > 38000) {
       for (const ga of localGalaxyAnchors) {
-        const d = cameraPos.distanceTo(ga.position);
-        if (d < ga.radius * 1.35 && d < bestGalaxyDist) {
-          bestGalaxyDist = d;
+        const dSq = cameraPos.distanceToSquared(ga.position);
+        if (dSq < (ga.radius * 1.35) ** 2 && dSq < bestGalaxyDist) {
+          bestGalaxyDist = dSq;
           closestGalaxy = ga;
         }
       }
       if (inHyper) {
         for (const slot of hyperSlots) {
-          const d = cameraPos.distanceTo(slot.anchor.position);
-          if (d < slot.anchor.radius * 1.35 && d < bestGalaxyDist) {
-            bestGalaxyDist = d;
+          const dSq = cameraPos.distanceToSquared(slot.anchor.position);
+          if (dSq < (slot.anchor.radius * 1.35) ** 2 && dSq < bestGalaxyDist) {
+            bestGalaxyDist = dSq;
             closestGalaxy = slot.anchor;
           }
         }
@@ -1680,7 +1681,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
           dispose: built.dispose,
         };
       }
-    } else if (activeSystem && cameraPos.distanceTo(activeSystem.center) > 55000) {
+    } else if (activeSystem && cameraPos.distanceToSquared(activeSystem.center) > 55000 * 55000) {
       activeSystemRoot.remove(activeSystem.group);
       activeSystem.dispose();
       activeSystem = null;
@@ -1699,8 +1700,8 @@ export function createCosmicSystem(): CosmicSystemHandle {
         pp.mesh.rotation.y = elapsed * 0.036;
         pp.position.set(activeSystem.center.x + lx, activeSystem.center.y, activeSystem.center.z + lz);
 
-        const d = cameraPos.distanceTo(pp.position);
-        if (d < pp.radius * 2.55) {
+        const dSq = cameraPos.distanceToSquared(pp.position);
+        if (dSq < (pp.radius * 2.55) ** 2) {
           nearProceduralPlanet = pp;
         }
       }
