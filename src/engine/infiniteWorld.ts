@@ -1083,7 +1083,7 @@ export function createInfiniteWorld(
             const b = a + 1;
             const c = i * 2;
             const d = c + 1;
-            indices.push(a, b, c, b, d, c);
+            indices.push(a, c, b, b, c, d);
           }
         }
         const geometry = new THREE.BufferGeometry();
@@ -3153,7 +3153,7 @@ export function createInfiniteWorld(
     const hubKey =
       activeHubId && activeHubOrigin ? `${activeHubId}:${activeHubOrigin[0]},${activeHubOrigin[1]}` : 'none';
     if (hubKey !== roadConnectorHubKey) {
-      rebuildCityRoadConnectors(activeHubOrigin, activeHubRoads);
+      rebuildCityRoadConnectors(activeHubOrigin, isNaturalTerrainHub ? [] : activeHubRoads);
       roadConnectorHubKey = hubKey;
     }
 
