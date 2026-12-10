@@ -1,5 +1,12 @@
 import * as THREE from 'three';
 
+const proceduralNormalMaps = new WeakMap<THREE.Texture, THREE.Texture>();
+
+/** Resolve the authored tangent-space normal map paired with a procedural albedo. */
+export function getProceduralNormalMap(texture?: THREE.Texture | null): THREE.Texture | null {
+  return texture ? (proceduralNormalMaps.get(texture) ?? null) : null;
+}
+
 export interface ProceduralTextureBundle {
   grass: THREE.CanvasTexture;
   dirt: THREE.CanvasTexture;
@@ -1292,6 +1299,17 @@ export function createProceduralTextureBundle(
   const tileFloorNormal = createNormalTexture(tileCanvas, 8, 8, maxAnisotropy, 3.4);
   const planetRegolithNormal = createNormalTexture(planetRegolithCanvas, 16, 16, maxAnisotropy, 4.8);
   const animalHideNormal = createNormalTexture(animalHideCanvas, 2, 2, maxAnisotropy, 2.2);
+
+  const normalPairs: Array<[THREE.Texture, THREE.Texture]> = [
+    [grass, grassNormal], [dirt, dirtNormal], [hay, hayNormal], [brick, brickNormal],
+    [concrete, concreteNormal], [alleyCobble, alleyCobbleNormal], [metal, metalNormal],
+    [asphalt, asphaltNormal], [sandstone, sandstoneNormal], [sand, sandNormal],
+    [woodFloor, woodFloorNormal], [officeCarpet, officeCarpetNormal], [tileFloor, tileFloorNormal],
+    [mountainRock, mountainRockNormal], [planetRegolith, planetRegolithNormal],
+    [bark, barkNormal], [foliage, foliageNormal], [stuccoWall, stuccoWallNormal],
+    [corrugatedMetal, corrugatedMetalNormal], [animalHide, animalHideNormal],
+  ];
+  for (const [albedo, normal] of normalPairs) proceduralNormalMaps.set(albedo, normal);
   const concreteNormal = createNormalTexture(concreteCanvas, 6, 6, maxAnisotropy, 4.0);
   const asphaltNormal = createNormalTexture(asphaltCanvas, 1, 28, maxAnisotropy, 5.0);
   const sandNormal = createNormalTexture(sandCanvas, 36, 36, maxAnisotropy, 3.6);
