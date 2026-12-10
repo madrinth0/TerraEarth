@@ -1181,11 +1181,11 @@ export function createProceduralTextureBundle(
   const mountainRockNormal = createNormalTexture(mountainRockCanvas, 10, 10, maxAnisotropy, 5.2);
   const brickNormal = createNormalTexture(brickCanvas, 4, 4, maxAnisotropy, 3.8);
   const sandstoneNormal = createNormalTexture(sandstoneCanvas, 14, 14, maxAnisotropy, 3.4);
+  const stuccoCanvas = createStuccoWallCanvas();
   const stuccoWallNormal = createNormalTexture(stuccoCanvas, 3, 3, maxAnisotropy, 4.2);
   const planetRegolith = finalizeTexture(createPlanetRegolithCanvas(), 16, 16, maxAnisotropy);
   const bark = finalizeTexture(createBarkCanvas(), 2, 3, maxAnisotropy);
   const foliage = finalizeTexture(createFoliageCanvas(), 2, 2, maxAnisotropy);
-  const stuccoCanvas = createStuccoWallCanvas();
   const stuccoWall = finalizeTexture(stuccoCanvas, 3, 3, maxAnisotropy);
   const corrugatedMetal = finalizeTexture(createCorrugatedMetalCanvas(), 4, 2, maxAnisotropy);
   const animalHide = finalizeTexture(createAnimalHideCanvas(), 2, 2, maxAnisotropy);
