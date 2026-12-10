@@ -697,6 +697,49 @@ function createPlanetTexture(
   return tex;
 }
 
+function createSunSurfaceTexture(): THREE.CanvasTexture {
+  const width = 512;
+  const height = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d')!;
+  const image = ctx.createImageData(width, height);
+  const rand = seededRand(7319);
+  const spots = Array.from({ length: 18 }, () => ({
+    x: rand(),
+    y: 0.12 + rand() * 0.76,
+    radius: 0.012 + rand() * 0.028,
+    strength: 0.08 + rand() * 0.20,
+  }));
+  for (let y = 0; y < height; y++) {
+    const v = y / height;
+    for (let x = 0; x < width; x++) {
+      const u = x / width;
+      const grain = rand();
+      const granulation = Math.sin(u * 710 + Math.sin(v * 51) * 3.4) * 0.5
+        + Math.sin(v * 430 + Math.cos(u * 37) * 2.2) * 0.3
+        + (grain - 0.5) * 0.55;
+      let spot = 0;
+      for (const s of spots) {
+        const dx = Math.min(Math.abs(u - s.x), 1 - Math.abs(u - s.x));
+        const d = Math.hypot(dx, (v - s.y) * 1.65);
+        spot = Math.max(spot, Math.max(0, 1 - d / s.radius) * s.strength);
+      }
+      const glow = THREE.MathUtils.clamp(0.56 + granulation * 0.22 - spot, 0, 1);
+      const i = (y * width + x) * 4;
+      image.data[i] = 255;
+      image.data[i + 1] = Math.round(112 + glow * 126);
+      image.data[i + 2] = Math.round(24 + glow * 74);
+      image.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function createStarSpriteTexture(): THREE.CanvasTexture {
   const size = 96;
   const canvas = document.createElement('canvas');
@@ -1266,6 +1309,17 @@ export function createCosmicSystem(): CosmicSystemHandle {
   const navLight = new THREE.Mesh(new THREE.SphereGeometry(4.5, 8, 6), new THREE.MeshBasicMaterial({ color: '#38bdf8' }));
   navLight.position.set(0, 56, 0);
   station.add(truss, hab, centrifugeRing, navLight);
+  const scienceModule = new THREE.Mesh(new THREE.CylinderGeometry(11, 11, 52, 16), stMetal);
+  scienceModule.rotation.z = Math.PI / 2;
+  scienceModule.position.set(-38, 22, 0);
+  const dockingNode = new THREE.Mesh(new THREE.SphereGeometry(13, 16, 10), stMetal);
+  dockingNode.position.set(151, 0, 0);
+  const antennaMast = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.8, 30, 8), stMetal);
+  antennaMast.position.set(-137, 22, 0);
+  const antennaDish = new THREE.Mesh(new THREE.SphereGeometry(13, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.52), stMetal);
+  antennaDish.rotation.x = Math.PI / 2;
+  antennaDish.position.set(-137, 39, 0);
+  station.add(scienceModule, dockingNode, antennaMast, antennaDish);
   for (const sx of [-105, -62, 62, 105]) {
     const wing = new THREE.Mesh(new THREE.BoxGeometry(30, 125, 2), solarMat);
     wing.position.x = sx;
@@ -1274,13 +1328,15 @@ export function createCosmicSystem(): CosmicSystemHandle {
   station.position.set(620, 3800, -480);
   group.add(station);
 
-  // Glowing Sol with Fresnel Solar Corona
+  // Textured Sol with visible granulation and subtle sunspot breakup, not a featureless yellow sphere.
+  const sunTex = createSunSurfaceTexture();
+  disposableTextures.push(sunTex);
   const sunMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(2400, 32, 24),
-    new THREE.MeshBasicMaterial({ color: '#fff8dc' })
+    new THREE.SphereGeometry(2400, 64, 48),
+    new THREE.MeshBasicMaterial({ map: sunTex, color: '#fff8dc', toneMapped: false })
   );
   const sunCorona = new THREE.Mesh(
-    new THREE.SphereGeometry(3500, 26, 18),
+    new THREE.SphereGeometry(3500, 42, 30),
     createAtmosphereShaderMaterial('#f59e0b', 1.8, 1.25)
   );
   sunMesh.add(sunCorona);
