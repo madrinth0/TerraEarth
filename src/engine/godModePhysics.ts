@@ -424,22 +424,40 @@ export class GodModePhysicsSystem {
     // Six independently fractured rubble silhouettes and surface finishes.
     // A body keeps its variant for its entire lifetime, avoiding the identical-clone look
     // while retaining instancing and the existing fixed-size physics pool.
-    const chunkMaps = [textures.concrete, textures.brick, textures.sandstone, textures.stuccoWall, textures.mountainRock, textures.alleyCobble];
+    const chunkMaps = [
+      textures.concrete, textures.brick, textures.sandstone, textures.stuccoWall,
+      textures.mountainRock, textures.alleyCobble, textures.woodFloor,
+      textures.corrugatedMetal, textures.metal, textures.bark,
+      textures.planetRegolith, textures.dirt,
+    ];
+    const chunkGeometryFactories: Array<() => THREE.BufferGeometry> = [
+      () => new THREE.BoxGeometry(1, 1, 1, 4, 3, 4),
+      () => new THREE.BoxGeometry(1, 0.72, 1, 4, 2, 4),
+      () => new THREE.DodecahedronGeometry(0.58, 1),
+      () => new THREE.BoxGeometry(1, 1, 0.72, 3, 4, 2),
+      () => new THREE.IcosahedronGeometry(0.57, 1),
+      () => new THREE.OctahedronGeometry(0.62, 1),
+      () => new THREE.BoxGeometry(1, 0.42, 1, 4, 2, 4),
+      () => new THREE.CylinderGeometry(0.48, 0.62, 1, 5, 3),
+      () => new THREE.CylinderGeometry(0.58, 0.44, 1, 7, 3),
+      () => new THREE.TetrahedronGeometry(0.72, 1),
+      () => new THREE.ConeGeometry(0.62, 1.05, 5, 3),
+      () => new THREE.BoxGeometry(0.78, 1, 0.88, 5, 4, 4),
+    ];
     for (let variant = 0; variant < chunkMaps.length; variant++) {
-      const roughness = 0.16 + variant * 0.013;
-      const chunkGeo = perturbGeometryWatertight(new THREE.BoxGeometry(1, 1, 1, 3, 3, 3), {
-        amplitudeX: 0.10 + (variant % 3) * 0.035,
-        amplitudeY: 0.08 + ((variant + 1) % 3) * 0.04,
-        amplitudeZ: 0.09 + ((variant + 2) % 3) * 0.035,
-        seed: 26 + variant * 41,
+      const chunkGeo = perturbGeometryWatertight(chunkGeometryFactories[variant](), {
+        amplitudeX: 0.055 + (variant % 4) * 0.032,
+        amplitudeY: 0.045 + ((variant + 1) % 4) * 0.027,
+        amplitudeZ: 0.05 + ((variant + 2) % 4) * 0.03,
+        seed: 103 + variant * 53,
       });
       this.chunkBodyVariants.push(makeInst(
         chunkGeo,
         new THREE.MeshStandardMaterial({
           color: '#ffffff',
           map: chunkMaps[variant],
-          roughness: 0.78 + roughness,
-          metalness: variant === 3 ? 0.12 : 0.035,
+          roughness: variant === 7 || variant === 8 ? 0.42 : 0.76 + (variant % 4) * 0.045,
+          metalness: variant === 7 || variant === 8 ? 0.62 : variant === 9 ? 0.08 : 0.025,
         }),
         BODY_POOL_MAX
       ));
