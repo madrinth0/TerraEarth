@@ -24,6 +24,11 @@ export interface ProceduralTextureBundle {
   animalHide: THREE.CanvasTexture;
   bloodSplatter: THREE.CanvasTexture;
   scorchDecal: THREE.CanvasTexture;
+  grassNormal: THREE.CanvasTexture;
+  concreteNormal: THREE.CanvasTexture;
+  asphaltNormal: THREE.CanvasTexture;
+  sandNormal: THREE.CanvasTexture;
+  mountainRockNormal: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -32,10 +37,11 @@ function finalizeTexture(
   repeatX: number,
   repeatY: number,
   maxAnisotropy: number,
-  clamp = false
+  clamp = false,
+  colorSpace = THREE.SRGBColorSpace
 ): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.colorSpace = colorSpace;
   tex.wrapS = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
   tex.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
   if (!clamp) {
@@ -44,6 +50,51 @@ function finalizeTexture(
   tex.anisotropy = Math.min(8, maxAnisotropy);
   tex.needsUpdate = true;
   return tex;
+}
+
+function createNormalTexture(
+  source: HTMLCanvasElement,
+  repeatX: number,
+  repeatY: number,
+  maxAnisotropy: number,
+  strength = 4.2
+): THREE.CanvasTexture {
+  // Build a compact tangent-space normal map from the same authored surface texture.
+  // Keeping these at 256px adds real light response without shipping external assets.
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+  ctx.drawImage(source, 0, 0, size, size);
+  const sourcePixels = ctx.getImageData(0, 0, size, size).data;
+  const output = ctx.createImageData(size, size);
+  const heightAt = (x: number, y: number): number => {
+    const px = ((Math.max(0, Math.min(size - 1, y)) * size + Math.max(0, Math.min(size - 1, x))) * 4);
+    return (sourcePixels[px] * 0.2126 + sourcePixels[px + 1] * 0.7152 + sourcePixels[px + 2] * 0.0722) / 255;
+  };
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = (heightAt(x + 1, y) - heightAt(x - 1, y)) * strength;
+      const dy = (heightAt(x, y + 1) - heightAt(x, y - 1)) * strength;
+      let nx = -dx;
+      let ny = -dy;
+      let nz = 1;
+      const invLen = 1 / Math.hypot(nx, ny, nz);
+      nx *= invLen;
+      ny *= invLen;
+      nz *= invLen;
+      const i = (y * size + x) * 4;
+      output.data[i] = Math.round((nx * 0.5 + 0.5) * 255);
+      output.data[i + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      output.data[i + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      output.data[i + 3] = 255;
+    }
+  }
+
+  ctx.putImageData(output, 0, 0);
+  return finalizeTexture(canvas, repeatX, repeatY, maxAnisotropy, false, THREE.NoColorSpace);
 }
 
 function createGrassCanvas(): HTMLCanvasElement {
@@ -1098,21 +1149,31 @@ function createScorchDecalCanvas(): HTMLCanvasElement {
 export function createProceduralTextureBundle(
   maxAnisotropy: number
 ): ProceduralTextureBundle {
-  const grass = finalizeTexture(createGrassCanvas(), 24, 24, maxAnisotropy);
+  const grassCanvas = createGrassCanvas();
+  const concreteCanvas = createConcreteCanvas();
+  const asphaltCanvas = createAsphaltCanvas();
+  const sandCanvas = createDesertSandCanvas();
+  const mountainRockCanvas = createMountainRockCanvas();
+  const grass = finalizeTexture(grassCanvas, 24, 24, maxAnisotropy);
   const dirt = finalizeTexture(createDirtCanvas(), 18, 18, maxAnisotropy);
   const hay = finalizeTexture(createHayCanvas(), 3, 3, maxAnisotropy);
   const brick = finalizeTexture(createBrickCanvas(), 4, 4, maxAnisotropy);
-  const concrete = finalizeTexture(createConcreteCanvas(), 6, 6, maxAnisotropy);
+  const concrete = finalizeTexture(concreteCanvas, 6, 6, maxAnisotropy);
   const alleyCobble = finalizeTexture(createAlleyCobbleCanvas(), 4, 18, maxAnisotropy);
   const metal = finalizeTexture(createBrushedMetalCanvas(), 4, 8, maxAnisotropy);
-  const asphalt = finalizeTexture(createAsphaltCanvas(), 1, 28, maxAnisotropy);
+  const asphalt = finalizeTexture(asphaltCanvas, 1, 28, maxAnisotropy);
   const sandstone = finalizeTexture(createSandstoneCanvas(), 14, 14, maxAnisotropy);
-  const sand = finalizeTexture(createDesertSandCanvas(), 36, 36, maxAnisotropy);
+  const sand = finalizeTexture(sandCanvas, 36, 36, maxAnisotropy);
   const woodFloor = finalizeTexture(createWoodFloorCanvas(), 6, 6, maxAnisotropy);
   const officeCarpet = finalizeTexture(createOfficeCarpetCanvas(), 10, 10, maxAnisotropy);
   const tileFloor = finalizeTexture(createTileFloorCanvas(), 8, 8, maxAnisotropy);
   const grimeDecal = finalizeTexture(createGrimeDecalCanvas(), 1, 1, maxAnisotropy, true);
-  const mountainRock = finalizeTexture(createMountainRockCanvas(), 10, 10, maxAnisotropy);
+  const mountainRock = finalizeTexture(mountainRockCanvas, 10, 10, maxAnisotropy);
+  const grassNormal = createNormalTexture(grassCanvas, 24, 24, maxAnisotropy, 3.2);
+  const concreteNormal = createNormalTexture(concreteCanvas, 6, 6, maxAnisotropy, 4.0);
+  const asphaltNormal = createNormalTexture(asphaltCanvas, 1, 28, maxAnisotropy, 5.0);
+  const sandNormal = createNormalTexture(sandCanvas, 36, 36, maxAnisotropy, 3.6);
+  const mountainRockNormal = createNormalTexture(mountainRockCanvas, 10, 10, maxAnisotropy, 5.2);
   const planetRegolith = finalizeTexture(createPlanetRegolithCanvas(), 16, 16, maxAnisotropy);
   const bark = finalizeTexture(createBarkCanvas(), 2, 3, maxAnisotropy);
   const foliage = finalizeTexture(createFoliageCanvas(), 2, 2, maxAnisotropy);
@@ -1146,6 +1207,11 @@ export function createProceduralTextureBundle(
     animalHide,
     bloodSplatter,
     scorchDecal,
+    grassNormal,
+    concreteNormal,
+    asphaltNormal,
+    sandNormal,
+    mountainRockNormal,
     dispose: () => {
       grass.dispose();
       dirt.dispose();
@@ -1170,6 +1236,11 @@ export function createProceduralTextureBundle(
       animalHide.dispose();
       bloodSplatter.dispose();
       scorchDecal.dispose();
+      grassNormal.dispose();
+      concreteNormal.dispose();
+      asphaltNormal.dispose();
+      sandNormal.dispose();
+      mountainRockNormal.dispose();
     },
   };
 }
