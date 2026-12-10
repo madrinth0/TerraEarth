@@ -116,8 +116,8 @@ export function createWorldDetailKit() {
     sampleHeight: (x: number, z: number) => number;
     isClear?: (x: number, z: number) => boolean;
   }): void {
-    const natural = /forest|meadow|savanna|rainforest|tundra|mountain|canyon|badlands|mediterranean|cherry|redwood|farmland|suburbs/.test(opts.biome);
-    const desert = /desert|volcanic|canyon|badlands/.test(opts.biome);
+    const natural = /forest|meadow|savanna|rainforest|tundra|mountain|canyon|badlands|mediterranean|cherry|redwood|farmland|suburbs|wetlands|mangrove|steppe|fjord/.test(opts.biome);
+    const desert = /desert|volcanic|canyon|badlands|salt-flat|steppe/.test(opts.biome);
     let seed = opts.seed >>> 0;
     const rand = () => {
       seed = (seed + 0x6d2b79f5) >>> 0;

@@ -42,7 +42,13 @@ export type InfiniteBiomeKind =
   | 'mediterranean'
   | 'coral-atoll'
   | 'alpine-meadow'
-  | 'badlands-mesa';
+  | 'badlands-mesa'
+  | 'wetlands'
+  | 'mangrove'
+  | 'steppe'
+  | 'salt-flat'
+  | 'cloud-forest'
+  | 'fjord';
 
 import type { InteriorArchetype } from '../types';
 
@@ -273,6 +279,12 @@ const BIOME_LABELS: Record<InfiniteBiomeKind, string> = {
   'coral-atoll': 'Turquoise Coral Atoll & Lagoons',
   'alpine-meadow': 'Highland Wildflower Meadows',
   'badlands-mesa': 'Terracotta Badlands & Hoodoo Mesas',
+  wetlands: 'Temperate Wetlands & Reed Marshes',
+  mangrove: 'Tropical Mangrove Coast & Tidal Roots',
+  steppe: 'Open Grassland Steppe & Dry Prairie',
+  'salt-flat': 'White Salt Pan & Evaporite Desert',
+  'cloud-forest': 'High-Altitude Cloud Forest',
+  fjord: 'Glacial Fjords & Coastal Pine Ridges',
 };
 
 export function getInfiniteBiomeName(biome: InfiniteBiomeKind): string {
@@ -323,7 +335,7 @@ export function sampleInfiniteBiome(worldX: number, worldZ: number): InfiniteBio
     if (dist < 2180) return 'farmland';
   }
 
-  // Infinite deterministic 18-biome climate + geology noise!
+  // Infinite deterministic 24-biome climate + geology noise!
   const continental = fbm2D(worldX * 0.0002 + 11.3, worldZ * 0.0002 - 7.1, 3);
   const heat = fbm2D(worldX * 0.00017 - 34.7, worldZ * 0.00017 + 19.2, 2);
   const moisture = fbm2D(worldX * 0.00019 + 47.9, worldZ * 0.00019 - 28.6, 2);
@@ -333,6 +345,12 @@ export function sampleInfiniteBiome(worldX: number, worldZ: number): InfiniteBio
   if (continental < 0.33) {
     return heat > 0.56 ? 'coral-atoll' : 'ocean';
   }
+  if (continental > 0.70 && heat < 0.30 && moisture > 0.46) return 'fjord';
+  if (heat > 0.54 && moisture > 0.72) return 'mangrove';
+  if (heat > 0.36 && heat < 0.55 && moisture > 0.72) return 'wetlands';
+  if (heat > 0.38 && heat < 0.60 && moisture > 0.65 && moisture <= 0.72) return 'cloud-forest';
+  if (heat > 0.55 && moisture < 0.22) return 'salt-flat';
+  if (heat > 0.40 && heat < 0.62 && moisture < 0.34) return 'steppe';
   if (continental > 0.74) {
     if (heat > 0.62) return 'volcanic';
     if (heat > 0.51 && moisture < 0.44) return 'badlands-mesa';
@@ -353,7 +371,7 @@ export function sampleInfiniteBiome(worldX: number, worldZ: number): InfiniteBio
 }
 
 /**
- * 100% Continuous, C1-smooth planetary heightfield across ALL 18 biomes & 124 hero hubs!
+ * 100% Continuous, C1-smooth planetary heightfield across ALL 24 biomes & 124 hero hubs!
  * Every adjacent chunk edge evaluates the exact same continuous function — ZERO 100m cliff walls or gaps!
  */
 export function sampleInfiniteGroundHeight(worldX: number, worldZ: number): number {
@@ -1247,7 +1265,8 @@ export function createInfiniteWorld(
       biome === 'rainforest' ||
       biome === 'savanna' ||
       biome === 'tundra' ||
-      biome === 'volcanic'
+      biome === 'volcanic' ||
+      biome === 'wetlands' || biome === 'mangrove' || biome === 'steppe' || biome === 'salt-flat' || biome === 'cloud-forest' || biome === 'fjord'
     ) {
       const segs =
         biome === 'canyon' || biome === 'badlands-mesa' || biome === 'mountains' || biome === 'volcanic' ? 42 : 34;
@@ -1268,12 +1287,18 @@ export function createInfiniteWorld(
         biome === 'mountains' ||
         biome === 'tundra' ||
         biome === 'canyon' ||
-        biome === 'badlands-mesa'
+        biome === 'badlands-mesa' || biome === 'wetlands' || biome === 'mangrove' || biome === 'cloud-forest' || biome === 'fjord' || biome === 'steppe'
       ) {
         const baseTreeTarget =
           biome === 'rainforest'
             ? 210
-            : biome === 'redwood-forest'
+            : biome === 'cloud-forest'
+              ? 190
+              : biome === 'mangrove' || biome === 'wetlands'
+                ? 118
+                : biome === 'fjord'
+                  ? 82
+                  : biome === 'redwood-forest'
               ? 165
               : biome === 'forest' || biome === 'cherry-blossom'
                 ? 145
@@ -1290,13 +1315,13 @@ export function createInfiniteWorld(
         const treeTarget = Math.max(12, Math.round(baseTreeTarget * detailScale));
 
         // Generate 4–7 dense grove/jungle cluster centers inside the chunk so trees form realistic natural forests!
-        const groveCount = biome === 'rainforest' || biome === 'redwood-forest' ? 7 : biome === 'forest' || biome === 'cherry-blossom' ? 5 : 4;
+        const groveCount = biome === 'rainforest' || biome === 'redwood-forest' || biome === 'cloud-forest' || biome === 'mangrove' ? 7 : biome === 'forest' || biome === 'cherry-blossom' || biome === 'wetlands' ? 5 : 4;
         const groves: Array<{ x: number; z: number; r: number }> = [];
         for (let g = 0; g < groveCount; g++) {
           groves.push({
             x: wx0 + (rand() - 0.5) * (CHUNK_SIZE - 55),
             z: wz0 + (rand() - 0.5) * (CHUNK_SIZE - 55),
-            r: biome === 'rainforest' || biome === 'redwood-forest' ? 42 + rand() * 44 : 28 + rand() * 36,
+            r: biome === 'rainforest' || biome === 'redwood-forest' || biome === 'cloud-forest' || biome === 'mangrove' ? 42 + rand() * 44 : 28 + rand() * 36,
           });
         }
 
@@ -1323,13 +1348,13 @@ export function createInfiniteWorld(
           if (biome === 'mountains' && (ty < 4 || ty > 128)) continue;
           if (biome === 'tundra' && ty < 0.6) continue;
 
-          const isEmergent = (biome === 'rainforest' || biome === 'redwood-forest') && rand() < 0.32;
+          const isEmergent = (biome === 'rainforest' || biome === 'redwood-forest' || biome === 'cloud-forest') && rand() < 0.32;
           const baseScale =
             biome === 'redwood-forest'
               ? isEmergent
                 ? 2.25 + rand() * 1.15
                 : 1.45 + rand() * 0.85
-              : biome === 'rainforest'
+              : biome === 'rainforest' || biome === 'cloud-forest'
                 ? isEmergent
                   ? 1.85 + rand() * 0.95
                   : 1.05 + rand() * 0.72
@@ -1357,7 +1382,7 @@ export function createInfiniteWorld(
           const canopyGeo =
             biome === 'savanna'
               ? organicTrees.acaciaCanopy
-              : biome === 'forest' || biome === 'rainforest' || biome === 'cherry-blossom'
+              : biome === 'forest' || biome === 'rainforest' || biome === 'cherry-blossom' || biome === 'cloud-forest' || biome === 'wetlands' || biome === 'mangrove'
                 ? organicTrees.broadCanopy
                 : organicTrees.pineCanopy;
           const canopyMat =
@@ -1367,11 +1392,11 @@ export function createInfiniteWorld(
                 ? sharedMats.redwoodFoliage
                 : biome === 'mediterranean'
                   ? sharedMats.cypressFoliage
-                  : biome === 'rainforest'
+                  : biome === 'rainforest' || biome === 'mangrove'
                     ? sharedMats.jungleFoliage
                     : biome === 'savanna'
                       ? sharedMats.acaciaFoliage
-                      : biome === 'forest'
+                      : biome === 'forest' || biome === 'cloud-forest' || biome === 'wetlands'
                         ? sharedMats.foliage
                         : sharedMats.pine;
 
@@ -1432,9 +1457,9 @@ export function createInfiniteWorld(
             biome === 'rainforest' ||
             biome === 'redwood-forest' ||
             biome === 'cherry-blossom' ||
-            biome === 'forest'
+            biome === 'forest' || biome === 'cloud-forest' || biome === 'wetlands' || biome === 'mangrove'
           ) {
-            const moundCount = biome === 'rainforest' ? 32 : 18;
+            const moundCount = biome === 'rainforest' || biome === 'mangrove' ? 32 : 18;
             const mounds = new THREE.InstancedMesh(canopyClusterGeo, canopyMat, moundCount);
             let mPlaced = 0;
             for (let m = 0; m < moundCount; m++) {
@@ -1462,7 +1487,7 @@ export function createInfiniteWorld(
           }
           // Understory Ferns, Shrubs, Wildflowers, Weeping Willows & Woodland Fungi Colonies
           const fernTarget =
-            biome === 'rainforest' || biome === 'redwood-forest'
+            biome === 'rainforest' || biome === 'redwood-forest' || biome === 'cloud-forest' || biome === 'mangrove'
               ? 52
               : biome === 'forest' || biome === 'cherry-blossom' || biome === 'alpine-meadow'
                 ? 36
@@ -1498,6 +1523,7 @@ export function createInfiniteWorld(
             biome === 'rainforest' ||
             biome === 'redwood-forest' ||
             biome === 'forest' ||
+            biome === 'cloud-forest' || biome === 'wetlands' || biome === 'mangrove' ||
             biome === 'cherry-blossom' ||
             biome === 'alpine-meadow' ||
             biome === 'tundra'
@@ -1534,7 +1560,7 @@ export function createInfiniteWorld(
 
           // Wildflower & Meadow Blossom Patches
           if (
-            biome === 'alpine-meadow' ||
+            biome === 'alpine-meadow' || biome === 'steppe' || biome === 'wetlands' ||
             biome === 'cherry-blossom' ||
             biome === 'forest' ||
             biome === 'mediterranean' ||
@@ -1786,14 +1812,14 @@ export function createInfiniteWorld(
       }
 
       // Biome-native enterable wilderness Huts, Timber Hearth Cabins & Geothermal Industrial Outposts!
-      const isTropicalHutBiome = biome === 'rainforest';
+      const isTropicalHutBiome = biome === 'rainforest' || biome === 'mangrove';
       const isTimberCabinBiome =
         biome === 'forest' ||
         biome === 'redwood-forest' ||
         biome === 'cherry-blossom' ||
         biome === 'tundra' ||
         biome === 'alpine-meadow' ||
-        biome === 'mountains';
+        biome === 'mountains' || biome === 'cloud-forest' || biome === 'fjord' || biome === 'wetlands';
       const isVolcanicOutpostBiome = biome === 'volcanic';
 
       if ((isTropicalHutBiome || isTimberCabinBiome || isVolcanicOutpostBiome) && rand() < 0.42) {
@@ -2162,6 +2188,16 @@ export function createInfiniteWorld(
       const neonColors = ['#38bdf8', '#f59e0b', '#fb7185', '#34d399', '#a78bfa', '#facc15'];
 
       let placed = 0;
+      // Conservative world-space footprints prevent intersecting buildings even when their
+      // architectural archetypes have overhanging roofs, podiums or rotated silhouettes.
+      const acceptedFootprints: Array<{ x: number; z: number; halfW: number; halfD: number }> = [];
+      const overlapsAcceptedBuilding = (x: number, z: number, halfW: number, halfD: number): boolean => {
+        for (let k = 0; k < acceptedFootprints.length; k++) {
+          const f = acceptedFootprints[k];
+          if (Math.abs(x - f.x) < halfW + f.halfW + 7 && Math.abs(z - f.z) < halfD + f.halfD + 7) return true;
+        }
+        return false;
+      };
       for (const qx of [-1, 1]) {
         for (const qz of [-1, 1]) {
           const perQuad = Math.floor(bldgTarget / 4);
@@ -2189,6 +2225,10 @@ export function createInfiniteWorld(
               targetHeight: rawH,
             });
             const rotY = Math.floor(rand() * 4) * (Math.PI / 2);
+            const footprintW = Math.max(env.podiumW, env.shaftW, env.mechW * 1.35) * 0.5;
+            const footprintD = Math.max(env.podiumD, env.shaftD, env.mechD * 1.35) * 0.5;
+            if (overlapsAcceptedBuilding(gx, gz, footprintW, footprintD)) continue;
+            acceptedFootprints.push({ x: gx, z: gz, halfW: footprintW, halfD: footprintD });
             const foundationBase = minCornerY - 2.2;
             const foundationExtra = gy - foundationBase;
             const roofTopY = gy + env.podiumH + env.shaftH;

@@ -91,6 +91,7 @@ export interface LivingCityExtras {
 type PedMood = 'calm' | 'chatting' | 'nervous' | 'angry' | 'interacting';
 type PedArchetype = 'business' | 'leisure';
 type PedMode = 'walk' | 'stationary' | 'angry-bump' | 'walking-to-car' | 'in-car';
+type StreetActivity = 'phone' | 'photo' | 'coffee' | 'map' | 'pointing' | 'stretch' | 'window-shopping' | 'calling' | 'bag-carry' | 'none';
 type VehicleState = 'driving' | 'turning-in' | 'parked' | 'pulling-out';
 
 interface VehicleAgent {
@@ -175,6 +176,7 @@ interface PedestrianAgent extends CrowdAgentView {
   panicTimer?: number;
   panicAwayX?: number;
   panicAwayZ?: number;
+  streetActivity?: StreetActivity;
 }
 
 function seededRand(seed: number): () => number {
@@ -907,6 +909,7 @@ export function createLivingCity(
       bumpCooldown: 2 + rand() * 6,
       bumpPartnerIdx: -1,
       targetCarIdx: -1,
+      streetActivity: (['phone','photo','coffee','map','pointing','stretch','window-shopping','calling','bag-carry','none'] as StreetActivity[])[Math.floor(rand() * 10)],
     });
   }
 
@@ -1079,10 +1082,10 @@ export function createLivingCity(
   const moodInst = new THREE.InstancedMesh(moodGeo, moodMat, Math.max(1, pedN));
   moodInst.frustumCulled = false;
 
-  const businessCoats = ['#1e293b', '#334155', '#1e3a5f', '#3f3f46', '#475569', '#27272a', '#2c3e50', '#4a3525', '#1f2937'];
-  const leisureJackets = ['#2563eb', '#dc2626', '#0f766e', '#d97706', '#e2e8f0', '#7c3aed', '#be123c', '#0284c7', '#16a34a', '#ea580c', '#4f46e5'];
-  const beachColors = ['#f43f5e', '#06b6d4', '#facc15', '#fb923c', '#38bdf8', '#a855f7'];
-  const trouserColors = ['#1e293b', '#27272a', '#334155', '#1d3557', '#3b2f2f', '#475569', '#57534e', '#1e3a8a'];
+  const businessCoats = ['#1e293b', '#334155', '#1e3a5f', '#3f3f46', '#475569', '#27272a', '#2c3e50', '#4a3525', '#1f2937', '#263746', '#5a5148', '#303b52', '#6a5948', '#38433f', '#222b38', '#4a4d58', '#5c4140', '#293d48', '#77736b', '#26302f', '#3d3448', '#51463e', '#182b44', '#665a50'];
+  const leisureJackets = ['#2563eb', '#dc2626', '#0f766e', '#d97706', '#e2e8f0', '#7c3aed', '#be123c', '#0284c7', '#16a34a', '#ea580c', '#4f46e5', '#a3a3a3', '#64748b', '#c08457', '#365c4b', '#8b5e83', '#d4a373', '#496a81', '#a64b3c', '#6b705c', '#e9c46a', '#5b6478', '#a3b18a', '#bc6c25', '#606c80', '#8d6e63', '#c0a8a0', '#466b74', '#b56576', '#778da9', '#6c584c', '#588157', '#e07a5f', '#3d405b', '#81b29a'];
+  const beachColors = ['#f43f5e', '#06b6d4', '#facc15', '#fb923c', '#38bdf8', '#a855f7', '#2dd4bf', '#fda4af', '#fdba74', '#93c5fd', '#bef264', '#c4b5fd', '#f9a8d4', '#67e8f9'];
+  const trouserColors = ['#1e293b', '#27272a', '#334155', '#1d3557', '#3b2f2f', '#475569', '#57534e', '#1e3a8a', '#6b6258', '#3f4c5c', '#8b8178', '#293241', '#4a4e69', '#5c677d', '#7f6a55', '#36454f'];
   const shoeColors = ['#f8fafc', '#111827', '#78350f', '#dc2626', '#1d4ed8', '#d97706', '#475569', '#3f3f46'];
   const hatColors = ['#1e293b', '#78350f', '#d6c3a5', '#dc2626', '#1d4ed8', '#3f3f46', '#b45309', '#0f766e'];
   const skinColors = ['#f5cba7', '#f1c27d', '#e0ac69', '#c68642', '#8d5524', '#6b4226'];
@@ -1856,7 +1859,8 @@ export function createLivingCity(
           }
 
           const landmarkPause =
-            p.archetype === 'leisure' && Math.sin(elapsed * 0.42 + p.landmarkLookPhase) > 0.84;
+            (p.archetype === 'leisure' || p.streetActivity === 'window-shopping' || p.streetActivity === 'photo') &&
+            Math.sin(elapsed * (p.streetActivity === 'photo' ? 0.22 : 0.42) + p.landmarkLookPhase) > (p.streetActivity === 'photo' ? 0.45 : 0.84);
           const pauseWave = p.mood === 'interacting' ? Math.sin(elapsed * 0.55 + p.phase) : 1;
           if (!pausedForInteraction && !landmarkPause && pauseWave > -0.15) {
             p.pos += p.speed * p.dir * safeDt;
@@ -2058,7 +2062,8 @@ export function createLivingCity(
           }
         } else {
           const landmarkPause =
-            p.archetype === 'leisure' && Math.sin(elapsed * 0.42 + p.landmarkLookPhase) > 0.84;
+            (p.archetype === 'leisure' || p.streetActivity === 'window-shopping' || p.streetActivity === 'photo') &&
+            Math.sin(elapsed * (p.streetActivity === 'photo' ? 0.22 : 0.42) + p.landmarkLookPhase) > (p.streetActivity === 'photo' ? 0.45 : 0.84);
           const pauseWave = p.mood === 'interacting' ? Math.sin(elapsed * 0.55 + p.phase) : 1;
           isGazingLandmark = landmarkPause;
           if (!landmarkPause && pauseWave > -0.15) {
@@ -2173,6 +2178,23 @@ export function createLivingCity(
         headPitch += 0.22;
         armRPitch = -0.95 + Math.sin(elapsed * 2.1 + p.phase) * 0.12;
         armLPitch = -0.38;
+      }
+
+      // A varied street-life layer: phone checking, taking photos, coffee breaks,
+      // map reading, pointing things out, stretching and browsing shop windows.
+      if (!isConversing && p.mode !== 'angry-bump' && !isWavingAtPlayer && !isPanicking) {
+        const activityPhase = elapsed * 2.1 + p.phase;
+        switch (p.streetActivity) {
+          case 'phone': armLPitch = -1.08; armRPitch = -1.2 + Math.sin(activityPhase) * 0.08; headPitch = 0.28; break;
+          case 'photo': armLPitch = -1.5; armRPitch = -1.48; headPitch = -0.12; torsoLean = 0.04; break;
+          case 'coffee': armRPitch = -1.32 + Math.sin(activityPhase * 0.55) * 0.1; headPitch = 0.1; break;
+          case 'map': armLPitch = -1.18; armRPitch = -0.92; headPitch = 0.32; break;
+          case 'pointing': armRPitch = -1.85; armRRoll = -0.12; headYawOff = Math.sin(activityPhase * 0.3) * 0.18; break;
+          case 'stretch': armLPitch = -2.05 + Math.sin(activityPhase * 0.4) * 0.12; armRPitch = -2.05 - Math.sin(activityPhase * 0.4) * 0.12; torsoLean = -0.06; break;
+          case 'calling': armRPitch = -1.72; headYawOff = 0.18; break;
+          case 'bag-carry': armLPitch = -0.12; armRPitch = -0.1; break;
+          case 'window-shopping': headYawOff = Math.sin(activityPhase * 0.28) * 0.52; headPitch = -0.08; break;
+        }
       }
 
       const cosY = Math.cos(yaw);

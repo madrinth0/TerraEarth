@@ -74,7 +74,15 @@ export type ProceduralPlanetBiome =
   | 'desert'
   | 'crystalline'
   | 'bioluminescent'
-  | 'gas-moon';
+  | 'gas-moon'
+  | 'fungal'
+  | 'ammonia-ocean'
+  | 'tidally-locked'
+  | 'silicate-desert'
+  | 'methane-lakes'
+  | 'super-terrestrial'
+  | 'metallic-crust'
+  | 'aurora-ice';
 
 export interface ProceduralPlanetSpec {
   id: string;
@@ -113,7 +121,8 @@ export type GodPowerMode =
   | 'meteor'
   | 'lightning'
   | 'gravity-well'
-  | 'shockwave';
+  | 'shockwave'
+  | 'black-hole';
 export type GoreLevel = 'off' | 'arcade' | 'max';
 
 export interface GodModeConfig {
