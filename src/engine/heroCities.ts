@@ -3633,8 +3633,8 @@ export function buildHeroCity(
   // Facade glazing and masonry surrounds are instanced across the generated district,
   // not individually attached to every building (keeps the city to three extra draw calls).
   cityDetailKit.addFacadeDetails(group, cityBuildings
-    .filter((building, index) => index % 2 === 0 && building.width > 13 && building.depth > 13 && building.height > 12)
-    .slice(0, 360)
+    .filter((building, index) => index % 3 === 0 && building.width > 13 && building.depth > 13 && building.height > 12)
+    .slice(0, 220)
     .map((building, index) => ({
       x: building.x, y: 0, z: building.z,
       width: building.width, depth: building.depth, height: building.height,
