@@ -157,6 +157,48 @@ export interface ImperfectBuildingArchetypes {
   dispose: () => void;
 }
 
+export function applyModelSurfaceRelief(root: THREE.Object3D, seed: number): void {
+  let index = 0;
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh || !mesh.geometry || !mesh.material) return;
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const hasRoughSurface = materials.some((material) => {
+      const standard = material as THREE.MeshStandardMaterial;
+      return standard.isMeshStandardMaterial && !standard.transparent && standard.roughness >= 0.48 && standard.metalness < 0.72;
+    });
+    if (!hasRoughSurface) return;
+    const source = mesh.geometry;
+    const positions = source.getAttribute('position');
+    if (!positions || positions.count < 48) return;
+    const refined = source.clone();
+    refined.computeBoundingBox();
+    const bounds = refined.boundingBox;
+    if (!bounds) {
+      refined.dispose();
+      return;
+    }
+    const size = bounds.getSize(new THREE.Vector3());
+    const span = Math.max(size.x, size.y, size.z);
+    if (span < 0.5) {
+      refined.dispose();
+      return;
+    }
+    const relief = Math.min(0.045, Math.max(0.0015, span * 0.0018));
+    perturbGeometryWatertight(refined, {
+      amplitudeX: relief,
+      amplitudeY: relief * 0.62,
+      amplitudeZ: relief,
+      seed: seed + index * 37,
+      keepBottomFlat: true,
+      bottomThreshold: bounds.min.y + Math.max(0.002, span * 0.003),
+    });
+    refined.userData.__terraSurfaceRelief = true;
+    mesh.geometry = refined;
+    index++;
+  });
+}
+
 function addArchitecturalSurfaceRelief(
   geometry: THREE.BufferGeometry,
   floors: number,
