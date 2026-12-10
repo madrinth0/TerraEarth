@@ -1316,15 +1316,42 @@ export function createProceduralTextureBundle(
   const grimeDecal = finalizeTexture(createGrimeDecalCanvas(), 1, 1, maxAnisotropy, true);
   const mountainRock = finalizeTexture(mountainRockCanvas, 10, 10, maxAnisotropy);
   const grassNormal = createNormalTexture(grassCanvas, 24, 24, maxAnisotropy, 3.2);
-  const dirtNormal = createNormalTexture(dirtCanvas, 18, 18, maxAnisotropy, 3.4);
-  const hayNormal = createNormalTexture(hayCanvas, 3, 3, maxAnisotropy, 2.6);
-  const alleyCobbleNormal = createNormalTexture(alleyCanvas, 4, 18, maxAnisotropy, 5.0);
-  const metalNormal = createNormalTexture(metalCanvas, 4, 8, maxAnisotropy, 2.8);
-  const woodFloorNormal = createNormalTexture(woodCanvas, 6, 6, maxAnisotropy, 3.2);
-  const officeCarpetNormal = createNormalTexture(carpetCanvas, 10, 10, maxAnisotropy, 1.8);
-  const tileFloorNormal = createNormalTexture(tileCanvas, 8, 8, maxAnisotropy, 3.4);
+  const concreteNormal = createNormalTexture(concreteCanvas, 6, 6, maxAnisotropy, 4.0);
+  const asphaltNormal = createNormalTexture(asphaltCanvas, 1, 28, maxAnisotropy, 5.0);
+  const sandNormal = createNormalTexture(sandCanvas, 36, 36, maxAnisotropy, 3.6);
+  const mountainRockNormal = createNormalTexture(mountainRockCanvas, 10, 10, maxAnisotropy, 5.2);
+  const brickNormal = createNormalTexture(brickCanvas, 4, 4, maxAnisotropy, 3.8);
+  const sandstoneNormal = createNormalTexture(sandstoneCanvas, 14, 14, maxAnisotropy, 3.4);
+
+  const stuccoCanvas = withSeededRandom(1809, createStuccoWallCanvas);
+  applySurfaceMicrodetail(stuccoCanvas, 808, 'concrete');
+  const stuccoWall = finalizeTexture(stuccoCanvas, 3, 3, maxAnisotropy);
+  const stuccoWallNormal = createNormalTexture(stuccoCanvas, 3, 3, maxAnisotropy, 4.2);
+
+  const planetRegolithCanvas = withSeededRandom(1506, createPlanetRegolithCanvas);
+  applySurfaceMicrodetail(planetRegolithCanvas, 1301, 'stone');
+  const planetRegolith = finalizeTexture(planetRegolithCanvas, 16, 16, maxAnisotropy);
   const planetRegolithNormal = createNormalTexture(planetRegolithCanvas, 16, 16, maxAnisotropy, 4.8);
+
+  const barkCanvas = withSeededRandom(1607, createBarkCanvas);
+  applySurfaceMicrodetail(barkCanvas, 909, 'organic');
+  const foliageCanvas = withSeededRandom(1708, createFoliageCanvas);
+  applySurfaceMicrodetail(foliageCanvas, 1001, 'organic');
+  const corrugatedMetalCanvas = withSeededRandom(1910, createCorrugatedMetalCanvas);
+  applySurfaceMicrodetail(corrugatedMetalCanvas, 1102, 'metal');
+  const bark = finalizeTexture(barkCanvas, 2, 3, maxAnisotropy);
+  const foliage = finalizeTexture(foliageCanvas, 2, 2, maxAnisotropy);
+  const corrugatedMetal = finalizeTexture(corrugatedMetalCanvas, 4, 2, maxAnisotropy);
+  const barkNormal = createNormalTexture(barkCanvas, 2, 3, maxAnisotropy, 4.8);
+  const foliageNormal = createNormalTexture(foliageCanvas, 2, 2, maxAnisotropy, 2.4);
+  const corrugatedMetalNormal = createNormalTexture(corrugatedMetalCanvas, 4, 2, maxAnisotropy, 4.2);
+
+  const animalHideCanvas = withSeededRandom(2011, createAnimalHideCanvas);
+  applySurfaceMicrodetail(animalHideCanvas, 1401, 'organic');
+  const animalHide = finalizeTexture(animalHideCanvas, 2, 2, maxAnisotropy);
   const animalHideNormal = createNormalTexture(animalHideCanvas, 2, 2, maxAnisotropy, 2.2);
+  const bloodSplatter = finalizeTexture(withSeededRandom(2112, createBloodSplatterCanvas), 1, 1, maxAnisotropy, true);
+  const scorchDecal = finalizeTexture(withSeededRandom(2213, createScorchDecalCanvas), 1, 1, maxAnisotropy, true);
 
   const normalPairs: Array<[THREE.Texture, THREE.Texture]> = [
     [grass, grassNormal], [dirt, dirtNormal], [hay, hayNormal], [brick, brickNormal],
@@ -1336,36 +1363,6 @@ export function createProceduralTextureBundle(
     [corrugatedMetal, corrugatedMetalNormal], [animalHide, animalHideNormal],
   ];
   for (const [albedo, normal] of normalPairs) proceduralNormalMaps.set(albedo, normal);
-  const concreteNormal = createNormalTexture(concreteCanvas, 6, 6, maxAnisotropy, 4.0);
-  const asphaltNormal = createNormalTexture(asphaltCanvas, 1, 28, maxAnisotropy, 5.0);
-  const sandNormal = createNormalTexture(sandCanvas, 36, 36, maxAnisotropy, 3.6);
-  const mountainRockNormal = createNormalTexture(mountainRockCanvas, 10, 10, maxAnisotropy, 5.2);
-  const brickNormal = createNormalTexture(brickCanvas, 4, 4, maxAnisotropy, 3.8);
-  const sandstoneNormal = createNormalTexture(sandstoneCanvas, 14, 14, maxAnisotropy, 3.4);
-  const stuccoCanvas = withSeededRandom(1809, createStuccoWallCanvas);
-  applySurfaceMicrodetail(stuccoCanvas, 808, 'concrete');
-  const stuccoWallNormal = createNormalTexture(stuccoCanvas, 3, 3, maxAnisotropy, 4.2);
-  const planetRegolith = finalizeTexture(planetRegolithCanvas, 16, 16, maxAnisotropy);
-  const planetRegolithCanvas = withSeededRandom(1506, createPlanetRegolithCanvas);
-  applySurfaceMicrodetail(planetRegolithCanvas, 1301, 'stone');
-  const barkCanvas = withSeededRandom(1607, createBarkCanvas);
-  applySurfaceMicrodetail(barkCanvas, 909, 'organic');
-  const foliageCanvas = withSeededRandom(1708, createFoliageCanvas);
-  applySurfaceMicrodetail(foliageCanvas, 1001, 'organic');
-  const corrugatedMetalCanvas = withSeededRandom(1910, createCorrugatedMetalCanvas);
-  applySurfaceMicrodetail(corrugatedMetalCanvas, 1102, 'metal');
-  const bark = finalizeTexture(barkCanvas, 2, 3, maxAnisotropy);
-  const foliage = finalizeTexture(foliageCanvas, 2, 2, maxAnisotropy);
-  const stuccoWall = finalizeTexture(stuccoCanvas, 3, 3, maxAnisotropy);
-  const corrugatedMetal = finalizeTexture(corrugatedMetalCanvas, 4, 2, maxAnisotropy);
-  const barkNormal = createNormalTexture(barkCanvas, 2, 3, maxAnisotropy, 4.8);
-  const foliageNormal = createNormalTexture(foliageCanvas, 2, 2, maxAnisotropy, 2.4);
-  const corrugatedMetalNormal = createNormalTexture(corrugatedMetalCanvas, 4, 2, maxAnisotropy, 4.2);
-  const animalHide = finalizeTexture(animalHideCanvas, 2, 2, maxAnisotropy);
-  const animalHideCanvas = withSeededRandom(2011, createAnimalHideCanvas);
-  applySurfaceMicrodetail(animalHideCanvas, 1401, 'organic');
-  const bloodSplatter = finalizeTexture(createBloodSplatterCanvas(), 1, 1, maxAnisotropy, true);
-  const scorchDecal = finalizeTexture(createScorchDecalCanvas(), 1, 1, maxAnisotropy, true);
 
   return {
     grass,
