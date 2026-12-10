@@ -39,7 +39,7 @@ import {
   createSlattedCrateGeo,
   perturbGeometryWatertight,
 } from './organicGeometry';
-import type { ProceduralTextureBundle } from './proceduralTextures';
+import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
 import {
   applyUrbanFidelityShader,
   applyWeatherSurfaceShader,
@@ -115,7 +115,7 @@ function makeUrbanMat(
   const mat = new THREE.MeshStandardMaterial({
     color,
     map: opts?.map ?? null,
-    normalMap: opts?.normalMap ?? null,
+    normalMap: opts?.normalMap ?? getProceduralNormalMap(opts?.map),
     normalScale: opts?.normalScale ?? (opts?.normalMap ? new THREE.Vector2(0.2, 0.2) : new THREE.Vector2(1, 1)),
     roughness: opts?.roughness ?? 0.84,
     metalness: opts?.metalness ?? 0.14,
