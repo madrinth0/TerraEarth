@@ -2074,6 +2074,13 @@ export function createPlanetarySurface(
     const detail = planetFbm(x * 0.0055, z * 0.0055, cfg.seed + 131, 2) * 10;
     const microRelief = planetFbm(x * 0.019, z * 0.019, cfg.seed + 307, 2) * 2.4;
     const mountains = Math.pow(ridgeN, 2.2) * cfg.ridgeScale * THREE.MathUtils.smoothstep(cont, 0.36, 0.78);
+    const titanWarp = planetFbm(z * 0.00072, x * 0.00042, cfg.seed + 401, 2);
+    const titanDunes = Math.sin((x + (titanWarp - 0.5) * 220) * 0.0032) * 6.8;
+    const iceWarp = planetFbm(x * 0.00082, z * 0.00082, cfg.seed + 503, 2);
+    const iceCrackA = Math.exp(-Math.abs(Math.sin((x + (iceWarp - 0.5) * 160) * 0.00175)) * 48);
+    const iceCrackB = Math.exp(-Math.abs(Math.sin((z - (iceWarp - 0.5) * 130) * 0.00195 + 0.7)) * 48);
+    const iceFissures = -Math.max(iceCrackA, iceCrackB) * 3.8;
+    const planetaryRelief = planetId === 'titan' ? titanDunes : planetId === 'europa' ? iceFissures : 0;
     const cellX = Math.round(x / 680);
     const cellZ = Math.round(z / 680);
     const ch = planetHash2(cellX, cellZ, cfg.seed + 211);
@@ -2090,7 +2097,7 @@ export function createPlanetarySurface(
         crater = rim + bowl;
       }
     }
-    return ((cont - 0.38) * 44 + mountains + detail + microRelief + crater) * flatCenter;
+    return ((cont - 0.38) * 44 + mountains + detail + microRelief + crater + planetaryRelief) * flatCenter;
   };
 
   const CHUNK_SIZE = 380;
@@ -2125,6 +2132,7 @@ export function createPlanetarySurface(
   const cSec = new THREE.Color(cfg.secondaryColor);
   const cAcc = new THREE.Color(cfg.accentColor);
   const tmpC = new THREE.Color();
+  const _tmpPlanetCrack = new THREE.Color();
   const dummy = new THREE.Object3D();
 
   interface PlanetChunk {
@@ -2155,6 +2163,16 @@ export function createPlanetarySurface(
       const hT = THREE.MathUtils.clamp((y + 12) / 68, 0, 1);
       tmpC.copy(cPrim).lerp(cSec, hT);
       if (y > 38) tmpC.lerp(cAcc, THREE.MathUtils.clamp((y - 38) / 42, 0, 0.45));
+      if (planetId === 'europa') {
+        const crack = Math.max(
+          Math.exp(-Math.abs(Math.sin((gx + planetFbm(gx * 0.00082, gz * 0.00082, cfg.seed + 503, 2) * 160) * 0.00175)) * 48),
+          Math.exp(-Math.abs(Math.sin((gz + planetFbm(gx * 0.00082, gz * 0.00082, cfg.seed + 503, 2) * 130) * 0.00195 + 0.7)) * 48)
+        );
+        tmpC.lerp(_tmpPlanetCrack.set('#527f9c'), crack * 0.72);
+      } else if (planetId === 'titan') {
+        const duneBand = Math.sin((gx + planetFbm(gz * 0.00072, gx * 0.00042, cfg.seed + 401, 2) * 220) * 0.0032);
+        tmpC.lerp(_tmpPlanetCrack.set('#e4b56d'), Math.max(0, duneBand) * 0.22);
+      }
       const grain = planetFbm(gx * 0.012, gz * 0.012, cfg.seed + 401, 2);
       tmpC.offsetHSL((grain - 0.5) * 0.025, 0, (grain - 0.5) * 0.10);
       cols[i * 3] = tmpC.r;
