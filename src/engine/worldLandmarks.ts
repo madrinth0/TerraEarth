@@ -54,12 +54,12 @@ export function createRioLandmarks(textures: ProceduralTextureBundle): THREE.Gro
     roughness: 0.94,
   });
   const jungleMat = new THREE.MeshStandardMaterial({
-    map: textures.grass,
+    map: textures.grass, normalMap: getProceduralNormalMap(textures.grass), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#255c2b',
     roughness: 0.9,
   });
   const soapstoneMat = new THREE.MeshStandardMaterial({
-    map: textures.concrete,
+    map: textures.concrete, normalMap: getProceduralNormalMap(textures.concrete), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#e5e0d5',
     roughness: 0.72,
   });
@@ -208,7 +208,7 @@ export function createRioLandmarks(textures: ProceduralTextureBundle): THREE.Gro
 export function createRomeLandmarks(textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
   const travertine = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#d9c6a3',
     roughness: 0.88,
   });
@@ -219,7 +219,7 @@ export function createRomeLandmarks(textures: ProceduralTextureBundle): THREE.Gr
     roughness: 0.9,
   });
   const domeLead = new THREE.MeshStandardMaterial({
-    map: textures.metal,
+    map: textures.metal, normalMap: getProceduralNormalMap(textures.metal), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#6b7280',
     roughness: 0.62,
     metalness: 0.35,
@@ -329,12 +329,12 @@ export function createRomeLandmarks(textures: ProceduralTextureBundle): THREE.Gr
 export function createAthensLandmarks(textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
   const rockMat = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#9c9282',
     roughness: 0.95,
   });
   const marbleMat = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#ebe2cf',
     roughness: 0.78,
   });
@@ -357,7 +357,7 @@ export function createAthensLandmarks(textures: ProceduralTextureBundle): THREE.
   // triglyph entablature, PROPERLY ALIGNED triangular ExtrudeGeometry pediments & inner cella sanctuary!
   const parthenon = new THREE.Group();
   const darkMarble = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#d4cab5',
     roughness: 0.82,
   });
@@ -526,7 +526,7 @@ export function createSwissAlpsTerrainAndLandmarks(textures: ProceduralTextureBu
   hornGeo.computeVertexNormals();
   const matterhorn = new THREE.Mesh(
     hornGeo,
-    new THREE.MeshStandardMaterial({ map: textures.mountainRock, vertexColors: true, roughness: 0.86 })
+    new THREE.MeshStandardMaterial({ map: textures.mountainRock, normalMap: getProceduralNormalMap(textures.mountainRock), normalScale: new THREE.Vector2(0.24, 0.24), vertexColors: true, roughness: 0.86 })
   );
   matterhorn.position.set(-40, 195, -240);
   matterhorn.castShadow = true;
@@ -534,7 +534,7 @@ export function createSwissAlpsTerrainAndLandmarks(textures: ProceduralTextureBu
 
   // Cozy Gabled Swiss Timber Chalets in Zermatt Valley!
   const arch = createImperfectBuildingArchetypes();
-  const chaletMat = new THREE.MeshStandardMaterial({ map: textures.brick, color: '#8f5e3e', roughness: 0.88 });
+  const chaletMat = new THREE.MeshStandardMaterial({ map: textures.brick, normalMap: getProceduralNormalMap(textures.brick), normalScale: new THREE.Vector2(0.24, 0.24), color: '#8f5e3e', roughness: 0.88 });
   const chalets = new THREE.InstancedMesh(arch.gabledTownhouse, chaletMat, 75);
   const dummy = new THREE.Object3D();
   for (let i = 0; i < 75; i++) {
@@ -633,7 +633,7 @@ export function createDubaiLandmarks(
   const sailGroup = new THREE.Group();
   const island = new THREE.Mesh(
     new THREE.CylinderGeometry(54, 64, 6.5, 20),
-    new THREE.MeshStandardMaterial({ map: textures.sand, color: '#e6c78c', roughness: 0.88 })
+    new THREE.MeshStandardMaterial({ map: textures.sand, normalMap: getProceduralNormalMap(textures.sand), normalScale: new THREE.Vector2(0.24, 0.24), color: '#e6c78c', roughness: 0.88 })
   );
   island.position.y = 1;
   const seawallRing = new THREE.Mesh(new THREE.TorusGeometry(55, 2.2, 8, 28), silverMat);
@@ -675,7 +675,7 @@ export function createDubaiLandmarks(
   heliSupport.position.set(8, 126.5, 0);
 
   // Curved causeway bridge connecting the private island cleanly toward mainland Dubai
-  const causeway = new THREE.Mesh(new THREE.BoxGeometry(110, 3.2, 12), new THREE.MeshStandardMaterial({ map: textures.asphalt, roughness: 0.78 }));
+  const causeway = new THREE.Mesh(new THREE.BoxGeometry(110, 3.2, 12), new THREE.MeshStandardMaterial({ map: textures.asphalt, normalMap: getProceduralNormalMap(textures.asphalt), normalScale: new THREE.Vector2(0.24, 0.24), roughness: 0.78 }));
   causeway.position.set(-92, 3.2, 0);
 
   sailGroup.add(island, seawallRing, sailMesh, skyRestaurant, mast, helipad, heliSupport, causeway);
@@ -691,13 +691,13 @@ export function createDubaiLandmarks(
 export function createTajMahalLandmarks(textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
   const marble = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#f7f3eb',
     roughness: 0.42,
     metalness: 0.08,
   });
   const redSandstone = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#a84b36',
     roughness: 0.82,
   });
@@ -785,7 +785,7 @@ export function createGreatWallTerrainAndLandmarks(textures: ProceduralTextureBu
 
   // Winding Weathered Stone Great Wall segments + Watchtowers along the undulating dragon spine!
   const wallMat = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#b5afa2',
     roughness: 0.9,
   });
@@ -855,13 +855,13 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
     clearcoat: 0.65,
   });
   const podiumMat = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#c7b8a3',
     roughness: 0.8,
   });
   const steelArchMat = makeMetalMat(textures, '#64748b', 0.42, 0.72);
   const pylonStone = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#a89f91',
     roughness: 0.85,
   });
@@ -1002,8 +1002,8 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
  */
 export function createReykjavikLandmarks(textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
-  const concreteMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#dce1e8', roughness: 0.72 });
-  const basaltMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#373b42', roughness: 0.94 });
+  const concreteMat = new THREE.MeshStandardMaterial({ map: textures.concrete, normalMap: getProceduralNormalMap(textures.concrete), normalScale: new THREE.Vector2(0.24, 0.24), color: '#dce1e8', roughness: 0.72 });
+  const basaltMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24), color: '#373b42', roughness: 0.94 });
   const lagoonMat = new THREE.MeshPhysicalMaterial({
     color: '#38bdf8',
     emissive: '#0ea5e9',
