@@ -110,7 +110,7 @@ function mulberry32(seed: number): () => number {
 function makeUrbanMat(
   color: string,
   uniforms: UrbanShaderUniforms,
-  opts?: { roughness?: number; metalness?: number; style?: number; map?: THREE.Texture; normalMap?: THREE.Texture; normalScale?: THREE.Vector2 }
+  opts?: { roughness?: number; metalness?: number; style?: number; map?: THREE.Texture; normalMap?: THREE.Texture; normalScale?: THREE.Vector2; facadeWindows?: boolean }
 ): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color,
@@ -123,6 +123,7 @@ function makeUrbanMat(
   return applyUrbanFidelityShader(mat, uniforms, {
     isPhotogrammetryTile: false,
     architecturalStyle: opts?.style ?? 0.0,
+    facadeWindows: opts?.facadeWindows ?? true,
   });
 }
 
@@ -2099,7 +2100,7 @@ function populateExpandedUrbanDistrict(
   const clippedRoads = clipRoadSpecsOutsideParks(config.roads, config.parkZones);
 
   // Layer 0: Urban base slab top at y = -0.02m (height 7.0, center -3.52) with positive polygonOffset so outer terrain chunks never Z-fight
-  const landMat = makeUrbanMat('#2b313a', uniforms, { roughness: 0.9, metalness: 0.04, style: 0.0 });
+  const landMat = makeUrbanMat('#2b313a', uniforms, { roughness: 0.9, metalness: 0.04, style: 0.0, facadeWindows: false });
   landMat.polygonOffset = true;
   landMat.polygonOffsetFactor = 1;
   landMat.polygonOffsetUnits = 1;
