@@ -22,6 +22,7 @@ import {
   type UrbanShaderUniforms,
 } from './urbanShader';
 import type { GrabbableEntityKind, GrabbableEntitySpec } from './godModeEffects';
+import { createWorldDetailKit, type FacadeBuildingSpec } from './worldDetail';
 
 export type InfiniteBiomeKind =
   | 'suburbs'
@@ -492,6 +493,7 @@ export function createInfiniteWorld(
 
   const archetypes = createImperfectBuildingArchetypes();
   const organicTrees = createOrganicTreeGeometries();
+  const worldDetails = createWorldDetailKit();
 
   const boulderGeo = perturbGeometryWatertight(new THREE.IcosahedronGeometry(3.2, 2), {
     amplitudeX: 0.72,
@@ -1250,6 +1252,7 @@ export function createInfiniteWorld(
       const { mesh, geo } = buildHeightfieldMesh(wx0, wz0, segs, biome);
       disposableGeos.push(geo);
       cg.add(mesh);
+      worldDetails.addGroundDetails(cg, { x: wx0, z: wz0, seed: chunkSeedBase + 1409, biome, size: CHUNK_SIZE, sampleHeight: sampleInfiniteGroundHeight, isClear: (x, z) => !isNearGlobalHighway(x, z, 12) });
 
       // LARGE DENSE TREE & JUNGLE CLUSTERS across all forested & highland biomes (90fps InstancedMesh!)
       if (
@@ -2027,6 +2030,7 @@ export function createInfiniteWorld(
       const { mesh: terrainMesh, geo: terrainGeo } = buildHeightfieldMesh(wx0, wz0, 14, biome);
       disposableGeos.push(terrainGeo);
       cg.add(terrainMesh);
+      worldDetails.addGroundDetails(cg, { x: wx0, z: wz0, seed: chunkSeedBase + 1409, biome, size: CHUNK_SIZE, sampleHeight: sampleInfiniteGroundHeight, isClear: (x, z) => !isNearAnyRoadInChunk(x, z, cx, cz, true, 12) && !isNearGlobalHighway(x, z, 12) });
 
       const centerY = sampleInfiniteGroundHeight(wx0, wz0);
 
@@ -2137,6 +2141,7 @@ export function createInfiniteWorld(
       const spireSpots: Array<{ x: number; y: number; z: number; s: number }> = [];
       const awningSpots: Array<{ x: number; y: number; z: number; rotY: number; color: string }> = [];
       const neonSpots: Array<{ x: number; y: number; z: number; rotY: number; color: string }> = [];
+      const facadeBuildings: FacadeBuildingSpec[] = [];
 
       const megaArchetypes: InteriorArchetype[] = ['office', 'penthouse', 'cafe', 'shop', 'museum', 'apartment'];
       const suburbArchetypes: InteriorArchetype[] = ['house', 'apartment', 'cafe', 'shop', 'library'];
@@ -2187,6 +2192,7 @@ export function createInfiniteWorld(
             dummy.scale.set(env.shaftW, env.shaftH, env.shaftD);
             dummy.updateMatrix();
             shaftInst.setMatrixAt(placed, dummy.matrix);
+            facadeBuildings.push({ x: gx, y: gy + env.podiumH, z: gz, width: env.shaftW, depth: env.shaftD, height: env.shaftH, rotation: rotY, tower: isMega, seed: chunkSeedBase + placed * 31 });
 
             if (isMega) {
               dummy.position.set(gx, roofTopY, gz);
@@ -2284,6 +2290,7 @@ export function createInfiniteWorld(
       podiumInst.computeBoundingSphere();
       shaftInst.computeBoundingSphere();
       cg.add(podiumInst, shaftInst);
+      worldDetails.addFacadeDetails(cg, facadeBuildings);
       if (isMega) {
         clutterInst.computeBoundingSphere();
         cg.add(clutterInst);
@@ -3106,6 +3113,7 @@ export function createInfiniteWorld(
   };
 
   const dispose = () => {
+    worldDetails.dispose();
     for (const ch of chunks.values()) {
       disposeChunk(ch);
     }
