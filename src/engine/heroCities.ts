@@ -307,7 +307,7 @@ function addGrassPark(
 
     // Park benches & rustic stone/timber viewing deck facing the pond
     const benchGeo = createParkBenchGeo();
-    const benchMat = new THREE.MeshStandardMaterial({ map: textures.bark, color: '#785138', roughness: 0.86 });
+    const benchMat = new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.4, 0.4), color: '#785138', roughness: 0.86 });
     const benchInst = new THREE.InstancedMesh(benchGeo, benchMat, 6);
     const bDummy = new THREE.Object3D();
     for (let bi = 0; bi < 6; bi++) {
@@ -329,14 +329,14 @@ function addGrassPark(
   const trunkGeo = opts.palmStyle ? orgTrees.palmTrunk : orgTrees.trunk;
   const trunks = new THREE.InstancedMesh(
     trunkGeo,
-    new THREE.MeshStandardMaterial({ map: textures.bark, color: '#7a5946', roughness: 0.92 }),
+    new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.4, 0.4), color: '#7a5946', roughness: 0.92 }),
     opts.treeCount
   );
 
   const canopyGeo = opts.palmStyle ? orgTrees.palmFronds : orgTrees.broadCanopy;
   const canopies = new THREE.InstancedMesh(
     canopyGeo,
-    new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#4d9247', roughness: 0.86, metalness: 0.02 }),
+    new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.2, 0.2), color: '#4d9247', roughness: 0.86, metalness: 0.02 }),
     opts.treeCount
   );
 
@@ -374,12 +374,12 @@ function addGrassPark(
   const shrubCount = Math.max(18, Math.round(opts.treeCount * 0.45));
   const shrubs = new THREE.InstancedMesh(
     orgTrees.fernShrubCluster,
-    new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#3f8a42', roughness: 0.86 }),
+    new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.2, 0.2), color: '#3f8a42', roughness: 0.86 }),
     shrubCount
   );
   const flowers = new THREE.InstancedMesh(
     orgTrees.wildflowerPatch,
-    new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#ffffff', roughness: 0.82 }),
+    new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.2, 0.2), color: '#ffffff', roughness: 0.82 }),
     shrubCount
   );
   const fungiCount = Math.max(12, Math.round(opts.treeCount * 0.25));
@@ -587,7 +587,7 @@ function addUrbanGritAlleywaysAndLitter(
     metalness: 0.52,
   });
   const lidMat = new THREE.MeshStandardMaterial({ map: textures.metal, color: '#24272c', roughness: 0.72, metalness: 0.35 });
-  const crateMat = new THREE.MeshStandardMaterial({ map: textures.bark, color: '#a88154', roughness: 0.88 });
+  const crateMat = new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.4, 0.4), color: '#a88154', roughness: 0.88 });
   const hydrantMat = new THREE.MeshStandardMaterial({ map: textures.metal, color: '#b91c1c', roughness: 0.42, metalness: 0.55 });
   const dumpsterGeo = createDetailedDumpsterGeo();
   const crateGeo = createSlattedCrateGeo();
