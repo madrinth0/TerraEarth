@@ -4,9 +4,9 @@ import { safeMergeGeometries } from './organicGeometry';
 import type { ProceduralTextureBundle } from './proceduralTextures';
 
 const MAX_DESTRUCTIBLE_BUILDINGS = 28;
-const MAX_INTACT_CELLS = 2600;
-const MAX_DAMAGED_CELLS = 1000;
-const MAX_REBAR_INSTANCES = 1000;
+const MAX_INTACT_CELLS = 12000;
+const MAX_DAMAGED_CELLS = 5000;
+const MAX_REBAR_INSTANCES = 4200;
 
 interface HiddenSourceRef {
   kind: 'mesh' | 'instance';
@@ -314,20 +314,58 @@ export class BuildingDestructionSystem {
     const h = Math.max(2.5, bounds.maxY - bounds.minY);
     const d = Math.max(1.5, bounds.maxZ - bounds.minZ);
 
-    // Choose crisp, responsive structural voxel resolution (max ~180 cells per building so Quest 3 stays 90Hz!)
-    let nx = THREE.MathUtils.clamp(Math.round(w / 6.2), 2, 5);
-    let nz = THREE.MathUtils.clamp(Math.round(d / 6.2), 2, 5);
-    let ny = THREE.MathUtils.clamp(Math.round(h / 7.2), 2, 14);
-    while (nx * ny * nz > 180) {
-      if (ny > 6) ny--;
-      else if (nx > 2) nx--;
-      else if (nz > 2) nz--;
+    // Finer structural cells keep damage from reading as a handful of giant Lego blocks.
+    // The global instancing pools keep the draw-call cost bounded even with this higher detail.
+    let nx = THREE.MathUtils.clamp(Math.round(w / 3.8), 3, 12);
+    let nz = THREE.MathUtils.clamp(Math.round(d / 3.8), 3, 12);
+    let ny = THREE.MathUtils.clamp(Math.round(h / 4.2), 3, 28);
+    while (nx * ny * nz > 520) {
+      if (ny > 8) ny--;
+      else if (nx >= nz && nx > 3) nx--;
+      else if (nz > 3) nz--;
       else break;
     }
 
     const total = nx * ny * nz;
     const cells = new Uint8Array(total);
     cells.fill(1);
+
+    // Preserve the source mesh silhouette instead of filling its axis-aligned bounds.
+    // Closed landmarks (pyramids, domes, tapered towers, statues) are sampled with
+    // an odd/even ray test. If the source is an open facade shell, fall back to the
+    // conservative solid grid rather than accidentally deleting the whole building.
+    let occupied = 0;
+    let sampled = 0;
+    this._raycaster.near = 0.001;
+    this._raycaster.far = Math.max(w, h, d) * 2 + 10;
+    for (let iy = 0; iy < ny; iy++) {
+      for (let iz = 0; iz < nz; iz++) {
+        for (let ix = 0; ix < nx; ix++) {
+          const px = bounds.minX + (ix + 0.5) * (w / nx);
+          const py = bounds.minY + (iy + 0.5) * (h / ny);
+          const pz = bounds.minZ + (iz + 0.5) * (d / nz);
+          this._rayOrigin.set(px, py, pz);
+          this._rayDir.set(1, 0.00073, 0.00031).normalize();
+          this._raycaster.set(this._rayOrigin, this._rayDir);
+          this._intersectResults.length = 0;
+          this._raycaster.intersectObject(mesh, false, this._intersectResults);
+          let crossings = 0;
+          for (let hi = 0; hi < this._intersectResults.length; hi++) {
+            const crossing = this._intersectResults[hi];
+            if (instanceId !== undefined && crossing.instanceId !== instanceId) continue;
+            crossings++;
+          }
+          sampled++;
+          if ((crossings & 1) === 1) occupied++;
+          else cells[(iy * nz + iz) * nx + ix] = 0;
+        }
+      }
+    }
+    const occupancyRatio = sampled > 0 ? occupied / sampled : 1;
+    if (occupancyRatio < 0.035 || occupancyRatio > 0.985) cells.fill(1);
+    else if (occupied > 0) {
+      // Keep the sampled silhouette and allow later collapse to follow its real outline.
+    }
 
     const colorHex = this.extractBuildingColor(mesh, instanceId);
     const col = new THREE.Color(colorHex);
@@ -380,7 +418,7 @@ export class BuildingDestructionSystem {
       source,
       lastTouched: ++this.touchCounter,
       totalCells: total,
-      aliveCells: total,
+      aliveCells: cells.reduce((count, state) => count + (state !== 0 ? 1 : 0), 0),
     };
 
     this.buildings.push(vb);
@@ -910,20 +948,26 @@ export class BuildingDestructionSystem {
             const cz = vb.minZ + (iz + 0.5) * vb.cellD;
 
             this._dummy.position.set(cx, cy, cz);
-            this._dummy.rotation.set(0, 0, 0);
+            const variation = Math.sin((vb.id * 127.1 + ix * 311.7 + iy * 74.7 + iz * 191.9) * 0.017);
+            const yaw = variation * 0.075;
+            this._dummy.rotation.set(variation * 0.025, yaw, Math.cos(variation * 3.1) * 0.025);
 
             if (state === 1 && intactIdx < MAX_INTACT_CELLS) {
-              this._dummy.scale.set(vb.cellW * 1.005, vb.cellH * 1.005, vb.cellD * 1.005);
+              const edge = 0.985 + Math.abs(variation) * 0.012;
+              this._dummy.scale.set(vb.cellW * edge, vb.cellH * edge, vb.cellD * edge);
               this._dummy.updateMatrix();
               this.intactInst.setMatrixAt(intactIdx, this._dummy.matrix);
-              this.intactInst.setColorAt(intactIdx, vb.color);
+              this._color.copy(vb.color).multiplyScalar(0.91 + (variation + 1) * 0.055);
+              this.intactInst.setColorAt(intactIdx, this._color);
               intactIdx++;
             } else if (state === 2 && damagedIdx < MAX_DAMAGED_CELLS) {
               // Slight organic recession on fractured interior cells for rugged exposed-concrete depth
-              this._dummy.scale.set(vb.cellW * 0.94, vb.cellH * 0.94, vb.cellD * 0.94);
+              const fracture = 0.78 + Math.abs(variation) * 0.15;
+              this._dummy.scale.set(vb.cellW * fracture, vb.cellH * (0.72 + Math.abs(Math.cos(variation * 4)) * 0.2), vb.cellD * (0.78 + Math.abs(variation) * 0.14));
               this._dummy.updateMatrix();
               this.damagedInst.setMatrixAt(damagedIdx, this._dummy.matrix);
-              this.damagedInst.setColorAt(damagedIdx, vb.damagedColor);
+              this._color.copy(vb.damagedColor).multiplyScalar(0.76 + (variation + 1) * 0.12);
+              this.damagedInst.setColorAt(damagedIdx, this._color);
               damagedIdx++;
 
               if (rebarIdx < MAX_REBAR_INSTANCES) {
