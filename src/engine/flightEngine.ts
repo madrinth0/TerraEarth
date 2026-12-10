@@ -368,6 +368,10 @@ export class TerraFlightEngine {
   private fpsFrames = 0;
   private fpsAccum = 0;
   private currentFps = 60;
+  private frameTimeSamples: number[] = [];
+  private frameTimeMs = 0;
+  private frameTimeP95Ms = 0;
+  private frameBudgetOverrunPct = 0;
   private paused = false;
   private contextLost = false;
   private cameraShake = 0;
@@ -2357,6 +2361,10 @@ export class TerraFlightEngine {
       lat: this.destination.lat,
       lng: this.destination.lng,
       fps: 0,
+      frameTimeMs: this.frameTimeMs,
+      frameTimeP95Ms: this.frameTimeP95Ms,
+      frameBudgetOverrunPct: this.frameBudgetOverrunPct,
+      frameBudgetTargetMs: 1000 / 72,
       xrSupported: this.xrSupported,
       xrActive: Boolean(this.xrSession),
       vrMenuOpen: this.vrMenu.isOpen,
@@ -3123,7 +3131,11 @@ export class TerraFlightEngine {
   private tick(): void {
     if (this.disposed || this.contextLost) return;
 
-    const dt = Math.min(this.clock.getDelta(), 0.08);
+    const rawFrameDelta = this.clock.getDelta();
+    const dt = Math.min(rawFrameDelta, 0.08);
+    this.frameTimeMs = rawFrameDelta * 1000;
+    this.frameTimeSamples.push(this.frameTimeMs);
+    if (this.frameTimeSamples.length > 120) this.frameTimeSamples.shift();
     const elapsed = this.clock.elapsedTime;
     this.doorCooldown = Math.max(0, this.doorCooldown - dt);
     this.planetLandCooldown = Math.max(0, this.planetLandCooldown - dt);
@@ -3710,6 +3722,16 @@ export class TerraFlightEngine {
         ? this.activeInteriorHandle.floorLabels[floorIdx - 1] ?? ''
         : '';
 
+      if (this.frameTimeSamples.length > 0) {
+        const sortedFrameTimes = [...this.frameTimeSamples].sort((a, b) => a - b);
+        this.frameTimeP95Ms = sortedFrameTimes[Math.min(
+          sortedFrameTimes.length - 1,
+          Math.ceil(sortedFrameTimes.length * 0.95) - 1
+        )];
+        const overBudget = this.frameTimeSamples.reduce((count, sample) => count + (sample > 1000 / 72 ? 1 : 0), 0);
+        this.frameBudgetOverrunPct = (overBudget / this.frameTimeSamples.length) * 100;
+      }
+
       this.callbacks.onTelemetry({
         altitudeMeters: Math.round(altMeters),
         speedKmh: Math.round(speedKmh),
@@ -3717,6 +3739,10 @@ export class TerraFlightEngine {
         lat: this.destination.lat + dLat,
         lng: this.destination.lng + dLng,
         fps: this.currentFps,
+        frameTimeMs: this.frameTimeMs,
+        frameTimeP95Ms: this.frameTimeP95Ms,
+        frameBudgetOverrunPct: this.frameBudgetOverrunPct,
+        frameBudgetTargetMs: 1000 / 72,
         xrSupported: this.xrSupported,
         xrActive: Boolean(this.xrSession),
         vrMenuOpen: this.vrMenu.isOpen,

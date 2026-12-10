@@ -2523,24 +2523,64 @@ export class WildlifeManager implements WildlifeSystemHandle {
       this.predatorScanTimer -= dt;
       if (this.predatorScanTimer <= 0) {
         this.predatorScanTimer = 0.85;
+        const cellSize = 42;
+        const preyBuckets = new Map<string, LandAnimalAgent[]>();
+        const isPreySpecies = (species: LandSpecies) =>
+          species === 'deer' || species === 'zebra' || species === 'rabbit' ||
+          species === 'bison' || species === 'boar' || species === 'moose' ||
+          species === 'bighorn-sheep' || species === 'cow' || species === 'horse';
+
+        for (let q = 0; q < this.LAND_COUNT; q++) {
+          const prey = this.landAnimals[q];
+          if (!prey.active || !isPreySpecies(prey.species)) continue;
+          const cellX = Math.floor(prey.x / cellSize);
+          const cellZ = Math.floor(prey.z / cellSize);
+          const key = `${cellX},${cellZ}`;
+          const bucket = preyBuckets.get(key);
+          if (bucket) bucket.push(prey);
+          else preyBuckets.set(key, [prey]);
+        }
+
+        // Search only adjacent spatial cells and select the closest valid target.
+        // This removes dependence on agent array order and scales with local density.
         for (let p = 0; p < this.LAND_COUNT; p++) {
           const predator = this.landAnimals[p];
-          if (!predator.active || (predator.species !== 'wolf' && predator.species !== 'lion' && predator.species !== 'tiger' && predator.species !== 'lynx' && predator.species !== 'bear')) continue;
-          for (let q = 0; q < this.LAND_COUNT; q++) {
-            const prey = this.landAnimals[q];
-            if (!prey.active || q === p) continue;
-            const isPrey = prey.species === 'deer' || prey.species === 'zebra' || prey.species === 'rabbit' || prey.species === 'bison' || prey.species === 'boar' || prey.species === 'moose' || prey.species === 'bighorn-sheep' || prey.species === 'cow' || prey.species === 'horse';
-            if (!isPrey) continue;
-            const dx = prey.x - predator.x;
-            const dz = prey.z - predator.z;
-            const distSq = dx * dx + dz * dz;
-            if (distSq > 34 * 34) continue;
-            prey.fleeTimer = Math.max(prey.fleeTimer, 2.4);
-            prey.targetHeading = Math.atan2(-dx, -dz);
-            predator.huntTimer = Math.max(predator.huntTimer, 1.8);
-            predator.targetHeading = Math.atan2(dx, dz);
-            break;
+          if (!predator.active || (
+            predator.species !== 'wolf' && predator.species !== 'lion' &&
+            predator.species !== 'tiger' && predator.species !== 'lynx' &&
+            predator.species !== 'bear'
+          )) continue;
+
+          const cellX = Math.floor(predator.x / cellSize);
+          const cellZ = Math.floor(predator.z / cellSize);
+          let nearest: LandAnimalAgent | null = null;
+          let nearestDistSq = 54 * 54;
+          let nearestDx = 0;
+          let nearestDz = 0;
+
+          for (let ox = -1; ox <= 1; ox++) {
+            for (let oz = -1; oz <= 1; oz++) {
+              const bucket = preyBuckets.get(`${cellX + ox},${cellZ + oz}`);
+              if (!bucket) continue;
+              for (const prey of bucket) {
+                const dx = prey.x - predator.x;
+                const dz = prey.z - predator.z;
+                const distSq = dx * dx + dz * dz;
+                if (distSq < nearestDistSq) {
+                  nearest = prey;
+                  nearestDistSq = distSq;
+                  nearestDx = dx;
+                  nearestDz = dz;
+                }
+              }
+            }
           }
+
+          if (!nearest) continue;
+          nearest.fleeTimer = Math.max(nearest.fleeTimer, 2.8);
+          nearest.targetHeading = Math.atan2(-nearestDx, -nearestDz);
+          predator.huntTimer = Math.max(predator.huntTimer, 2.1);
+          predator.targetHeading = Math.atan2(nearestDx, nearestDz);
         }
       }
 

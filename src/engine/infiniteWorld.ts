@@ -398,8 +398,14 @@ function sampleTectonicUplift(worldX: number, worldZ: number, continental: numbe
   return (crest * 235 + foothill * 34) * continentalMask;
 }
 
-function sampleDrainageIncision(worldX: number, worldZ: number, moisture: number): number {
-  // River courses follow low-frequency terrain contours, then branch into finer tributaries.
+interface DrainageFieldSample {
+  network: number;
+  floodplain: number;
+}
+
+function sampleDrainageField(worldX: number, worldZ: number, moisture: number): DrainageFieldSample {
+  // Stable world-space channel field. Main channels follow the broad basin contours;
+  // a second, finer field cuts feeder channels into the same drainage corridors.
   const basin = valueNoise2D(worldX * 0.00031 + 71.3, worldZ * 0.00031 - 29.1);
   const tributary = valueNoise2D(worldX * 0.00083 - 16.8, worldZ * 0.00083 + 53.2);
   const mainChannel = Math.min(Math.abs(basin - 0.37), Math.abs(basin - 0.55), Math.abs(basin - 0.71));
@@ -407,9 +413,14 @@ function sampleDrainageIncision(worldX: number, worldZ: number, moisture: number
   const river = 1 - THREE.MathUtils.smoothstep(mainChannel, channelWidth, channelWidth + 0.028);
   const tributaryChannel = 1 - THREE.MathUtils.smoothstep(Math.abs(tributary - 0.5), 0.018, 0.065);
   const network = Math.max(river, tributaryChannel * river * 0.42);
-  const incision = (4.5 + moisture * 13.5) * network;
-  const floodplain = (1 - THREE.MathUtils.smoothstep(mainChannel, channelWidth + 0.02, channelWidth + 0.12)) * (1.2 + moisture * 2.4);
-  return incision + floodplain;
+  const floodplain = 1 - THREE.MathUtils.smoothstep(mainChannel, channelWidth + 0.02, channelWidth + 0.12);
+  return { network, floodplain };
+}
+
+function sampleDrainageIncision(worldX: number, worldZ: number, moisture: number): number {
+  const field = sampleDrainageField(worldX, worldZ, moisture);
+  const incision = (4.5 + moisture * 13.5) * field.network;
+  return incision + field.floodplain * (1.2 + moisture * 2.4);
 }
 
 export function sampleInfiniteGroundHeight(worldX: number, worldZ: number): number {
@@ -615,6 +626,15 @@ export function createInfiniteWorld(
       }),
       { puddleBias: 0.1, allowSnow: false }
     ),
+    riverWater: new THREE.MeshStandardMaterial({
+      color: '#397f9a',
+      roughness: 0.2,
+      metalness: 0.04,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
     lavaGlow: new THREE.MeshStandardMaterial({
       color: '#ff5722',
       emissive: '#ff4500',
@@ -1406,6 +1426,94 @@ export function createInfiniteWorld(
     return { mesh, geo };
   }
 
+  function buildRiverSurfaceMesh(
+    wx0: number,
+    wz0: number,
+    biome: InfiniteBiomeKind
+  ): { mesh: THREE.Mesh; geo: THREE.BufferGeometry } | null {
+    if (biome === 'desert' || biome === 'salt-flat' || biome === 'ocean' || biome === 'coral-atoll') return null;
+
+    // A coarse, world-anchored drainage overlay keeps water aligned across chunk borders.
+    // Cell-centre classification avoids emitting thousands of tiny isolated water particles.
+    const divisions = 40;
+    const step = CHUNK_SIZE / divisions;
+    const cellHeights = new Float32Array(divisions * divisions);
+    const active = new Uint8Array(divisions * divisions);
+    let activeCount = 0;
+
+    for (let z = 0; z < divisions; z++) {
+      for (let x = 0; x < divisions; x++) {
+        const worldX = wx0 - CHUNK_SIZE * 0.5 + (x + 0.5) * step;
+        const worldZ = wz0 - CHUNK_SIZE * 0.5 + (z + 0.5) * step;
+        const moisture = fbm2D(worldX * 0.00019 + 47.9, worldZ * 0.00019 - 28.6, 2);
+        if (moisture < 0.24) continue;
+        const field = sampleDrainageField(worldX, worldZ, moisture);
+        if (field.network < 0.34) continue;
+        const bedHeight = sampleInfiniteGroundHeight(worldX, worldZ);
+        if (bedHeight < 1.25) continue;
+        const index = z * divisions + x;
+        active[index] = 1;
+        cellHeights[index] = bedHeight + 0.72;
+        activeCount++;
+      }
+    }
+
+    if (activeCount < 3) return null;
+
+    const vertexCount = (divisions + 1) * (divisions + 1);
+    const positions = new Float32Array(vertexCount * 3);
+    const uvs = new Float32Array(vertexCount * 2);
+    const sums = new Float32Array(vertexCount);
+    const counts = new Uint8Array(vertexCount);
+    const indices: number[] = [];
+    const vertexIndex = (x: number, z: number) => z * (divisions + 1) + x;
+
+    // Average adjacent channel samples at shared corners so neighbouring cells form one ribbon.
+    for (let z = 0; z < divisions; z++) {
+      for (let x = 0; x < divisions; x++) {
+        const cell = z * divisions + x;
+        if (!active[cell]) continue;
+        const y = cellHeights[cell];
+        for (const [vx, vz] of [[x, z], [x + 1, z], [x, z + 1], [x + 1, z + 1]] as const) {
+          const vi = vertexIndex(vx, vz);
+          sums[vi] += y;
+          counts[vi]++;
+        }
+        const a = vertexIndex(x, z);
+        const b = vertexIndex(x + 1, z);
+        const c = vertexIndex(x, z + 1);
+        const d = vertexIndex(x + 1, z + 1);
+        // Up-facing winding in Three.js Y-up coordinates.
+        indices.push(a, c, b, b, c, d);
+      }
+    }
+
+    for (let z = 0; z <= divisions; z++) {
+      for (let x = 0; x <= divisions; x++) {
+        const vi = vertexIndex(x, z);
+        const px = -CHUNK_SIZE * 0.5 + x * step;
+        const pz = -CHUNK_SIZE * 0.5 + z * step;
+        positions[vi * 3] = px;
+        positions[vi * 3 + 1] = counts[vi] ? sums[vi] / counts[vi] : 0;
+        positions[vi * 3 + 2] = pz;
+        uvs[vi * 2] = px / 18;
+        uvs[vi * 2 + 1] = pz / 18;
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+    const mesh = new THREE.Mesh(geo, sharedMats.riverWater);
+    mesh.position.set(wx0, 0, wz0);
+    mesh.renderOrder = 2;
+    mesh.frustumCulled = true;
+    return { mesh, geo };
+  }
+
   // Helper: check if world point (x, z) is too close to any global winding highway corridor
   const isNearGlobalHighway = (x: number, z: number, clearance = 16): boolean => {
     const nearEvenCx = Math.round(x / (CHUNK_SIZE * 2)) * 2;
@@ -1525,6 +1633,11 @@ export function createInfiniteWorld(
       const { mesh, geo } = buildHeightfieldMesh(wx0, wz0, segs, biome, detailScale);
       disposableGeos.push(geo);
       cg.add(mesh);
+      const riverSurface = buildRiverSurfaceMesh(wx0, wz0, biome);
+      if (riverSurface) {
+        disposableGeos.push(riverSurface.geo);
+        cg.add(riverSurface.mesh);
+      }
       worldDetails.addGroundDetails(cg, { x: wx0, z: wz0, seed: chunkSeedBase + 1409, biome, size: CHUNK_SIZE, sampleHeight: sampleInfiniteGroundHeight, isClear: (x, z) => !isNearGlobalHighway(x, z, 12) });
 
       // LARGE DENSE TREE & JUNGLE CLUSTERS across all forested & highland biomes (90fps InstancedMesh!)

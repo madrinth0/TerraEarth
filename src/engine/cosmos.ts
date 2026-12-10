@@ -502,9 +502,23 @@ function createEarthCityLightsTexture(seed: number): THREE.CanvasTexture {
   if (!ctx) throw new Error('Canvas 2D context unavailable for Earth city lights');
   const rand = seededRand(seed);
   ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const earthLandSeed = 5 * 1013 + 'earth'.charCodeAt(0) * 37;
   for (let cluster = 0; cluster < 185; cluster++) {
     const cx = 24 + rand() * 976;
     const cy = 78 + rand() * 356;
+    const u = cx / canvas.width;
+    const v = cy / canvas.height;
+    const phi = v * Math.PI;
+    const theta = u * Math.PI * 2;
+    const sinPhi = Math.sin(phi);
+    const sx = Math.cos(theta) * sinPhi * 3.0;
+    const sy = Math.cos(phi) * 3.0;
+    const sz = Math.sin(theta) * sinPhi * 3.0;
+    const landMask = planetFbm(sx + sy * 0.6, sz - sy * 0.4, earthLandSeed, 4);
+    const absLatitude = Math.abs(v * 2 - 1);
+    const latitudePopulation = 1 - THREE.MathUtils.smoothstep(absLatitude, 0.34, 0.94);
+    // City concentrations follow the Earth land texture and taper toward polar latitudes.
+    if (landMask < 0.5 || rand() > 0.18 + latitudePopulation * 0.82) continue;
     const radiusX = 3 + rand() * 17;
     const radiusY = 2 + rand() * 9;
     const strength = 0.12 + rand() * 0.42;

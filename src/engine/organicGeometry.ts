@@ -157,6 +157,56 @@ export interface ImperfectBuildingArchetypes {
   dispose: () => void;
 }
 
+function subdivideGeometryForSurfaceRelief(source: THREE.BufferGeometry): THREE.BufferGeometry {
+  const position = source.getAttribute('position') as THREE.BufferAttribute | undefined;
+  if (!position) return source.clone();
+  const sourceIndex = source.index;
+  const triangleCount = (sourceIndex ? sourceIndex.count : position.count) / 3;
+  if (!Number.isInteger(triangleCount) || triangleCount <= 0) return source.clone();
+
+  const attributes = Object.entries(source.attributes) as Array<[string, THREE.BufferAttribute]>;
+  const output = new Map<string, number[]>();
+  for (const [name] of attributes) output.set(name, []);
+
+  const readIndex = (vertex: number) => sourceIndex ? sourceIndex.getX(vertex) : vertex;
+  const midpoint = (a: number, b: number) => ({ a, b, t: 0.5 });
+  type VertexRef = number | { a: number; b: number; t: number };
+  const faces: Array<[VertexRef, VertexRef, VertexRef]> = [];
+  for (let tri = 0; tri < triangleCount; tri++) {
+    const a = readIndex(tri * 3);
+    const b = readIndex(tri * 3 + 1);
+    const c = readIndex(tri * 3 + 2);
+    const ab = midpoint(a, b);
+    const bc = midpoint(b, c);
+    const ca = midpoint(c, a);
+    faces.push([a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]);
+  }
+
+  for (const face of faces) {
+    for (const ref of face) {
+      for (const [name, attr] of attributes) {
+        const values = output.get(name)!;
+        for (let component = 0; component < attr.itemSize; component++) {
+          if (typeof ref === 'number') values.push(attr.getComponent(ref, component));
+          else values.push(THREE.MathUtils.lerp(
+            attr.getComponent(ref.a, component),
+            attr.getComponent(ref.b, component),
+            ref.t
+          ));
+        }
+      }
+    }
+  }
+
+  const result = new THREE.BufferGeometry();
+  for (const [name, attr] of attributes) {
+    result.setAttribute(name, new THREE.Float32BufferAttribute(output.get(name)!, attr.itemSize));
+  }
+  result.computeBoundingBox();
+  result.computeBoundingSphere();
+  return result;
+}
+
 export function applyModelSurfaceRelief(root: THREE.Object3D, seed: number): void {
   let index = 0;
   root.traverse((object) => {
@@ -170,8 +220,11 @@ export function applyModelSurfaceRelief(root: THREE.Object3D, seed: number): voi
     if (!hasRoughSurface) return;
     const source = mesh.geometry;
     const positions = source.getAttribute('position');
-    if (!positions || positions.count < 48) return;
-    const refined = source.clone();
+    if (!positions || positions.count < 3 || source.groups.length > 0 || Object.keys(source.morphAttributes).length > 0) return;
+    // Low-poly primitives such as boxes and simple furniture panels previously
+    // skipped relief entirely. A single triangle split gives them enough vertices
+    // for small, watertight weathering without turning dense meshes into heavy assets.
+    let refined = positions.count < 72 ? subdivideGeometryForSurfaceRelief(source) : source.clone();
     refined.computeBoundingBox();
     const bounds = refined.boundingBox;
     if (!bounds) {

@@ -277,6 +277,13 @@ export interface FlightTelemetry {
   lat: number;
   lng: number;
   fps: number;
+  /** Latest raw render-frame duration in milliseconds (not capped simulation dt). */
+  frameTimeMs?: number;
+  /** 95th percentile over the most recent 120 render frames. */
+  frameTimeP95Ms?: number;
+  /** Percentage of sampled frames exceeding the Quest 3 72 Hz frame budget. */
+  frameBudgetOverrunPct?: number;
+  frameBudgetTargetMs?: number;
   xrSupported: boolean;
   xrActive: boolean;
   vrMenuOpen: boolean;

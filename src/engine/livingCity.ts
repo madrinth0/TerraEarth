@@ -1364,7 +1364,15 @@ export function createLivingCity(
   ) => {
     const safeDt = Math.min(dt, 0.05);
     frameCounter++;
-    const zAxisGreen = Math.floor(elapsed / 9.0) % 2 === 0;
+    const signalPhase = elapsed % 24;
+    const zAxisSignal: 'green' | 'amber' | 'red' =
+      signalPhase < 9 ? 'green' : signalPhase < 11 ? 'amber' : 'red';
+    const xAxisSignal: 'green' | 'amber' | 'red' =
+      signalPhase >= 12 && signalPhase < 21
+        ? 'green'
+        : signalPhase >= 21 && signalPhase < 23
+          ? 'amber'
+          : 'red';
     moodColorDirty = false;
 
     // 1. Surroundings-Aware, Bridge-Climbing & Parking Vehicle Kinematics
@@ -1432,8 +1440,8 @@ export function createLivingCity(
 
         // D) Traffic signals at ground intersections (never stop on elevated bridge ramps!)
         if (v.yHeight < 1.8) {
-          const isGreen = v.axis === 'z' ? zAxisGreen : !zAxisGreen;
-          if (!isGreen) {
+          const signal = v.axis === 'z' ? zAxisSignal : xAxisSignal;
+          if (signal !== 'green') {
             for (const ix of intersections) {
               const crossMatch = Math.abs(v.laneCoord - (v.axis === 'z' ? ix.x : ix.z)) < 6.5;
               if (!crossMatch) continue;
@@ -1441,8 +1449,11 @@ export function createLivingCity(
               const stopLine = ixAlong - v.dir * (11.5 + v.length * 0.5);
               const distToStop = (stopLine - v.pos) * v.dir;
               if (distToStop > -0.5 && distToStop < 18) {
+                // On amber, vehicles already too close to stop safely are allowed through.
+                if (signal === 'amber' && distToStop < 5.5) continue;
                 const brakeT = THREE.MathUtils.clamp(distToStop / 18, 0, 1);
-                targetSpeed = Math.min(targetSpeed, brakeT * v.maxSpeed * 0.65);
+                const brakeStrength = signal === 'amber' ? 0.82 : 0.65;
+                targetSpeed = Math.min(targetSpeed, brakeT * v.maxSpeed * brakeStrength);
                 if (distToStop < 1.6) targetSpeed = 0;
               }
             }
