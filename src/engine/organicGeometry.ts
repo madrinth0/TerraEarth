@@ -157,46 +157,67 @@ export interface ImperfectBuildingArchetypes {
   dispose: () => void;
 }
 
-function addArchitecturalSurfaceRelief(geometry: THREE.BufferGeometry, floors: number): void {
-  geometry.computeBoundingBox();
-  const bounds = geometry.boundingBox;
-  if (!bounds) return;
-  const top = Math.max(0.62, Math.min(1.22, bounds.max.y));
+function addArchitecturalSurfaceRelief(
+  geometry: THREE.BufferGeometry,
+  floors: number,
+  roofLine: number,
+  profile: 'building' | 'industrial' | 'mechanical' = 'building'
+): void {
+  const top = roofLine;
   const detailParts: THREE.BufferGeometry[] = [];
-  for (let floor = 1; floor < floors; floor++) {
-    const y = THREE.MathUtils.lerp(0.10, top - 0.07, floor / floors);
-    // Thin projecting belt courses catch light and break up the old uninterrupted plastic-looking walls.
-    detailParts.push(
-      new THREE.BoxGeometry(1.035, 0.018, 0.034),
-      new THREE.BoxGeometry(1.035, 0.018, 0.034),
-      new THREE.BoxGeometry(0.034, 0.018, 1.035),
-      new THREE.BoxGeometry(0.034, 0.018, 1.035)
-    );
-    detailParts[detailParts.length - 4].translate(0, y, 0.492);
-    detailParts[detailParts.length - 3].translate(0, y, -0.492);
-    detailParts[detailParts.length - 2].translate(0.492, y, 0);
-    detailParts[detailParts.length - 1].translate(-0.492, y, 0);
-    // Individual sill lines create a finer rhythm than one continuous slab around the whole facade.
-    for (const x of [-0.28, 0, 0.28]) {
-      const sillFront = new THREE.BoxGeometry(0.17, 0.012, 0.022);
-      sillFront.translate(x, y + 0.055, 0.505);
-      const sillSide = new THREE.BoxGeometry(0.022, 0.012, 0.17);
-      sillSide.translate(0.505, y + 0.055, x);
-      detailParts.push(sillFront, sillSide);
+  if (profile === 'mechanical') {
+    for (const x of [-0.32, 0, 0.32]) {
+      const pipe = new THREE.CylinderGeometry(0.012, 0.016, 0.72, 7);
+      pipe.translate(x, 0.36, -0.34);
+      detailParts.push(pipe);
+    }
+    for (const z of [-0.28, 0.28]) {
+      const rail = new THREE.BoxGeometry(0.82, 0.022, 0.025);
+      rail.translate(0, 0.12, z);
+      detailParts.push(rail);
+    }
+    for (const x of [-0.24, 0.24]) {
+      const vent = new THREE.BoxGeometry(0.18, 0.055, 0.16);
+      vent.translate(x, top * 0.78, 0.16);
+      detailParts.push(vent);
+    }
+  } else {
+    for (let floor = 1; floor < floors; floor++) {
+      const y = THREE.MathUtils.lerp(0.10, top - 0.07, floor / floors);
+      detailParts.push(
+        new THREE.BoxGeometry(1.035, 0.018, 0.034),
+        new THREE.BoxGeometry(1.035, 0.018, 0.034),
+        new THREE.BoxGeometry(0.034, 0.018, 1.035),
+        new THREE.BoxGeometry(0.034, 0.018, 1.035)
+      );
+      detailParts[detailParts.length - 4].translate(0, y, 0.492);
+      detailParts[detailParts.length - 3].translate(0, y, -0.492);
+      detailParts[detailParts.length - 2].translate(0.492, y, 0);
+      detailParts[detailParts.length - 1].translate(-0.492, y, 0);
+      if (profile === 'building') {
+        for (const x of [-0.28, 0, 0.28]) {
+          const sillFront = new THREE.BoxGeometry(0.17, 0.012, 0.022);
+          sillFront.translate(x, y + 0.055, 0.505);
+          const sillSide = new THREE.BoxGeometry(0.022, 0.012, 0.17);
+          sillSide.translate(0.505, y + 0.055, x);
+          detailParts.push(sillFront, sillSide);
+        }
+      }
+    }
+    for (const x of [-0.47, 0.47]) {
+      for (const z of [-0.47, 0.47]) {
+        const pier = new THREE.BoxGeometry(0.028, top, 0.028);
+        pier.translate(x, top * 0.5, z);
+        detailParts.push(pier);
+      }
+    }
+    if (profile === 'building') {
+      const cornice = new THREE.BoxGeometry(1.045, 0.026, 1.045);
+      cornice.translate(0, top - 0.012, 0);
+      detailParts.push(cornice);
     }
   }
-  // Reinforced corner pilasters and a restrained roof cornice give every existing archetype real edge definition.
-  for (const x of [-0.47, 0.47]) {
-    for (const z of [-0.47, 0.47]) {
-      const pier = new THREE.BoxGeometry(0.028, top, 0.028);
-      pier.translate(x, top * 0.5, z);
-      detailParts.push(pier);
-    }
-  }
-  const cornice = new THREE.BoxGeometry(1.045, 0.026, 1.045);
-  cornice.translate(0, top - 0.012, 0);
-  detailParts.push(cornice);
-
+  if (detailParts.length === 0) return;
   const merged = safeMergeGeometries([geometry, ...detailParts]);
   geometry.copy(merged);
   merged.dispose();
@@ -600,19 +621,19 @@ export function createImperfectBuildingArchetypes(): ImperfectBuildingArchetypes
 
 
   // Apply the same physical-detail pass to every existing model family. This improves the actual instanced meshes rather than adding new archetype names.
-  addArchitecturalSurfaceRelief(chamferedTower, 7);
-  addArchitecturalSurfaceRelief(weatheredPodium, 3);
-  addArchitecturalSurfaceRelief(gabledTownhouse, 3);
-  addArchitecturalSurfaceRelief(sawtoothWarehouse, 4);
-  addArchitecturalSurfaceRelief(rooftopClutter, 2);
-  addArchitecturalSurfaceRelief(stuccoVilla, 3);
-  addArchitecturalSurfaceRelief(steppedArtDeco, 7);
-  addArchitecturalSurfaceRelief(desertAdobeHut, 2);
-  addArchitecturalSurfaceRelief(brutalistTower, 7);
-  addArchitecturalSurfaceRelief(terracedMidrise, 5);
-  addArchitecturalSurfaceRelief(gothicCivic, 4);
-  addArchitecturalSurfaceRelief(glassAtrium, 7);
-  addArchitecturalSurfaceRelief(terraceTower, 6);
+  addArchitecturalSurfaceRelief(chamferedTower, 7, 0.94);
+  addArchitecturalSurfaceRelief(weatheredPodium, 3, 0.96);
+  addArchitecturalSurfaceRelief(gabledTownhouse, 3, 0.72);
+  addArchitecturalSurfaceRelief(sawtoothWarehouse, 4, 0.76, 'industrial');
+  addArchitecturalSurfaceRelief(rooftopClutter, 2, 0.82, 'mechanical');
+  addArchitecturalSurfaceRelief(stuccoVilla, 3, 0.78);
+  addArchitecturalSurfaceRelief(steppedArtDeco, 7, 1.14);
+  addArchitecturalSurfaceRelief(desertAdobeHut, 2, 0.72);
+  addArchitecturalSurfaceRelief(brutalistTower, 7, 0.94);
+  addArchitecturalSurfaceRelief(terracedMidrise, 5, 1.02);
+  addArchitecturalSurfaceRelief(gothicCivic, 4, 0.91);
+  addArchitecturalSurfaceRelief(glassAtrium, 7, 1.04);
+  addArchitecturalSurfaceRelief(terraceTower, 6, 1.0);
 
   return {
     chamferedTower,
