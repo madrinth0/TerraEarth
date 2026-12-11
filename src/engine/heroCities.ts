@@ -2473,7 +2473,20 @@ function populateExpandedUrbanDistrict(
   // every generated structure an actual readable facade at city scale.
   const maxFacadeWindows = 26000;
   const windowGeo = new THREE.BoxGeometry(1, 1, 0.16);
-  const frameGeo = new THREE.BoxGeometry(1.18, 1.32, 0.22);
+  // A frame must be an open ring. The former solid stone box sat in front of
+  // the glazing and concealed most of every generated window.
+  const frameParts: THREE.BufferGeometry[] = [];
+  const jambLeft = new THREE.BoxGeometry(0.09, 1.32, 0.22);
+  jambLeft.translate(-0.545, 0, 0);
+  const jambRight = new THREE.BoxGeometry(0.09, 1.32, 0.22);
+  jambRight.translate(0.545, 0, 0);
+  const lintel = new THREE.BoxGeometry(1.18, 0.09, 0.22);
+  lintel.translate(0, 0.615, 0);
+  const sill = new THREE.BoxGeometry(1.22, 0.12, 0.28);
+  sill.translate(0, -0.60, 0.025);
+  frameParts.push(jambLeft, jambRight, lintel, sill);
+  const frameGeo = safeMergeGeometries(frameParts);
+  frameParts.forEach((part) => part.dispose());
   const mullionGeo = new THREE.BoxGeometry(0.045, 1.82, 0.19);
   const floorBandGeo = new THREE.BoxGeometry(1, 1, 1);
   const balconyParts: THREE.BufferGeometry[] = [];
