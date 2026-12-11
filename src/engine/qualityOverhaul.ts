@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 
+const polishedMaterials = new WeakSet<THREE.Material>();
+const tunedTextures = new WeakSet<THREE.Texture>();
+
 export interface WorldQualityPassOptions {
   maxAnisotropy?: number;
   castShadows?: boolean;
@@ -43,6 +46,7 @@ export function applyWorldQualityPass(
     for (const material of materials) {
       if (!material || seenMaterials.has(material)) continue;
       seenMaterials.add(material);
+      if (!polishedMaterials.has(material)) {
       const physical = material as THREE.MeshStandardMaterial;
       if ('roughness' in physical && Number.isFinite(physical.roughness)) {
         // Slightly broaden overly sharp non-glass highlights. Keep polished
@@ -64,6 +68,8 @@ export function applyWorldQualityPass(
           );
         }
       }
+      polishedMaterials.add(material);
+      }
 
       const record = material as THREE.Material & {
         map?: THREE.Texture | null;
@@ -83,7 +89,10 @@ export function applyWorldQualityPass(
       ]) {
         if (!texture || seenTextures.has(texture)) continue;
         seenTextures.add(texture);
-        texture.anisotropy = Math.min(texture.anisotropy || 1, maxAnisotropy);
+        if (!tunedTextures.has(texture)) {
+          texture.anisotropy = Math.max(1, Math.min(maxAnisotropy, Math.max(texture.anisotropy || 1, 4)));
+          tunedTextures.add(texture);
+        }
       }
     }
   });

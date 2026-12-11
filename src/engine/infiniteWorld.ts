@@ -17,6 +17,7 @@ import {
   perturbGeometryWatertight,
 } from './organicGeometry';
 import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
+import { applyWorldQualityPass } from './qualityOverhaul';
 import { createRealWorldVenue, type RealWorldVenueKind } from './realWorldPlaces';
 import {
   applyUrbanFidelityShader,
@@ -3323,6 +3324,9 @@ export function createInfiniteWorld(
       }
     }
 
+    // Streamed chunks are born after the engine's initial scene setup, so run
+    // the same material/texture pass on each chunk as it enters the world.
+    applyWorldQualityPass(cg, { maxAnisotropy: 8, castShadows: false, seed: chunkSeedBase });
     group.add(cg);
     return { key, cx, cz, biome, detailScale, group: cg, disposableGeos, portals, grabbables };
   }
