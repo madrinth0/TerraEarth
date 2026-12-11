@@ -24,6 +24,7 @@ import type {
   PlanetId,
   ProceduralPlanetSpec,
   ShaderEnhancementConfig,
+  SandboxSpawnPreset,
   VrPerformanceConfig,
 } from '../types';
 import {
@@ -697,6 +698,7 @@ export class TerraFlightEngine {
       onRebuildWorld: () => {
         this.rebuildWorld();
       },
+      onSpawnPreset: (preset) => this.spawnGodModePreset(preset),
       onFlyToDoor: (type) => this.flyToBuildingDoor(type),
       onExitInterior: () => this.exitInterior(),
       onSelectFloor: (fl) => this.teleportToFloor(fl),
@@ -2169,20 +2171,41 @@ export class TerraFlightEngine {
     this.updateResolutionUniform();
   };
 
-  private spawnGodModeEntity(kind: 'pedestrian' | 'tree' | 'car' | 'boulder' | 'aircraft'): void {
+  private spawnGodModeEntity(
+    kind: 'pedestrian' | 'tree' | 'car' | 'boulder' | 'aircraft' | 'helicopter' | 'planet',
+    lateralOffset = 0
+  ): void {
     if (this.gameMode !== 'god-mode') return;
     this.camera.getWorldDirection(this._forward);
-    const x = this.flightRig.position.x + this._forward.x * 24;
-    const z = this.flightRig.position.z + this._forward.z * 24;
-    const ground = this.getOutdoorGroundHeight(x, z);
+    this._right.crossVectors(this._forward, this._up).normalize();
+    const isPlanet = kind === 'planet';
+    const distance = isPlanet ? 520 : 24;
+    const x = this.flightRig.position.x + this._forward.x * distance + this._right.x * lateralOffset;
+    const y = isPlanet
+      ? this.flightRig.position.y + this._forward.y * distance
+      : this.getOutdoorGroundHeight(x, this.flightRig.position.z + this._forward.z * distance + this._right.z * lateralOffset);
+    const z = this.flightRig.position.z + this._forward.z * distance + this._right.z * lateralOffset;
+    const ground = isPlanet ? y : y;
     const specs: Record<typeof kind, GrabbableEntitySpec> = {
       pedestrian: { kind: 'pedestrian', label: 'Spawned Human', x, y: ground + 1.05, z, yaw: this.yaw, scaleX: 0.38, scaleY: 1.75, scaleZ: 0.38, colorHex: '#527c9b', accentHex: '#d7b49a', skinHex: '#d7b49a', pantsHex: '#263b52', hairHex: '#493a32', mass: 72, organic: true },
       tree: { kind: 'tree', label: 'Spawned Tree', x, y: ground + 3.8, z, yaw: this.yaw, scaleX: 1.6, scaleY: 7.6, scaleZ: 1.6, colorHex: '#477b43', accentHex: '#6b5038', mass: 220, organic: true },
       car: { kind: 'car', label: 'Spawned Car', x, y: ground + 0.8, z, yaw: this.yaw, scaleX: 2.1, scaleY: 1.55, scaleZ: 4.4, colorHex: '#477da8', accentHex: '#d8e2ea', mass: 1380, organic: false },
       boulder: { kind: 'boulder', label: 'Spawned Meteorite', x, y: ground + 2.1, z, yaw: this.yaw, scaleX: 4.2, scaleY: 3.7, scaleZ: 4.0, colorHex: '#625b55', accentHex: '#b16a45', mass: 920, organic: true },
       aircraft: { kind: 'aircraft', label: 'Spawned Aircraft', subKind: 'plane', x, y: ground + 5.2, z, yaw: this.yaw, scaleX: 1, scaleY: 1, scaleZ: 1, colorHex: '#d9e2eb', accentHex: '#64748b', mass: 4200, organic: false },
+      helicopter: { kind: 'aircraft', label: 'Spawned Helicopter', subKind: 'helicopter', x, y: ground + 5.2, z, yaw: this.yaw, scaleX: 1, scaleY: 1, scaleZ: 1, colorHex: '#647f91', accentHex: '#cbd5e1', mass: 3600, organic: false },
+      planet: { kind: 'planet', label: 'Spawned Planet', subKind: 'terrestrial', x, y, z, yaw: this.yaw, scaleX: 92, scaleY: 92, scaleZ: 92, colorHex: '#7d9a8c', accentHex: '#b5d4df', mass: 100000000, organic: false },
     };
     this.godPhysics.spawnBodyFromSpec(specs[kind]);
+  }
+
+  private spawnGodModePreset(preset: SandboxSpawnPreset): void {
+    if (this.gameMode !== 'god-mode') this.setGameMode('god-mode');
+    if (preset === 'human') this.spawnGodModeEntity('pedestrian');
+    else if (preset === 'tree') this.spawnGodModeEntity('tree');
+    else if (preset === 'car') this.spawnGodModeEntity('car');
+    else if (preset === 'helicopter') this.spawnGodModeEntity('helicopter');
+    else if (preset === 'meteor') this.spawnGodModeEntity('boulder');
+    else if (preset === 'planet') this.spawnGodModeEntity('planet');
   }
 
   private handleKeyDown = (e: KeyboardEvent): void => {
@@ -2233,6 +2256,7 @@ export class TerraFlightEngine {
       if (code === 'F3') { this.spawnGodModeEntity('car'); return; }
       if (code === 'F4') { this.spawnGodModeEntity('boulder'); return; }
       if (code === 'F5') { this.spawnGodModeEntity('aircraft'); return; }
+      if (code === 'F7') { this.spawnGodModeEntity('planet'); return; }
       if (code === 'F6') {
         this.camera.getWorldDirection(this._forward);
         const x = this.flightRig.position.x + this._forward.x * 70;
