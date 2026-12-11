@@ -1318,6 +1318,25 @@ export function createLivingCity(
   const hatInst = new THREE.InstancedMesh(pedGeos.hat, hatMat, Math.max(1, pedN));
   hatInst.frustumCulled = false;
 
+  const backpackParts: THREE.BufferGeometry[] = [];
+  const backpackBody = new THREE.BoxGeometry(0.29, 0.36, 0.13);
+  backpackBody.translate(0, 0, -0.17);
+  const backpackTop = new THREE.BoxGeometry(0.31, 0.075, 0.15);
+  backpackTop.translate(0, 0.19, -0.17);
+  const backpackPocket = new THREE.BoxGeometry(0.20, 0.13, 0.025);
+  backpackPocket.translate(0, -0.08, -0.244);
+  backpackParts.push(backpackBody, backpackTop, backpackPocket);
+  for (const side of [-1, 1]) {
+    const strap = new THREE.BoxGeometry(0.045, 0.40, 0.05);
+    strap.translate(side * 0.105, 0.01, -0.075);
+    backpackParts.push(strap);
+  }
+  const backpackGeo = safeMergeGeometries(backpackParts);
+  backpackParts.forEach((part) => part.dispose());
+  const backpackMat = new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0.04 });
+  const backpackInst = new THREE.InstancedMesh(backpackGeo, backpackMat, Math.max(1, pedN));
+  backpackInst.frustumCulled = false;
+
   const armMat = new THREE.MeshStandardMaterial({ roughness: 0.76, metalness: 0.08 });
   const armLInst = new THREE.InstancedMesh(pedGeos.armL, armMat, Math.max(1, pedN));
   const armRInst = new THREE.InstancedMesh(pedGeos.armR, armMat, Math.max(1, pedN));
@@ -1352,6 +1371,7 @@ export function createLivingCity(
   const trouserColors = ['#1e293b', '#27272a', '#334155', '#1d3557', '#3b2f2f', '#475569', '#57534e', '#1e3a8a', '#6b6258', '#3f4c5c', '#8b8178', '#293241', '#4a4e69', '#5c677d', '#7f6a55', '#36454f'];
   const shoeColors = ['#f8fafc', '#111827', '#78350f', '#dc2626', '#1d4ed8', '#d97706', '#475569', '#3f3f46'];
   const hatColors = ['#1e293b', '#78350f', '#d6c3a5', '#dc2626', '#1d4ed8', '#3f3f46', '#b45309', '#0f766e'];
+  const backpackColors = ['#263746', '#7c3f32', '#315b4c', '#39465c', '#5c4a3a', '#343b46'];
   const skinColors = ['#f5cba7', '#f1c27d', '#e0ac69', '#c68642', '#8d5524', '#6b4226'];
   const hairColors = [
     '#1c1411', // espresso
@@ -1413,6 +1433,8 @@ export function createLivingCity(
 
     tmpCol.set(hatColors[Math.floor(rand() * hatColors.length)]);
     hatInst.setColorAt(i, tmpCol);
+    tmpCol.set(backpackColors[Math.floor(rand() * backpackColors.length)]);
+    backpackInst.setColorAt(i, tmpCol);
 
     setPedMoodColor(i, p.mood);
   }
@@ -1431,6 +1453,7 @@ export function createLivingCity(
     faceDetailInst,
     hairInst,
     hatInst,
+    backpackInst,
     moodInst,
   ].forEach((inst) => {
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
@@ -1445,6 +1468,7 @@ export function createLivingCity(
       faceDetailInst,
       hairInst,
       hatInst,
+      backpackInst,
       armLInst,
       armRInst,
       handLInst,
@@ -2325,6 +2349,7 @@ export function createLivingCity(
         faceDetailInst.setMatrixAt(i, zeroMat);
         hairInst.setMatrixAt(i, zeroMat);
         hatInst.setMatrixAt(i, zeroMat);
+        backpackInst.setMatrixAt(i, zeroMat);
         armLInst.setMatrixAt(i, zeroMat);
         armRInst.setMatrixAt(i, zeroMat);
         handLInst.setMatrixAt(i, zeroMat);
@@ -2538,6 +2563,20 @@ export function createLivingCity(
       dummy.updateMatrix();
       hairInst.setMatrixAt(i, dummy.matrix);
 
+      // A small share of commuters and students carry backpacks, adding outfit variety.
+      if (i % 8 === 0 && !p.isBeachgoer) {
+        dummy.position.set(x, y0 + 1.05 * s, z);
+        dummy.rotation.set(torsoLean * 0.25, yaw, 0, 'YXZ');
+        dummy.scale.setScalar(s);
+        dummy.updateMatrix();
+        backpackInst.setMatrixAt(i, dummy.matrix);
+      } else {
+        dummy.position.set(x, -10, z);
+        dummy.scale.setScalar(0.0001);
+        dummy.updateMatrix();
+        backpackInst.setMatrixAt(i, dummy.matrix);
+      }
+
       // ~42% of pedestrians wear hats (fedoras, sun hats, baseball caps, beanies)
       if (i % 7 < 3) {
         const hatStyleZ = i % 2 === 0 ? 1.12 : 0.95; // Baseball cap visor vs fedora/beanie
@@ -2618,6 +2657,7 @@ export function createLivingCity(
       faceDetailInst.instanceMatrix.needsUpdate = true;
       hairInst.instanceMatrix.needsUpdate = true;
       hatInst.instanceMatrix.needsUpdate = true;
+      backpackInst.instanceMatrix.needsUpdate = true;
       armLInst.instanceMatrix.needsUpdate = true;
       armRInst.instanceMatrix.needsUpdate = true;
       handLInst.instanceMatrix.needsUpdate = true;
@@ -2714,6 +2754,7 @@ export function createLivingCity(
     pedGeos.faceDetails.dispose();
     pedGeos.hair.dispose();
     pedGeos.hat.dispose();
+    backpackGeo.dispose();
     pedGeos.armL.dispose();
     pedGeos.armR.dispose();
     pedGeos.handL.dispose();
@@ -2726,6 +2767,7 @@ export function createLivingCity(
     faceDetailMat.dispose();
     hairMat.dispose();
     hatMat.dispose();
+    backpackMat.dispose();
     armMat.dispose();
     skinMat.dispose();
     legMat.dispose();
@@ -2830,6 +2872,7 @@ export function createLivingCity(
     faceDetailInst.setMatrixAt(bestIdx, zeroMat);
     hairInst.setMatrixAt(bestIdx, zeroMat);
     hatInst.setMatrixAt(bestIdx, zeroMat);
+    backpackInst.setMatrixAt(bestIdx, zeroMat);
     armLInst.setMatrixAt(bestIdx, zeroMat);
     armRInst.setMatrixAt(bestIdx, zeroMat);
     handLInst.setMatrixAt(bestIdx, zeroMat);
@@ -2843,6 +2886,7 @@ export function createLivingCity(
     headInst.instanceMatrix.needsUpdate = true;
     hairInst.instanceMatrix.needsUpdate = true;
     hatInst.instanceMatrix.needsUpdate = true;
+    backpackInst.instanceMatrix.needsUpdate = true;
     armLInst.instanceMatrix.needsUpdate = true;
     armRInst.instanceMatrix.needsUpdate = true;
     handLInst.instanceMatrix.needsUpdate = true;
