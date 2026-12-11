@@ -30,9 +30,7 @@ export function clampMovementVector(vector: THREE.Vector3, maxSpeed: number): TH
   return vector;
 }
 
-/** A stable speed curve independent of altitude: altitude must not secretly accelerate the player. */
-export function getSpaceTravelSpeed(speedMultiplier: number, wheelBoost: number, boost: number): number {
-  const multiplier = THREE.MathUtils.clamp(Number.isFinite(speedMultiplier) ? speedMultiplier : 1, 0.15, 25);
-  const wheel = THREE.MathUtils.clamp(Number.isFinite(wheelBoost) ? wheelBoost : 1, 0.25, 4);
-  return 220 * multiplier * wheel * Math.max(1, boost);
+/** Base cruise speed is fixed; the explicit speed multiplier and boost controls are applied by the flight controller. */
+export function getSpaceTravelSpeed(_speedMultiplier: number, _wheelBoost: number, _boost: number): number {
+  return 220;
 }
