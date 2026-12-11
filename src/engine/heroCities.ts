@@ -2489,6 +2489,7 @@ function populateExpandedUrbanDistrict(
   frameParts.forEach((part) => part.dispose());
   const mullionGeo = new THREE.BoxGeometry(0.045, 1.82, 0.19);
   const floorBandGeo = new THREE.BoxGeometry(1, 1, 1);
+  const cornerPierGeo = new THREE.BoxGeometry(1, 1, 1);
   const balconyParts: THREE.BufferGeometry[] = [];
   const balconySlab = new THREE.BoxGeometry(1.9, 0.12, 0.78);
   balconySlab.translate(0, -0.82, 0.18);
@@ -2522,27 +2523,53 @@ function populateExpandedUrbanDistrict(
   const mullionInst = new THREE.InstancedMesh(mullionGeo, mullionMat, maxFacadeWindows);
   const floorBandMat = new THREE.MeshStandardMaterial({ color: '#8b929b', roughness: 0.64, metalness: 0.28, map: textures.concrete, normalMap: textures.concreteNormal });
   const floorBandInst = new THREE.InstancedMesh(floorBandGeo, floorBandMat, maxFacadeWindows);
+  const cornerPierMat = new THREE.MeshStandardMaterial({ color: '#9299a0', roughness: 0.62, metalness: 0.24, map: textures.concrete, normalMap: textures.concreteNormal });
+  const cornerPierInst = new THREE.InstancedMesh(cornerPierGeo, cornerPierMat, maxFacadeWindows);
   const balconyMat = new THREE.MeshStandardMaterial({ color: '#87939d', roughness: 0.48, metalness: 0.66 });
   const balconyInst = new THREE.InstancedMesh(balconyGeo, balconyMat, 1800);
   windowInst.name = 'RevampedFacadeGlazing';
   frameInst.name = 'RevampedFacadeStoneFrames';
   mullionInst.name = 'FacadeVerticalMullions';
   floorBandInst.name = 'FacadeHorizontalFloorCourses';
+  cornerPierInst.name = 'FacadeCornerPilasters';
   balconyInst.name = 'ResidentialProjectingBalconies';
   windowInst.castShadow = false; windowInst.receiveShadow = true;
   frameInst.castShadow = true; frameInst.receiveShadow = true;
   mullionInst.castShadow = true; mullionInst.receiveShadow = true;
   floorBandInst.castShadow = true; floorBandInst.receiveShadow = true;
+  cornerPierInst.castShadow = true; cornerPierInst.receiveShadow = true;
   balconyInst.castShadow = true; balconyInst.receiveShadow = true;
   const facadeDummy = new THREE.Object3D();
   const balconyDummy = new THREE.Object3D();
   let balconyCount = 0;
   let floorBandCount = 0;
+  let cornerPierCount = 0;
   const facadeColor = new THREE.Color();
   let facadeCount = 0;
   for (const spec of facadeSpecs) {
     const cos = Math.cos(spec.rotation), sin = Math.sin(spec.rotation);
     const floors = Math.max(1, Math.floor((spec.height - 1.5) / spec.floorStep));
+    if (spec.kind !== 'warehouse' && cornerPierCount + 4 <= maxFacadeWindows) {
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const localX = sx * (spec.width * 0.5 - 0.14);
+          const localZ = sz * (spec.depth * 0.5 - 0.14);
+          facadeDummy.position.set(
+            spec.x + localX * cos + localZ * sin,
+            spec.y + spec.height * 0.5,
+            spec.z - localX * sin + localZ * cos
+          );
+          facadeDummy.rotation.set(0, spec.rotation, 0);
+          facadeDummy.scale.set(spec.kind === 'tower' ? 0.42 : 0.30, spec.height, spec.kind === 'tower' ? 0.42 : 0.30);
+          facadeDummy.updateMatrix();
+          cornerPierInst.setMatrixAt(cornerPierCount, facadeDummy.matrix);
+          cornerPierInst.setColorAt(cornerPierCount, spec.kind === 'tower'
+            ? new THREE.Color('#87949e')
+            : new THREE.Color('#b7a18c'));
+          cornerPierCount++;
+        }
+      }
+    }
     const sides: Array<{ axis: 'x' | 'z'; sign: number; span: number; offset: number }> = [
       { axis: 'z', sign: 1, span: spec.width, offset: spec.depth * 0.5 },
       { axis: 'z', sign: -1, span: spec.width, offset: -spec.depth * 0.5 },
@@ -2618,21 +2645,26 @@ function populateExpandedUrbanDistrict(
   frameInst.count = facadeCount;
   mullionInst.count = facadeCount;
   floorBandInst.count = floorBandCount;
+  cornerPierInst.count = cornerPierCount;
   balconyInst.count = balconyCount;
   windowInst.instanceMatrix.needsUpdate = true;
   frameInst.instanceMatrix.needsUpdate = true;
   mullionInst.instanceMatrix.needsUpdate = true;
   floorBandInst.instanceMatrix.needsUpdate = true;
   if (floorBandInst.instanceColor) floorBandInst.instanceColor.needsUpdate = true;
+  cornerPierInst.instanceMatrix.needsUpdate = true;
+  if (cornerPierInst.instanceColor) cornerPierInst.instanceColor.needsUpdate = true;
   balconyInst.instanceMatrix.needsUpdate = true;
   if (windowInst.instanceColor) windowInst.instanceColor.needsUpdate = true;
   windowInst.computeBoundingSphere();
   frameInst.computeBoundingSphere();
   mullionInst.computeBoundingSphere();
   floorBandInst.computeBoundingSphere();
+  cornerPierInst.computeBoundingSphere();
   balconyInst.computeBoundingSphere();
   if (facadeCount > 0) parent.add(frameInst, mullionInst, windowInst);
   if (floorBandCount > 0) parent.add(floorBandInst);
+  if (cornerPierCount > 0) parent.add(cornerPierInst);
   if (balconyCount > 0) parent.add(balconyInst);
 
     podiumInst.count = tPlaced;
