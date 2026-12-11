@@ -251,17 +251,9 @@ function createDetailedIndoorPlant(
   const kit = getIndoorPlantKit(textures);
   const g = new THREE.Group();
 
-  const pot = new THREE.Mesh(kit.pot, kit.potMat);
+  const potMaterial = potColor === '#d6d3d1' ? kit.potMat : kit.potMat.clone();
+  const pot = new THREE.Mesh(kit.pot, potMaterial);
   pot.position.y = 0.29;
-  pot.material = kit.potMat;
-  // Pot tint is applied per mesh, preserving the shared base material.
-  pot.material = kit.potMat;
-  pot.userData.tint = potColor;
-  if (potColor !== '#d6d3d1') {
-    pot.material = kit.potMat.clone();
-    pot.material.color.set(potColor);
-    pot.material.userData.sharedInteriorAsset = false;
-  }
 
   const rim = new THREE.Mesh(kit.rim, kit.potMat);
   rim.rotation.x = Math.PI / 2;
