@@ -939,7 +939,7 @@ export function createInfiniteWorld(
 
       // Dashed centre markings follow the same curved centreline and deck elevation
       // as the road mesh, so markings remain aligned across streamed chunk boundaries.
-      if (s % 4 === 1 && width >= 7.5) {
+      if (width >= 7.5) {
         laneDashSpecs.push({
           x: cxWorld,
           y: hDeckCenter + 0.105,
@@ -972,7 +972,7 @@ export function createInfiniteWorld(
       cg.add(mesh);
 
       if (laneDashSpecs.length > 0) {
-        const dashGeo = new THREE.BoxGeometry(0.22, 0.035, 2.6);
+        const dashGeo = new THREE.BoxGeometry(0.22, 0.035, 4.2);
         disposableGeos.push(dashGeo);
         const dashes = new THREE.InstancedMesh(dashGeo, sharedMats.crosswalk, laneDashSpecs.length);
         laneDashSpecs.forEach((mark, index) => {
