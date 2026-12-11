@@ -1192,13 +1192,40 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
     [10, 10, 14, 23, -0.18],
   ];
   for (const [sx, sy, sz, h, tilt] of shellSpecs) {
-    const shellGeo = new THREE.SphereGeometry(h * 0.58, 16, 12, 0, Math.PI * 0.72, 0, Math.PI * 0.62);
+    const shellRadius = h * 0.58;
+    const phiLength = Math.PI * 0.72;
+    const thetaLength = Math.PI * 0.62;
+    const shellGeo = new THREE.SphereGeometry(shellRadius, 24, 18, 0, phiLength, 0, thetaLength);
     shellGeo.scale(0.65, 1.35, 1.0);
     const shell = new THREE.Mesh(shellGeo, shellMat);
     shell.position.set(sx, sy, sz);
     shell.rotation.set(0, tilt > 0 ? 0.2 : Math.PI - 0.2, tilt);
     shell.castShadow = true;
     opera.add(shell);
+
+    // Fine raised seam ribs follow the curved shell surface instead of floating as straight bars.
+    const ribParts: THREE.BufferGeometry[] = [];
+    for (let rib = 0; rib < 7; rib++) {
+      const phi = 0.07 + (rib / 6) * (phiLength - 0.14);
+      const points: THREE.Vector3[] = [];
+      for (let sample = 0; sample <= 16; sample++) {
+        const theta = 0.10 + (sample / 16) * (thetaLength - 0.10);
+        const r = shellRadius * 1.006;
+        points.push(new THREE.Vector3(
+          r * Math.sin(theta) * Math.cos(phi),
+          r * Math.cos(theta),
+          r * Math.sin(theta) * Math.sin(phi)
+        ));
+      }
+      ribParts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 20, 0.12, 5, false));
+    }
+    const ribGeo = safeMergeGeometries(ribParts);
+    ribParts.forEach((part) => part.dispose());
+    ribGeo.scale(0.65, 1.35, 1.0);
+    const ribs = new THREE.Mesh(ribGeo, shellMat);
+    ribs.position.copy(shell.position);
+    ribs.rotation.copy(shell.rotation);
+    opera.add(ribs);
   }
   opera.position.set(115, 0, 45);
   g.add(opera);
@@ -1282,6 +1309,7 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
   for (const xSide of [-11, 11]) {
     const upperPts: THREE.Vector3[] = [];
     const lowerPts: THREE.Vector3[] = [];
+    const hangerParts: THREE.BufferGeometry[] = [];
     for (let s = 0; s <= 18; s++) {
       const t = s / 18;
       const z = THREE.MathUtils.lerp(-144, 144, t);
@@ -1291,13 +1319,16 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
       if (s > 1 && s < 17) {
         const h = 34 + parabola * 74 - 32;
         if (h > 4) {
-          const hanger = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, h, 5), steelArchMat);
-          hanger.position.set(xSide, 32 + h * 0.5, z);
-          bridge.add(hanger);
+          const hanger = new THREE.CylinderGeometry(0.45, 0.45, h, 5);
+          hanger.translate(xSide, 32 + h * 0.5, z);
+          hangerParts.push(hanger);
         }
       }
     }
+    const hangerGeo = safeMergeGeometries(hangerParts);
+    hangerParts.forEach((part) => part.dispose());
     bridge.add(
+      new THREE.Mesh(hangerGeo, steelArchMat),
       new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(upperPts), 24, 1.9, 6, false), steelArchMat),
       new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(lowerPts), 24, 1.6, 6, false), steelArchMat)
     );
