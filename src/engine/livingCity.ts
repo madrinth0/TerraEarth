@@ -430,6 +430,66 @@ export function buildSculptedCabinGeo(): THREE.BufferGeometry {
 }
 
 /**
+ * Tinted glass panes for the existing shared car cabin. Side windows follow the roofline
+ * and two sloped screens sit on the front/rear faces of the greenhouse.
+ */
+function buildVehicleGlassGeo(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const windowPolygons: Array<Array<[number, number]>> = [
+    [[0.27, 0.27], [0.18, 0.79], [-0.025, 0.79], [-0.07, 0.27]],
+    [[-0.13, 0.27], [-0.105, 0.79], [-0.24, 0.79], [-0.32, 0.27]],
+  ];
+
+  for (const side of [-1, 1]) {
+    for (const polygon of windowPolygons) {
+      const shape = new THREE.Shape();
+      polygon.forEach(([z, y], index) => {
+        const x = side * z;
+        if (index === 0) shape.moveTo(x, y);
+        else shape.lineTo(x, y);
+      });
+      shape.closePath();
+      const pane = new THREE.ShapeGeometry(shape);
+      pane.rotateY(-side * Math.PI / 2);
+      pane.translate(side * 0.407, 0, 0);
+      parts.push(pane);
+    }
+  }
+
+  const windscreen = new THREE.PlaneGeometry(0.69, 0.98);
+  windscreen.rotateX(-0.22);
+  windscreen.translate(0, 0.43, 0.355);
+  parts.push(windscreen);
+
+  const rearScreen = new THREE.PlaneGeometry(0.66, 0.86);
+  rearScreen.rotateX(0.20);
+  rearScreen.translate(0, 0.43, -0.365);
+  parts.push(rearScreen);
+
+  const merged = safeMergeGeometries(parts);
+  parts.forEach((part) => part.dispose());
+  return merged;
+}
+
+/** Small flush door pulls, duplicated to both sides of every existing vehicle body. */
+function buildVehicleHandleGeo(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  for (const side of [-1, 1]) {
+    for (const z of [-0.12, 0.18]) {
+      const handle = new THREE.BoxGeometry(0.026, 0.032, 0.13);
+      handle.translate(side * 0.452, 0.18, z);
+      parts.push(handle);
+      const recess = new THREE.BoxGeometry(0.018, 0.065, 0.18);
+      recess.translate(side * 0.444, 0.18, z);
+      parts.push(recess);
+    }
+  }
+  const merged = safeMergeGeometries(parts);
+  parts.forEach((part) => part.dispose());
+  return merged;
+}
+
+/**
  * Dual lamp pair geometry (left + right headlight or taillight in 1 draw call per car!).
  */
 export function buildDualLampGeo(): THREE.BufferGeometry {
@@ -1117,6 +1177,30 @@ export function createLivingCity(
   const cabinInst = new THREE.InstancedMesh(cabinGeo, cabinMat, Math.max(1, carN));
   cabinInst.frustumCulled = false;
 
+  const glassGeo = buildVehicleGlassGeo();
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: '#86b8d2',
+    roughness: 0.16,
+    metalness: 0.18,
+    transparent: true,
+    opacity: 0.58,
+    clearcoat: 1,
+    clearcoatRoughness: 0.08,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const glassInst = new THREE.InstancedMesh(glassGeo, glassMat, Math.max(1, carN));
+  glassInst.frustumCulled = false;
+
+  const handleGeo = buildVehicleHandleGeo();
+  const handleMat = new THREE.MeshStandardMaterial({
+    color: '#aeb8c5',
+    roughness: 0.34,
+    metalness: 0.82,
+  });
+  const handleInst = new THREE.InstancedMesh(handleGeo, handleMat, Math.max(1, carN));
+  handleInst.frustumCulled = false;
+
   const headlightGeo = buildDualLampGeo();
   const headlightMat = new THREE.MeshStandardMaterial({
     color: '#fffbeb',
@@ -1180,7 +1264,7 @@ export function createLivingCity(
   }
   if (chassisInst.instanceColor) chassisInst.instanceColor.needsUpdate = true;
 
-  group.add(chassisInst, cabinInst, headlightInst, taillightInst, wheelInst, rimInst);
+  group.add(chassisInst, cabinInst, glassInst, handleInst, headlightInst, taillightInst, wheelInst, rimInst);
 
   // --- Sculpted Articulated Multi-Part Expressive Citizens (with Watches, Hats, Shoes & 16 Hair Colors!) ---
   const pedN = pedestrians.length;
@@ -1840,6 +1924,8 @@ export function createLivingCity(
       if (v.hijacked) {
         chassisInst.setMatrixAt(i, zeroMat);
         cabinInst.setMatrixAt(i, zeroMat);
+        glassInst.setMatrixAt(i, zeroMat);
+        handleInst.setMatrixAt(i, zeroMat);
         headlightInst.setMatrixAt(i, zeroMat);
         taillightInst.setMatrixAt(i, zeroMat);
         for (let w = 0; w < 4; w++) {
@@ -1889,6 +1975,8 @@ export function createLivingCity(
       dummy.scale.set(v.width * 0.88, cabH, cabL);
       dummy.updateMatrix();
       cabinInst.setMatrixAt(i, dummy.matrix);
+      glassInst.setMatrixAt(i, dummy.matrix);
+      handleInst.setMatrixAt(i, dummy.matrix);
 
       const halfL = v.length * 0.5 + 0.03;
       const lampScale = v.state === 'parked' ? 0.001 : 1; // Headlights switch off when parked, turn on when driver starts car!
@@ -1943,6 +2031,8 @@ export function createLivingCity(
     if (carN > 0) {
       chassisInst.instanceMatrix.needsUpdate = true;
       cabinInst.instanceMatrix.needsUpdate = true;
+      glassInst.instanceMatrix.needsUpdate = true;
+      handleInst.instanceMatrix.needsUpdate = true;
       headlightInst.instanceMatrix.needsUpdate = true;
       taillightInst.instanceMatrix.needsUpdate = true;
       wheelInst.instanceMatrix.needsUpdate = true;
@@ -2562,6 +2652,10 @@ export function createLivingCity(
     chassisMat.dispose();
     cabinGeo.dispose();
     cabinMat.dispose();
+    glassGeo.dispose();
+    glassMat.dispose();
+    handleGeo.dispose();
+    handleMat.dispose();
     headlightGeo.dispose();
     headlightMat.dispose();
     taillightGeo.dispose();
