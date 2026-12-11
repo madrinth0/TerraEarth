@@ -328,6 +328,49 @@ export function buildSculptedChassisGeo(): THREE.BufferGeometry {
     grilleBar.translate(0, 0.27 + y * 0.055, 0.525);
     details.push(grilleBar);
   }
+
+  // Pressed-metal hood character lines catch highlights and break up the
+  // otherwise broad, featureless bonnet on every vehicle body.
+  for (const side of [-1, 1]) {
+    const hoodCrease = new THREE.BoxGeometry(0.018, 0.014, 0.34);
+    hoodCrease.rotateX(-0.08);
+    hoodCrease.translate(side * 0.29, 0.82, 0.27);
+    details.push(hoodCrease);
+
+    // Raised door shut-lines and handles are modeled into the body silhouette.
+    // They remain part of the single instanced chassis draw call.
+    const frontDoorSeam = new THREE.BoxGeometry(0.012, 0.43, 0.018);
+    frontDoorSeam.translate(side * 0.492, 0.48, 0.035);
+    details.push(frontDoorSeam);
+    const rearDoorSeam = new THREE.BoxGeometry(0.012, 0.38, 0.018);
+    rearDoorSeam.translate(side * 0.492, 0.46, -0.235);
+    details.push(rearDoorSeam);
+
+    const frontHandle = new THREE.BoxGeometry(0.018, 0.035, 0.105);
+    frontHandle.translate(side * 0.505, 0.59, 0.12);
+    details.push(frontHandle);
+    const rearHandle = new THREE.BoxGeometry(0.018, 0.035, 0.095);
+    rearHandle.translate(side * 0.505, 0.57, -0.14);
+    details.push(rearHandle);
+
+    // A lower pressed sill and shoulder crease give the side panels more depth.
+    const shoulderCrease = new THREE.BoxGeometry(0.018, 0.022, 0.58);
+    shoulderCrease.translate(side * 0.493, 0.39, 0);
+    details.push(shoulderCrease);
+    const lowerSill = new THREE.BoxGeometry(0.022, 0.035, 0.48);
+    lowerSill.translate(side * 0.493, 0.19, 0);
+    details.push(lowerSill);
+  }
+
+  // A recessed-looking plate surround and rear deck lip finish the front/rear ends.
+  const frontPlate = new THREE.BoxGeometry(0.30, 0.105, 0.018);
+  frontPlate.translate(0, 0.19, 0.535);
+  const rearPlate = new THREE.BoxGeometry(0.28, 0.095, 0.018);
+  rearPlate.translate(0, 0.27, -0.535);
+  const rearDeckLip = new THREE.BoxGeometry(0.72, 0.035, 0.055);
+  rearDeckLip.translate(0, 0.79, -0.43);
+  details.push(frontPlate, rearPlate, rearDeckLip);
+
   const merged = safeMergeGeometries(details);
   details.forEach((p) => p.dispose());
   return merged;
