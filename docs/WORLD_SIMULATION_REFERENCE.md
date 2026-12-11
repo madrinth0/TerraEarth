@@ -83,3 +83,18 @@ Implementation principles:
 - Space flight uses W/A/S/D plus Q/E for vertical movement; the camera direction supports diagonal and arbitrary 3D flight.
 - God Mode shockwaves add persistent crater records, refresh nearby streamed terrain chunks and update subsequent ground-height queries.
 - Nearby pedestrians can choose supported shop, café, office, house, chalet, garage and restaurant entrances, walk to the portal, remain inside for a visit interval, and leave again.
+
+
+## VR-first implementation requirements
+
+- [Meta locomotion comfort and usability](https://developers.meta.com/vr/design/locomotion-comfort-usability/): comfortable acceleration, seated support, predictable movement, snap turning and visual comfort cues.
+- [Meta locomotion best practices](https://developers.meta.com/vr/design/locomotion-best-practices/): teleport and snap-turn alternatives, restrained acceleration and configurable comfort assistance.
+- [Meta WebXR performance optimization](https://developers.meta.com/vr/documentation/web/webxr-perf/): measure on-device frame time, tune foveation and framebuffer scale, and use multiview where supported.
+
+Implementation principles:
+- Treat the headset frame budget as a hard requirement. The default headset profile targets a stable 72–90 Hz range before adding optional visual effects.
+- Use fixed foveation as a measured quality/performance control, not a permanent maximum-blur setting. Increase it only when headset frame time needs help.
+- Keep a comfort vignette available during high-speed artificial movement, with snap turning and smooth turning as user-selectable options.
+- The same world, physics, God Mode tools and NPC behaviours must be usable from desktop controls. Desktop is a supported control surface, not a separate simulation.
+- Planet impact damage deforms the sphere geometry itself and adds a crater rim/ejecta layer. A thrown planet is a pooled sphere body and uses the same impact query as meteorites.
+- Interior visitors use task routes to approach object-adjacent positions, perform a short browse/service/checkout/exercise/eating interaction, and then continue to their next task. Named venues use routes tied to their actual fixture layout; other interiors receive a generic circulation route.
