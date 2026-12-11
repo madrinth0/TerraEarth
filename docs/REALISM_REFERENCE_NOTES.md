@@ -29,6 +29,38 @@ This document records the visual and technical principles used while tuning proc
 - [Rustic stone interior](https://www.casafan.fr/news/ventilateurs-silencieux/ventilation-naturelle-maison-ancienne): exposed timber structure, mixed warm materials, practical furniture placement and daylight from actual openings.
 - [Weathered brick and plaster](https://www.gettyimages.com/): layered material history, chipped plaster, exposed brick, uneven colour and non-uniform wear.
 
+## Major landmark visual checks
+
+The destination catalogue currently exposes these named landmark groups, and the hero-city builder now has a dedicated Disneyland resort assembly rather than falling through to the generic city monument:
+
+- New York: Empire State Building, One World Trade Center, Chrysler Building, Statue of Liberty and Brooklyn Bridge.
+- San Francisco: Golden Gate Bridge, Transamerica Pyramid and Alcatraz.
+- Disneyland: Sleeping Beauty Castle, Space Mountain, Main Street, rides and resort kiosks.
+- Grand Canyon: stratified gorge, Colorado River and glass skywalk.
+- Rio: Corcovado summit, Christ the Redeemer, Sugarloaf and bay.
+- Reykjavik: Hallgrímskirkja, basalt cliffs, geothermal lagoon and ice.
+- London: The Shard, Gherkin, Big Ben, Tower Bridge and London Eye.
+- Paris: Eiffel Tower, Arc de Triomphe, Louvre pyramid and Seine crossings.
+- Swiss Alps: Matterhorn, alpine chalets, glacier lake and gondola.
+- Rome and Athens: Colosseum, Pantheon, Roman Forum and Acropolis/Parthenon.
+- Giza: Khufu, Khafre and Menkaure pyramids, Great Sphinx and plateau.
+- Dubai: Burj Khalifa, Burj Al Arab and waterfront.
+- Agra: Taj Mahal, minarets, gardens and sandstone gate.
+- Great Wall: winding wall, watchtowers and mountain ridge.
+- Tokyo: Tokyo Tower, Skytree, Shibuya and Mount Fuji.
+- Sydney: Opera House and Harbour Bridge.
+
+Visual references used for silhouette, proportion, context and street-level scale:
+- [Eiffel Tower and surrounding Paris landmarks — operator photo gallery](https://www.eiffeltowerparistours.com/gallery/)
+- [Paris architecture and street photography](https://sadghav.com/portfolio/travel-france/)
+- [London riverside skyline and landmarks](https://tourspilot.com/blog/things-to-do-in-london)
+- [Tokyo Tower and Mount Fuji city context](https://am.jpmorgan.com/es/en/asset-management/liq/insights/liquidity-insights/updates/boj-hitting-a-17-year-high/)
+- [Giza pyramid complex aerial context](https://newatlas.com/science/pyramids-egyptians-nile-river-branch/)
+- [Great Sphinx aerial context](https://arabic.cnn.com/travel/article/2025/07/17/sphinx-from-above-giza-egypt-photos)
+- [Paris landmarks from street level — 4K walking tour](https://www.youtube.com/watch?v=P9j2WqIP-AY)
+
+This is a coverage inventory, not a claim that every landmark has passed visual/runtime QA. Each named destination still needs a playable scene check for scale, terrain contact, collision, portal alignment and navigation.
+
 ## Destruction and simulation
 
 - [RBDLab: staged building collapse](https://www.youtube.com/watch?v=Fx-8uCiJIPQ): activate only the struck region first, preserve unaffected sections, and release chunks in controlled stages.
