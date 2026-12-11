@@ -2487,6 +2487,14 @@ export function createPlanetarySurface(
   const radar = new THREE.Mesh(new THREE.ConeGeometry(4, 2.5, 16, 1, true), metalMat);
   radar.position.set(22, 14, -55);
   radar.rotation.x = Math.PI * 0.35;
+  if (planetId === 'sun') {
+    // A photosphere is not a place for a glass habitat and metal landing pad.
+    pad.visible = false;
+    dome.visible = false;
+    coreLight.visible = false;
+    airlock.visible = false;
+    radar.visible = false;
+  }
   group.add(pad, dome, coreLight, airlock, radar);
 
   const createdTextures: THREE.Texture[] = [];
