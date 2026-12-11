@@ -59,6 +59,7 @@ export interface CosmicSystemHandle {
   group: THREE.Group;
   planets: SpacePlanetInfo[];
   universes: UniverseBubbleInfo[];
+  damagePlanetAt: (x: number, y: number, z: number, impactRadius: number, seed?: number) => boolean;
   update: (
     elapsed: number,
     cameraPos: THREE.Vector3,
@@ -1813,6 +1814,93 @@ export function createCosmicSystem(): CosmicSystemHandle {
 
   let lastHyperSectorKey = '';
 
+  const damagePlanetAt = (x: number, y: number, z: number, impactRadius: number, seed = Math.floor(Math.abs(x * 13 + y * 7 + z * 3))): boolean => {
+    const impactPoint = new THREE.Vector3(x, y, z);
+    const candidates: Array<{ mesh: THREE.Group; radius: number }> = planets.map((planet) => ({
+      mesh: planet.mesh,
+      radius: planet.radius,
+    }));
+    if (activeSystem) {
+      for (const planet of activeSystem.planets) {
+        candidates.push({ mesh: planet.mesh, radius: planet.radius });
+      }
+    }
+
+    let best: { mesh: THREE.Group; radius: number; distance: number } | null = null;
+    for (const candidate of candidates) {
+      candidate.mesh.updateWorldMatrix(true, false);
+      const center = new THREE.Vector3();
+      candidate.mesh.getWorldPosition(center);
+      const distance = center.distanceTo(impactPoint);
+      if (distance <= candidate.radius + Math.max(1, impactRadius) && (!best || distance < best.distance)) {
+        best = { ...candidate, distance };
+      }
+    }
+    if (!best) return false;
+
+    const localPoint = best.mesh.worldToLocal(impactPoint.clone());
+    const normal = localPoint.normalize();
+    const craterRadius = THREE.MathUtils.clamp(impactRadius * 1.85, 2.2, best.radius * 0.075);
+    const mark = new THREE.Group();
+    mark.name = 'PlanetImpactCrater';
+    mark.position.copy(normal).multiplyScalar(best.radius * 1.0015);
+    mark.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+
+    const disk = new THREE.Mesh(
+      new THREE.CircleGeometry(craterRadius * 0.82, 28),
+      new THREE.MeshStandardMaterial({
+        color: '#292b2d',
+        roughness: 1,
+        metalness: 0,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+      })
+    );
+    disk.position.z = 0.035;
+    mark.add(disk);
+
+    const rim = new THREE.Mesh(
+      new THREE.TorusGeometry(craterRadius * 0.88, Math.max(0.35, craterRadius * 0.095), 7, 32),
+      new THREE.MeshStandardMaterial({ color: '#77716a', roughness: 0.98, side: THREE.DoubleSide })
+    );
+    rim.position.z = 0.09;
+    rim.rotation.z = (seed % 628) / 100;
+    mark.add(rim);
+
+    const ejecta = new THREE.Mesh(
+      new THREE.RingGeometry(craterRadius * 1.02, craterRadius * 1.32, 32),
+      new THREE.MeshStandardMaterial({
+        color: '#8a8074',
+        roughness: 1,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+      })
+    );
+    ejecta.position.z = 0.025;
+    mark.add(ejecta);
+
+    const marks = (best.mesh.userData.planetImpactMarks as THREE.Group[] | undefined) ?? [];
+    marks.push(mark);
+    best.mesh.userData.planetImpactMarks = marks;
+    best.mesh.add(mark);
+    if (marks.length > 32) {
+      const oldest = marks.shift();
+      if (oldest) {
+        oldest.parent?.remove(oldest);
+        oldest.traverse((object) => {
+          const mesh = object as THREE.Mesh;
+          mesh.geometry?.dispose();
+          if (Array.isArray(mesh.material)) mesh.material.forEach((material) => material.dispose());
+          else mesh.material?.dispose();
+        });
+      }
+    }
+    return true;
+  };
+
   const repositionHyperCosmos = (camPos: THREE.Vector3) => {
     const sx0 = Math.round(camPos.x / SECTOR_SIZE);
     const sy0 = Math.round(camPos.y / SECTOR_SIZE);
@@ -2090,7 +2178,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
     });
   };
 
-  return { group, planets, universes, update, dispose };
+  return { group, planets, universes, update, damagePlanetAt, dispose };
 }
 
 /**
