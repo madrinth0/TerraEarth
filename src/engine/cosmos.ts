@@ -1164,7 +1164,7 @@ function buildProceduralStarSystem(
     const tex = createProceduralPlanetTexture(spec);
     createdTextures.push(tex);
     const body = new THREE.Mesh(
-      new THREE.SphereGeometry(pRadius, 34, 24),
+      new THREE.SphereGeometry(pRadius, 96, 64),
       new THREE.MeshStandardMaterial({
         map: tex,
         roughness: biome === 'cryo' || biome === 'oceanic' ? 0.32 : 0.74,
@@ -1177,6 +1177,8 @@ function buildProceduralStarSystem(
       new THREE.SphereGeometry(pRadius * 1.07, 28, 20),
       createAtmosphereShaderMaterial(pal.skyHorizon, 3.0, 0.92)
     );
+    body.userData.planetSurfaceBody = true;
+    body.userData.planetBaseRadius = pRadius;
     pGroup.add(body, atmo);
 
     // Independent rotating cloud layer on atmospheric worlds!
@@ -1526,7 +1528,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
     pg.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
 
     const body = new THREE.Mesh(
-      new THREE.SphereGeometry(spec.radius, 72, 48),
+      new THREE.SphereGeometry(spec.radius, 144, 96),
       new THREE.MeshStandardMaterial({
         map: tex,
         bumpMap: tex,
@@ -1540,6 +1542,8 @@ export function createCosmicSystem(): CosmicSystemHandle {
       new THREE.SphereGeometry(spec.radius * 1.055, 56, 40),
       createAtmosphereShaderMaterial(spec.accent, 3.6, 0.48)
     );
+    body.userData.planetSurfaceBody = true;
+    body.userData.planetBaseRadius = spec.radius;
     pg.add(body, halo);
 
     if (spec.clouds) {
@@ -1856,9 +1860,51 @@ export function createCosmicSystem(): CosmicSystemHandle {
     bestMesh.worldToLocal(_planetLocalHit);
     const normal = _planetLocalHit.normalize();
     const craterRadius = THREE.MathUtils.clamp(impactRadius * 1.85, 2.2, bestRadius * 0.075);
+
+    // Deform the actual planet surface, not just a floating decal. Planet bodies use
+    // impact-ready sphere tessellation; each impact pushes a bowl inward and raises
+    // an irregular ejecta rim. The operation is local to the hit hemisphere.
+    let surfaceBody: THREE.Mesh | null = null;
+    bestMesh.traverse((object) => {
+      if (!surfaceBody && (object as THREE.Mesh).isMesh && object.userData.planetSurfaceBody === true) {
+        surfaceBody = object as THREE.Mesh;
+      }
+    });
+    if (surfaceBody) {
+      const geometry = surfaceBody.geometry as THREE.BufferGeometry;
+      const positions = geometry.getAttribute('position') as THREE.BufferAttribute;
+      const baseRadius = (surfaceBody.userData.planetBaseRadius as number) || bestRadius;
+      const angularRadius = THREE.MathUtils.clamp(craterRadius / baseRadius, 0.002, 0.18);
+      const angularRadiusSq = angularRadius * angularRadius;
+      const craterDepth = THREE.MathUtils.clamp(craterRadius * 0.16, baseRadius * 0.00018, baseRadius * 0.012);
+      const rimWidth = angularRadius * 0.22;
+      for (let vertex = 0; vertex < positions.count; vertex++) {
+        const vx = positions.getX(vertex);
+        const vy = positions.getY(vertex);
+        const vz = positions.getZ(vertex);
+        const length = Math.hypot(vx, vy, vz);
+        if (length < 1e-5) continue;
+        const dot = THREE.MathUtils.clamp((vx * normal.x + vy * normal.y + vz * normal.z) / length, -1, 1);
+        const angle = Math.acos(dot);
+        if (angle > angularRadius * 1.28) continue;
+        const d = angle / angularRadius;
+        const bowl = Math.pow(Math.max(0, 1 - (d / 0.82) ** 2), 1.35);
+        const rim = Math.exp(-((angle - angularRadius * 0.94) ** 2) / Math.max(1e-8, 2 * rimWidth * rimWidth));
+        const roughness = 1 + Math.sin(vertex * 12.9898 + seed * 0.017) * 0.055;
+        const radialDelta = (-craterDepth * bowl + craterDepth * 0.22 * rim) * roughness;
+        const nextRadius = Math.max(baseRadius * 0.94, length + radialDelta);
+        positions.setXYZ(vertex, (vx / length) * nextRadius, (vy / length) * nextRadius, (vz / length) * nextRadius);
+      }
+      positions.needsUpdate = true;
+      geometry.computeVertexNormals();
+      geometry.computeBoundingSphere();
+      geometry.computeBoundingBox();
+      surfaceBody.userData.planetDamageRevision = ((surfaceBody.userData.planetDamageRevision as number) || 0) + 1;
+    }
+
     const mark = new THREE.Group();
     mark.name = 'PlanetImpactCrater';
-    mark.position.copy(normal).multiplyScalar(bestRadius * 1.0015);
+    mark.position.copy(normal).multiplyScalar(bestRadius - craterRadius * 0.105);
     mark.quaternion.setFromUnitVectors(_planetSurfaceAxis, normal);
 
     const disk = new THREE.Mesh(
@@ -1872,14 +1918,14 @@ export function createCosmicSystem(): CosmicSystemHandle {
         polygonOffsetFactor: -2,
       })
     );
-    disk.position.z = 0.035;
+    disk.position.z = -craterRadius * 0.018;
     mark.add(disk);
 
     const rim = new THREE.Mesh(
       new THREE.TorusGeometry(craterRadius * 0.88, Math.max(0.35, craterRadius * 0.095), 7, 32),
       new THREE.MeshStandardMaterial({ color: '#77716a', roughness: 0.98, side: THREE.DoubleSide })
     );
-    rim.position.z = 0.09;
+    rim.position.z = craterRadius * 0.045;
     rim.rotation.z = (seed % 628) / 100;
     mark.add(rim);
 
@@ -1894,7 +1940,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
         depthWrite: false,
       })
     );
-    ejecta.position.z = 0.025;
+    ejecta.position.z = craterRadius * 0.015;
     mark.add(ejecta);
 
     const marks = (bestMesh.userData.planetImpactMarks as THREE.Group[] | undefined) ?? [];
