@@ -747,7 +747,7 @@ function detectSpecializedVenueTheme(label?: string): SpecializedVenueTheme {
     return 'desert-hut';
   }
   if (l.includes('ikea')) return 'ikea';
-  if (l.includes('apple') && (l.includes('store') || l.includes('genius'))) return 'apple-store';
+  if (l.includes('apple') && (l.includes('store') || l.includes('shop') || l.includes('genius') || l.includes('flagship'))) return 'apple-store';
   if (l.includes('tesco') || l.includes('costco') || l.includes('wholesale') || l.includes('superstore')) return 'supermarket';
   if (l.includes('starbucks') || l.includes('roastery')) return 'coffee-chain';
   if (l.includes('mcdonald') || l.includes('burger king') || l.includes('wendy') || l.includes('kfc') || l.includes('taco bell') || l.includes('five guys') || l.includes('fast food') || l.includes('drive thru')) return 'fast-food';
