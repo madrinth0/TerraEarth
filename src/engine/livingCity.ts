@@ -632,11 +632,28 @@ function buildPedestrianGeometries() {
   const watchDial = new THREE.CylinderGeometry(0.026, 0.026, 0.018, 8);
   watchDial.rotateZ(Math.PI / 2);
   watchDial.translate(-0.038, -0.495, 0.024);
-  const handL = new THREE.SphereGeometry(0.04, 6, 6);
-  handL.translate(0, -0.55, 0.026);
-  const armLParts = [upperArmL, foreArmL, cuffL, watchBand, watchDial, handL];
+  const armLParts = [upperArmL, foreArmL, cuffL, watchBand, watchDial];
   const armL = safeMergeGeometries(armLParts);
   armLParts.forEach((p) => p.dispose());
+
+  // Hands use the pedestrian's skin material rather than inheriting their sleeve colour.
+  const handLParts: THREE.BufferGeometry[] = [];
+  const palmL = new THREE.SphereGeometry(0.041, 9, 7);
+  palmL.scale(0.84, 1.0, 0.78);
+  palmL.translate(0, -0.55, 0.026);
+  handLParts.push(palmL);
+  for (let finger = 0; finger < 4; finger++) {
+    const fx = -0.024 + finger * 0.016;
+    const digit = new THREE.CylinderGeometry(0.009, 0.010, 0.075, 7);
+    digit.translate(fx, -0.605, 0.045);
+    handLParts.push(digit);
+  }
+  const thumbL = new THREE.CylinderGeometry(0.010, 0.012, 0.062, 7);
+  thumbL.rotateZ(-0.68);
+  thumbL.translate(-0.045, -0.568, 0.028);
+  handLParts.push(thumbL);
+  const handL = safeMergeGeometries(handLParts);
+  handLParts.forEach((part) => part.dispose());
 
   // Right arm with sleeve cuff
   const upperArmR = new THREE.CylinderGeometry(0.056, 0.047, 0.29, 8);
@@ -645,11 +662,26 @@ function buildPedestrianGeometries() {
   foreArmR.translate(0, -0.395, 0.016);
   const cuffR = new THREE.CylinderGeometry(0.044, 0.044, 0.045, 8);
   cuffR.translate(0, -0.455, 0.02);
-  const handR = new THREE.SphereGeometry(0.04, 6, 6);
-  handR.translate(0, -0.55, 0.026);
-  const armRParts = [upperArmR, foreArmR, cuffR, handR];
+  const armRParts = [upperArmR, foreArmR, cuffR];
   const armR = safeMergeGeometries(armRParts);
   armRParts.forEach((p) => p.dispose());
+  const handRParts: THREE.BufferGeometry[] = [];
+  const palmR = new THREE.SphereGeometry(0.041, 9, 7);
+  palmR.scale(0.84, 1.0, 0.78);
+  palmR.translate(0, -0.55, 0.026);
+  handRParts.push(palmR);
+  for (let finger = 0; finger < 4; finger++) {
+    const fx = -0.024 + finger * 0.016;
+    const digit = new THREE.CylinderGeometry(0.009, 0.010, 0.075, 7);
+    digit.translate(fx, -0.605, 0.045);
+    handRParts.push(digit);
+  }
+  const thumbR = new THREE.CylinderGeometry(0.010, 0.012, 0.062, 7);
+  thumbR.rotateZ(0.68);
+  thumbR.translate(0.045, -0.568, 0.028);
+  handRParts.push(thumbR);
+  const handR = safeMergeGeometries(handRParts);
+  handRParts.forEach((part) => part.dispose());
 
   // Trouser leg (thigh + shin + hem cuff)
   const thigh = new THREE.CylinderGeometry(0.078, 0.062, 0.34, 8);
@@ -689,7 +721,7 @@ function buildPedestrianGeometries() {
   const hat = safeMergeGeometries(hatParts);
   hatParts.forEach((p) => p.dispose());
 
-  return { torso, head, eyes, faceDetails, hair, armL, armR, leg, shoe, hat };
+  return { torso, head, eyes, faceDetails, hair, armL, armR, handL, handR, leg, shoe, hat };
 }
 
 /**
@@ -1291,6 +1323,11 @@ export function createLivingCity(
   const armRInst = new THREE.InstancedMesh(pedGeos.armR, armMat, Math.max(1, pedN));
   armLInst.frustumCulled = false;
   armRInst.frustumCulled = false;
+  const skinMat = new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0.01 });
+  const handLInst = new THREE.InstancedMesh(pedGeos.handL, skinMat, Math.max(1, pedN));
+  const handRInst = new THREE.InstancedMesh(pedGeos.handR, skinMat, Math.max(1, pedN));
+  handLInst.frustumCulled = false;
+  handRInst.frustumCulled = false;
 
   const legMat = new THREE.MeshStandardMaterial({ roughness: 0.84, metalness: 0.04 });
   const legLInst = new THREE.InstancedMesh(pedGeos.leg, legMat, Math.max(1, pedN));
@@ -1368,6 +1405,8 @@ export function createLivingCity(
 
     tmpCol.set(skinColors[Math.floor(rand() * skinColors.length)]);
     headInst.setColorAt(i, tmpCol);
+    handLInst.setColorAt(i, tmpCol);
+    handRInst.setColorAt(i, tmpCol);
 
     tmpCol.set(hairColors[Math.floor(rand() * hairColors.length)]);
     hairInst.setColorAt(i, tmpCol);
@@ -1381,6 +1420,8 @@ export function createLivingCity(
     torsoInst,
     armLInst,
     armRInst,
+    handLInst,
+    handRInst,
     legLInst,
     legRInst,
     shoeLInst,
@@ -1406,6 +1447,8 @@ export function createLivingCity(
       hatInst,
       armLInst,
       armRInst,
+      handLInst,
+      handRInst,
       legLInst,
       legRInst,
       shoeLInst,
@@ -2284,6 +2327,8 @@ export function createLivingCity(
         hatInst.setMatrixAt(i, zeroMat);
         armLInst.setMatrixAt(i, zeroMat);
         armRInst.setMatrixAt(i, zeroMat);
+        handLInst.setMatrixAt(i, zeroMat);
+        handRInst.setMatrixAt(i, zeroMat);
         legLInst.setMatrixAt(i, zeroMat);
         legRInst.setMatrixAt(i, zeroMat);
         shoeLInst.setMatrixAt(i, zeroMat);
@@ -2511,12 +2556,14 @@ export function createLivingCity(
       dummy.scale.setScalar(s);
       dummy.updateMatrix();
       armLInst.setMatrixAt(i, dummy.matrix);
+      handLInst.setMatrixAt(i, dummy.matrix);
 
       dummy.position.set(x + cosY * shoulderOff, y0 + 1.3 * s, z - sinY * shoulderOff);
       dummy.rotation.set(armRPitch, yaw, armRRoll, 'YXZ');
       dummy.scale.setScalar(s);
       dummy.updateMatrix();
       armRInst.setMatrixAt(i, dummy.matrix);
+      handRInst.setMatrixAt(i, dummy.matrix);
 
       const hipOff = 0.115 * s;
       dummy.position.set(x - cosY * hipOff, y0 + 0.73 * s, z + sinY * hipOff);
@@ -2573,6 +2620,8 @@ export function createLivingCity(
       hatInst.instanceMatrix.needsUpdate = true;
       armLInst.instanceMatrix.needsUpdate = true;
       armRInst.instanceMatrix.needsUpdate = true;
+      handLInst.instanceMatrix.needsUpdate = true;
+      handRInst.instanceMatrix.needsUpdate = true;
       legLInst.instanceMatrix.needsUpdate = true;
       legRInst.instanceMatrix.needsUpdate = true;
       shoeLInst.instanceMatrix.needsUpdate = true;
@@ -2667,6 +2716,8 @@ export function createLivingCity(
     pedGeos.hat.dispose();
     pedGeos.armL.dispose();
     pedGeos.armR.dispose();
+    pedGeos.handL.dispose();
+    pedGeos.handR.dispose();
     pedGeos.leg.dispose();
     pedGeos.shoe.dispose();
     torsoMat.dispose();
@@ -2676,6 +2727,7 @@ export function createLivingCity(
     hairMat.dispose();
     hatMat.dispose();
     armMat.dispose();
+    skinMat.dispose();
     legMat.dispose();
     shoeMat.dispose();
     moodGeo.dispose();
@@ -2780,6 +2832,8 @@ export function createLivingCity(
     hatInst.setMatrixAt(bestIdx, zeroMat);
     armLInst.setMatrixAt(bestIdx, zeroMat);
     armRInst.setMatrixAt(bestIdx, zeroMat);
+    handLInst.setMatrixAt(bestIdx, zeroMat);
+    handRInst.setMatrixAt(bestIdx, zeroMat);
     legLInst.setMatrixAt(bestIdx, zeroMat);
     legRInst.setMatrixAt(bestIdx, zeroMat);
     shoeLInst.setMatrixAt(bestIdx, zeroMat);
@@ -2791,6 +2845,8 @@ export function createLivingCity(
     hatInst.instanceMatrix.needsUpdate = true;
     armLInst.instanceMatrix.needsUpdate = true;
     armRInst.instanceMatrix.needsUpdate = true;
+    handLInst.instanceMatrix.needsUpdate = true;
+    handRInst.instanceMatrix.needsUpdate = true;
     legLInst.instanceMatrix.needsUpdate = true;
     legRInst.instanceMatrix.needsUpdate = true;
     shoeLInst.instanceMatrix.needsUpdate = true;
