@@ -743,6 +743,7 @@ type SpecializedVenueTheme =
   | 'hotel'
   | 'bank'
   | 'office'
+  | 'arcade'
   | 'desert-hut'
   | null;
 
@@ -788,6 +789,7 @@ function detectSpecializedVenueTheme(label?: string): SpecializedVenueTheme {
   if (l.includes('hotel') || l.includes('resort') || l.includes('inn')) return 'hotel';
   if (l.includes('bank') || l.includes('credit union')) return 'bank';
   if (l.includes('office') || l.includes('headquarters') || l.includes('hq') || l.includes('business centre') || l.includes('business center')) return 'office';
+  if (l.includes('arcade') || l.includes('gaming lounge') || l.includes('video games')) return 'arcade';
   return null;
 }
 
@@ -837,7 +839,8 @@ function buildProceduralUniqueInterior(
     venueTheme === 'school' ||
     venueTheme === 'hotel' ||
     venueTheme === 'bank' ||
-    venueTheme === 'office';
+    venueTheme === 'office' ||
+    venueTheme === 'arcade';
   const isMonumentLandmark =
     type === 'pyramid' || type === 'temple' || type === 'observatory' || type === 'museum' || type === 'library';
   // Activate full geographic procedural style generator for ALL non-chain, non-monument buildings (and any desert-hut portal)!
@@ -873,7 +876,7 @@ function buildProceduralUniqueInterior(
     : venueTheme === 'cinema' || venueTheme === 'petrol' || venueTheme === 'apple-store' ||
       venueTheme === 'electronics' || venueTheme === 'apparel' || venueTheme === 'bookstore' ||
       venueTheme === 'pharmacy' || venueTheme === 'convenience' || venueTheme === 'hardware' ||
-      venueTheme === 'auto-showroom' || venueTheme === 'transit-hub' || venueTheme === 'market' || venueTheme === 'bank'
+      venueTheme === 'auto-showroom' || venueTheme === 'transit-hub' || venueTheme === 'market' || venueTheme === 'bank' || venueTheme === 'arcade'
       ? 1
       : type === 'office' || venueTheme === 'mall' || venueTheme === 'department-store' ||
         venueTheme === 'ikea' || venueTheme === 'hospital' || venueTheme === 'school' ||
@@ -893,7 +896,7 @@ function buildProceduralUniqueInterior(
     hardware: [96, 72], 'auto-showroom': [92, 64],
     'transit-hub': [116, 72], market: [58, 42],
     hospital: [118, 86], school: [96, 72], hotel: [104, 82],
-    bank: [46, 34], office: [124, 88], 'desert-hut': [18, 14],
+    bank: [46, 34], office: [124, 88], arcade: [56, 38], 'desert-hut': [18, 14],
   };
   const W = venueTheme
     ? venueFootprint[venueTheme][0]
@@ -1033,6 +1036,11 @@ function buildProceduralUniqueInterior(
     wallMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#d6dce1', roughness: 0.62, metalness: 0.18 });
     accentWallMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#475569', roughness: 0.7 });
     accentHex = '#f59e0b';
+  } else if (venueTheme === 'arcade') {
+    floorMat = new THREE.MeshStandardMaterial({ map: textures.tileFloor, color: '#202334', roughness: 0.38 });
+    wallMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#24283b', roughness: 0.72 });
+    accentWallMat = new THREE.MeshStandardMaterial({ map: textures.metal, color: '#172033', roughness: 0.28, metalness: 0.42 });
+    accentHex = '#ec4899';
   } else if (venueTheme === 'hospital' || venueTheme === 'school' || venueTheme === 'hotel' || venueTheme === 'bank' || venueTheme === 'office') {
     floorMat = new THREE.MeshStandardMaterial({ map: textures.tileFloor, color: venueTheme === 'hospital' ? '#e5eeeb' : '#d9dfe5', roughness: 0.36 });
     wallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: venueTheme === 'hotel' ? '#e6d8c7' : '#edf0f2', roughness: 0.78 });
@@ -1787,6 +1795,51 @@ function buildProceduralUniqueInterior(
     allFans.push(...cooler.fans);
   }
   // ==================== PROCEDURAL ARCHETYPE INTERIORS (FULLY VARIED PER SEED!) ====================
+  else if (venueTheme === 'arcade') {
+    // Full-size arcade floor: cabinet rows, glowing screens, racing pods and a prize counter.
+    const cabinetMat = new THREE.MeshStandardMaterial({ color: '#30394a', roughness: 0.32, metalness: 0.52 });
+    const screenMat = new THREE.MeshStandardMaterial({ color: '#1d4ed8', emissive: '#2563eb', emissiveIntensity: 1.2, roughness: 0.2 });
+    const neonMats = ['#ec4899', '#22d3ee', '#a78bfa', '#f59e0b'].map(
+      (color) => new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.7, roughness: 0.28 })
+    );
+    const cabinetGeo = new THREE.BoxGeometry(1.15, 2.0, 0.9);
+    const screenGeo = new THREE.BoxGeometry(0.88, 0.58, 0.07);
+    const cabinets = new THREE.InstancedMesh(cabinetGeo, cabinetMat, 32);
+    const screens = new THREE.InstancedMesh(screenGeo, screenMat, 32);
+    const dummy = new THREE.Object3D();
+    let index = 0;
+    for (let row = 0; row < 2; row++) {
+      for (let col = 0; col < 8; col++) {
+        const x = -W * 0.36 + col * (W * 0.72 / 7);
+        const z = -D * 0.28 + row * D * 0.5;
+        dummy.position.set(x, 1.0, z);
+        dummy.rotation.y = row === 0 ? 0 : Math.PI;
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        cabinets.setMatrixAt(index, dummy.matrix);
+        dummy.position.set(x, 1.65, z + (row === 0 ? 0.49 : -0.49));
+        dummy.updateMatrix();
+        screens.setMatrixAt(index, dummy.matrix);
+        screens.setColorAt(index, new THREE.Color(neonMats[index % neonMats.length].color));
+        index++;
+      }
+    }
+    cabinets.count = index;
+    screens.count = index;
+    cabinets.instanceMatrix.needsUpdate = true;
+    screens.instanceMatrix.needsUpdate = true;
+    if (screens.instanceColor) screens.instanceColor.needsUpdate = true;
+    group.add(cabinets, screens);
+    const prizeCounter = new THREE.Mesh(new THREE.BoxGeometry(W * 0.38, 1.25, 2.0), cabinetMat);
+    prizeCounter.position.set(mainCenterX, 0.62, D * 0.40);
+    group.add(prizeCounter);
+    for (let i = 0; i < 3; i++) {
+      const racingPod = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.25, 3.2), neonMats[i]);
+      racingPod.position.set(-W * 0.22 + i * W * 0.22, 0.62, 0);
+      group.add(racingPod);
+    }
+    spawnNpc(mainCenterX, 0, D * 0.32, Math.PI, false, 'talk', '#ec4899');
+  }
   else if (
     venueTheme === 'hospital' || venueTheme === 'school' || venueTheme === 'hotel' ||
     venueTheme === 'bank' || venueTheme === 'office'
