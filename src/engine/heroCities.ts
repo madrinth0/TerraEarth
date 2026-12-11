@@ -2263,7 +2263,7 @@ function populateExpandedUrbanDistrict(
   let wPlaced = 0;
   let attempts = 0;
   const acceptedBuildingFootprints: Array<{ x: number; z: number; halfW: number; halfD: number }> = [];
-  const facadeSpecs: Array<{ x: number; z: number; width: number; depth: number; y: number; height: number; rotation: number; floorStep: number; seed: number }> = [];
+  const facadeSpecs: Array<{ x: number; z: number; width: number; depth: number; y: number; height: number; rotation: number; floorStep: number; seed: number; kind: 'residential' | 'tower' | 'warehouse' }> = [];
   const footprintBlocked = (x: number, z: number, width: number, depth: number): boolean =>
     acceptedBuildingFootprints.some((f) => Math.abs(x - f.x) < width * 0.5 + f.halfW + 7 && Math.abs(z - f.z) < depth * 0.5 + f.halfD + 7);
 
@@ -2335,7 +2335,7 @@ function populateExpandedUrbanDistrict(
       dummy.updateMatrix();
       warehouseInst.setMatrixAt(wPlaced++, dummy.matrix);
       activeBuildingCollector?.push({ x, z, width: ww, depth: wd, height: wh, rotation: rotY, kind: 'warehouse' });
-      facadeSpecs.push({ x, z, width: ww, depth: wd, y: 1.4, height: wh, rotation: rotY, floorStep: 3.8, seed: config.seed + wPlaced * 17 });
+      facadeSpecs.push({ x, z, width: ww, depth: wd, y: 1.4, height: wh, rotation: rotY, floorStep: 3.8, seed: config.seed + wPlaced * 17, kind: 'warehouse' });
       continue;
     }
 
@@ -2353,7 +2353,7 @@ function populateExpandedUrbanDistrict(
       col.set('#b87058').offsetHSL((rand() - 0.5) * 0.05, 0, (rand() - 0.5) * 0.14);
       brickInst.setColorAt(bPlaced, col);
       activeBuildingCollector?.push({ x, z, width: bw, depth: bd, height: bh, rotation: rotY, kind: 'residential' });
-      facadeSpecs.push({ x, z, width: bw, depth: bd, y: 1.2, height: bh, rotation: rotY, floorStep: 3.2, seed: config.seed + bPlaced * 23 });
+      facadeSpecs.push({ x, z, width: bw, depth: bd, y: 1.2, height: bh, rotation: rotY, floorStep: 3.2, seed: config.seed + bPlaced * 23, kind: 'residential' });
 
       // Register enterable townhouses, cafés, shops & libraries directly on real city blocks!
       if (config.outPortals && config.outPortals.length < 36 && bPlaced % 4 === 0) {
@@ -2441,7 +2441,7 @@ function populateExpandedUrbanDistrict(
       rotation: rotY,
       kind: roofY > 42 ? 'tower' : 'commercial',
     });
-    facadeSpecs.push({ x, z, width: env.shaftW, depth: env.shaftD, y: env.podiumH + 1.4, height: env.shaftH, rotation: rotY, floorStep: 4.2, seed: config.seed + tPlaced * 31 });
+    facadeSpecs.push({ x, z, width: env.shaftW, depth: env.shaftD, y: env.podiumH + 1.4, height: env.shaftH, rotation: rotY, floorStep: 4.2, seed: config.seed + tPlaced * 31, kind: 'tower' });
 
     // Register enterable skyscraper lobbies, sky penthouses, offices, museums & cafés!
     if (config.outPortals && config.outPortals.length < 36 && tPlaced % 14 === 2) {
@@ -2473,6 +2473,28 @@ function populateExpandedUrbanDistrict(
   const maxFacadeWindows = 26000;
   const windowGeo = new THREE.BoxGeometry(1, 1, 0.16);
   const frameGeo = new THREE.BoxGeometry(1.18, 1.32, 0.22);
+  const mullionGeo = new THREE.BoxGeometry(0.045, 1.82, 0.19);
+  const balconyParts: THREE.BufferGeometry[] = [];
+  const balconySlab = new THREE.BoxGeometry(1.9, 0.12, 0.78);
+  balconySlab.translate(0, -0.82, 0.18);
+  balconyParts.push(balconySlab);
+  const balconyTopRail = new THREE.BoxGeometry(1.9, 0.055, 0.055);
+  balconyTopRail.translate(0, -0.10, 0.53);
+  balconyParts.push(balconyTopRail);
+  for (let bx = -0.86; bx <= 0.87; bx += 0.22) {
+    const baluster = new THREE.BoxGeometry(0.035, 0.70, 0.035);
+    baluster.translate(bx, -0.46, 0.53);
+    balconyParts.push(baluster);
+  }
+  for (const side of [-1, 1]) {
+    const sideRail = new THREE.BoxGeometry(0.055, 0.055, 0.72);
+    sideRail.translate(side * 0.92, -0.10, 0.18);
+    const sidePost = new THREE.BoxGeometry(0.04, 0.70, 0.04);
+    sidePost.translate(side * 0.92, -0.46, 0.18);
+    balconyParts.push(sideRail, sidePost);
+  }
+  const balconyGeo = safeMergeGeometries(balconyParts);
+  balconyParts.forEach((part) => part.dispose());
   const windowMat = new THREE.MeshPhysicalMaterial({
     color: '#8eabc0', roughness: 0.19, metalness: 0.58,
     clearcoat: 0.85, clearcoatRoughness: 0.16,
@@ -2481,11 +2503,21 @@ function populateExpandedUrbanDistrict(
   const frameMat = new THREE.MeshStandardMaterial({ color: '#69727d', roughness: 0.72, metalness: 0.28, map: textures.concrete, normalMap: textures.concreteNormal });
   const windowInst = new THREE.InstancedMesh(windowGeo, windowMat, maxFacadeWindows);
   const frameInst = new THREE.InstancedMesh(frameGeo, frameMat, maxFacadeWindows);
+  const mullionMat = new THREE.MeshStandardMaterial({ color: '#526170', roughness: 0.38, metalness: 0.76 });
+  const mullionInst = new THREE.InstancedMesh(mullionGeo, mullionMat, maxFacadeWindows);
+  const balconyMat = new THREE.MeshStandardMaterial({ color: '#87939d', roughness: 0.48, metalness: 0.66 });
+  const balconyInst = new THREE.InstancedMesh(balconyGeo, balconyMat, 1800);
   windowInst.name = 'RevampedFacadeGlazing';
   frameInst.name = 'RevampedFacadeStoneFrames';
+  mullionInst.name = 'FacadeVerticalMullions';
+  balconyInst.name = 'ResidentialProjectingBalconies';
   windowInst.castShadow = false; windowInst.receiveShadow = true;
   frameInst.castShadow = true; frameInst.receiveShadow = true;
+  mullionInst.castShadow = true; mullionInst.receiveShadow = true;
+  balconyInst.castShadow = true; balconyInst.receiveShadow = true;
   const facadeDummy = new THREE.Object3D();
+  const balconyDummy = new THREE.Object3D();
+  let balconyCount = 0;
   const facadeColor = new THREE.Color();
   let facadeCount = 0;
   for (const spec of facadeSpecs) {
@@ -2520,6 +2552,25 @@ function populateExpandedUrbanDistrict(
           facadeDummy.scale.set(width, height, 1);
           facadeDummy.updateMatrix();
           frameInst.setMatrixAt(facadeCount, facadeDummy.matrix);
+          facadeDummy.position.set(wx, wy, wz);
+          facadeDummy.rotation.set(0, faceYaw, 0);
+          facadeDummy.scale.set(1, 1, 1);
+          facadeDummy.updateMatrix();
+          mullionInst.setMatrixAt(facadeCount, facadeDummy.matrix);
+
+          // Residential street fronts gain real projecting balconies, not painted-on window grids.
+          if (spec.kind === 'residential' && sideIndex === 0 && row % 2 === 0 && colIndex % 2 === 0 && balconyCount < 1800) {
+            balconyDummy.position.set(
+              wx + Math.sin(faceYaw) * 0.38,
+              wy,
+              wz + Math.cos(faceYaw) * 0.38
+            );
+            balconyDummy.rotation.set(0, faceYaw, 0);
+            balconyDummy.scale.set(Math.min(1, width / 1.55), 1, 1);
+            balconyDummy.updateMatrix();
+            balconyInst.setMatrixAt(balconyCount++, balconyDummy.matrix);
+          }
+
           const lit = ((spec.seed + row * 13 + colIndex * 7 + sideIndex * 5) % 19) < 3;
           facadeColor.set(lit ? '#e8c98b' : (row % 3 === 0 ? '#7793a8' : '#526f86'));
           facadeColor.offsetHSL(0, 0, (((spec.seed + colIndex * 3) % 7) - 3) * 0.012);
@@ -2531,11 +2582,19 @@ function populateExpandedUrbanDistrict(
   }
   windowInst.count = facadeCount;
   frameInst.count = facadeCount;
+  mullionInst.count = facadeCount;
+  balconyInst.count = balconyCount;
   windowInst.instanceMatrix.needsUpdate = true;
   frameInst.instanceMatrix.needsUpdate = true;
+  mullionInst.instanceMatrix.needsUpdate = true;
+  balconyInst.instanceMatrix.needsUpdate = true;
   if (windowInst.instanceColor) windowInst.instanceColor.needsUpdate = true;
-  windowInst.computeBoundingSphere(); frameInst.computeBoundingSphere();
-  if (facadeCount > 0) parent.add(frameInst, windowInst);
+  windowInst.computeBoundingSphere();
+  frameInst.computeBoundingSphere();
+  mullionInst.computeBoundingSphere();
+  balconyInst.computeBoundingSphere();
+  if (facadeCount > 0) parent.add(frameInst, mullionInst, windowInst);
+  if (balconyCount > 0) parent.add(balconyInst);
 
     podiumInst.count = tPlaced;
   shaftVariants.forEach((mesh, index) => { mesh.count = shaftVariantCounts[index]; });
