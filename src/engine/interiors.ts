@@ -393,9 +393,19 @@ function createAnimatedPerson(opts: {
     armGroup.position.set(x, baseY + 0.52, 0);
     const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.048, 0.44, 8), shirtMat);
     sleeve.position.y = -0.22;
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.046, 6, 5), skinMat);
-    hand.position.y = -0.46;
-    armGroup.add(sleeve, hand);
+    const palm = new THREE.Mesh(new THREE.SphereGeometry(0.046, 9, 7), skinMat);
+    palm.scale.set(0.84, 1.0, 0.82);
+    palm.position.set(0, -0.46, 0.01);
+    armGroup.add(sleeve, palm);
+    for (let finger = 0; finger < 4; finger++) {
+      const digit = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.010, 0.072, 7), skinMat);
+      digit.position.set(-0.024 + finger * 0.016, -0.525, 0.025);
+      armGroup.add(digit);
+    }
+    const thumb = new THREE.Mesh(new THREE.CylinderGeometry(0.010, 0.012, 0.06, 7), skinMat);
+    thumb.rotation.z = x < 0 ? -0.68 : 0.68;
+    thumb.position.set(x < 0 ? -0.045 : 0.045, -0.49, 0.005);
+    armGroup.add(thumb);
     return armGroup;
   };
   const leftArm = makeArm(-0.27);
