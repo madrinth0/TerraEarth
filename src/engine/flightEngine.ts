@@ -2179,7 +2179,7 @@ export class TerraFlightEngine {
     this.camera.getWorldDirection(this._forward);
     this._right.crossVectors(this._forward, this._up).normalize();
     const isPlanet = kind === 'planet';
-    const distance = isPlanet ? 520 : 24;
+    const distance = isPlanet ? 108 : 24;
     const x = this.flightRig.position.x + this._forward.x * distance + this._right.x * lateralOffset;
     const y = isPlanet
       ? this.flightRig.position.y + this._forward.y * distance
