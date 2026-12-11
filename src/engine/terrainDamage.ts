@@ -43,10 +43,50 @@ export function createTerrainCrater(
   const root = new THREE.Group();
   root.name = 'PersistentTerrainImpact';
   root.position.set(x, baseY, z);
-  // The actual depression is applied to the shared terrain heightfield. This
-  // separate mesh is only the raised, rocky ejecta lip, avoiding a fake bowl
-  // floating above an unchanged terrain surface.
-  const rimGeo = new THREE.TorusGeometry(safeRadius * 0.91, Math.max(0.22, safeRadius * 0.025), 7, 72);
+  const segments = 56;
+  const rings = 9;
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+  for (let ring = 0; ring <= rings; ring++) {
+    const t = ring / rings;
+    for (let i = 0; i <= segments; i++) {
+      const angle = (i / segments) * Math.PI * 2;
+      const noise = 1 + Math.sin(angle * 5 + seed) * 0.035 + Math.sin(angle * 11 - seed * 0.7) * 0.018;
+      const r = safeRadius * t * noise;
+      const normalized = t;
+      const bowl = -safeDepth * Math.pow(Math.max(0, 1 - (normalized / 0.86) ** 2), 1.45);
+      const lip = safeDepth * 0.19 * Math.exp(-((normalized - 0.91) ** 2) / 0.012);
+      positions.push(Math.cos(angle) * r, bowl + lip + 0.035, Math.sin(angle) * r);
+      const shade = THREE.MathUtils.clamp(0.22 + normalized * 0.28 + Math.sin(angle * 7 + seed) * 0.025, 0.12, 0.58);
+      colors.push(shade * 0.82, shade * 0.72, shade * 0.58);
+      if (ring < rings && i < segments) {
+        const a = ring * (segments + 1) + i;
+        const b = a + segments + 1;
+        indices.push(a, b, a + 1, b, b + 1, a + 1);
+      }
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const material = new THREE.MeshStandardMaterial({
+    color: '#8a7460',
+    vertexColors: true,
+    roughness: 0.98,
+    metalness: 0,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+  });
+  const bowlMesh = new THREE.Mesh(geometry, material);
+  bowlMesh.receiveShadow = true;
+  bowlMesh.castShadow = false;
+  root.add(bowlMesh);
+
+  const rimGeo = new THREE.TorusGeometry(safeRadius * 0.91, Math.max(0.22, safeRadius * 0.025), 6, 64);
   const rimMat = new THREE.MeshStandardMaterial({ color: '#76624f', roughness: 1 });
   const rim = new THREE.Mesh(rimGeo, rimMat);
   rim.rotation.x = Math.PI / 2;
