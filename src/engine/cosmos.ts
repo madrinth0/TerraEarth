@@ -1867,7 +1867,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
     const y = Math.max(0, cameraPos.y);
     const spaceDistance = cameraPos.length();
     const scaleState = resolveCosmicScale(playerScale ?? 1);
-    const scale = Math.max(1, playerScale ?? 1);
+    const scale = THREE.MathUtils.clamp(Number.isFinite(playerScale) ? (playerScale as number) : 1, 0.15, 35);
     // Atmospheric fade is altitude-based; cosmic navigation uses full XYZ distance.
     // Once in orbit, sideways travel reaches the same hierarchy as vertical travel.
     // Smooth logarithmic altitude curve from 0m ground -> 50,000m+ space (zero hard skybox swaps!)
@@ -1877,14 +1877,16 @@ export function createCosmicSystem(): CosmicSystemHandle {
         ? THREE.MathUtils.clamp(Math.pow(THREE.MathUtils.clamp(logAlt, 0, 1), 1.35), 0, 1)
         : THREE.MathUtils.clamp(Math.pow(THREE.MathUtils.clamp(logAlt, 0, 1), 1.45), 0, 1);
 
-    group.visible = y > 650 || spaceDistance > 650 || landedPlanet !== 'earth' || scale >= 1.5;
+    group.visible = true;
     starField.position.copy(cameraPos);
     nebulaGroup.rotation.y = elapsed * 0.00018;
     nebulaGroup.rotation.x = Math.sin(elapsed * 0.00007) * 0.012;
     starMat.opacity = Math.max(THREE.MathUtils.smoothstep(y, 650, 3800), THREE.MathUtils.smoothstep(spaceDistance, 650, 3800), THREE.MathUtils.smoothstep(scale, 3, 8)) * 0.94;
 
     // Match the atmosphere's solar-disk fade and the flight engine's space transition.
-    const showOrbitalSpace = y > 1800 || spaceDistance > 1800 || landedPlanet !== 'earth' || scale >= 1.5;
+    // The solar-system layer is the base navigation realm. Altitude changes atmosphere only;
+    // choosing a larger player scale explicitly unlocks galaxies and universes below.
+    const showOrbitalSpace = scaleState.layer >= 1 || landedPlanet !== 'earth';
     const showGalaxies = scaleState.showGalaxies;
     const showMultiverse = scaleState.showUniverses;
 
