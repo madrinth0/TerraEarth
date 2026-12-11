@@ -3265,12 +3265,47 @@ export function buildHeroCity(
     const arc = createArcDeTriomphe(textures);
     arc.position.set(-215, 0, -275);
     arc.rotation.y = 0.4;
-    const louvre = new THREE.Mesh(
-      new THREE.ConeGeometry(34, 28, 4),
-      new THREE.MeshPhysicalMaterial({ color: '#bfe0ff', roughness: 0.08, metalness: 0.4, clearcoat: 1 })
+    // The Louvre entrance is a transparent square glass pyramid, not a solid cone.
+    // Its 21m footprint and 21m apex preserve the real human-scale relationship
+    // with the surrounding palace courtyard.
+    const louvre = new THREE.Group();
+    const louvreGlass = new THREE.MeshPhysicalMaterial({
+      color: '#bfe0ff', roughness: 0.08, metalness: 0.12,
+      transparent: true, opacity: 0.48, transmission: 0.62,
+      thickness: 0.08, clearcoat: 1, side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const louvreFrame = new THREE.MeshStandardMaterial({
+      color: '#7d8992', roughness: 0.28, metalness: 0.82,
+    });
+    const halfBase = 10.8;
+    const apex = new THREE.Vector3(0, 21.6, 0);
+    const corners = [
+      new THREE.Vector3(-halfBase, 0, -halfBase),
+      new THREE.Vector3(halfBase, 0, -halfBase),
+      new THREE.Vector3(halfBase, 0, halfBase),
+      new THREE.Vector3(-halfBase, 0, halfBase),
+    ];
+    for (let side = 0; side < 4; side++) {
+      const a = corners[side];
+      const b = corners[(side + 1) % 4];
+      const panelGeo = new THREE.BufferGeometry();
+      panelGeo.setAttribute('position', new THREE.Float32BufferAttribute([
+        a.x, a.y, a.z, b.x, b.y, b.z, apex.x, apex.y, apex.z,
+      ], 3));
+      panelGeo.computeVertexNormals();
+      louvre.add(new THREE.Mesh(panelGeo, louvreGlass));
+      louvre.add(createStrutBetween(a, apex, 0.12, 0.12, louvreFrame, 6));
+      const baseBar = createStrutBetween(a, b, 0.13, 0.13, louvreFrame, 6);
+      louvre.add(baseBar);
+    }
+    const louvreBase = new THREE.Mesh(
+      new THREE.BoxGeometry(22.8, 0.5, 22.8),
+      makeUrbanMat('#d7d0c4', uniforms, { roughness: 0.82, map: textures.sandstone })
     );
-    louvre.rotation.y = Math.PI / 4;
-    louvre.position.set(245, 14, -215);
+    louvreBase.position.y = 0.25;
+    louvre.add(louvreBase);
+    louvre.position.set(245, 0, -215);
 
     for (const bx of [-175, 145]) {
       const seineBridge = createStoneArchBridge({
