@@ -626,6 +626,8 @@ export class TerraFlightEngine {
     this.interiorRoot.name = 'WalkableInteriorRoot';
     this.interiorRoot.visible = false;
     this.scene.add(this.interiorRoot);
+    // Interior meshes participate in the same structural damage system as their parent buildings.
+    this.buildingDestruction.setDestructibleRoots([this.heroRoot, this.infiniteWorld.group, this.interiorRoot]);
 
     this.ringsGroup = new THREE.Group();
     this.ringsGroup.name = 'SkylineRingsGroup';
