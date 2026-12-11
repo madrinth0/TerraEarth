@@ -585,6 +585,14 @@ export function createInfiniteWorld(
     const baseY = sampleInfiniteGroundHeight(worldX, worldZ) - getTerrainDamageOffset(worldX, worldZ);
     const crater = createTerrainCrater(worldX, worldZ, baseY + 0.12, radius, depth, seed);
     group.add(crater);
+    const reach = Math.max(1, radius + CHUNK_SIZE * 0.72);
+    for (const chunk of chunks.values()) {
+      const centerX = (chunk.cx + 0.5) * CHUNK_SIZE;
+      const centerZ = (chunk.cz + 0.5) * CHUNK_SIZE;
+      if (Math.abs(centerX - worldX) <= reach && Math.abs(centerZ - worldZ) <= reach) {
+        refreshTerrainChunk(chunk);
+      }
+    }
   };
 
   const archetypes = createImperfectBuildingArchetypes();
@@ -1063,6 +1071,48 @@ export function createInfiniteWorld(
   };
 
   const chunks = new Map<string, StreamedChunk>();
+
+  // Refit only the loaded heightfields touched by a crater. This keeps the visible
+  // terrain and all subsequent collision/placement queries on the same deformed surface.
+  function refreshTerrainChunk(chunk: StreamedChunk): void {
+    chunk.group.traverse((object) => {
+      if (!(object instanceof THREE.Mesh) || object.name !== 'TerrainHeightfield') return;
+      const geometry = object.geometry;
+      const positions = geometry.getAttribute('position') as THREE.BufferAttribute;
+      const colors = geometry.getAttribute('color') as THREE.BufferAttribute;
+      const vertexCount = Number(object.userData.terrainVertexCount ?? positions.count);
+      const skirtDepth = Number(object.userData.terrainSkirtDepth ?? 22);
+      const color = new THREE.Color();
+      for (let i = 0; i < vertexCount; i++) {
+        const x = object.position.x + positions.getX(i);
+        const z = object.position.z + positions.getZ(i);
+        positions.setY(i, sampleInfiniteGroundHeight(x, z));
+      }
+      // Skirts are appended as top/bottom pairs after the terrain grid.
+      for (let i = vertexCount; i + 1 < positions.count; i += 2) {
+        const x = object.position.x + positions.getX(i);
+        const z = object.position.z + positions.getZ(i);
+        const y = sampleInfiniteGroundHeight(x, z);
+        positions.setY(i, y);
+        positions.setY(i + 1, y - skirtDepth);
+      }
+      positions.needsUpdate = true;
+      geometry.computeVertexNormals();
+      const normals = geometry.getAttribute('normal') as THREE.BufferAttribute;
+      for (let i = 0; i < vertexCount; i++) {
+        const x = object.position.x + positions.getX(i);
+        const z = object.position.z + positions.getZ(i);
+        const y = positions.getY(i);
+        const slope = 1 - THREE.MathUtils.clamp(normals.getY(i), 0, 1);
+        sampleSeamlessTerrainColor(x, z, y, slope, color);
+        colors.setXYZ(i, color.r, color.g, color.b);
+      }
+      colors.needsUpdate = true;
+      geometry.computeBoundingBox();
+      geometry.computeBoundingSphere();
+    });
+  }
+
   const cityRoadConnectorGroup = new THREE.Group();
   cityRoadConnectorGroup.name = 'PrebuiltToProceduralRoadConnectors';
   group.add(cityRoadConnectorGroup);
@@ -1527,6 +1577,10 @@ export function createInfiniteWorld(
 
     const mat = biome === 'ocean' ? sharedMats.oceanFloor : sharedMats.seamlessTerrain;
     const mesh = new THREE.Mesh(geo, mat);
+    mesh.name = 'TerrainHeightfield';
+    mesh.userData.terrainVertexCount = pos.count;
+    mesh.userData.terrainSkirtDepth = skirtDepth;
+    mesh.userData.terrainBiome = biome;
     mesh.position.set(wx0, 0, wz0);
     mesh.receiveShadow = true;
     return { mesh, geo };
