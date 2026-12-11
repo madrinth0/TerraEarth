@@ -2775,6 +2775,14 @@ export function createInfiniteWorld(
                 barn: 'Timber Barn',
                 penthouse: 'Sky Penthouse',
                 pyramid: 'Tomb Chamber',
+                mall: 'Grand Galleria Mall',
+                cinema: 'IMAX Cinema Plex',
+                airport: 'International Terminal',
+                'airplane-cabin': 'Boeing 787 Cabin',
+                'tech-store': 'Flagship Tech Store',
+                supermarket: 'Fresh Supermarket',
+                hospital: 'Medical Center',
+                arcade: 'Neon Cyber Arcade',
               };
               portals.push({
                 id: arch,

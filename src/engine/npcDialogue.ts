@@ -71,6 +71,27 @@ const CITY_CULTURES: Record<HeroDestinationId, CityCulturePack> = {
       'You can smell espresso, rain on asphalt, and roasted chestnuts all on the same corner.',
     ],
   },
+  disneyland: {
+    firstNames: ['Emma', 'Lucas', 'Mia', 'Noah', 'Zoe', 'Ethan', 'Lily', 'Caleb', 'Aria', 'Owen', 'Chloe', 'Mateo'],
+    lastNames: ['Parker', 'Rivera', 'Nguyen', 'Carter', 'Mitchell', 'Torres', 'Foster', 'Kim', 'Bennett', 'Hayes'],
+    landmarks: [
+      'Sleeping Beauty Castle right down Main Street — the blue spires look magical at sunset',
+      'Space Mountain’s white dome over in Tomorrowland — fastest dark coaster in the park',
+      'the Giant Ferris Wheel spinning over the plaza — you can see the whole resort from the top gondola',
+      'the Hyper Steel Roller Coaster whipping around the banked turns with riders screaming',
+    ],
+    foodSpots: [
+      'warm cinnamon-sugar churros from the kiosk right by the castle drawbridge',
+      'pineapple Dole Whip and cold lemonade on Main Street U.S.A.',
+      'a fresh wood-fired slice from Tony’s Pizzeria just outside the resort entrance',
+      'croissants and iced lattes at the Main Street Bakery before the parade starts',
+    ],
+    streetFlavor: [
+      'Families are taking photos in front of the castle while the carousel music drifts across the plaza.',
+      'Half the kids here just got off the roller coaster and want to ride it again immediately.',
+      'Stick around until twilight — the Ferris wheel lights and fireworks over the spires are unforgettable.',
+    ],
+  },
   london: {
     firstNames: ['Oliver', 'Amelia', 'Aisha', 'Callum', 'Freya', 'Nikhil', 'Charlotte', 'Theo', 'Zara', 'Benji', 'Imogen', 'Tariq'],
     lastNames: ['Bennett', 'Clarke', 'Patel', 'Hughes', 'Okafor', 'Davies', 'Singh', 'Wright', 'Campbell', 'Khan'],

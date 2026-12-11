@@ -550,6 +550,69 @@ export class FlightAudioEngine {
     osc.stop(now + 0.55);
   }
 
+  public playLaserPulse(): void {
+    if (!this.canTriggerSfx(0.08) || !this.ctx || !this.slowMoFilter) return;
+    const now = this.ctx.currentTime;
+    const pitchScale = 0.55 + this.timeScale * 0.45;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(520 * pitchScale, now);
+    osc.frequency.exponentialRampToValueAtTime(140 * pitchScale, now + 0.11);
+    g.gain.setValueAtTime(0.14, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+    osc.connect(g);
+    g.connect(this.slowMoFilter);
+    osc.start(now);
+    osc.stop(now + 0.13);
+  }
+
+  public playFreezeChime(): void {
+    if (!this.canTriggerSfx(0.09) || !this.ctx || !this.slowMoFilter) return;
+    const now = this.ctx.currentTime;
+    const pitchScale = 0.65 + this.timeScale * 0.35;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1480 * pitchScale, now);
+    osc.frequency.exponentialRampToValueAtTime(2240 * pitchScale, now + 0.12);
+    g.gain.setValueAtTime(0.11, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+    osc.connect(g);
+    g.connect(this.slowMoFilter);
+    osc.start(now);
+    osc.stop(now + 0.15);
+  }
+
+  public playTornadoRoar(): void {
+    if (!this.canTriggerSfx(0.35)) return;
+    this.playNoiseBurst('bandpass', 320, 140, 1.4, 0.42, 1.1);
+  }
+
+  public playUfoWarble(): void {
+    if (!this.canTriggerSfx(0.35) || !this.ctx || !this.slowMoFilter) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(420, now);
+    osc.frequency.linearRampToValueAtTime(690, now + 0.15);
+    osc.frequency.linearRampToValueAtTime(380, now + 0.32);
+    osc.frequency.linearRampToValueAtTime(640, now + 0.48);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.exponentialRampToValueAtTime(0.16, now + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.52);
+    osc.connect(g);
+    g.connect(this.slowMoFilter);
+    osc.start(now);
+    osc.stop(now + 0.55);
+  }
+
+  public playFireworkBurst(): void {
+    if (!this.canTriggerSfx(0.08)) return;
+    this.playNoiseBurst('bandpass', 1100, 180, 0.38, 0.28, 1.0);
+  }
+
   public dispose(): void {
     if (this.ctx) {
       void this.ctx.close();
@@ -558,3 +621,4 @@ export class FlightAudioEngine {
     this.initialized = false;
   }
 }
+

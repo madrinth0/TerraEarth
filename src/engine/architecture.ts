@@ -676,6 +676,14 @@ const ARCHETYPE_PORTAL_STYLE: Record<
   chalet: { accent: '#fb923c', facade: '#8f5e3e', metal: '#44403c', w: 14, d: 13, h: 10, glassTint: '#fed7aa' },
   barn: { accent: '#f97316', facade: '#9c362c', metal: '#64748b', w: 18, d: 14, h: 11, glassTint: '#fde68a' },
   pyramid: { accent: '#f59e0b', facade: '#d5b17a', metal: '#92400e', w: 14, d: 12, h: 10, glassTint: '#fbbf24' },
+  mall: { accent: '#38bdf8', facade: '#e2e8f0', metal: '#334155', w: 28, d: 24, h: 22, glassTint: '#bae6fd' },
+  cinema: { accent: '#f43f5e', facade: '#1e1b4b', metal: '#f59e0b', w: 24, d: 22, h: 18, glassTint: '#fda4af' },
+  airport: { accent: '#0ea5e9', facade: '#cbd5e1', metal: '#475569', w: 32, d: 24, h: 18, glassTint: '#7dd3fc' },
+  'airplane-cabin': { accent: '#38bdf8', facade: '#f8fafc', metal: '#64748b', w: 12, d: 18, h: 10, glassTint: '#bae6fd' },
+  'tech-store': { accent: '#22d3ee', facade: '#f8fafc', metal: '#0f172a', w: 22, d: 16, h: 12, glassTint: '#bae6fd' },
+  supermarket: { accent: '#10b981', facade: '#e2e8f0', metal: '#00539f', w: 28, d: 20, h: 11, glassTint: '#d1fae5' },
+  hospital: { accent: '#ef4444', facade: '#f8fafc', metal: '#dc2626', w: 26, d: 20, h: 20, glassTint: '#fee2e2' },
+  arcade: { accent: '#ec4899', facade: '#1e1b4b', metal: '#22d3ee', w: 22, d: 16, h: 11, glassTint: '#f5d0fe' },
 };
 
 /**

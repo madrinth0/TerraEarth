@@ -27,6 +27,14 @@ const INITIAL_SHADER_CONFIG: ShaderEnhancementConfig = {
   microDetailBlend: 0.85,
   windowGlow: 0.8,
   sharpenPhotogrammetry: 0.68,
+  skyPmremEnabled: true,
+  contactAoEnabled: true,
+  blobShadowsEnabled: true,
+  worldGrimeEnabled: true,
+  normalRoughnessEnabled: true,
+  instanceVariationEnabled: true,
+  horizonHazeEnabled: true,
+  crispFacadesEnabled: true,
 };
 
 const INITIAL_ATMOSPHERE: AtmosphereConfig = {
@@ -36,17 +44,44 @@ const INITIAL_ATMOSPHERE: AtmosphereConfig = {
   waterEnabled: true,
   weather: 'auto',
   scatteringIntensity: 0.78,
+  dynamicExposure: true,
+  exposure: 1.05,
 };
 
 const INITIAL_VR_CONFIG: VrPerformanceConfig = {
   profile: 'quest3-90hz',
   comfortVignette: false,
   snapTurn: true,
+  turnSpeed: 1.0,
+  invertPitch: false,
+  controlScheme: 'standard',
+  flySteering: 'controller',
   playerScale: 1.0,
   speedMultiplier: 1.0,
   movementMode: 'fly',
   audioEnabled: false,
   autopilotOrbit: true,
+  peopleDensity: 1.0,
+  gravityScale: 1.0,
+  timeRate: 0,
+  globalTimeScale: 1.0,
+  experimentalHyperSpeed: false,
+  experimentalSuperJump: false,
+  experimentalBouncyPhysics: false,
+  experimentalDestructionScale: 1.0,
+  experimentalWireframe: false,
+  showPerfOverlay: false,
+  foveationLevel: 0.6,
+  xrFramebufferScale: 1.0,
+  dynamicResolution: true,
+  lodEnabled: true,
+  simLodEnabled: true,
+  agentCapsEnabled: true,
+  spatialHashEnabled: true,
+  timeSliceEnabled: true,
+  cloudLowCost: true,
+  buildingLodEnabled: true,
+  qualityPreset: 'auto',
 };
 
 const INITIAL_GOD_CONFIG: GodModeConfig = {
@@ -110,6 +145,7 @@ const INITIAL_TELEMETRY: FlightTelemetry = {
     grabbedRightLabel: null,
     activeResponders: 0,
   },
+  loadingLabel: null,
 };
 
 const FAVORITES_KEY = 'terraflight:favorites';

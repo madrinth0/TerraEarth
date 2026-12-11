@@ -12,9 +12,12 @@ export type GrabbableEntityKind =
   | 'animal'
   | 'aircraft'
   | 'boat'
+  | 'train'
   | 'responder'
   | 'boulder'
-  | 'building-chunk';
+  | 'building-chunk'
+  | 'asteroid'
+  | 'planet';
 
 /**
  * Sculpted light airplane (tapered fuselage, nose cone, swept wings, tailfin, stabilizers, twin nacelles).
@@ -182,6 +185,41 @@ export function buildSculptedBlimpGeo(): THREE.BufferGeometry {
 }
 
 /**
+ * Sculpted Hot Air Balloon envelope (teardrop bulb + lower throat skirt).
+ */
+export function buildSculptedHotAirBalloonGeo(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const bulb = new THREE.SphereGeometry(5.6, 16, 12);
+  bulb.scale(1.0, 1.18, 1.0);
+  bulb.translate(0, 4.2, 0);
+  parts.push(bulb);
+  const skirt = new THREE.CylinderGeometry(3.6, 1.65, 4.2, 12);
+  skirt.translate(0, -1.2, 0);
+  parts.push(skirt);
+  const merged = safeMergeGeometries(parts);
+  for (const p of parts) p.dispose();
+  return merged;
+}
+
+/**
+ * Sculpted Hot Air Balloon wicker basket + suspension cables + burner.
+ */
+export function buildHotAirBalloonBasketGeo(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const basket = new THREE.BoxGeometry(2.2, 1.8, 2.2);
+  basket.translate(0, -5.2, 0);
+  parts.push(basket);
+  for (const [rx, rz] of [[-0.9, -0.9], [0.9, -0.9], [-0.9, 0.9], [0.9, 0.9]]) {
+    const cable = new THREE.CylinderGeometry(0.055, 0.055, 3.2, 5);
+    cable.translate(rx, -3.1, rz);
+    parts.push(cable);
+  }
+  const merged = safeMergeGeometries(parts);
+  for (const p of parts) p.dispose();
+  return merged;
+}
+
+/**
  * Sculpted V-bow marine vessel hull normalized to ~10m long x 3.2m wide (facing +Z).
  */
 export function buildSculptedBoatHullGeo(): THREE.BufferGeometry {
@@ -249,6 +287,23 @@ export function buildSculptedBoatCabinGeo(): THREE.BufferGeometry {
   return merged;
 }
 
+export function buildSeatedPassengerGeo(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const torso = new THREE.CylinderGeometry(0.18, 0.2, 0.44, 7);
+  torso.scale(1.12, 1, 0.72);
+  torso.translate(0, 0.22, 0);
+  parts.push(torso);
+  const head = new THREE.SphereGeometry(0.145, 8, 7);
+  head.translate(0, 0.58, 0.02);
+  parts.push(head);
+  const hair = new THREE.SphereGeometry(0.155, 7, 5, 0, Math.PI * 2, 0, Math.PI * 0.6);
+  hair.translate(0, 0.61, -0.01);
+  parts.push(hair);
+  const merged = safeMergeGeometries(parts);
+  for (const p of parts) p.dispose();
+  return merged;
+}
+
 export interface GrabbableEntitySpec {
   kind: GrabbableEntityKind;
   label: string;
@@ -261,6 +316,9 @@ export interface GrabbableEntitySpec {
   scaleZ: number;
   colorHex: string;
   accentHex?: string;
+  skinHex?: string;
+  pantsHex?: string;
+  hairHex?: string;
   mass: number;
   organic: boolean;
   /** Optional vehicle/prop subtype */
@@ -277,6 +335,10 @@ export interface GodModeEffectsContext {
   chaosLevel: number; // 0..1 triggers emergency responders
   chaosCenterX: number;
   chaosCenterZ: number;
+  gravityScale?: number;
+  bouncyPhysics?: boolean;
+  isSpace?: boolean;
+  isAlienPlanet?: boolean;
   getGroundHeightAt: (x: number, z: number) => number;
 }
 
@@ -314,6 +376,8 @@ interface ShockwaveRing {
   age: number;
   maxAge: number;
   maxRadius: number;
+  tiltX: number;
+  tiltZ: number;
   color: THREE.Color;
 }
 
@@ -361,17 +425,19 @@ interface GroundResponderAgent {
   orbitRadius: number;
 }
 
-const RUBBLE_MAX = 220;
+const RUBBLE_MAX = 240;
 const GLASS_MAX = 160;
 const WOOD_MAX = 160;
 const WHEEL_MAX = 80;
-const FIRE_MAX = 72;
-const SMOKE_MAX = 110;
-const SPLASH_MAX = 72;
+const FIRE_MAX = 110;
+const FLASH_MAX = 24;
+const SPARK_MAX = 260;
+const SMOKE_MAX = 140;
+const SPLASH_MAX = 96;
 const BLOOD_PARTICLE_MAX = 240;
 const BLOOD_DECAL_MAX = 384;
 const SCORCH_DECAL_MAX = 160;
-const SHOCKWAVE_MAX = 14;
+const SHOCKWAVE_MAX = 20;
 
 const SKY_CRAFT_COUNT = 14;
 const SEA_VESSEL_COUNT = 10;
@@ -421,6 +487,8 @@ export class GodModeEffectsSystem {
   private woodPool = createDebrisPool(WOOD_MAX);
   private wheelPool = createDebrisPool(WHEEL_MAX);
   private firePool = createDebrisPool(FIRE_MAX);
+  private flashPool = createDebrisPool(FLASH_MAX);
+  private sparkPool = createDebrisPool(SPARK_MAX);
   private smokePool = createDebrisPool(SMOKE_MAX);
   private splashPool = createDebrisPool(SPLASH_MAX);
   private bloodPool = createDebrisPool(BLOOD_PARTICLE_MAX);
@@ -430,6 +498,8 @@ export class GodModeEffectsSystem {
   private woodCursor = 0;
   private wheelCursor = 0;
   private fireCursor = 0;
+  private flashCursor = 0;
+  private sparkCursor = 0;
   private smokeCursor = 0;
   private splashCursor = 0;
   private bloodCursor = 0;
@@ -439,9 +509,15 @@ export class GodModeEffectsSystem {
   private woodInst: THREE.InstancedMesh;
   private wheelInst: THREE.InstancedMesh;
   private fireInst: THREE.InstancedMesh;
+  private flashInst: THREE.InstancedMesh;
+  private sparkInst: THREE.InstancedMesh;
   private smokeInst: THREE.InstancedMesh;
   private splashInst: THREE.InstancedMesh;
   private bloodInst: THREE.InstancedMesh;
+
+  // Dynamic zero-GC explosion illumination flash light
+  private explosionLight: THREE.PointLight;
+  private explosionLightPower = 0;
 
   // Ring-buffered decals (zero memory leaks, polygonOffset prevents z-fighting)
   private bloodDecalInst: THREE.InstancedMesh;
@@ -454,16 +530,32 @@ export class GodModeEffectsSystem {
   private scorchDecalCount = 0;
   private scorchDecalDirty = false;
 
-  // Expanding shockwave rings
+  // Expanding feathered blast shockwaves
   private shockwaves: ShockwaveRing[] = [];
   private shockwaveInst: THREE.InstancedMesh;
 
-  // God Power visuals: Lightning arcs (2 hands) + Gravity Well Black Hole
+  // God Power visuals: 3-strand branching Lightning arcs (2 hands) + Relativistic Black Hole Gravity Well
   private lightningLines: THREE.Line[];
   private lightningPositions: Float32Array[];
+  private lightningForkLines: THREE.Line[];
+  private lightningForkPositions: Float32Array[];
   private gravityWellGroup: THREE.Group;
   private gravityWellCore: THREE.Mesh;
   private gravityWellRing: THREE.Mesh;
+  private gravityWellHalo: THREE.Mesh;
+
+  // New Iconic God Power Visuals: Dual-Core Heat Vision Laser, Cryo Freeze Ray & EF5 Supercell Tornado
+  private laserBeamGroups: THREE.Group[] = [];
+  private laserImpactFlares: THREE.Mesh[] = [];
+  private freezeBeamGroups: THREE.Group[] = [];
+  private freezeImpactFlares: THREE.Mesh[] = [];
+  private tornadoGroup: THREE.Group;
+  private tornadoRings: THREE.Mesh[] = [];
+  private readonly _beamStart = new THREE.Vector3();
+  private readonly _beamEnd = new THREE.Vector3();
+  private readonly _beamDir = new THREE.Vector3();
+  private readonly _beamUp = new THREE.Vector3(0, 1, 0);
+  private readonly _beamQuat = new THREE.Quaternion();
 
   // World Life Expansion: Sky Craft, Sea Vessels & Emergency Responders (all sculpted & grabbable!)
   private skyCraft: SkyCraftAgent[] = [];
@@ -471,14 +563,17 @@ export class GodModeEffectsSystem {
   private skyHeliInst: THREE.InstancedMesh;
   private skyHeliRotorInst: THREE.InstancedMesh;
   private skyBlimpInst: THREE.InstancedMesh;
+  private skyCrewInst: THREE.InstancedMesh;
 
   private seaVessels: SeaVesselAgent[] = [];
   private seaHullInst: THREE.InstancedMesh;
   private seaCabinInst: THREE.InstancedMesh;
+  private seaCrewInst: THREE.InstancedMesh;
 
   private responders: GroundResponderAgent[] = [];
   private respChassisInst: THREE.InstancedMesh;
   private respCabinInst: THREE.InstancedMesh;
+  private respCrewInst: THREE.InstancedMesh;
   private respWheelInst: THREE.InstancedMesh;
   private respLightRedInst: THREE.InstancedMesh;
   private respLightBlueInst: THREE.InstancedMesh;
@@ -495,6 +590,7 @@ export class GodModeEffectsSystem {
 
   private readonly disposables: Array<{ dispose: () => void }> = [];
   private frameCounter = 0;
+  private suppressEarthTraffic = false;
 
   constructor(textures: ProceduralTextureBundle) {
     this.group.name = 'GodModeEffectsAndWorldLife';
@@ -560,37 +656,88 @@ export class GodModeEffectsSystem {
       WHEEL_MAX
     );
 
+    // Volumetric Multi-Plane Starred Fireball Clouds (textured turbulent plasma, NEVER flat monochrome balls!)
+    const makeCrossBillboardGeo = (size: number): THREE.BufferGeometry => {
+      const p1 = new THREE.PlaneGeometry(size, size);
+      const p2 = new THREE.PlaneGeometry(size, size);
+      p2.rotateY(Math.PI * 0.5);
+      const p3 = new THREE.PlaneGeometry(size, size);
+      p3.rotateX(Math.PI * 0.5);
+      const merged = safeMergeGeometries([p1, p2, p3]);
+      p1.dispose();
+      p2.dispose();
+      p3.dispose();
+      return merged;
+    };
+
     this.fireInst = makeInst(
-      new THREE.IcosahedronGeometry(0.95, 1),
+      makeCrossBillboardGeo(2.4),
       new THREE.MeshBasicMaterial({
-        color: '#ff6b1a',
+        color: '#ffffff',
+        map: textures.fireballVolumetric,
         transparent: true,
-        opacity: 0.88,
+        opacity: 0.92,
+        side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       }),
       FIRE_MAX
     );
 
-    this.smokeInst = makeInst(
-      new THREE.DodecahedronGeometry(1.1, 1),
-      new THREE.MeshStandardMaterial({
-        color: '#475569',
-        roughness: 0.98,
-        metalness: 0,
+    this.flashInst = makeInst(
+      makeCrossBillboardGeo(3.2),
+      new THREE.MeshBasicMaterial({
+        color: '#fffbeb',
+        map: textures.sparkEmber,
         transparent: true,
-        opacity: 0.54,
+        opacity: 0.98,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+      FLASH_MAX
+    );
+
+    this.sparkInst = makeInst(
+      new THREE.PlaneGeometry(0.45, 1.35),
+      new THREE.MeshBasicMaterial({
+        color: '#fde68a',
+        map: textures.sparkEmber,
+        transparent: true,
+        opacity: 0.96,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+      SPARK_MAX
+    );
+
+    this.smokeInst = makeInst(
+      makeCrossBillboardGeo(2.6),
+      new THREE.MeshBasicMaterial({
+        color: '#b8b4ae',
+        map: textures.smokeVolumetric,
+        transparent: true,
+        opacity: 0.62,
+        side: THREE.DoubleSide,
         depthWrite: false,
       }),
       SMOKE_MAX
     );
 
+    // Dynamic pooled explosion flash light (illuminates nearby facades, roads & rubble!)
+    this.explosionLight = new THREE.PointLight('#ff9a3c', 0, 140, 1.6);
+    this.explosionLight.position.set(0, -999, 0);
+    this.group.add(this.explosionLight);
+
     this.splashInst = makeInst(
-      new THREE.SphereGeometry(0.45, 7, 6),
+      makeCrossBillboardGeo(0.95),
       new THREE.MeshBasicMaterial({
         color: '#e0f2fe',
+        map: textures.smokeVolumetric,
         transparent: true,
         opacity: 0.72,
+        side: THREE.DoubleSide,
         depthWrite: false,
       }),
       SPLASH_MAX
@@ -636,13 +783,14 @@ export class GodModeEffectsSystem {
     this.scorchDecalInst = makeInst(scorchGeo, scorchMat, SCORCH_DECAL_MAX);
     this.scorchDecalInst.renderOrder = 2;
 
-    // 4. Shockwave Rings
-    const ringGeo = new THREE.RingGeometry(0.72, 1.0, 28);
+    // 4. Feathered Radial Supersonic Shockwave Planes (realistic textured blast wave, NO flat blue ring!)
+    const ringGeo = new THREE.PlaneGeometry(2.0, 2.0);
     ringGeo.rotateX(-Math.PI / 2);
     const ringMat = new THREE.MeshBasicMaterial({
-      color: '#fde68a',
+      color: '#ffffff',
+      map: textures.shockwaveBlast,
       transparent: true,
-      opacity: 0.68,
+      opacity: 0.85,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
@@ -655,23 +803,28 @@ export class GodModeEffectsSystem {
         y: -999,
         z: 0,
         age: 0,
-        maxAge: 0.7,
+        maxAge: 0.72,
         maxRadius: 30,
-        color: new THREE.Color('#fde68a'),
+        tiltX: 0,
+        tiltZ: 0,
+        color: new THREE.Color('#ffcf86'),
       });
     }
 
-    // 5. Lightning Fingertip Beams (2 hands, 12 segments each, zero-alloc typed arrays)
+    // 5. Branching Multi-Strand Plasma Lightning Beams (main white-cyan bolt + 2 crackling forks per hand)
     this.lightningLines = [];
     this.lightningPositions = [];
+    this.lightningForkLines = [];
+    this.lightningForkPositions = [];
     for (let h = 0; h < 2; h++) {
-      const posArr = new Float32Array(12 * 3);
+      const posArr = new Float32Array(16 * 3);
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
       const mat = new THREE.LineBasicMaterial({
-        color: h === 0 ? '#38bdf8' : '#a855f7',
+        color: '#e0f7ff',
         transparent: true,
-        opacity: 0.95,
+        opacity: 0.98,
+        blending: THREE.AdditiveBlending,
       });
       this.disposables.push(geo, mat);
       const line = new THREE.Line(geo, mat);
@@ -680,26 +833,58 @@ export class GodModeEffectsSystem {
       this.group.add(line);
       this.lightningLines.push(line);
       this.lightningPositions.push(posArr);
+
+      for (let f = 0; f < 2; f++) {
+        const forkArr = new Float32Array(8 * 3);
+        const fGeo = new THREE.BufferGeometry();
+        fGeo.setAttribute('position', new THREE.BufferAttribute(forkArr, 3));
+        const fMat = new THREE.LineBasicMaterial({
+          color: f === 0 ? '#7dd3fc' : '#c084fc',
+          transparent: true,
+          opacity: 0.86,
+          blending: THREE.AdditiveBlending,
+        });
+        this.disposables.push(fGeo, fMat);
+        const fLine = new THREE.Line(fGeo, fMat);
+        fLine.frustumCulled = false;
+        fLine.visible = false;
+        this.group.add(fLine);
+        this.lightningForkLines.push(fLine);
+        this.lightningForkPositions.push(forkArr);
+      }
     }
 
-    // 6. Gravity Well / Miniature Black Hole
+    // 6. Relativistic Gravity Well / Black Hole (Event Horizon + Swirling Accretion Disk + Photon Lensing Halo)
     this.gravityWellGroup = new THREE.Group();
     this.gravityWellGroup.visible = false;
-    const coreGeo = new THREE.SphereGeometry(2.4, 16, 12);
-    const coreMat = new THREE.MeshBasicMaterial({ color: '#05040d' });
-    const accGeo = new THREE.TorusGeometry(4.8, 0.42, 10, 32);
-    accGeo.rotateX(Math.PI * 0.46);
+    const coreGeo = new THREE.SphereGeometry(2.4, 18, 14);
+    const coreMat = new THREE.MeshBasicMaterial({ color: '#020108' });
+    const accGeo = new THREE.PlaneGeometry(14.5, 14.5);
+    accGeo.rotateX(-Math.PI * 0.44);
     const accMat = new THREE.MeshBasicMaterial({
-      color: '#a855f7',
+      color: '#ffffff',
+      map: textures.accretionDisk,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.95,
+      side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    this.disposables.push(coreGeo, coreMat, accGeo, accMat);
+    const haloGeo = new THREE.PlaneGeometry(11.2, 11.2);
+    const haloMat = new THREE.MeshBasicMaterial({
+      color: '#fdba74',
+      map: textures.accretionDisk,
+      transparent: true,
+      opacity: 0.65,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.disposables.push(coreGeo, coreMat, accGeo, accMat, haloGeo, haloMat);
     this.gravityWellCore = new THREE.Mesh(coreGeo, coreMat);
     this.gravityWellRing = new THREE.Mesh(accGeo, accMat);
-    this.gravityWellGroup.add(this.gravityWellCore, this.gravityWellRing);
+    this.gravityWellHalo = new THREE.Mesh(haloGeo, haloMat);
+    this.gravityWellGroup.add(this.gravityWellCore, this.gravityWellRing, this.gravityWellHalo);
     this.group.add(this.gravityWellGroup);
 
     // 7. World Life Expansion: Sculpted Sky Traffic (Planes, Helicopters, Blimps)
@@ -728,6 +913,16 @@ export class GodModeEffectsSystem {
     this.skyHeliInst = makeInst(buildSculptedHelicopterGeo(), heliMat, SKY_CRAFT_COUNT);
     this.skyHeliRotorInst = makeInst(buildHeliRotorGeo(), rotorMat, SKY_CRAFT_COUNT);
     this.skyBlimpInst = makeInst(buildSculptedBlimpGeo(), blimpMat, SKY_CRAFT_COUNT);
+
+    const crewGeo = buildSeatedPassengerGeo();
+    const crewMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.72, metalness: 0.08 });
+    this.skyCrewInst = makeInst(crewGeo, crewMat, SKY_CRAFT_COUNT * 2);
+    const crewPalette = ['#1e3a8a', '#f97316', '#f8fafc', '#dc2626', '#0f766e', '#eab308', '#334155'];
+    for (let i = 0; i < SKY_CRAFT_COUNT * 2; i++) {
+      this._color.set(crewPalette[i % crewPalette.length]);
+      this.skyCrewInst.setColorAt(i, this._color);
+    }
+    if (this.skyCrewInst.instanceColor) this.skyCrewInst.instanceColor.needsUpdate = true;
 
     const skyPalette = ['#f8fafc', '#0284c7', '#f59e0b', '#10b981', '#e2e8f0', '#38bdf8'];
     for (let i = 0; i < SKY_CRAFT_COUNT; i++) {
@@ -765,7 +960,7 @@ export class GodModeEffectsSystem {
     if (this.skyHeliInst.instanceColor) this.skyHeliInst.instanceColor.needsUpdate = true;
     if (this.skyBlimpInst.instanceColor) this.skyBlimpInst.instanceColor.needsUpdate = true;
 
-    // 8. World Life Expansion: Sculpted Sea Traffic (V-Bow Harbor Boats & Cargo Ships)
+    // 8. World Life Expansion: Sculpted Sea Traffic (V-Bow Harbor Boats & Cargo Ships WITH Visible Deck Passengers!)
     const hullMat = new THREE.MeshStandardMaterial({
       color: '#ffffff',
       roughness: 0.56,
@@ -779,6 +974,12 @@ export class GodModeEffectsSystem {
       metalness: 0.22,
     });
     this.seaCabinInst = makeInst(buildSculptedBoatCabinGeo(), cabinMat, SEA_VESSEL_COUNT);
+    this.seaCrewInst = makeInst(crewGeo, crewMat, SEA_VESSEL_COUNT * 4);
+    for (let i = 0; i < SEA_VESSEL_COUNT * 4; i++) {
+      this._color.set(crewPalette[(i * 3) % crewPalette.length]);
+      this.seaCrewInst.setColorAt(i, this._color);
+    }
+    if (this.seaCrewInst.instanceColor) this.seaCrewInst.instanceColor.needsUpdate = true;
 
     const seaColors = ['#1e3a8a', '#0f766e', '#334155', '#991b1b', '#d97706'];
     for (let i = 0; i < SEA_VESSEL_COUNT; i++) {
@@ -803,7 +1004,7 @@ export class GodModeEffectsSystem {
     }
     if (this.seaHullInst.instanceColor) this.seaHullInst.instanceColor.needsUpdate = true;
 
-    // 9. Sculpted Emergency Responders (Police Cruisers & Fire Trucks with real cabins + 4 wheels!)
+    // 9. Sculpted Emergency Responders (Police Cruisers & Fire Trucks with translucent cabins, crew & 4 wheels!)
     const respChassisMat = new THREE.MeshStandardMaterial({
       color: '#ffffff',
       roughness: 0.28,
@@ -812,11 +1013,19 @@ export class GodModeEffectsSystem {
     this.respChassisInst = makeInst(buildSculptedChassisGeo(), respChassisMat, RESPONDER_COUNT);
 
     const respCabinMat = new THREE.MeshStandardMaterial({
-      color: '#172538',
-      roughness: 0.14,
-      metalness: 0.82,
+      color: '#1e3a5f',
+      transparent: true,
+      opacity: 0.58,
+      roughness: 0.08,
+      metalness: 0.72,
     });
     this.respCabinInst = makeInst(buildSculptedCabinGeo(), respCabinMat, RESPONDER_COUNT);
+    this.respCrewInst = makeInst(crewGeo, crewMat, RESPONDER_COUNT * 2);
+    for (let i = 0; i < RESPONDER_COUNT * 2; i++) {
+      this._color.set(i % 2 === 0 ? '#1e3a8a' : '#f59e0b');
+      this.respCrewInst.setColorAt(i, this._color);
+    }
+    if (this.respCrewInst.instanceColor) this.respCrewInst.instanceColor.needsUpdate = true;
 
     const respWheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.28, 12);
     respWheelGeo.rotateZ(Math.PI / 2);
@@ -851,6 +1060,118 @@ export class GodModeEffectsSystem {
       this.respChassisInst.setColorAt(i, this._color);
     }
     if (this.respChassisInst.instanceColor) this.respChassisInst.instanceColor.needsUpdate = true;
+
+    // 10. Heat Vision Dual-Core Plasma Beams (2 hands) + Cryo Freeze Beams (2 hands)
+    const beamUnitGeo = new THREE.CylinderGeometry(1, 1, 1, 10, 1, true);
+    beamUnitGeo.translate(0, 0.5, 0);
+    this.disposables.push(beamUnitGeo);
+
+    const laserCoreMat = new THREE.MeshBasicMaterial({
+      color: '#fff7ed',
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const laserSheathMat = new THREE.MeshBasicMaterial({
+      color: '#ef4444',
+      transparent: true,
+      opacity: 0.52,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+    const freezeCoreMat = new THREE.MeshBasicMaterial({
+      color: '#e0f2fe',
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const freezeSheathMat = new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
+      transparent: true,
+      opacity: 0.36,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+    const impactFlareGeo = new THREE.SphereGeometry(1, 12, 10);
+    this.disposables.push(laserCoreMat, laserSheathMat, freezeCoreMat, freezeSheathMat, impactFlareGeo);
+
+    for (let h = 0; h < 2; h++) {
+      const lg = new THREE.Group();
+      lg.visible = false;
+      const lCore = new THREE.Mesh(beamUnitGeo, laserCoreMat);
+      lCore.scale.set(0.16, 1, 0.16);
+      const lSheath = new THREE.Mesh(beamUnitGeo, laserSheathMat);
+      lSheath.scale.set(0.55, 1, 0.55);
+      lg.add(lCore, lSheath);
+      this.group.add(lg);
+      this.laserBeamGroups.push(lg);
+
+      const lFlare = new THREE.Mesh(impactFlareGeo, laserSheathMat);
+      lFlare.visible = false;
+      this.group.add(lFlare);
+      this.laserImpactFlares.push(lFlare);
+
+      const fg = new THREE.Group();
+      fg.visible = false;
+      const fCore = new THREE.Mesh(beamUnitGeo, freezeCoreMat);
+      fCore.scale.set(0.18, 1, 0.18);
+      const fSheath = new THREE.Mesh(beamUnitGeo, freezeSheathMat);
+      fSheath.scale.set(0.75, 1, 0.75);
+      fg.add(fCore, fSheath);
+      this.group.add(fg);
+      this.freezeBeamGroups.push(fg);
+
+      const fFlare = new THREE.Mesh(impactFlareGeo, freezeSheathMat);
+      fFlare.visible = false;
+      this.group.add(fFlare);
+      this.freezeImpactFlares.push(fFlare);
+    }
+
+    // 11. EF5 Supercell Tornado Funnel (8 staggered twisting funnel tiers + dust collar)
+    this.tornadoGroup = new THREE.Group();
+    this.tornadoGroup.visible = false;
+    const tornadoMat = new THREE.MeshStandardMaterial({
+      color: '#475569',
+      roughness: 0.92,
+      metalness: 0.04,
+      transparent: true,
+      opacity: 0.78,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const tornadoDustMat = new THREE.MeshStandardMaterial({
+      color: '#78716c',
+      roughness: 0.96,
+      transparent: true,
+      opacity: 0.65,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.disposables.push(tornadoMat, tornadoDustMat);
+
+    const tierCount = 8;
+    for (let t = 0; t < tierCount; t++) {
+      const f0 = t / tierCount;
+      const f1 = (t + 1) / tierCount;
+      const rBot = 4.2 + Math.pow(f0, 1.55) * 34;
+      const rTop = 4.2 + Math.pow(f1, 1.55) * 34;
+      const tierH = 18.5;
+      const tierGeo = new THREE.CylinderGeometry(rTop, rBot, tierH, 16, 1, true);
+      this.disposables.push(tierGeo);
+      const ring = new THREE.Mesh(tierGeo, t === 0 ? tornadoDustMat : tornadoMat);
+      ring.position.y = t * 16.5 + tierH * 0.5;
+      this.tornadoGroup.add(ring);
+      this.tornadoRings.push(ring);
+    }
+    this.group.add(this.tornadoGroup);
   }
 
   private spawnFromPool(
@@ -900,62 +1221,274 @@ export class GodModeEffectsSystem {
     return (idx + 1) % pool.length;
   }
 
-  public spawnExplosion(x: number, y: number, z: number, scale = 1.0, groundY = 0): void {
-    const s = Math.max(0.5, Math.min(3.5, scale));
-    // Fireballs
-    const fireCount = Math.min(12, Math.round(7 * s));
+  public spawnExplosion(x: number, y: number, z: number, scale = 1.0, groundY = 0, isSpace = false): void {
+    const s = Math.max(0.5, Math.min(4.5, scale));
+
+    // 1. Dynamic warm explosion illumination flash (lights up surrounding buildings & streets!)
+    this.explosionLight.position.set(x, y + 2.5 * s, z);
+    this.explosionLight.color.set('#ff9e44');
+    this.explosionLight.distance = Math.min(360, 120 * s);
+    this.explosionLightPower = Math.max(this.explosionLightPower, 18 * s);
+
+    // 2. Blinding white-gold thermal flash core
+    for (let i = 0; i < 2; i++) {
+      this.flashCursor = this.spawnFromPool(
+        this.flashPool,
+        this.flashCursor,
+        x + (Math.random() - 0.5) * 0.8 * s,
+        y + 0.5 * s,
+        z + (Math.random() - 0.5) * 0.8 * s,
+        0,
+        isSpace ? 0 : 1.5 * s,
+        0,
+        2.2 * s,
+        2.2 * s,
+        2.2 * s,
+        0.26 + i * 0.12,
+        0,
+        0.92,
+        0,
+        8.5 * s
+      );
+    }
+
+    // 3. Multi-layered turbulent volumetric fireball clouds
+    const fireCount = Math.min(18, Math.round(9 * s));
     for (let i = 0; i < fireCount; i++) {
       const a = Math.random() * Math.PI * 2;
-      const spd = (2 + Math.random() * 9) * s;
+      const elev = isSpace ? (Math.random() - 0.5) * 2.0 : 0.35 + Math.random() * 0.85;
+      const spd = (2.5 + Math.random() * 11) * s;
       this.fireCursor = this.spawnFromPool(
         this.firePool,
         this.fireCursor,
-        x + (Math.random() - 0.5) * 1.6 * s,
-        y + Math.random() * 1.4 * s,
-        z + (Math.random() - 0.5) * 1.6 * s,
+        x + (Math.random() - 0.5) * 1.8 * s,
+        y + (isSpace ? (Math.random() - 0.5) * 1.8 * s : Math.random() * 1.5 * s),
+        z + (Math.random() - 0.5) * 1.8 * s,
         Math.cos(a) * spd,
-        (3.5 + Math.random() * 8.5) * s,
+        elev * (5.0 + Math.random() * 7.0) * s,
         Math.sin(a) * spd,
-        1.1 * s,
-        1.1 * s,
-        1.1 * s,
-        0.55 + Math.random() * 0.45,
-        -2.5,
-        0.94,
+        1.35 * s,
+        1.35 * s,
+        1.35 * s,
+        0.65 + Math.random() * 0.55,
+        isSpace ? 0 : -3.2,
+        0.93,
         0,
-        3.2 * s
+        3.4 * s
       );
     }
 
-    // Smoke plumes
-    const smokeCount = Math.min(14, Math.round(8 * s));
+    // 4. Supersonic incandescent sparks & ember streaks showering outward
+    this.spawnSparks(x, y + 0.6 * s, z, Math.min(34, Math.round(16 * s)), 22 * s, '#fde68a', isSpace);
+
+    // 5. Billowing volumetric dark soot & ash smoke plumes
+    const smokeCount = Math.min(18, Math.round(10 * s));
     for (let i = 0; i < smokeCount; i++) {
       const a = Math.random() * Math.PI * 2;
-      const spd = (1.5 + Math.random() * 6) * s;
+      const spd = (1.5 + Math.random() * 7.5) * s;
       this.smokeCursor = this.spawnFromPool(
         this.smokePool,
         this.smokeCursor,
-        x + (Math.random() - 0.5) * 2.0 * s,
-        y + 0.8 * s,
-        z + (Math.random() - 0.5) * 2.0 * s,
+        x + (Math.random() - 0.5) * 2.4 * s,
+        y + (isSpace ? (Math.random() - 0.5) * 2.4 * s : 1.0 * s),
+        z + (Math.random() - 0.5) * 2.4 * s,
         Math.cos(a) * spd,
-        (4 + Math.random() * 6) * s,
+        isSpace ? (Math.random() - 0.5) * 8 * s : (4.5 + Math.random() * 7.5) * s,
         Math.sin(a) * spd,
-        1.4 * s,
-        1.4 * s,
-        1.4 * s,
-        1.8 + Math.random() * 1.4,
-        -1.8,
+        1.7 * s,
+        1.7 * s,
+        1.7 * s,
+        2.1 + Math.random() * 1.6,
+        isSpace ? 0 : -2.2,
         0.96,
         0,
-        1.6 * s
+        2.1 * s
       );
     }
 
-    // Concrete rubble & flying car parts
-    this.spawnConcreteDebris(x, y, z, Math.round(12 * s), 14 * s);
-    this.spawnShockwave(x, Math.max(y, groundY + 0.15), z, 18 * s, '#fb923c');
-    this.stampScorchDecal(x, groundY, z, 5.5 * s);
+    // 6. Concrete/magma rubble + realistic warm golden-amber blast wave + ground scorch
+    this.spawnConcreteDebris(x, y, z, Math.round(12 * s), 15 * s);
+    this.spawnShockwave(x, isSpace ? y : Math.max(y, groundY + 0.25), z, 20 * s, '#ffbe6b');
+    if (!isSpace) {
+      this.stampScorchDecal(x, groundY, z, 6.0 * s);
+    }
+  }
+
+  public spawnSparks(
+    x: number,
+    y: number,
+    z: number,
+    count = 16,
+    speed = 18,
+    colorHex = '#fde68a',
+    isSpace = false
+  ): void {
+    this._color.set(colorHex);
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = speed * (0.4 + Math.random() * 0.9);
+      const vy = isSpace ? (Math.random() - 0.5) * speed * 1.4 : 4 + Math.random() * speed * 0.85;
+      const idx = this.sparkCursor % this.sparkPool.length;
+      this.sparkCursor = this.spawnFromPool(
+        this.sparkPool,
+        this.sparkCursor,
+        x + (Math.random() - 0.5) * 1.2,
+        y + (Math.random() - 0.5) * 1.2,
+        z + (Math.random() - 0.5) * 1.2,
+        Math.cos(a) * spd,
+        vy,
+        Math.sin(a) * spd,
+        0.45 + Math.random() * 0.55,
+        1.0 + Math.random() * 1.4,
+        0.45 + Math.random() * 0.55,
+        0.45 + Math.random() * 0.65,
+        isSpace ? 0 : 16,
+        0.97,
+        0.42
+      );
+      this.sparkInst.setColorAt(idx, this._color);
+    }
+    if (this.sparkInst.instanceColor) this.sparkInst.instanceColor.needsUpdate = true;
+  }
+
+  public spawnMeteorTrail(x: number, y: number, z: number, radius: number, isSpace = false): void {
+    const r = Math.max(1.2, radius);
+    // Fiery turbulent plasma envelope behind meteor
+    this.fireCursor = this.spawnFromPool(
+      this.firePool,
+      this.fireCursor,
+      x + (Math.random() - 0.5) * r * 0.7,
+      y + (Math.random() - 0.5) * r * 0.7,
+      z + (Math.random() - 0.5) * r * 0.7,
+      (Math.random() - 0.5) * 4,
+      isSpace ? (Math.random() - 0.5) * 4 : 3 + Math.random() * 4,
+      (Math.random() - 0.5) * 4,
+      r * 0.95,
+      r * 0.95,
+      r * 0.95,
+      0.34 + Math.random() * 0.24,
+      isSpace ? 0 : -1.5,
+      0.92,
+      0,
+      1.6
+    );
+    // Trailing dark atmospheric soot plume
+    this.smokeCursor = this.spawnFromPool(
+      this.smokePool,
+      this.smokeCursor,
+      x + (Math.random() - 0.5) * r * 0.9,
+      y + (Math.random() - 0.5) * r * 0.9,
+      z + (Math.random() - 0.5) * r * 0.9,
+      (Math.random() - 0.5) * 5,
+      isSpace ? (Math.random() - 0.5) * 5 : 2 + Math.random() * 3,
+      (Math.random() - 0.5) * 5,
+      r * 1.1,
+      r * 1.1,
+      r * 1.1,
+      1.15 + Math.random() * 0.75,
+      isSpace ? 0 : -1.2,
+      0.95,
+      0,
+      1.4
+    );
+    // Glowing ablated rock embers
+    this.spawnSparks(x, y, z, 3, 12, '#fb923c', isSpace);
+  }
+
+  public spawnWaterGeyser(x: number, y: number, z: number): void {
+    for (let i = 0; i < 18; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spread = 0.6 + Math.random() * 2.8;
+      this.splashCursor = this.spawnFromPool(
+        this.splashPool,
+        this.splashCursor,
+        x + (Math.random() - 0.5) * 0.4,
+        y + 0.4,
+        z + (Math.random() - 0.5) * 0.4,
+        Math.cos(a) * spread,
+        11 + Math.random() * 11,
+        Math.sin(a) * spread,
+        0.75 + Math.random() * 0.65,
+        1.1 + Math.random() * 0.9,
+        0.75 + Math.random() * 0.65,
+        1.2 + Math.random() * 0.8,
+        19,
+        0.985,
+        0.18,
+        0.8
+      );
+    }
+  }
+
+  public spawnSpaceCollisionVFX(
+    x: number,
+    y: number,
+    z: number,
+    scale = 2.5,
+    accentHex = '#fb923c'
+  ): void {
+    const s = Math.max(1.2, Math.min(18, scale));
+    // Massive supernova flash + dual perpendicular cosmic plasma shockwaves!
+    this.explosionLight.position.set(x, y, z);
+    this.explosionLight.color.set('#fff3c4');
+    this.explosionLight.distance = Math.min(1200, 180 * s);
+    this.explosionLightPower = Math.max(this.explosionLightPower, 28 * Math.min(5, s));
+
+    for (let i = 0; i < 3; i++) {
+      this.flashCursor = this.spawnFromPool(
+        this.flashPool,
+        this.flashCursor,
+        x,
+        y,
+        z,
+        0,
+        0,
+        0,
+        3.5 * s,
+        3.5 * s,
+        3.5 * s,
+        0.48 + i * 0.16,
+        0,
+        0.94,
+        0,
+        10 * s
+      );
+    }
+
+    // 3D omni-directional fireball & magma cloud in zero-G
+    const fireN = Math.min(26, Math.round(12 + s * 2.5));
+    for (let i = 0; i < fireN; i++) {
+      const th = Math.random() * Math.PI * 2;
+      const ph = Math.acos(2 * Math.random() - 1);
+      const spd = (8 + Math.random() * 26) * Math.min(4, s * 0.55);
+      this.fireCursor = this.spawnFromPool(
+        this.firePool,
+        this.fireCursor,
+        x + (Math.random() - 0.5) * s * 2.5,
+        y + (Math.random() - 0.5) * s * 2.5,
+        z + (Math.random() - 0.5) * s * 2.5,
+        Math.sin(ph) * Math.cos(th) * spd,
+        Math.cos(ph) * spd,
+        Math.sin(ph) * Math.sin(th) * spd,
+        2.2 * s,
+        2.2 * s,
+        2.2 * s,
+        1.1 + Math.random() * 0.9,
+        0,
+        0.96,
+        0,
+        2.5 * s
+      );
+    }
+
+    // Cosmic dust & molten rock debris cloud
+    this.spawnSparks(x, y, z, 42, 38 * Math.min(3.5, s * 0.45), '#fde68a', true);
+    this.spawnSparks(x, y, z, 24, 28 * Math.min(3.5, s * 0.45), accentHex, true);
+    this.spawnConcreteDebris(x, y, z, 28, 30 * Math.min(3.5, s * 0.45));
+
+    // Equatorial + tilted perpendicular cosmic shockwaves
+    this.spawnShockwave(x, y, z, 28 * s, '#ffd28a', 0, 0);
+    this.spawnShockwave(x, y, z, 24 * s, accentHex, Math.PI * 0.46, Math.random() * Math.PI);
   }
 
   public spawnConcreteDebris(x: number, y: number, z: number, count = 12, speed = 14): void {
@@ -1090,37 +1623,52 @@ export class GodModeEffectsSystem {
     intensity = 1.0,
     groundY?: number
   ): void {
-    if (goreLevel === 'off') return;
-    const mult = goreLevel === 'max' ? 1.85 : 0.9;
-    const count = Math.min(28, Math.max(4, Math.round(10 * intensity * mult)));
+    if (goreLevel === 'off') {
+      // Clean arcade-safe impact sparks instead of gore
+      this.spawnSparks(x, y, z, Math.round(6 * intensity), 10, '#fde68a', false);
+      return;
+    }
+    const isMax = goreLevel === 'max';
+    const mult = isMax ? 2.4 : 0.85;
+    const count = Math.min(46, Math.max(5, Math.round(11 * intensity * mult)));
 
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
-      const spd = (2.5 + Math.random() * 8.5) * Math.min(2.0, intensity);
-      const sz = (0.55 + Math.random() * 0.95) * (goreLevel === 'max' ? 1.2 : 0.9);
+      const spd = (2.8 + Math.random() * (isMax ? 13.5 : 7.2)) * Math.min(2.2, intensity);
+      const sz = (0.52 + Math.random() * (isMax ? 1.35 : 0.72)) * (isMax ? 1.28 : 0.85);
       this.bloodCursor = this.spawnFromPool(
         this.bloodPool,
         this.bloodCursor,
-        x + (Math.random() - 0.5) * 0.45,
-        y + (Math.random() - 0.2) * 0.65,
-        z + (Math.random() - 0.5) * 0.45,
+        x + (Math.random() - 0.5) * 0.5,
+        y + (Math.random() - 0.15) * 0.75,
+        z + (Math.random() - 0.5) * 0.5,
         Math.cos(a) * spd,
-        2.5 + Math.random() * 6.5,
+        2.8 + Math.random() * (isMax ? 10.5 : 5.5),
         Math.sin(a) * spd,
         sz,
+        sz * (isMax ? 1.35 : 1.0),
         sz,
-        sz,
-        1.15 + Math.random() * 0.85,
+        (isMax ? 1.55 : 0.95) + Math.random() * 0.9,
         21,
         0.985,
         0.08,
         0,
-        i % 3 === 0
+        isMax ? i % 2 === 0 : i % 3 === 0
       );
     }
 
     if (groundY !== undefined) {
-      this.stampBloodDecal(x, groundY, z, (1.4 + Math.random() * 1.8) * Math.min(2.0, intensity) * mult);
+      const decalCount = isMax ? 3 : 1;
+      for (let d = 0; d < decalCount; d++) {
+        const ox = d === 0 ? 0 : (Math.random() - 0.5) * 2.4 * intensity;
+        const oz = d === 0 ? 0 : (Math.random() - 0.5) * 2.4 * intensity;
+        this.stampBloodDecal(
+          x + ox,
+          groundY,
+          z + oz,
+          (1.3 + Math.random() * (isMax ? 2.4 : 1.1)) * Math.min(2.0, intensity) * (isMax ? 1.45 : 0.9)
+        );
+      }
     }
   }
 
@@ -1167,17 +1715,27 @@ export class GodModeEffectsSystem {
     this.scorchDecalDirty = true;
   }
 
-  public spawnShockwave(x: number, y: number, z: number, maxRadius: number, colorHex = '#fde68a'): void {
+  public spawnShockwave(
+    x: number,
+    y: number,
+    z: number,
+    maxRadius: number,
+    colorHex = '#ffbe6b',
+    tiltX = 0,
+    tiltZ = 0
+  ): void {
     for (let i = 0; i < this.shockwaves.length; i++) {
       const sw = this.shockwaves[i];
       if (!sw.active) {
         sw.active = true;
         sw.x = x;
-        sw.y = y + 0.12;
+        sw.y = y + 0.14;
         sw.z = z;
         sw.age = 0;
-        sw.maxAge = 0.65;
+        sw.maxAge = 0.72;
         sw.maxRadius = maxRadius;
+        sw.tiltX = tiltX;
+        sw.tiltZ = tiltZ;
         sw.color.set(colorHex);
         this.shockwaveInst.setColorAt(i, sw.color);
         if (this.shockwaveInst.instanceColor) this.shockwaveInst.instanceColor.needsUpdate = true;
@@ -1197,13 +1755,17 @@ export class GodModeEffectsSystem {
     endZ = 0
   ): void {
     const line = this.lightningLines[handIdx];
+    const fork0 = this.lightningForkLines[handIdx * 2];
+    const fork1 = this.lightningForkLines[handIdx * 2 + 1];
     line.visible = active;
+    fork0.visible = active;
+    fork1.visible = active;
     if (!active) return;
 
     const arr = this.lightningPositions[handIdx];
-    const segs = 12;
+    const segs = 16;
     const dist = Math.hypot(endX - startX, endY - startY, endZ - startZ);
-    const jitter = Math.min(3.5, Math.max(0.18, dist * 0.06));
+    const jitter = Math.min(4.2, Math.max(0.22, dist * 0.065));
     for (let i = 0; i < segs; i++) {
       const t = i / (segs - 1);
       const env = Math.sin(t * Math.PI);
@@ -1211,19 +1773,202 @@ export class GodModeEffectsSystem {
       arr[i * 3 + 1] = startY + (endY - startY) * t + (Math.random() - 0.5) * jitter * env;
       arr[i * 3 + 2] = startZ + (endZ - startZ) * t + (Math.random() - 0.5) * jitter * env;
     }
-    const attr = line.geometry.getAttribute('position') as THREE.BufferAttribute;
-    attr.needsUpdate = true;
+    (line.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+
+    // 2 crackling side forks branching off mid-bolt
+    for (let f = 0; f < 2; f++) {
+      const fLine = f === 0 ? fork0 : fork1;
+      const fArr = this.lightningForkPositions[handIdx * 2 + f];
+      const anchorIdx = f === 0 ? 5 : 9;
+      const ax = arr[anchorIdx * 3];
+      const ay = arr[anchorIdx * 3 + 1];
+      const az = arr[anchorIdx * 3 + 2];
+      const spread = Math.min(10, dist * 0.22);
+      const fx = endX + (Math.random() - 0.5) * spread;
+      const fy = endY + (Math.random() - 0.3) * spread * 0.7;
+      const fz = endZ + (Math.random() - 0.5) * spread;
+      for (let s = 0; s < 8; s++) {
+        const t = s / 7;
+        const env = Math.sin(t * Math.PI);
+        fArr[s * 3] = ax + (fx - ax) * t + (Math.random() - 0.5) * jitter * 0.85 * env;
+        fArr[s * 3 + 1] = ay + (fy - ay) * t + (Math.random() - 0.5) * jitter * 0.85 * env;
+        fArr[s * 3 + 2] = az + (fz - az) * t + (Math.random() - 0.5) * jitter * 0.85 * env;
+      }
+      (fLine.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    }
+
+    // Emit crackling plasma sparks at strike point
+    if (Math.random() < 0.45) {
+      this.spawnSparks(endX, endY, endZ, 2, 14, '#7dd3fc', false);
+    }
   }
 
   public setGravityWellVisual(active: boolean, x = 0, y = 0, z = 0, elapsed = 0, strength = 1): void {
     this.gravityWellGroup.visible = active;
     if (!active) return;
     this.gravityWellGroup.position.set(x, y, z);
-    const pulse = (0.92 + Math.sin(elapsed * 9) * 0.12) * Math.max(0.6, strength);
+    const pulse = (0.94 + Math.sin(elapsed * 8.5) * 0.1) * Math.max(0.65, strength);
     this.gravityWellCore.scale.setScalar(pulse);
-    this.gravityWellRing.scale.setScalar(pulse * 1.15);
-    this.gravityWellRing.rotation.z = elapsed * 6.5;
-    this.gravityWellRing.rotation.x = Math.PI * 0.46 + Math.sin(elapsed * 3.1) * 0.25;
+    this.gravityWellRing.scale.setScalar(pulse * 1.25);
+    this.gravityWellRing.rotation.y = elapsed * 4.8;
+    this.gravityWellRing.rotation.x = Math.sin(elapsed * 1.9) * 0.22;
+    this.gravityWellHalo.scale.setScalar(pulse * 1.15);
+    this.gravityWellHalo.rotation.z = -elapsed * 3.2;
+    this.gravityWellHalo.rotation.y = elapsed * 1.4;
+    if (Math.random() < 0.35) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 10 * pulse;
+      this.sparkCursor = this.spawnFromPool(
+        this.sparkPool,
+        this.sparkCursor,
+        x + Math.cos(a) * r,
+        y + (Math.random() - 0.5) * 4 * pulse,
+        z + Math.sin(a) * r,
+        -Math.cos(a) * 14 - Math.sin(a) * 10,
+        (Math.random() - 0.5) * 3,
+        -Math.sin(a) * 14 + Math.cos(a) * 10,
+        0.4,
+        0.95,
+        0.4,
+        0.55,
+        0,
+        0.96,
+        0
+      );
+    }
+  }
+
+  public setLaserBeam(
+    handIdx: 0 | 1,
+    active: boolean,
+    startX = 0,
+    startY = 0,
+    startZ = 0,
+    endX = 0,
+    endY = 0,
+    endZ = 0,
+    elapsed = 0
+  ): void {
+    const g = this.laserBeamGroups[handIdx];
+    const flare = this.laserImpactFlares[handIdx];
+    g.visible = active;
+    flare.visible = active;
+    if (!active) return;
+
+    this._beamStart.set(startX, startY, startZ);
+    this._beamEnd.set(endX, endY, endZ);
+    this._beamDir.subVectors(this._beamEnd, this._beamStart);
+    const len = Math.max(0.2, this._beamDir.length());
+    this._beamDir.divideScalar(len);
+    this._beamQuat.setFromUnitVectors(this._beamUp, this._beamDir);
+
+    g.position.copy(this._beamStart);
+    g.quaternion.copy(this._beamQuat);
+    const pulse = 1 + Math.sin(elapsed * 45 + handIdx * 3) * 0.16;
+    g.scale.set(pulse, len, pulse);
+
+    flare.position.copy(this._beamEnd);
+    flare.scale.setScalar(1.35 + Math.sin(elapsed * 38) * 0.35);
+
+    this.explosionLight.position.set(endX, endY + 2.0, endZ);
+    this.explosionLight.color.set('#ff5522');
+    this.explosionLight.distance = 85;
+    this.explosionLightPower = Math.max(this.explosionLightPower, 10);
+
+    if (Math.random() < 0.65) {
+      this.spawnSparks(endX, endY, endZ, 3, 20, '#fb923c', false);
+    }
+  }
+
+  public setFreezeBeam(
+    handIdx: 0 | 1,
+    active: boolean,
+    startX = 0,
+    startY = 0,
+    startZ = 0,
+    endX = 0,
+    endY = 0,
+    endZ = 0,
+    elapsed = 0
+  ): void {
+    const g = this.freezeBeamGroups[handIdx];
+    const flare = this.freezeImpactFlares[handIdx];
+    g.visible = active;
+    flare.visible = active;
+    if (!active) return;
+
+    this._beamStart.set(startX, startY, startZ);
+    this._beamEnd.set(endX, endY, endZ);
+    this._beamDir.subVectors(this._beamEnd, this._beamStart);
+    const len = Math.max(0.2, this._beamDir.length());
+    this._beamDir.divideScalar(len);
+    this._beamQuat.setFromUnitVectors(this._beamUp, this._beamDir);
+
+    g.position.copy(this._beamStart);
+    g.quaternion.copy(this._beamQuat);
+    const pulse = 1 + Math.sin(elapsed * 26 + handIdx * 2) * 0.12;
+    g.scale.set(pulse, len, pulse);
+
+    flare.position.copy(this._beamEnd);
+    flare.scale.setScalar(1.8 + Math.sin(elapsed * 22) * 0.3);
+
+    if (Math.random() < 0.55) {
+      this.spawnSparks(endX, endY, endZ, 2, 12, '#7dd3fc', false);
+    }
+  }
+
+  public spawnIceBurst(x: number, y: number, z: number, count = 14): void {
+    this.spawnSparks(x, y, z, count, 18, '#bae6fd', false);
+    this.spawnShockwave(x, y, z, 11, '#7dd3fc');
+  }
+
+  public setTornadoVisual(
+    active: boolean,
+    x = 0,
+    y = 0,
+    z = 0,
+    elapsed = 0,
+    intensity = 1.0
+  ): void {
+    this.tornadoGroup.visible = active;
+    if (!active) return;
+
+    this.tornadoGroup.position.set(x, y, z);
+    const env = THREE.MathUtils.clamp(intensity, 0.15, 1.35);
+    for (let i = 0; i < this.tornadoRings.length; i++) {
+      const ring = this.tornadoRings[i];
+      const hNorm = i / this.tornadoRings.length;
+      const swayX = Math.sin(elapsed * 2.1 + hNorm * 3.4) * (2.5 + hNorm * 12.5);
+      const swayZ = Math.cos(elapsed * 1.85 + hNorm * 2.9) * (2.5 + hNorm * 12.5);
+      ring.position.x = swayX;
+      ring.position.z = swayZ;
+      ring.rotation.y = elapsed * (6.5 - hNorm * 3.2) * (i % 2 === 0 ? 1 : -0.85);
+      ring.scale.set(env * (0.94 + Math.sin(elapsed * 5 + i) * 0.08), env, env * (0.94 + Math.cos(elapsed * 5 + i) * 0.08));
+    }
+
+    // Swirling ground dust & lifted vortex sparks
+    if (Math.random() < 0.72) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 4.5 + Math.random() * 14 * env;
+      this.smokeCursor = this.spawnFromPool(
+        this.smokePool,
+        this.smokeCursor,
+        x + Math.cos(a) * r,
+        y + 1.5 + Math.random() * 14,
+        z + Math.sin(a) * r,
+        -Math.sin(a) * 18,
+        14 + Math.random() * 18,
+        Math.cos(a) * 18,
+        2.4,
+        2.4,
+        2.4,
+        1.15,
+        -2.5,
+        0.96,
+        0,
+        1.8
+      );
+    }
   }
 
   /**
@@ -1234,6 +1979,7 @@ export class GodModeEffectsSystem {
     rayDir: THREE.Vector3 | null,
     maxDist: number
   ): GrabbableEntitySpec | null {
+    if (this.suppressEarthTraffic) return null;
     let bestScore = maxDist;
     let bestType: 'sky' | 'sea' | 'resp' | null = null;
     let bestIdx = -1;
@@ -1297,10 +2043,13 @@ export class GodModeEffectsSystem {
       this.skyHeliInst.setMatrixAt(bestIdx, this._zeroMatrix);
       this.skyHeliRotorInst.setMatrixAt(bestIdx, this._zeroMatrix);
       this.skyBlimpInst.setMatrixAt(bestIdx, this._zeroMatrix);
+      this.skyCrewInst.setMatrixAt(bestIdx * 2, this._zeroMatrix);
+      this.skyCrewInst.setMatrixAt(bestIdx * 2 + 1, this._zeroMatrix);
       this.skyPlaneInst.instanceMatrix.needsUpdate = true;
       this.skyHeliInst.instanceMatrix.needsUpdate = true;
       this.skyHeliRotorInst.instanceMatrix.needsUpdate = true;
       this.skyBlimpInst.instanceMatrix.needsUpdate = true;
+      this.skyCrewInst.instanceMatrix.needsUpdate = true;
       const isBlimp = s.kind === 'blimp';
       return {
         kind: 'aircraft',
@@ -1332,8 +2081,10 @@ export class GodModeEffectsSystem {
       v.hijacked = true;
       this.seaHullInst.setMatrixAt(bestIdx, this._zeroMatrix);
       this.seaCabinInst.setMatrixAt(bestIdx, this._zeroMatrix);
+      for (let c = 0; c < 4; c++) this.seaCrewInst.setMatrixAt(bestIdx * 4 + c, this._zeroMatrix);
       this.seaHullInst.instanceMatrix.needsUpdate = true;
       this.seaCabinInst.instanceMatrix.needsUpdate = true;
+      this.seaCrewInst.instanceMatrix.needsUpdate = true;
       const isCargo = v.kind === 'cargo';
       return {
         kind: 'boat',
@@ -1358,11 +2109,14 @@ export class GodModeEffectsSystem {
     r.active = false;
     this.respChassisInst.setMatrixAt(bestIdx, this._zeroMatrix);
     this.respCabinInst.setMatrixAt(bestIdx, this._zeroMatrix);
+    this.respCrewInst.setMatrixAt(bestIdx * 2, this._zeroMatrix);
+    this.respCrewInst.setMatrixAt(bestIdx * 2 + 1, this._zeroMatrix);
     for (let w = 0; w < 4; w++) this.respWheelInst.setMatrixAt(bestIdx * 4 + w, this._zeroMatrix);
     this.respLightRedInst.setMatrixAt(bestIdx, this._zeroMatrix);
     this.respLightBlueInst.setMatrixAt(bestIdx, this._zeroMatrix);
     this.respChassisInst.instanceMatrix.needsUpdate = true;
     this.respCabinInst.instanceMatrix.needsUpdate = true;
+    this.respCrewInst.instanceMatrix.needsUpdate = true;
     this.respWheelInst.instanceMatrix.needsUpdate = true;
     this.respLightRedInst.instanceMatrix.needsUpdate = true;
     this.respLightBlueInst.instanceMatrix.needsUpdate = true;
@@ -1390,9 +2144,15 @@ export class GodModeEffectsSystem {
     inst: THREE.InstancedMesh,
     dt: number,
     getGroundHeightAt: (x: number, z: number) => number,
-    goreLevel: GoreLevel
+    goreLevel: GoreLevel,
+    gravityScale = 1.0,
+    bouncyPhysics = false,
+    isSpace = false,
+    isFireThermal = false
   ): void {
     let anyChanged = false;
+    let colorDirty = false;
+    const effGravScale = isSpace ? 0 : gravityScale;
     for (let i = 0; i < pool.length; i++) {
       const p = pool[i];
       if (!p.active) continue;
@@ -1404,7 +2164,8 @@ export class GodModeEffectsSystem {
         continue;
       }
 
-      p.vy -= p.gravity * dt;
+      const gStep = p.gravity > 0 ? p.gravity * effGravScale : p.gravity * (isSpace ? 0 : 1);
+      p.vy -= gStep * dt;
       const dragPow = Math.pow(p.drag, dt * 60);
       p.vx *= dragPow;
       p.vy *= dragPow;
@@ -1416,7 +2177,7 @@ export class GodModeEffectsSystem {
       p.ry += p.vry * dt;
       p.rz += p.vrz * dt;
 
-      if (p.gravity > 0) {
+      if (!isSpace && p.gravity > 0) {
         const gy = getGroundHeightAt(p.x, p.z);
         if (p.y < gy + 0.14) {
           p.y = gy + 0.14;
@@ -1426,10 +2187,11 @@ export class GodModeEffectsSystem {
             inst.setMatrixAt(i, this._zeroMatrix);
             continue;
           }
-          if (p.bounce > 0 && Math.abs(p.vy) > 1.4) {
-            p.vy = -p.vy * p.bounce;
-            p.vx *= 0.72;
-            p.vz *= 0.72;
+          const bounceRest = bouncyPhysics ? Math.max(0.84, p.bounce) : p.bounce;
+          if (bounceRest > 0 && Math.abs(p.vy) > 1.4) {
+            p.vy = -p.vy * bounceRest;
+            p.vx *= bouncyPhysics ? 0.92 : 0.72;
+            p.vz *= bouncyPhysics ? 0.92 : 0.72;
           } else {
             p.vy = 0;
             p.vx *= 0.5;
@@ -1443,7 +2205,16 @@ export class GodModeEffectsSystem {
 
       const lifeT = p.age / p.maxAge;
       const grow = 1 + p.growRate * p.age;
-      const fade = lifeT > 0.72 ? Math.max(0.01, (1 - lifeT) / 0.28) : 1.0;
+      const fade = lifeT > 0.65 ? Math.max(0.01, (1 - lifeT) / 0.35) : 1.0;
+
+      if (isFireThermal) {
+        // Thermal cooling: blinding white-gold -> blazing orange -> deep ember crimson
+        if (lifeT < 0.25) this._color.set('#fffbeb');
+        else if (lifeT < 0.6) this._color.set('#ff8c24');
+        else this._color.set('#b91c1c');
+        inst.setColorAt(i, this._color);
+        colorDirty = true;
+      }
 
       this._dummy.position.set(p.x, p.y, p.z);
       this._dummy.rotation.set(p.rx, p.ry, p.rz);
@@ -1452,23 +2223,37 @@ export class GodModeEffectsSystem {
       inst.setMatrixAt(i, this._dummy.matrix);
     }
     if (anyChanged) inst.instanceMatrix.needsUpdate = true;
+    if (colorDirty && inst.instanceColor) inst.instanceColor.needsUpdate = true;
   }
 
   public update(ctx: GodModeEffectsContext): void {
     const dt = Math.min(ctx.dt, 0.05);
     this.frameCounter++;
+    const gScale = ctx.gravityScale ?? 1.0;
+    const bouncy = Boolean(ctx.bouncyPhysics);
+    const isSpace = Boolean(ctx.isSpace);
 
-    // 1. Update pooled particles
-    this.stepDebrisPool(this.rubblePool, this.rubbleInst, dt, ctx.getGroundHeightAt, ctx.goreLevel);
-    this.stepDebrisPool(this.glassPool, this.glassInst, dt, ctx.getGroundHeightAt, ctx.goreLevel);
-    this.stepDebrisPool(this.woodPool, this.woodInst, dt, ctx.getGroundHeightAt, ctx.goreLevel);
-    this.stepDebrisPool(this.wheelPool, this.wheelInst, dt, ctx.getGroundHeightAt, ctx.goreLevel);
-    this.stepDebrisPool(this.firePool, this.fireInst, dt, ctx.getGroundHeightAt, ctx.goreLevel);
-    this.stepDebrisPool(this.smokePool, this.smokeInst, dt, ctx.getGroundHeightAt, ctx.goreLevel);
-    this.stepDebrisPool(this.splashPool, this.splashInst, dt, ctx.getGroundHeightAt, ctx.goreLevel);
-    this.stepDebrisPool(this.bloodPool, this.bloodInst, dt, ctx.getGroundHeightAt, ctx.goreLevel);
+    // Decay dynamic explosion flash light smoothly
+    if (this.explosionLightPower > 0.05) {
+      this.explosionLightPower = Math.max(0, this.explosionLightPower - dt * 42);
+      this.explosionLight.intensity = this.explosionLightPower;
+    } else if (this.explosionLight.intensity > 0) {
+      this.explosionLight.intensity = 0;
+    }
 
-    // 2. Shockwave rings
+    // 1. Update pooled volumetric particles & debris
+    this.stepDebrisPool(this.rubblePool, this.rubbleInst, dt, ctx.getGroundHeightAt, ctx.goreLevel, gScale, bouncy, isSpace);
+    this.stepDebrisPool(this.glassPool, this.glassInst, dt, ctx.getGroundHeightAt, ctx.goreLevel, gScale, bouncy, isSpace);
+    this.stepDebrisPool(this.woodPool, this.woodInst, dt, ctx.getGroundHeightAt, ctx.goreLevel, gScale, bouncy, isSpace);
+    this.stepDebrisPool(this.wheelPool, this.wheelInst, dt, ctx.getGroundHeightAt, ctx.goreLevel, gScale, bouncy, isSpace);
+    this.stepDebrisPool(this.firePool, this.fireInst, dt, ctx.getGroundHeightAt, ctx.goreLevel, gScale, false, isSpace, true);
+    this.stepDebrisPool(this.flashPool, this.flashInst, dt, ctx.getGroundHeightAt, ctx.goreLevel, 0, false, isSpace);
+    this.stepDebrisPool(this.sparkPool, this.sparkInst, dt, ctx.getGroundHeightAt, ctx.goreLevel, gScale, bouncy, isSpace);
+    this.stepDebrisPool(this.smokePool, this.smokeInst, dt, ctx.getGroundHeightAt, ctx.goreLevel, gScale, false, isSpace);
+    this.stepDebrisPool(this.splashPool, this.splashInst, dt, ctx.getGroundHeightAt, ctx.goreLevel, gScale, false, isSpace);
+    this.stepDebrisPool(this.bloodPool, this.bloodInst, dt, ctx.getGroundHeightAt, ctx.goreLevel, gScale, false, isSpace);
+
+    // 2. Feathered radial blast shockwaves (supports horizontal ground waves + tilted 3D cosmic rings!)
     let swDirty = false;
     for (let i = 0; i < this.shockwaves.length; i++) {
       const sw = this.shockwaves[i];
@@ -1481,9 +2266,9 @@ export class GodModeEffectsSystem {
         continue;
       }
       const t = sw.age / sw.maxAge;
-      const r = 1.5 + sw.maxRadius * (1 - Math.pow(1 - t, 2.6));
+      const r = 1.6 + sw.maxRadius * (1 - Math.pow(1 - t, 2.4));
       this._dummy.position.set(sw.x, sw.y, sw.z);
-      this._dummy.rotation.set(0, 0, 0);
+      this._dummy.rotation.set(sw.tiltX, t * 0.9, sw.tiltZ);
       this._dummy.scale.set(r, 1, r);
       this._dummy.updateMatrix();
       this.shockwaveInst.setMatrixAt(i, this._dummy.matrix);
@@ -1500,8 +2285,30 @@ export class GodModeEffectsSystem {
       this.scorchDecalDirty = false;
     }
 
-    // 4. Sculpted Sky Traffic (Planes, Helicopters, Blimps — update every 2nd frame for Quest 3 90Hz savings)
-    const updateAmbient = this.frameCounter % 2 === 0;
+    // 4. Sculpted Sky & Sea Traffic (ONLY on Earth — NEVER spawn Earth planes, helicopters or boats on Mars/alien planets or Space!)
+    const suppressEarth = isSpace || Boolean(ctx.isAlienPlanet);
+    if (suppressEarth !== this.suppressEarthTraffic) {
+      this.suppressEarthTraffic = suppressEarth;
+      this.skyPlaneInst.visible = !suppressEarth;
+      this.skyHeliInst.visible = !suppressEarth;
+      this.skyHeliRotorInst.visible = !suppressEarth;
+      this.skyBlimpInst.visible = !suppressEarth;
+      this.skyCrewInst.visible = !suppressEarth;
+      this.seaHullInst.visible = !suppressEarth;
+      this.seaCabinInst.visible = !suppressEarth;
+      this.seaCrewInst.visible = !suppressEarth;
+      this.respChassisInst.visible = !suppressEarth;
+      this.respCabinInst.visible = !suppressEarth;
+      this.respCrewInst.visible = !suppressEarth;
+      this.respWheelInst.visible = !suppressEarth;
+      this.respLightRedInst.visible = !suppressEarth;
+      this.respLightBlueInst.visible = !suppressEarth;
+      if (suppressEarth) {
+        this.activeResponderCount = 0;
+      }
+    }
+
+    const updateAmbient = !suppressEarth && this.frameCounter % 2 === 0;
     if (updateAmbient) {
       const stepDt = dt * 2;
       for (let i = 0; i < this.skyCraft.length; i++) {
@@ -1525,6 +2332,9 @@ export class GodModeEffectsSystem {
         this._dummy.position.set(s.x, s.y, s.z);
         this._dummy.scale.setScalar(1.0);
 
+        const sinY = Math.sin(s.yaw);
+        const cosY = Math.cos(s.yaw);
+
         if (s.kind === 'plane') {
           this._dummy.rotation.set(0, s.yaw, 0.14, 'YXZ');
           this._dummy.updateMatrix();
@@ -1532,6 +2342,15 @@ export class GodModeEffectsSystem {
           this.skyHeliInst.setMatrixAt(i, this._zeroMatrix);
           this.skyHeliRotorInst.setMatrixAt(i, this._zeroMatrix);
           this.skyBlimpInst.setMatrixAt(i, this._zeroMatrix);
+          // Visible pilot & passenger inside light aircraft cockpit
+          this._dummy.position.set(s.x + sinY * 1.45, s.y + 0.16, s.z + cosY * 1.45);
+          this._dummy.rotation.set(0, s.yaw, 0.14, 'YXZ');
+          this._dummy.scale.setScalar(1.0);
+          this._dummy.updateMatrix();
+          this.skyCrewInst.setMatrixAt(i * 2, this._dummy.matrix);
+          this._dummy.position.set(s.x + sinY * 0.55, s.y + 0.16, s.z + cosY * 0.55);
+          this._dummy.updateMatrix();
+          this.skyCrewInst.setMatrixAt(i * 2 + 1, this._dummy.matrix);
         } else if (s.kind === 'blimp') {
           this._dummy.rotation.set(0, s.yaw, 0, 'YXZ');
           this._dummy.updateMatrix();
@@ -1539,6 +2358,15 @@ export class GodModeEffectsSystem {
           this.skyPlaneInst.setMatrixAt(i, this._zeroMatrix);
           this.skyHeliInst.setMatrixAt(i, this._zeroMatrix);
           this.skyHeliRotorInst.setMatrixAt(i, this._zeroMatrix);
+          // Gondola pilot & observer
+          this._dummy.position.set(s.x + sinY * 1.1, s.y - 3.6, s.z + cosY * 1.1);
+          this._dummy.rotation.set(0, s.yaw, 0, 'YXZ');
+          this._dummy.scale.setScalar(1.1);
+          this._dummy.updateMatrix();
+          this.skyCrewInst.setMatrixAt(i * 2, this._dummy.matrix);
+          this._dummy.position.set(s.x - sinY * 0.6, s.y - 3.6, s.z - cosY * 0.6);
+          this._dummy.updateMatrix();
+          this.skyCrewInst.setMatrixAt(i * 2 + 1, this._dummy.matrix);
         } else {
           this._dummy.rotation.set(0.06, s.yaw, 0, 'YXZ');
           this._dummy.updateMatrix();
@@ -1550,19 +2378,31 @@ export class GodModeEffectsSystem {
           this._dummy.rotation.set(0, ctx.elapsed * 26 + i, 0);
           this._dummy.updateMatrix();
           this.skyHeliRotorInst.setMatrixAt(i, this._dummy.matrix);
+
+          // Pilot & camera operator inside helicopter cockpit
+          this._dummy.position.set(s.x + sinY * 0.9 - cosY * 0.34, s.y - 0.1, s.z + cosY * 0.9 + sinY * 0.34);
+          this._dummy.rotation.set(0.06, s.yaw, 0, 'YXZ');
+          this._dummy.scale.setScalar(1.0);
+          this._dummy.updateMatrix();
+          this.skyCrewInst.setMatrixAt(i * 2, this._dummy.matrix);
+          this._dummy.position.set(s.x + sinY * 0.9 + cosY * 0.34, s.y - 0.1, s.z + cosY * 0.9 - sinY * 0.34);
+          this._dummy.updateMatrix();
+          this.skyCrewInst.setMatrixAt(i * 2 + 1, this._dummy.matrix);
         }
       }
       this.skyPlaneInst.instanceMatrix.needsUpdate = true;
       this.skyHeliInst.instanceMatrix.needsUpdate = true;
       this.skyHeliRotorInst.instanceMatrix.needsUpdate = true;
       this.skyBlimpInst.instanceMatrix.needsUpdate = true;
+      this.skyCrewInst.instanceMatrix.needsUpdate = true;
 
-      // 5. Sculpted Sea Traffic (Harbor Boats & Cargo Ships ONLY in deep open water)
+      // 5. Sculpted Sea Traffic (Harbor Boats & Cargo Ships ONLY in deep open water, WITH Visible Deck Passengers!)
       for (let i = 0; i < this.seaVessels.length; i++) {
         const v = this.seaVessels[i];
         if (v.hijacked || !ctx.hasWater) {
           this.seaHullInst.setMatrixAt(i, this._zeroMatrix);
           this.seaCabinInst.setMatrixAt(i, this._zeroMatrix);
+          for (let c = 0; c < 4; c++) this.seaCrewInst.setMatrixAt(i * 4 + c, this._zeroMatrix);
           continue;
         }
         v.centerX = THREE.MathUtils.lerp(v.centerX, ctx.playerPos.x, 0.02);
@@ -1578,6 +2418,7 @@ export class GodModeEffectsSystem {
         if (!deepWater) {
           this.seaHullInst.setMatrixAt(i, this._zeroMatrix);
           this.seaCabinInst.setMatrixAt(i, this._zeroMatrix);
+          for (let c = 0; c < 4; c++) this.seaCrewInst.setMatrixAt(i * 4 + c, this._zeroMatrix);
           continue;
         }
         v.y = ctx.waterLevel + 0.12 + Math.sin(ctx.elapsed * 1.8 + i) * 0.14;
@@ -1593,14 +2434,37 @@ export class GodModeEffectsSystem {
         this._dummy.updateMatrix();
         this.seaHullInst.setMatrixAt(i, this._dummy.matrix);
         this.seaCabinInst.setMatrixAt(i, this._dummy.matrix);
+
+        // 4 visible passengers & captain standing on deck / bridge!
+        const sSin = Math.sin(v.yaw);
+        const sCos = Math.cos(v.yaw);
+        const deckOffs: Array<[number, number, number]> = [
+          [-0.55 * sx, 1.05 * sy, 1.6 * sz],
+          [0.55 * sx, 1.05 * sy, 1.3 * sz],
+          [-0.45 * sx, 1.05 * sy, -1.8 * sz],
+          [0.0, 2.05 * sy, -0.4 * sz],
+        ];
+        for (let c = 0; c < 4; c++) {
+          const [ox, oy, oz] = deckOffs[c];
+          this._dummy.position.set(
+            v.x + sCos * ox + sSin * oz,
+            v.y + oy,
+            v.z - sSin * ox + sCos * oz
+          );
+          this._dummy.rotation.set(0, v.yaw + (c === 3 ? 0 : (c % 2 === 0 ? 0.5 : -0.5)), 0, 'YXZ');
+          this._dummy.scale.setScalar(1.05);
+          this._dummy.updateMatrix();
+          this.seaCrewInst.setMatrixAt(i * 4 + c, this._dummy.matrix);
+        }
       }
       this.seaHullInst.instanceMatrix.needsUpdate = true;
       this.seaCabinInst.instanceMatrix.needsUpdate = true;
+      this.seaCrewInst.instanceMatrix.needsUpdate = true;
     }
 
-    // 6. Sculpted Emergency Responders (Police Cruisers & Fire Trucks with real cabins & 4 wheels)
+    // 6. Sculpted Emergency Responders (Police Cruisers & Fire Trucks — Earth only!)
     const desiredResp =
-      ctx.chaosLevel > 0.12
+      !suppressEarth && ctx.chaosLevel > 0.12
         ? Math.min(RESPONDER_COUNT, Math.ceil(ctx.chaosLevel * RESPONDER_COUNT))
         : 0;
     let activeResp = 0;
@@ -1666,6 +2530,26 @@ export class GodModeEffectsSystem {
         this._dummy.updateMatrix();
         this.respCabinInst.setMatrixAt(i, this._dummy.matrix);
 
+        // Visible driver & partner seated inside the translucent cabin!
+        const seatY = baseY + bodyH * 0.82;
+        const seatFwd = isFire ? len * 0.27 : len * 0.02;
+        this._dummy.position.set(
+          r.x + sinY * seatFwd - cosY * 0.42,
+          seatY,
+          r.z + cosY * seatFwd + sinY * 0.42
+        );
+        this._dummy.rotation.set(0, r.yaw, 0);
+        this._dummy.scale.setScalar(0.95);
+        this._dummy.updateMatrix();
+        this.respCrewInst.setMatrixAt(i * 2, this._dummy.matrix);
+        this._dummy.position.set(
+          r.x + sinY * seatFwd + cosY * 0.42,
+          seatY,
+          r.z + cosY * seatFwd - sinY * 0.42
+        );
+        this._dummy.updateMatrix();
+        this.respCrewInst.setMatrixAt(i * 2 + 1, this._dummy.matrix);
+
         // 4 real rubber tires
         const wx = w * 0.46;
         const wz = len * 0.31;
@@ -1708,12 +2592,17 @@ export class GodModeEffectsSystem {
         respDirty = true;
         this.respChassisInst.setMatrixAt(i, this._zeroMatrix);
         this.respCabinInst.setMatrixAt(i, this._zeroMatrix);
+        this.respCrewInst.setMatrixAt(i * 2, this._zeroMatrix);
+        this.respCrewInst.setMatrixAt(i * 2 + 1, this._zeroMatrix);
         for (let w = 0; w < 4; w++) this.respWheelInst.setMatrixAt(i * 4 + w, this._zeroMatrix);
         this.respLightRedInst.setMatrixAt(i, this._zeroMatrix);
         this.respLightBlueInst.setMatrixAt(i, this._zeroMatrix);
       }
     }
     this.activeResponderCount = activeResp;
+    if (respDirty) {
+      this.respCrewInst.instanceMatrix.needsUpdate = true;
+    }
     if (respDirty) {
       this.respChassisInst.instanceMatrix.needsUpdate = true;
       this.respCabinInst.instanceMatrix.needsUpdate = true;
@@ -1736,9 +2625,13 @@ export class GodModeEffectsSystem {
     clearPool(this.woodPool, this.woodInst);
     clearPool(this.wheelPool, this.wheelInst);
     clearPool(this.firePool, this.fireInst);
+    clearPool(this.flashPool, this.flashInst);
+    clearPool(this.sparkPool, this.sparkInst);
     clearPool(this.smokePool, this.smokeInst);
     clearPool(this.splashPool, this.splashInst);
     clearPool(this.bloodPool, this.bloodInst);
+    this.explosionLightPower = 0;
+    this.explosionLight.intensity = 0;
 
     for (let i = 0; i < BLOOD_DECAL_MAX; i++) this.bloodDecalInst.setMatrixAt(i, this._zeroMatrix);
     this.bloodDecalInst.instanceMatrix.needsUpdate = true;
@@ -1759,7 +2652,23 @@ export class GodModeEffectsSystem {
     this.lightningLines.forEach((l) => {
       l.visible = false;
     });
+    this.lightningForkLines.forEach((l) => {
+      l.visible = false;
+    });
+    this.laserBeamGroups.forEach((g) => {
+      g.visible = false;
+    });
+    this.laserImpactFlares.forEach((f) => {
+      f.visible = false;
+    });
+    this.freezeBeamGroups.forEach((g) => {
+      g.visible = false;
+    });
+    this.freezeImpactFlares.forEach((f) => {
+      f.visible = false;
+    });
     this.gravityWellGroup.visible = false;
+    this.tornadoGroup.visible = false;
 
     for (const s of this.skyCraft) s.hijacked = false;
     for (const v of this.seaVessels) v.hijacked = false;
