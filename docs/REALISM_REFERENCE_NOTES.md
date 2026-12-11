@@ -95,3 +95,26 @@ The uploaded destruction example is the visual target for staged structural fail
 9. Detail and simulation must be budgeted by distance and device capability. A distant building does not need the same geometry and simulation as a room the player is standing inside. Repeated geometry should be instanced, debris should be pooled, and distant fragments should be simplified or retired.
 
 Reference links are used as visual and technical study material only. No third-party photographs are copied into the project.
+
+## Additional image and production references (December 2026)
+
+These were reviewed as visual references during the latest pass. They are not copied into the game's assets.
+
+- [Stelvio Pass aerial switchbacks](https://www.bocescapes.com/products/boc-stelvio-escape-2026): road geometry follows the slope with repeated hairpins, retaining structures, exposed rock and vegetation transitions.
+- [Stelvio Pass high-angle photography](https://www.gettyimages.com/): reference for the relationship between road width, bend radius, rock cuts, guard edges and surrounding terrain.
+- [Mexico City pedestrian and traffic street scene](https://www.etc.se/utrikes/dragkamp-om-staden-nar-mexico-city-vaxer): human-scale street density, crosswalks, mixed traffic and sidewalks.
+- [Electronics retail store interior — Edion Yokohama](https://www.okamura.co.jp/casestudy/store/240402/): exposed services, bright aisle lighting, display islands, department signage and dense product-specific shelves.
+- [Best Buy store floorplan concept](https://www.behance.net/gallery/61759975/Best-Buy-Rebrand): distinct departments, demo areas, customer service, back stock and checkout placement.
+- [Hospital lobby interior — Gimpo Woori Hospital](https://www.oplandesign.com/GimpoWooriHospital): public reception, waiting, escalators, upper-level circulation and clear sightlines.
+- [Hospital clinical room — St Andrew's Hospital](https://www.mossop.com.au/st-andrews-hospital-eastern-clinic-development-ecd): clinical equipment belongs in treatment rooms rather than generic living-room furniture.
+- [NASA planetary and astronomical imagery](https://images.nasa.gov/): surface geology, impact scars, atmospheric layers, nebulae and planetary lighting.
+- [Three.js performance guide with measured examples](https://spareilleux.github.io/learn/threejs/08-performance-instancing-batching-lod/): instance repeated props, keep spatial batches small enough to cull, and measure draw calls and triangles rather than merging an entire world into one mesh.
+- [Three.js forum optimization discussion](https://discourse.threejs.org/t/how-can-i-optimise-my-three-js-rendering/42251): instancing, LOD, spatial indexing for raycasts, and not rendering objects too far away.
+- [Three.js physics and instancing discussion](https://iodiot.github.io/3d-tutorial/part-8-interaction-physics/): keep physics body counts bounded and render repeated dynamic bodies through shared instances.
+
+## Latest implementation notes
+
+- All 17 configured destinations now have an explicit buildHeroCity dispatch branch. Destinations with specialized landmark groups use those builders; the remaining city landmarks are assembled in their destination-specific branch.
+- The Grand Canyon Skywalk visitor entrance samples the same terrain height function as the east-rim skywalk instead of assuming sea-level ground.
+- The Great Wall beacon watchtower entrance samples the ridge height and follows the local wall tangent, avoiding a flat-world placement on the mountain route.
+- Retail footprints are authored in metres and paired with exterior venue scale factors. Additional category-specific floorplans cover transit concourses and market halls, rather than treating them as generic apartments or office rooms.
