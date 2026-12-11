@@ -6,7 +6,7 @@ import { getProceduralNormalMap, type ProceduralTextureBundle } from './procedur
 const MAX_DESTRUCTIBLE_BUILDINGS = 28;
 const MAX_INTACT_CELLS = 12000;
 const MAX_DAMAGED_CELLS = 5000;
-const DAMAGED_VARIANT_COUNT = 4;
+const DAMAGED_VARIANT_COUNT = 12;
 const MAX_DAMAGED_CELLS_PER_VARIANT = Math.ceil(MAX_DAMAGED_CELLS / DAMAGED_VARIANT_COUNT);
 const MAX_REBAR_INSTANCES = 4200;
 
@@ -175,10 +175,10 @@ export class BuildingDestructionSystem {
       { map: textures.sandstone, roughness: 0.94, metalness: 0.01 },
       { map: textures.mountainRock, roughness: 0.98, metalness: 0.0 },
     ];
-    const debrisRelief = [0.17, 0.22, 0.13, 0.27];
+    const debrisRelief = [0.17, 0.22, 0.13, 0.27, 0.11, 0.31, 0.2, 0.35, 0.14, 0.25, 0.09, 0.29];
     for (let variant = 0; variant < DAMAGED_VARIANT_COUNT; variant++) {
       const geo = buildFracturedMasonryGeometry(variant + 1, debrisRelief[variant]);
-      const surface = debrisMaterials[variant];
+      const surface = debrisMaterials[variant % debrisMaterials.length];
       const mat = new THREE.MeshStandardMaterial({
         color: '#d4d0c8',
         map: surface.map,
@@ -1022,8 +1022,21 @@ export class BuildingDestructionSystem {
               intactIdx++;
             } else if (state === 2 && damagedIdx < MAX_DAMAGED_CELLS) {
               // Slight organic recession on fractured interior cells for rugged exposed-concrete depth
-              const fracture = 0.78 + Math.abs(variation) * 0.15;
-              this._dummy.scale.set(vb.cellW * fracture, vb.cellH * (0.72 + Math.abs(Math.cos(variation * 4)) * 0.2), vb.cellD * (0.78 + Math.abs(variation) * 0.14));
+              const fracture = 0.7 + Math.abs(variation) * 0.2;
+              const chipX = Math.sin(variation * 4.1) * vb.cellW * 0.055;
+              const chipY = Math.cos(variation * 3.3) * vb.cellH * 0.045;
+              const chipZ = Math.sin(variation * 5.7) * vb.cellD * 0.055;
+              this._dummy.position.set(cx + chipX, cy + chipY, cz + chipZ);
+              this._dummy.rotation.set(
+                variation * 0.11,
+                yaw + Math.sin(variation * 2.7) * 0.12,
+                Math.cos(variation * 3.1) * 0.1
+              );
+              this._dummy.scale.set(
+                vb.cellW * fracture,
+                vb.cellH * (0.64 + Math.abs(Math.cos(variation * 4)) * 0.28),
+                vb.cellD * (0.72 + Math.abs(variation) * 0.19)
+              );
               this._dummy.updateMatrix();
               const variant = ((ix * 17 + iy * 31 + iz * 47 + vb.id * 13) >>> 0) % DAMAGED_VARIANT_COUNT;
               const variantIndex = damagedVariantCounts[variant];
