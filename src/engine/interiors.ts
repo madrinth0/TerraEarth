@@ -744,6 +744,8 @@ type SpecializedVenueTheme =
   | 'bank'
   | 'office'
   | 'arcade'
+  | 'airport'
+  | 'airplane-cabin'
   | 'desert-hut'
   | null;
 
@@ -790,6 +792,8 @@ function detectSpecializedVenueTheme(label?: string): SpecializedVenueTheme {
   if (l.includes('bank') || l.includes('credit union')) return 'bank';
   if (l.includes('office') || l.includes('headquarters') || l.includes('hq') || l.includes('business centre') || l.includes('business center')) return 'office';
   if (l.includes('arcade') || l.includes('gaming lounge') || l.includes('video games')) return 'arcade';
+  if (l.includes('airport') || l.includes('terminal') || l.includes('departure lounge')) return 'airport';
+  if (l.includes('airplane cabin') || l.includes('aircraft cabin') || l.includes('passenger cabin')) return 'airplane-cabin';
   return null;
 }
 
@@ -814,6 +818,8 @@ function buildProceduralUniqueInterior(
     type === 'tech-store' ? 'electronics' :
     type === 'arcade' ? 'arcade' :
     type === 'office' ? 'office' :
+    type === 'airport' ? 'airport' :
+    type === 'airplane-cabin' ? 'airplane-cabin' :
     null
   );
 
@@ -847,7 +853,9 @@ function buildProceduralUniqueInterior(
     venueTheme === 'hotel' ||
     venueTheme === 'bank' ||
     venueTheme === 'office' ||
-    venueTheme === 'arcade';
+    venueTheme === 'arcade' ||
+    venueTheme === 'airport' ||
+    venueTheme === 'airplane-cabin';
   const isMonumentLandmark =
     type === 'pyramid' || type === 'temple' || type === 'observatory' || type === 'museum' || type === 'library';
   // Activate full geographic procedural style generator for ALL non-chain, non-monument buildings (and any desert-hut portal)!
@@ -883,7 +891,7 @@ function buildProceduralUniqueInterior(
     : venueTheme === 'cinema' || venueTheme === 'petrol' || venueTheme === 'apple-store' ||
       venueTheme === 'electronics' || venueTheme === 'apparel' || venueTheme === 'bookstore' ||
       venueTheme === 'pharmacy' || venueTheme === 'convenience' || venueTheme === 'hardware' ||
-      venueTheme === 'auto-showroom' || venueTheme === 'transit-hub' || venueTheme === 'market' || venueTheme === 'bank' || venueTheme === 'arcade'
+      venueTheme === 'auto-showroom' || venueTheme === 'transit-hub' || venueTheme === 'market' || venueTheme === 'bank' || venueTheme === 'arcade' || venueTheme === 'airplane-cabin'
       ? 1
       : type === 'office' || venueTheme === 'mall' || venueTheme === 'department-store' ||
         venueTheme === 'ikea' || venueTheme === 'hospital' || venueTheme === 'school' ||
@@ -903,7 +911,7 @@ function buildProceduralUniqueInterior(
     hardware: [96, 72], 'auto-showroom': [92, 64],
     'transit-hub': [116, 72], market: [58, 42],
     hospital: [118, 86], school: [96, 72], hotel: [104, 82],
-    bank: [46, 34], office: [124, 88], arcade: [56, 38], 'desert-hut': [18, 14],
+    bank: [46, 34], office: [124, 88], arcade: [56, 38], airport: [180, 120], 'airplane-cabin': [18, 42], 'desert-hut': [18, 14],
   };
   const W = venueTheme
     ? venueFootprint[venueTheme][0]
@@ -1043,6 +1051,16 @@ function buildProceduralUniqueInterior(
     wallMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#d6dce1', roughness: 0.62, metalness: 0.18 });
     accentWallMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#475569', roughness: 0.7 });
     accentHex = '#f59e0b';
+  } else if (venueTheme === 'airport') {
+    floorMat = new THREE.MeshStandardMaterial({ map: textures.tileFloor, color: '#cbd5df', roughness: 0.26 });
+    wallMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#edf2f6', roughness: 0.76 });
+    accentWallMat = new THREE.MeshStandardMaterial({ map: textures.metal, color: '#35536b', roughness: 0.34, metalness: 0.48 });
+    accentHex = '#38bdf8';
+  } else if (venueTheme === 'airplane-cabin') {
+    floorMat = new THREE.MeshStandardMaterial({ map: textures.officeCarpet, color: '#4b5563', roughness: 0.92 });
+    wallMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.82 });
+    accentWallMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.62 });
+    accentHex = '#60a5fa';
   } else if (venueTheme === 'arcade') {
     floorMat = new THREE.MeshStandardMaterial({ map: textures.tileFloor, color: '#202334', roughness: 0.38 });
     wallMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#24283b', roughness: 0.72 });
@@ -1802,6 +1820,60 @@ function buildProceduralUniqueInterior(
     allFans.push(...cooler.fans);
   }
   // ==================== PROCEDURAL ARCHETYPE INTERIORS (FULLY VARIED PER SEED!) ====================
+  else if (venueTheme === 'airport') {
+    // Terminal concourse with check-in, security lanes, departure boards and gate seating.
+    const counterMat = new THREE.MeshStandardMaterial({ color: '#d4dce4', roughness: 0.48, metalness: 0.18 });
+    const screenMat = new THREE.MeshStandardMaterial({ color: '#10243a', emissive: '#0c2946', emissiveIntensity: 0.8, roughness: 0.22 });
+    for (let i = 0; i < 12; i++) {
+      const counter = new THREE.Mesh(new THREE.BoxGeometry(6.2, 1.2, 2.4), counterMat);
+      counter.position.set(-W * 0.42 + i * W * 0.84 / 11, 0.6, -D * 0.34);
+      const monitor = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.8, 0.12), screenMat);
+      monitor.position.set(counter.position.x, 1.65, -D * 0.34 - 0.2);
+      group.add(counter, monitor);
+    }
+    const board = new THREE.Mesh(new THREE.BoxGeometry(W * 0.58, 4.2, 0.2), screenMat);
+    board.position.set(mainCenterX, 5.0, -D * 0.46);
+    group.add(board);
+    for (let row = 0; row < 3; row++) {
+      for (let col = 0; col < 12; col++) {
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.62, 1.4), counterMat);
+        seat.position.set(-W * 0.38 + col * W * 0.76 / 11, 0.42, -D * 0.05 + row * 4.0);
+        group.add(seat);
+      }
+    }
+    for (let lane = 0; lane < 4; lane++) {
+      const belt = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.9, 7.0), darkWoodMat);
+      belt.position.set(-W * 0.25 + lane * W * 0.17, 0.45, D * 0.27);
+      group.add(belt);
+    }
+    spawnNpc(mainCenterX, 0, D * 0.38, Math.PI, false, 'talk', '#2563eb');
+  }
+  else if (venueTheme === 'airplane-cabin') {
+    // Narrow passenger cabin with twin aisles, paired seats and overhead luggage bins.
+    const seatMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.78 });
+    const frameMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.42, metalness: 0.24 });
+    const seatGeo = new THREE.BoxGeometry(0.78, 1.05, 0.88);
+    const seatCount = 24 * 6;
+    const seats = new THREE.InstancedMesh(seatGeo, seatMat, seatCount);
+    const dummy = new THREE.Object3D();
+    let seatIndex = 0;
+    for (let row = 0; row < 24; row++) {
+      for (let col = 0; col < 6; col++) {
+        const x = (col - 2.5) * 1.12 + (col >= 3 ? 0.65 : 0);
+        dummy.position.set(x, 0.75, -D * 0.44 + row * (D * 0.88 / 23));
+        dummy.rotation.y = Math.PI;
+        dummy.updateMatrix();
+        seats.setMatrixAt(seatIndex++, dummy.matrix);
+      }
+    }
+    seats.instanceMatrix.needsUpdate = true;
+    group.add(seats);
+    for (const side of [-1, 1]) {
+      const bin = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.62, D * 0.9), frameMat);
+      bin.position.set(side * 4.7, 2.25, 0);
+      group.add(bin);
+    }
+  }
   else if (venueTheme === 'arcade') {
     // Full-size arcade floor: cabinet rows, glowing screens, racing pods and a prize counter.
     const cabinetMat = new THREE.MeshStandardMaterial({ color: '#30394a', roughness: 0.32, metalness: 0.52 });
