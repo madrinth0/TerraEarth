@@ -1064,8 +1064,51 @@ export function createOrganicTreeGeometries(): {
       seed,
     });
   });
-  const acaciaCanopy = safeMergeGeometries(acaciaPads);
+  let acaciaCanopy = safeMergeGeometries(acaciaPads);
   acaciaPads.forEach((a) => a.dispose());
+
+  // Fine leaf clusters break the umbrella pads into readable botanical masses.
+  // The deterministic surface scatter is baked into one merged canopy mesh.
+  const acaciaLeafParts: THREE.BufferGeometry[] = [];
+  const leafUp = new THREE.Vector3(0, 1, 0);
+  for (let padIndex = 0; padIndex < acaciaSpecs.length; padIndex++) {
+    const [cx, cy, cz, rx, ry, rz] = acaciaSpecs[padIndex];
+    const leafCount = padIndex === 0 ? 30 : 18;
+    for (let leafIndex = 0; leafIndex < leafCount; leafIndex++) {
+      const u = (leafIndex + 0.5) / leafCount;
+      const angle = leafIndex * 2.399963229728653 + padIndex * 0.91;
+      const vertical = 1 - 2 * u;
+      const radial = Math.sqrt(Math.max(0, 1 - vertical * vertical));
+      const nx = Math.cos(angle) * radial;
+      const ny = vertical;
+      const nz = Math.sin(angle) * radial;
+      const variation = 0.88 + hash3f(leafIndex, padIndex, 13, 1213) * 0.18;
+      const leaf = new THREE.SphereGeometry(1, 6, 4);
+      leaf.scale(
+        0.055 + hash3f(leafIndex, padIndex, 17, 1223) * 0.025,
+        0.16 + hash3f(leafIndex, padIndex, 19, 1231) * 0.10,
+        0.035
+      );
+      const direction = new THREE.Vector3(
+        Math.cos(angle + 0.6) * 0.78,
+        -0.24 + (hash3f(leafIndex, padIndex, 23, 1237) - 0.5) * 0.5,
+        Math.sin(angle + 0.6) * 0.78
+      ).normalize();
+      leaf.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(leafUp, direction));
+      leaf.translate(
+        cx + nx * rx * variation,
+        cy + ny * ry * variation,
+        cz + nz * rz * variation
+      );
+      acaciaLeafParts.push(leaf);
+    }
+  }
+  const acaciaLeaves = safeMergeGeometries(acaciaLeafParts);
+  acaciaLeafParts.forEach((leaf) => leaf.dispose());
+  const layeredAcaciaCanopy = safeMergeGeometries([acaciaCanopy, acaciaLeaves]);
+  acaciaCanopy.dispose();
+  acaciaLeaves.dispose();
+  acaciaCanopy = layeredAcaciaCanopy;
 
   // 5. Curved Palm Tree Trunk (14 tubular segments, 10 radial segments) + 10 Arching Tapered Fronds
   const pCurve = new THREE.CatmullRomCurve3([
@@ -1138,8 +1181,44 @@ export function createOrganicTreeGeometries(): {
     perturbGeometryWatertight(drape, { amplitudeX: 0.14, amplitudeY: 0.10, amplitudeZ: 0.14, seed: 981 + i });
     willowParts.push(drape);
   }
-  const weepingWillowCanopy = safeMergeGeometries(willowParts);
+  let weepingWillowCanopy = safeMergeGeometries(willowParts);
   willowParts.forEach((w) => w.dispose());
+
+  // Small overlapping leaf sprays follow the hanging curtains, creating a
+  // broken, irregular edge instead of twelve smooth tubular ropes.
+  const willowLeafParts: THREE.BufferGeometry[] = [];
+  for (let branchIndex = 0; branchIndex < 12; branchIndex++) {
+    const angle = (branchIndex / 12) * Math.PI * 2 + 0.15;
+    const radius = 2.05 + (branchIndex % 3) * 0.42;
+    const direction = new THREE.Vector3(Math.cos(angle), -0.16, Math.sin(angle)).normalize();
+    for (let leafIndex = 0; leafIndex < 7; leafIndex++) {
+      const t = 0.24 + leafIndex * 0.105;
+      const spread = (leafIndex % 2 === 0 ? 1 : -1) * (0.16 + (leafIndex % 3) * 0.035);
+      const position = new THREE.Vector3(
+        Math.cos(angle) * radius * (0.72 + 0.36 * t) + -Math.sin(angle) * spread,
+        THREE.MathUtils.lerp(6.2, 1.85, t),
+        Math.sin(angle) * radius * (0.72 + 0.36 * t) + Math.cos(angle) * spread
+      );
+      const leafDirection = direction.clone()
+        .add(new THREE.Vector3(-Math.sin(angle) * (spread >= 0 ? 0.34 : -0.34), -0.22, Math.cos(angle) * (spread >= 0 ? 0.34 : -0.34)))
+        .normalize();
+      const leaf = new THREE.SphereGeometry(1, 6, 4);
+      leaf.scale(
+        0.045 + hash3f(branchIndex, leafIndex, 2, 1289) * 0.025,
+        0.18 + hash3f(branchIndex, leafIndex, 5, 1297) * 0.09,
+        0.035
+      );
+      leaf.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(leafUp, leafDirection));
+      leaf.translate(position.x, position.y, position.z);
+      willowLeafParts.push(leaf);
+    }
+  }
+  const willowLeaves = safeMergeGeometries(willowLeafParts);
+  willowLeafParts.forEach((leaf) => leaf.dispose());
+  const leafyWillowCanopy = safeMergeGeometries([weepingWillowCanopy, willowLeaves]);
+  weepingWillowCanopy.dispose();
+  willowLeaves.dispose();
+  weepingWillowCanopy = leafyWillowCanopy;
 
   // 7. Understory Fern & Bushy Shrub Cluster (12 arching curved fern fronds + multi-lobe smooth shrub core)
   const fernParts: THREE.BufferGeometry[] = [];
