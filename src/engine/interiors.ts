@@ -193,8 +193,8 @@ interface IndoorPlantKit {
   pot: THREE.BufferGeometry;
   rim: THREE.BufferGeometry;
   soil: THREE.BufferGeometry;
-  stems: THREE.BufferGeometry[];
-  leaves: THREE.BufferGeometry[];
+  stem: THREE.BufferGeometry;
+  leaf: THREE.BufferGeometry;
   potMat: THREE.MeshStandardMaterial;
   soilMat: THREE.MeshStandardMaterial;
   stemMat: THREE.MeshStandardMaterial;
@@ -218,13 +218,8 @@ function getIndoorPlantKit(textures: ProceduralTextureBundle): IndoorPlantKit {
     pot: keep(new THREE.CylinderGeometry(0.36, 0.25, 0.58, 12)),
     rim: keep(new THREE.TorusGeometry(0.36, 0.04, 7, 14)),
     soil: keep(new THREE.CylinderGeometry(0.33, 0.33, 0.05, 10)),
-    stems: [0.72, 0.98, 1.24].map((h) =>
-      keep(new THREE.CylinderGeometry(0.02, 0.032, h, 5))
-    ),
-    leaves: [
-      keep(new THREE.DodecahedronGeometry(0.24, 1)),
-      keep(new THREE.DodecahedronGeometry(0.31, 1)),
-    ],
+    stem: keep(new THREE.CylinderGeometry(0.02, 0.032, 1, 5)),
+    leaf: keep(new THREE.DodecahedronGeometry(0.31, 1)),
     potMat: keep(new THREE.MeshStandardMaterial({
       map: textures.stuccoWall, color: '#d6d3d1', roughness: 0.62, metalness: 0.08,
     })),
@@ -262,25 +257,41 @@ function createDetailedIndoorPlant(
   soil.position.y = 0.55;
   g.add(pot, rim, soil);
 
+  const stemInstances = new THREE.InstancedMesh(kit.stem, kit.stemMat, 6);
+  const leafInstances = new THREE.InstancedMesh(kit.leaf, kit.leafBright, 6);
+  stemInstances.name = 'Indoor plant stems';
+  leafInstances.name = 'Indoor plant foliage';
+  stemInstances.castShadow = false;
+  stemInstances.receiveShadow = true;
+  leafInstances.castShadow = false;
+  leafInstances.receiveShadow = true;
+  const dummy = new THREE.Object3D();
+  const darkLeaf = new THREE.Color('#2b7a42');
+  const brightLeaf = new THREE.Color('#45a85b');
+
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2 + (i % 2) * 0.25;
-    const hIndex = i % 3;
-    const h = [0.72, 0.98, 1.24][hIndex];
-    const stem = new THREE.Mesh(kit.stems[hIndex], kit.stemMat);
-    stem.position.set(Math.cos(a) * 0.1, 0.55 + h * 0.45, Math.sin(a) * 0.1);
-    stem.rotation.z = -Math.cos(a) * 0.26;
-    stem.rotation.x = Math.sin(a) * 0.26;
-    g.add(stem);
+    const h = 0.72 + (i % 3) * 0.26;
+    dummy.position.set(Math.cos(a) * 0.1, 0.55 + h * 0.45, Math.sin(a) * 0.1);
+    dummy.rotation.set(Math.sin(a) * 0.26, 0, -Math.cos(a) * 0.26);
+    dummy.scale.set(1, h, 1);
+    dummy.updateMatrix();
+    stemInstances.setMatrixAt(i, dummy.matrix);
 
-    const leaf = new THREE.Mesh(
-      kit.leaves[i % 2],
-      i % 2 === 0 ? kit.leafDark : kit.leafBright
-    );
-    leaf.scale.set(1.35, 0.42, 0.9);
-    leaf.position.set(Math.cos(a) * 0.28, 0.62 + h * 0.78, Math.sin(a) * 0.28);
-    leaf.rotation.set(0.3, -a, 0.2);
-    g.add(leaf);
+    dummy.position.set(Math.cos(a) * 0.28, 0.62 + h * 0.78, Math.sin(a) * 0.28);
+    dummy.rotation.set(0.3, -a, 0.2);
+    const leafScale = i % 2 === 0 ? 0.24 / 0.31 : 1;
+    dummy.scale.set(1.35 * leafScale, 0.42 * leafScale, 0.9 * leafScale);
+    dummy.updateMatrix();
+    leafInstances.setMatrixAt(i, dummy.matrix);
+    leafInstances.setColorAt(i, i % 2 === 0 ? darkLeaf : brightLeaf);
   }
+  stemInstances.instanceMatrix.needsUpdate = true;
+  leafInstances.instanceMatrix.needsUpdate = true;
+  if (leafInstances.instanceColor) leafInstances.instanceColor.needsUpdate = true;
+  stemInstances.computeBoundingSphere();
+  leafInstances.computeBoundingSphere();
+  g.add(stemInstances, leafInstances);
 
   g.scale.setScalar(scale);
   return g;
