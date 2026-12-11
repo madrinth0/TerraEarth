@@ -3571,8 +3571,16 @@ export class TerraFlightEngine {
           }
 
           // 7. Dynamic World Events (Hot Air Balloons, Blimps, Airliners, Slewing Cranes, Fireworks & Flyby Crowd Reactions)
+          const landmarkHubWithoutConstruction =
+            this.loadedHubId === 'grand-canyon' ||
+            this.loadedHubId === 'swiss-alps' ||
+            this.loadedHubId === 'rio' ||
+            this.loadedHubId === 'giza' ||
+            this.loadedHubId === 'great-wall';
           const inUrbanZone =
-            inHeroCore || currentBiomeKind === 'megacity' || currentBiomeKind === 'suburbs';
+            (!landmarkHubWithoutConstruction && inHeroCore) ||
+            currentBiomeKind === 'megacity' ||
+            currentBiomeKind === 'suburbs';
           this.worldEventsUpdateAccumulator += simDt;
           let worldReaction: ReturnType<WorldEventsHandle['update']> = null;
           if (this.worldEventsUpdateAccumulator >= 1 / 20) {
@@ -3590,8 +3598,10 @@ export class TerraFlightEngine {
             inUrbanZone,
             (x, z) => {
               const biome = sampleInfiniteBiome(x, z);
+              // Natural landmark hubs do not become construction sites just because
+              // their broad hero-region mask overlaps a nearby suburban biome.
+              if (landmarkHubWithoutConstruction) return false;
               // Tower cranes are construction-site props, never generic skyline decoration.
-              // Keep them out of canyons, deserts, forests, mountains, oceans and landmark terrain.
               return biome === 'suburbs' || biome === 'megacity';
             }
             );
