@@ -972,11 +972,36 @@ function buildProceduralUniqueInterior(
     wallMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#1d4ed8', roughness: 0.48, metalness: 0.25 });
     accentWallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#facc15', roughness: 0.55 });
     accentHex = '#facc15';
-  } else if (venueTheme === 'supermarket') {
+  } else if (venueTheme === 'supermarket' || venueTheme === 'department-store' || venueTheme === 'convenience') {
     floorMat = new THREE.MeshStandardMaterial({ map: textures.tileFloor, color: '#eef2f6', roughness: 0.3 });
     wallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#f1f5f9', roughness: 0.72 });
     accentWallMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#b91c1c', roughness: 0.45 });
     accentHex = '#ef4444';
+  } else if (venueTheme === 'electronics') {
+    floorMat = new THREE.MeshStandardMaterial({ map: textures.tileFloor, color: '#dfe5e9', roughness: 0.28 });
+    wallMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#eef2f5', roughness: 0.72 });
+    accentWallMat = new THREE.MeshStandardMaterial({ map: textures.metal, color: '#263b50', roughness: 0.34, metalness: 0.48 });
+    accentHex = '#38bdf8';
+  } else if (venueTheme === 'apparel') {
+    floorMat = new THREE.MeshStandardMaterial({ map: textures.woodFloor, color: '#c9b99f', roughness: 0.52 });
+    wallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#e9e5df', roughness: 0.78 });
+    accentWallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#6b7280', roughness: 0.7 });
+    accentHex = '#c084fc';
+  } else if (venueTheme === 'bookstore') {
+    floorMat = new THREE.MeshStandardMaterial({ map: textures.woodFloor, color: '#9b7658', roughness: 0.72 });
+    wallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#e4d7c6', roughness: 0.82 });
+    accentWallMat = new THREE.MeshStandardMaterial({ map: textures.woodFloor, color: '#5b3927', roughness: 0.8 });
+    accentHex = '#d6a56f';
+  } else if (venueTheme === 'pharmacy') {
+    floorMat = new THREE.MeshStandardMaterial({ map: textures.tileFloor, color: '#edf3f1', roughness: 0.32 });
+    wallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#f4f7f6', roughness: 0.76 });
+    accentWallMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#d9e8e5', roughness: 0.66 });
+    accentHex = '#14b8a6';
+  } else if (venueTheme === 'hardware' || venueTheme === 'auto-showroom') {
+    floorMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#aeb6bd', roughness: 0.78 });
+    wallMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#d6dce1', roughness: 0.62, metalness: 0.18 });
+    accentWallMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#475569', roughness: 0.7 });
+    accentHex = '#f59e0b';
   } else if (type === 'shop' || venueTheme === 'petrol') {
     floorMat = new THREE.MeshStandardMaterial({ map: textures.tileFloor, color: '#dce1e5', roughness: 0.38 });
     wallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#e8e9e7', roughness: 0.76 });
