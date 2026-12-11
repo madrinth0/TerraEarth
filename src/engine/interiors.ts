@@ -2013,6 +2013,37 @@ function buildProceduralUniqueInterior(
       }
       spawnNpc(mainCenterX, 0, D * 0.30, Math.PI, false, 'talk', '#475569');
     }
+    const publicTaskRoute: Array<{ x: number; y: number; z: number; task: 'browse' | 'service' | 'eat' | 'checkout' }> =
+      isHospital
+        ? [
+            { x: -W * 0.30, y: 0, z: -D * 0.25, task: 'service' },
+            { x: W * 0.18, y: 0, z: -D * 0.25, task: 'service' },
+            { x: mainCenterX, y: 0, z: D * 0.36, task: 'checkout' },
+          ]
+        : isSchool
+          ? [
+              { x: mainCenterX, y: 0, z: -D * 0.32, task: 'service' },
+              { x: -W * 0.22, y: 0, z: -D * 0.12, task: 'browse' },
+              { x: W * 0.22, y: 0, z: D * 0.12, task: 'browse' },
+            ]
+          : isHotel
+            ? [
+                { x: mainCenterX, y: 0, z: -D * 0.28 + 1.8, task: 'service' },
+                { x: -W * 0.22, y: 0, z: D * 0.12, task: 'eat' },
+                { x: W * 0.22, y: 0, z: D * 0.22, task: 'eat' },
+              ]
+            : isBank
+              ? [
+                  { x: mainCenterX - 8.5, y: 0, z: -D * 0.24 + 1.6, task: 'checkout' },
+                  { x: mainCenterX, y: 0, z: -D * 0.24 + 1.6, task: 'checkout' },
+                  { x: mainCenterX + 8.5, y: 0, z: -D * 0.24 + 1.6, task: 'checkout' },
+                ]
+              : [
+                  { x: mainCenterX - W * 0.22, y: 0, z: -D * 0.22 + 1.8, task: 'service' },
+                  { x: mainCenterX + W * 0.22, y: 0, z: -D * 0.22 + 1.8, task: 'service' },
+                  { x: mainCenterX, y: 0, z: D * 0.12, task: 'browse' },
+                ];
+    spawnNpc(mainCenterX, 0, D / 2 - 2.8, Math.PI, false, 'venue-visitor', '#477b78', publicTaskRoute);
   }
   else if (
     venueTheme === 'electronics' || venueTheme === 'apparel' || venueTheme === 'bookstore' ||
@@ -2168,6 +2199,33 @@ function buildProceduralUniqueInterior(
     }
     spawnNpc(mainCenterX - W * 0.24, 0, D * 0.39, 0, false, 'customer-route', '#2563eb');
     spawnNpc(mainCenterX + W * 0.24, 0, D * 0.39, Math.PI, false, 'customer-route', '#0f766e');
+    const retailTaskRoute: Array<{ x: number; y: number; z: number; task: 'browse' | 'service' | 'eat' | 'checkout' }> =
+      isAuto
+        ? [
+            { x: -W * 0.28, y: 0, z: 1.8, task: 'browse' },
+            { x: 0, y: 0, z: 1.8, task: 'browse' },
+            { x: W * 0.28, y: 0, z: 1.8, task: 'browse' },
+            { x: mainCenterX, y: 0, z: D * 0.40, task: 'service' },
+          ]
+        : isTransit
+          ? [
+              { x: mainCenterX - 5, y: 0, z: -D * 0.12, task: 'checkout' },
+              { x: mainCenterX + 5, y: 0, z: -D * 0.12, task: 'checkout' },
+              { x: mainCenterX, y: 0, z: D * 0.38, task: 'service' },
+            ]
+          : isMarket
+            ? [
+                { x: -W * 0.34, y: 0, z: -D * 0.24 + 2, task: 'browse' },
+                { x: W * 0.10, y: 0, z: -D * 0.24 + 2, task: 'browse' },
+                { x: -W * 0.12, y: 0, z: D * 0.22 + 2, task: 'checkout' },
+              ]
+            : [
+                { x: -W * 0.30, y: 0, z: -D * 0.25, task: 'browse' },
+                { x: 0, y: 0, z: -D * 0.25, task: 'browse' },
+                { x: W * 0.30, y: 0, z: -D * 0.25, task: 'browse' },
+                { x: mainCenterX, y: 0, z: D * 0.40, task: 'checkout' },
+              ];
+    spawnNpc(mainCenterX - W * 0.18, 0, D / 2 - 2.8, Math.PI, false, 'venue-visitor', '#0f766e', retailTaskRoute);
   }
   else if (venueTheme === 'apple-store') {
     // Flagship technology showroom: no domestic sofas, kitchen counters or grocery shelving.
