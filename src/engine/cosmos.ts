@@ -1921,7 +1921,12 @@ export function createCosmicSystem(): CosmicSystemHandle {
     let bestPlanetMetric = Infinity;
     for (const p of planets) {
       // The landed body's orbital mesh must not remain floating in the sky above its own surface.
-      p.mesh.visible = showOrbitalSpace && landedPlanet !== p.id;
+      // In orbit, show the physical Sun and suppress the sky shader's sun disk.
+      // On a planetary surface, use the atmospheric sun disk instead; never render both.
+      p.mesh.visible =
+        showOrbitalSpace &&
+        landedPlanet !== p.id &&
+        !(p.id === 'sun' && landedPlanet !== 'earth');
       p.mesh.rotation.y = elapsed * 0.026;
       if (showOrbitalSpace && p.mesh.visible) {
         const normalizedDistanceSq = cameraPos.distanceToSquared(p.position) / Math.max(1, p.radius * p.radius);
