@@ -2594,10 +2594,11 @@ function populateExpandedUrbanDistrict(
     const cos = Math.cos(spec.rotation), sin = Math.sin(spec.rotation);
     const floors = Math.max(1, Math.floor((spec.height - 1.5) / spec.floorStep));
     if (spec.kind !== 'warehouse' && entranceDoorCount < maxFacadeWindows) {
-      const frontOffset = spec.depth * 0.5 + 0.17;
+      // Skyscraper lobby doors sit on the wider ground podium, not halfway up the shaft.
+      const frontOffset = spec.depth * 0.5 + (spec.kind === 'tower' ? 4.0 : 0.17);
       facadeDummy.position.set(
         spec.x + frontOffset * sin,
-        spec.y + (spec.kind === 'tower' ? 1.72 : 1.30),
+        spec.kind === 'tower' ? 1.72 : spec.y + 1.30,
         spec.z + frontOffset * cos
       );
       facadeDummy.rotation.set(0, spec.rotation, 0);
