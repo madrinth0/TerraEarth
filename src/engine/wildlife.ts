@@ -573,8 +573,19 @@ function buildBirdGeometries(): {
   tailFan.rotateX(-Math.PI / 2);
   tailFan.scale(1.1, 0.14, 1.0);
   tailFan.translate(0, 0.02, -0.82);
-  const body = safeMergeGeometries([chest, head, beak, tailFan]);
-  [chest, head, beak, tailFan].forEach((p) => p.dispose());
+
+  // Layered individual tail feathers replace the single plain cone silhouette.
+  const bodyParts: THREE.BufferGeometry[] = [chest, head, beak, tailFan];
+  for (let featherIndex = 0; featherIndex < 7; featherIndex++) {
+    const spread = (featherIndex - 3) / 3;
+    const feather = new THREE.ConeGeometry(0.075, 0.58 - Math.abs(spread) * 0.10, 7, 1);
+    feather.rotateX(-Math.PI / 2);
+    feather.rotateY(spread * 0.24);
+    feather.translate(spread * 0.17, 0.015 + (1 - Math.abs(spread)) * 0.025, -0.93);
+    bodyParts.push(feather);
+  }
+  const body = safeMergeGeometries(bodyParts);
+  bodyParts.forEach((p) => p.dispose());
 
   const makeWing = (sign: number) => {
     const inner = new THREE.SphereGeometry(0.5, 14, 10);
@@ -589,8 +600,29 @@ function buildBirdGeometries(): {
     tip.scale(1, 0.2, 0.85);
     tip.rotateY(sign * 0.28);
     tip.translate(sign * 1.78, 0.04, -0.15);
-    const merged = safeMergeGeometries([inner, mid, tip]);
-    [inner, mid, tip].forEach((p) => p.dispose());
+
+    const wingParts: THREE.BufferGeometry[] = [inner, mid, tip];
+    // Seven tapered flight feathers give the trailing edge a layered, aerodynamic outline.
+    for (let featherIndex = 0; featherIndex < 7; featherIndex++) {
+      const t = featherIndex / 6;
+      const x = sign * (0.68 + t * 1.03);
+      const feather = new THREE.ConeGeometry(0.075 + t * 0.012, 0.56 - t * 0.10, 7, 1);
+      feather.rotateX(-Math.PI / 2);
+      feather.rotateY(sign * (0.10 + t * 0.15));
+      feather.translate(x, 0.025, -0.25 - t * 0.05);
+      wingParts.push(feather);
+    }
+    // Short overlapping covert feathers soften the joint between the wing and shoulder.
+    for (let covert = 0; covert < 4; covert++) {
+      const feather = new THREE.SphereGeometry(0.14, 9, 6);
+      feather.scale(0.72, 0.28, 1.35);
+      feather.rotateY(sign * 0.16);
+      feather.translate(sign * (0.60 + covert * 0.18), 0.055, 0.02 - covert * 0.035);
+      wingParts.push(feather);
+    }
+
+    const merged = safeMergeGeometries(wingParts);
+    wingParts.forEach((p) => p.dispose());
     return merged;
   };
 
@@ -1767,6 +1799,9 @@ export class WildlifeManager implements WildlifeSystemHandle {
   private birdBodies: THREE.InstancedMesh;
   private birdWingsL: THREE.InstancedMesh;
   private birdWingsR: THREE.InstancedMesh;
+  private birdEyeGeo: THREE.BufferGeometry;
+  private birdEyeMat: THREE.MeshBasicMaterial;
+  private birdEyes: THREE.InstancedMesh;
   private birds: BirdAgent[] = [];
 
   private sharkGeo: THREE.BufferGeometry;
@@ -1859,7 +1894,21 @@ export class WildlifeManager implements WildlifeSystemHandle {
     this.birdBodies = new THREE.InstancedMesh(this.birdGeos.body, this.birdMat, this.BIRD_COUNT);
     this.birdWingsL = new THREE.InstancedMesh(this.birdGeos.leftWing, this.birdMat, this.BIRD_COUNT);
     this.birdWingsR = new THREE.InstancedMesh(this.birdGeos.rightWing, this.birdMat, this.BIRD_COUNT);
-    [this.birdBodies, this.birdWingsL, this.birdWingsR].forEach((im) => {
+
+    const eyeParts: THREE.BufferGeometry[] = [];
+    for (const side of [-1, 1]) {
+      const eye = new THREE.SphereGeometry(0.046, 8, 6);
+      eye.scale(1.0, 0.9, 0.7);
+      eye.translate(side * 0.135, 0.125, 0.725);
+      eyeParts.push(eye);
+    }
+    this.birdEyeGeo = safeMergeGeometries(eyeParts);
+    eyeParts.forEach((part) => part.dispose());
+    this.birdEyeMat = new THREE.MeshBasicMaterial({ color: '#171717' });
+    this.birdEyes = new THREE.InstancedMesh(this.birdEyeGeo, this.birdEyeMat, this.BIRD_COUNT);
+    this.birdEyes.frustumCulled = false;
+
+    [this.birdBodies, this.birdWingsL, this.birdWingsR, this.birdEyes].forEach((im) => {
       im.frustumCulled = false;
       this.group.add(im);
     });
@@ -2356,6 +2405,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
         this.birdBodies.setMatrixAt(i, this._dummy.matrix);
         this.birdWingsL.setMatrixAt(i, this._dummy.matrix);
         this.birdWingsR.setMatrixAt(i, this._dummy.matrix);
+        this.birdEyes.setMatrixAt(i, this._dummy.matrix);
         continue;
       }
 
@@ -2384,6 +2434,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
       this._dummy.scale.setScalar(s);
       this._dummy.updateMatrix();
       this.birdBodies.setMatrixAt(i, this._dummy.matrix);
+      this.birdEyes.setMatrixAt(i, this._dummy.matrix);
 
       this._wingDummy.position.set(bx, by, bz);
       this._wingDummy.rotation.set(0, -heading + Math.PI * 0.5, b.bank * Math.sign(b.angularSpeed) + flapAngle);
@@ -2397,6 +2448,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
       birdActive++;
     }
     this.birdBodies.instanceMatrix.needsUpdate = true;
+    this.birdEyes.instanceMatrix.needsUpdate = true;
     this.birdWingsL.instanceMatrix.needsUpdate = true;
     this.birdWingsR.instanceMatrix.needsUpdate = true;
     if (birdColorsDirty) {
@@ -3169,6 +3221,8 @@ export class WildlifeManager implements WildlifeSystemHandle {
     this.birdGeos.body.dispose();
     this.birdGeos.leftWing.dispose();
     this.birdGeos.rightWing.dispose();
+    this.birdEyeGeo.dispose();
+    this.birdEyeMat.dispose();
     this.birdMat.dispose();
     this.sharkGeo.dispose();
     this.orcaGeo.dispose();
