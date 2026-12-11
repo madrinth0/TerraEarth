@@ -19,7 +19,6 @@ import type {
   TimeOfDayPreset,
   VrPerformanceConfig,
   WeatherPreset,
-  WorldDisasterKind,
 } from '../types';
 import { TIME_OF_DAY_PRESETS } from './atmosphere';
 
@@ -48,7 +47,6 @@ export interface VrMenuCallbacks {
   onChangeGodConfig: (next: GodModeConfig) => void;
   onRebuildWorld: () => void;
   onSpawnPreset: (preset: SandboxSpawnPreset) => void;
-  onTriggerDisaster: (disaster: WorldDisasterKind) => void;
   onFlyToDoor: (type: Exclude<ActiveInterior, 'none'>) => void;
   onExitInterior: () => void;
   onSelectFloor: (floor: number) => void;
@@ -1538,12 +1536,12 @@ export class VrInteractiveMenu {
       ctx.fillText('Live Sandbox Spawner (Spawns interactive physics objects right ahead of you):', 24, contentY + 26);
 
       const spawns: Array<{ id: SandboxSpawnPreset; label: string; accent: string }> = [
-        { id: 'car', label: 'Spawn Sports Car', accent: '#38bdf8' },
+        { id: 'human', label: 'Spawn Human', accent: '#10b981' },
+        { id: 'tree', label: 'Spawn Tree', accent: '#22c55e' },
+        { id: 'car', label: 'Spawn Car', accent: '#38bdf8' },
         { id: 'helicopter', label: 'Spawn Helicopter', accent: '#0ea5e9' },
-        { id: 'boulder', label: 'Giant Megaboulder', accent: '#f59e0b' },
-        { id: 'crowd', label: 'Crowd Burst (8 People)', accent: '#10b981' },
-        { id: 'barrel-stack', label: 'Explosive Barrel Stack', accent: '#ef4444' },
-        { id: 'ufo', label: 'Rogue Alien UFO', accent: '#22c55e' },
+        { id: 'meteor', label: 'Spawn Meteorite', accent: '#f59e0b' },
+        { id: 'planet', label: 'Spawn Planet', accent: '#a78bfa' },
       ];
       spawns.forEach((sp, idx) => {
         const col = idx % 3;
@@ -1559,36 +1557,6 @@ export class VrInteractiveMenu {
           sp.accent,
           () => {
             cb.onSpawnPreset(sp.id);
-            this.close();
-          }
-        );
-      });
-
-      ctx.fillStyle = '#f43f5e';
-      ctx.font = '700 20px sans-serif';
-      ctx.fillText('One-Click World Disasters & Night Sky Spectacles:', 24, contentY + 216);
-
-      const disasters: Array<{ id: WorldDisasterKind; label: string; accent: string }> = [
-        { id: 'tornado', label: 'EF5 Supercell Tornado', accent: '#a855f7' },
-        { id: 'meteor-shower', label: 'Meteor Shower', accent: '#f97316' },
-        { id: 'ufo-invasion', label: 'UFO Invasion (3x)', accent: '#22c55e' },
-        { id: 'earthquake', label: 'Mega Earthquake', accent: '#ef4444' },
-        { id: 'fireworks', label: 'City Fireworks Show', accent: '#facc15' },
-      ];
-      disasters.forEach((d, idx) => {
-        const col = idx % 3;
-        const row = Math.floor(idx / 3);
-        this.drawButton(
-          `disaster_${d.id}`,
-          24 + col * 330,
-          contentY + 236 + row * 68,
-          316,
-          56,
-          d.label,
-          false,
-          d.accent,
-          () => {
-            cb.onTriggerDisaster(d.id);
             this.close();
           }
         );
@@ -1617,7 +1585,7 @@ export class VrInteractiveMenu {
     ctx.font = '500 15px sans-serif';
     ctx.fillText(
       snap.gameMode === 'god-mode'
-        ? 'GOD MODE VR: Left/Right Grip grabs & throws · Thumbstick Y reels · Trigger crushes or fires Power · Left X/Y or Wrist Badge toggles Menu'
+        ? 'GOD MODE VR: Grip grabs & throws · Thumbstick steers · Trigger uses power · Spawner creates physics objects · Wrist Menu opens controls'
         : 'VR Controls: Trigger clicks/drags sliders · Left X/Y or Wrist Badge toggles Menu · Right Trigger flies · Ascend forever into Space',
       24,
       CANVAS_H - 22
