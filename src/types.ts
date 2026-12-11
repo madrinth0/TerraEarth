@@ -64,7 +64,10 @@ export type CosmicRealm =
   | 'galaxies'
   | 'multiverse'
   | 'hypercosmos';
-export type PlanetId = 'earth' | 'mars' | 'europa' | 'kepler' | 'titan' | 'procedural';
+export type PlanetId =
+  | 'earth' | 'mercury' | 'venus' | 'mars' | 'jupiter' | 'saturn' | 'uranus' | 'neptune' | 'pluto'
+  | 'moon' | 'phobos' | 'deimos' | 'io' | 'europa' | 'ganymede' | 'callisto' | 'titan' | 'enceladus' | 'triton' | 'charon'
+  | 'sun' | 'kepler' | 'procedural';
 
 export type ProceduralPlanetBiome =
   | 'terrestrial'

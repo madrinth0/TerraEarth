@@ -1215,14 +1215,34 @@ function applySurfaceMicrodetail(canvas: HTMLCanvasElement, seed: number, family
   };
   const pixels = ctx.getImageData(0, 0, size, size);
   const data = pixels.data;
-  // Multi-scale deterministic grain, with a lower contrast at broad scales.
+  const hashGrid = (x: number, y: number): number => {
+    let h = Math.imul(x + seed * 17, 374761393) ^ Math.imul(y - seed * 31, 668265263);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  };
+  const tileNoise = (x: number, y: number, cell: number): number => {
+    const cells = Math.max(1, Math.ceil(size / cell));
+    const gx = x / cell, gy = y / cell;
+    const ix = Math.floor(gx), iy = Math.floor(gy);
+    const fx0 = gx - ix, fy0 = gy - iy;
+    const fx = fx0 * fx0 * (3 - 2 * fx0), fy = fy0 * fy0 * (3 - 2 * fy0);
+    const a = hashGrid(((ix % cells) + cells) % cells, ((iy % cells) + cells) % cells);
+    const b = hashGrid(((ix + 1) % cells + cells) % cells, ((iy % cells) + cells) % cells);
+    const c = hashGrid(((ix % cells) + cells) % cells, ((iy + 1) % cells + cells) % cells);
+    const d = hashGrid(((ix + 1) % cells + cells) % cells, ((iy + 1) % cells + cells) % cells);
+    return THREE.MathUtils.lerp(THREE.MathUtils.lerp(a, b, fx), THREE.MathUtils.lerp(c, d, fx), fy);
+  };
+  // Tileable multi-scale variation creates broad natural mottling beneath fine grain.
   for (let y = 0; y < size; y++) {
     const band = Math.sin(y * (family === 'metal' ? 0.19 : 0.071) + seed) * (family === 'metal' ? 4.2 : 1.8);
     for (let x = 0; x < size; x++) {
       const i = (y * size + x) * 4;
-      const n = (rnd() - 0.5) * (family === 'organic' ? 20 : family === 'sand' ? 13 : 17);
-      const coarse = Math.sin(x * 0.037 + seed * 0.13) * Math.cos(y * 0.029 - seed * 0.07) * 3.2;
-      const v = n + coarse + band;
+      const n = (rnd() - 0.5) * (family === 'organic' ? 14 : family === 'sand' ? 11 : 13);
+      const broad = (tileNoise(x, y, 128) - 0.5) * (family === 'metal' ? 2.2 : 10.5);
+      const medium = (tileNoise(x, y, 32) - 0.5) * (family === 'metal' ? 1.5 : 5.2);
+      const fine = (tileNoise(x, y, 8) - 0.5) * 2.0;
+      const coarse = Math.sin(x * 0.037 + seed * 0.13) * Math.cos(y * 0.029 - seed * 0.07) * 1.8;
+      const v = n + broad + medium + fine + coarse + band;
       data[i] = Math.max(0, Math.min(255, data[i] + v));
       data[i + 1] = Math.max(0, Math.min(255, data[i + 1] + v * 0.92));
       data[i + 2] = Math.max(0, Math.min(255, data[i + 2] + v * 0.82));

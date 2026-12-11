@@ -142,7 +142,7 @@ void main() {
   float sunDisk = smoothstep(0.9991, 0.99975, cosTheta);
 
   vec3 sunTint = mix(vec3(1.0, 0.56, 0.24), vec3(1.0, 0.96, 0.88), clamp(sunDir.y * 2.5, 0.0, 1.0));
-  float sunMask = (1.0 - uOvercast * 0.84) * (1.0 - uSpaceFactor * 0.85);
+  float sunMask = (1.0 - uOvercast * 0.84) * (1.0 - smoothstep(0.05, 0.30, uSpaceFactor));
   float mieGain = (0.35 + 0.65 * uScatterStrength) * (0.7 + 0.35 * uTurbidity);
   skyCol += sunTint * (
     clamp(mieBroad * 0.42, 0.0, 1.2) * mieGain * (1.0 - uNightFactor * 0.88) +

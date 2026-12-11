@@ -61,7 +61,8 @@ export interface CosmicSystemHandle {
   update: (
     elapsed: number,
     cameraPos: THREE.Vector3,
-    landedPlanet: PlanetId
+    landedPlanet: PlanetId,
+    playerScale?: number
   ) => {
     realm: CosmicRealm;
     spaceFactor: number;
@@ -667,9 +668,7 @@ function createProceduralPlanetTexture(spec: ProceduralPlanetSpec): THREE.Canvas
 }
 
 /** High-Detail Solar System Planet Textures (Earth, Mars, Europa, Titan/Saturn, Kepler, Moon) */
-function createPlanetTexture(
-  kind: 'earth' | 'mars' | 'europa' | 'kepler' | 'titan' | 'moon'
-): THREE.CanvasTexture {
+function createPlanetTexture(kind: string): THREE.CanvasTexture {
   const w = 1024;
   const h = 512;
   const canvas = document.createElement('canvas');
@@ -725,10 +724,29 @@ function createPlanetTexture(
           cTmp.set('#188a68').lerp(cScratch.set('#34d399'), ridge * 0.65).lerp(cScratch.set('#0f5e4b'), (n1 - 0.48) * 1.5);
         }
         if (lat > 0.85) cTmp.lerp(cScratch.set('#e0f7fa'), 0.82);
-      } else if (kind === 'moon') {
+      } else if (kind === 'moon' || kind === 'mercury' || kind === 'phobos' || kind === 'deimos' || kind === 'ganymede' || kind === 'callisto' || kind === 'pluto' || kind === 'charon' || kind === 'enceladus' || kind === 'triton') {
         const maria = n1 < 0.44 ? 0.58 : 0.92;
         const g = (0.58 + n2 * 0.32) * maria;
         cTmp.setRGB(g, g * 0.99, g * 0.96);
+        if (kind === 'mercury') cTmp.lerp(cScratch.set('#9d9184'), ridge * 0.22);
+        if (kind === 'pluto' || kind === 'charon') cTmp.lerp(cScratch.set('#b69b83'), n2 * 0.24);
+        if (kind === 'enceladus') cTmp.lerp(cScratch.set('#e6f3f7'), n1 * 0.36);
+      } else if (kind === 'venus') {
+        const volcanic = 1 - Math.abs(n2 * 2 - 1);
+        cTmp.set('#b9824c').lerp(cScratch.set('#e5bd7e'), n1 * 0.52).lerp(cScratch.set('#654b3b'), volcanic * 0.24);
+      } else if (kind === 'jupiter' || kind === 'saturn' || kind === 'uranus' || kind === 'neptune') {
+        const bands = Math.sin(v * Math.PI * (kind === 'jupiter' ? 19 : 13) + n1 * 5.2 + n2 * 2.0) * 0.5 + 0.5;
+        const palettes: Record<string, [string, string, string]> = {
+          jupiter: ['#d6b08a', '#936d56', '#f1d6b4'],
+          saturn: ['#d8c092', '#9c825b', '#f4e3bb'],
+          uranus: ['#9bd5d3', '#5d9eaa', '#c6eeee'],
+          neptune: ['#3769c5', '#193c91', '#79a9ed'],
+        };
+        const palette = palettes[kind];
+        cTmp.set(palette[0]).lerp(cScratch.set(palette[1]), bands * 0.62).lerp(cScratch.set(palette[2]), ridge * 0.2);
+        if (kind === 'jupiter' && Math.hypot((u - 0.64) * 3.1, (v - 0.64) * 6.2) < 0.34) cTmp.lerp(cScratch.set('#d66e45'), 0.68);
+      } else if (kind === 'io') {
+        cTmp.set('#d8b94b').lerp(cScratch.set('#9b5d27'), ridge * 0.52).lerp(cScratch.set('#e9df9a'), n1 * 0.28);
       } else {
         // Saturn / Titan rich banded atmosphere + storm oval!
         const shear = Math.sin(v * Math.PI * 14.0 + n1 * 3.5) * 0.5 + 0.5;
@@ -1439,8 +1457,10 @@ export function createCosmicSystem(): CosmicSystemHandle {
     createAtmosphereShaderMaterial('#f59e0b', 1.8, 1.25)
   );
   sunMesh.add(sunCorona);
-  sunMesh.position.set(-16000, 21000, -24000);
-  group.add(sunMesh);
+  const sunGroup = new THREE.Group();
+  sunGroup.position.set(0, 3000, 14000);
+  sunGroup.add(sunMesh);
+  group.add(sunGroup);
 
   // 2B. GPU-Instanced Spinning Solar System Asteroid Belt (180 perturbed rocky asteroids — 1 draw call!)
   const ASTEROID_COUNT = 320;
@@ -1487,10 +1507,17 @@ export function createCosmicSystem(): CosmicSystemHandle {
     clouds?: boolean;
     hasMoon?: boolean;
   }> = [
-    { id: 'mars', name: 'Mars', subtitle: 'Red Valles Canyon & Outpost', pos: [3200, 12800, -3400], radius: 1350, accent: '#f97316', hasMoon: true },
-    { id: 'europa', name: 'Europa', subtitle: 'Cryo-Ocean Ice Spire Moon', pos: [-4600, 18200, 2800], radius: 1120, accent: '#38bdf8' },
-    { id: 'titan', name: 'Saturn & Titan', subtitle: 'Golden Ringed Giant & Methane Dunes', pos: [6200, 25500, 5200], radius: 2150, accent: '#fbbf24', rings: true, hasMoon: true },
-    { id: 'kepler', name: 'Kepler-442b', subtitle: 'Emerald Exoplanet Biosphere', pos: [-5800, 33500, -5400], radius: 1580, accent: '#34d399', clouds: true, hasMoon: true },
+    { id: 'mercury', name: 'Mercury', subtitle: 'Cratered iron-rich inner planet', pos: [3900, 2850, 14500], radius: 520, accent: '#aaa49b' },
+    { id: 'venus', name: 'Venus', subtitle: 'Cloud-covered volcanic world', pos: [7200, 3150, 13100], radius: 1080, accent: '#e4c18d', clouds: true },
+    { id: 'mars', name: 'Mars', subtitle: 'Red Valles Canyon & Outpost', pos: [13600, 3000, 13300], radius: 760, accent: '#f97316' },
+    { id: 'jupiter', name: 'Jupiter', subtitle: 'Great Red Spot & turbulent cloud bands', pos: [24800, 3000, 15100], radius: 2350, accent: '#d8ad83', clouds: true },
+    { id: 'saturn', name: 'Saturn', subtitle: 'Rings, Cassini Division & shepherd moons', pos: [37200, 3000, 12500], radius: 2050, accent: '#e3c48e', rings: true, clouds: true },
+    { id: 'uranus', name: 'Uranus', subtitle: 'Pale cyan ice giant', pos: [51000, 2850, 15500], radius: 1450, accent: '#8bd6d9', clouds: true },
+    { id: 'neptune', name: 'Neptune', subtitle: 'Deep blue ice giant', pos: [65000, 3150, 13000], radius: 1500, accent: '#477bdc', clouds: true },
+    { id: 'pluto', name: 'Pluto', subtitle: 'Nitrogen ice plains & rugged highlands', pos: [77000, 2900, 16600], radius: 430, accent: '#b9a18d' },
+    { id: 'europa', name: 'Europa', subtitle: 'Jupiter moon · fractured ice crust', pos: [25500, 3900, 17100], radius: 430, accent: '#93d5f5' },
+    { id: 'titan', name: 'Titan', subtitle: 'Saturn moon · methane lakes & dunes', pos: [38400, 3900, 13100], radius: 520, accent: '#df9d48' },
+    { id: 'kepler', name: 'Kepler-442b', subtitle: 'Emerald exoplanet biosphere', pos: [90000, 3000, 30000], radius: 1580, accent: '#34d399', clouds: true },
   ];
 
   const planets: SpacePlanetInfo[] = planetSpecs.map((spec, idx) => {
@@ -1506,7 +1533,8 @@ export function createCosmicSystem(): CosmicSystemHandle {
         bumpMap: tex,
         bumpScale: spec.radius * 0.024,
         roughness: spec.id === 'europa' ? 0.32 : 0.78,
-        metalness: 0.06,
+        metalness: spec.id === 'jupiter' || spec.id === 'saturn' ? 0.02 : 0.06,
+        color: new THREE.Color(spec.accent).lerp(new THREE.Color('#ffffff'), 0.38),
       })
     );
     const halo = new THREE.Mesh(
@@ -1549,15 +1577,6 @@ export function createCosmicSystem(): CosmicSystemHandle {
       pg.add(new THREE.Mesh(ringGeo, ringMat));
     }
 
-    if (spec.hasMoon) {
-      const moon = new THREE.Mesh(
-        new THREE.SphereGeometry(spec.radius * 0.21, 26, 20),
-        new THREE.MeshStandardMaterial({ map: moonTex, roughness: 0.88 })
-      );
-      moon.position.set(spec.radius * 2.45, spec.radius * 0.28, 0);
-      pg.add(moon);
-    }
-
     group.add(pg);
     return {
       id: spec.id,
@@ -1570,13 +1589,54 @@ export function createCosmicSystem(): CosmicSystemHandle {
     };
   });
 
-  // 4. Local Enterable Spiral Galaxies with Supermassive Black Hole Accretion Disks! (Y: 54,000 .. 135,000)
+  // Moons are independent landable bodies, not decorative child meshes.
+  const moonSpecs: Array<{ id: FixedPlanetId; name: string; pos: [number, number, number]; radius: number; tint: string }> = [
+    { id: 'moon', name: 'Earth’s Moon', pos: [0, 3200, -6500], radius: 480, tint: '#b7b4ae' },
+    { id: 'phobos', name: 'Phobos', pos: [13700, 3650, 12400], radius: 170, tint: '#9a8878' },
+    { id: 'deimos', name: 'Deimos', pos: [14300, 3400, 14900], radius: 120, tint: '#a18f80' },
+    { id: 'io', name: 'Io', pos: [23500, 3900, 17000], radius: 510, tint: '#d9b94e' },
+    { id: 'ganymede', name: 'Ganymede', pos: [26000, 3500, 11300], radius: 650, tint: '#a89a87' },
+    { id: 'callisto', name: 'Callisto', pos: [27500, 4300, 18200], radius: 590, tint: '#85786c' },
+    { id: 'enceladus', name: 'Enceladus', pos: [38000, 3600, 15800], radius: 260, tint: '#d9e8ef' },
+    { id: 'triton', name: 'Triton', pos: [66000, 3700, 15200], radius: 380, tint: '#c5b6a8' },
+    { id: 'charon', name: 'Charon', pos: [77800, 3400, 17300], radius: 260, tint: '#a89b90' },
+  ];
+  for (const moonSpec of moonSpecs) {
+    const moonGroup = new THREE.Group();
+    moonGroup.position.set(...moonSpec.pos);
+    const moonBody = new THREE.Mesh(
+      new THREE.SphereGeometry(moonSpec.radius, 32, 24),
+      new THREE.MeshStandardMaterial({ map: moonTex, color: moonSpec.tint, roughness: 0.94, metalness: 0.01 })
+    );
+    moonGroup.add(moonBody);
+    group.add(moonGroup);
+    planets.push({
+      id: moonSpec.id,
+      name: moonSpec.name,
+      subtitle: 'Landable natural satellite',
+      position: moonGroup.position.clone(),
+      radius: moonSpec.radius,
+      accentColor: moonSpec.tint,
+      mesh: moonGroup,
+    });
+  }
+  planets.push({
+    id: 'sun',
+    name: 'Sun',
+    subtitle: 'Photosphere · simulated landing zone',
+    position: sunGroup.position.clone(),
+    radius: 2400,
+    accentColor: '#ff9a3c',
+    mesh: sunGroup,
+  });
+
+  // 4. Local Enterable Spiral Galaxies with Supermassive Black Hole Accretion Disks! (all-axis space)
   const galaxiesGroup = new THREE.Group();
   const galaxyDefs = [
-    { id: 'andromeda', name: 'Andromeda Prime Galaxy', seed: 101, pos: [0, 66000, -4000] as [number, number, number], rad: 22000, arms: 4, inner: '#fff3c4', outer: '#60a5fa', tilt: [0.38, 0.2, 0.1] },
-    { id: 'triangulum', name: 'Triangulum Vela Galaxy', seed: 202, pos: [26000, 88000, 14000] as [number, number, number], rad: 26000, arms: 5, inner: '#fde68a', outer: '#c084fc', tilt: [-0.48, 0.4, 0.25] },
-    { id: 'sombrero', name: 'Sombrero Lyra Galaxy', seed: 303, pos: [-28000, 108000, -18000] as [number, number, number], rad: 24000, arms: 3, inner: '#fed7aa', outer: '#34d399', tilt: [0.55, -0.3, -0.2] },
-    { id: 'whirlpool', name: 'Whirlpool Cygnus Galaxy', seed: 404, pos: [8000, 128000, -24000] as [number, number, number], rad: 28000, arms: 4, inner: '#fef08a', outer: '#f472b6', tilt: [0.22, 0.1, 0.45] },
+    { id: 'andromeda', name: 'Andromeda Prime Galaxy', seed: 101, pos: [0, 3600, -108000] as [number, number, number], rad: 22000, arms: 4, inner: '#fff3c4', outer: '#60a5fa', tilt: [0.38, 0.2, 0.1] },
+    { id: 'triangulum', name: 'Triangulum Vela Galaxy', seed: 202, pos: [112000, 5200, 12000] as [number, number, number], rad: 26000, arms: 5, inner: '#fde68a', outer: '#c084fc', tilt: [-0.48, 0.4, 0.25] },
+    { id: 'sombrero', name: 'Sombrero Lyra Galaxy', seed: 303, pos: [-104000, 4200, -42000] as [number, number, number], rad: 24000, arms: 3, inner: '#fed7aa', outer: '#34d399', tilt: [0.55, -0.3, -0.2] },
+    { id: 'whirlpool', name: 'Whirlpool Cygnus Galaxy', seed: 404, pos: [42000, 4700, 110000] as [number, number, number], rad: 28000, arms: 4, inner: '#fef08a', outer: '#f472b6', tilt: [0.22, 0.1, 0.45] },
   ];
   const galaxyMeshes: THREE.Points[] = [];
   const localGalaxyAnchors: GalaxyAnchor[] = [];
@@ -1613,11 +1673,11 @@ export function createCosmicSystem(): CosmicSystemHandle {
   // 5. Prime Multiverse Web (Y: 165,000 .. 255,000)
   const multiverseGroup = new THREE.Group();
   const universeDefs = [
-    { index: 1, name: 'Universe Prime (Alpha)', pos: [0, 185000, 0], radius: 16500, tint: '#38bdf8' },
-    { index: 2, name: 'Amber Solaris Universe', pos: [38000, 205000, -22000], radius: 18000, tint: '#f59e0b' },
-    { index: 3, name: 'Emerald Genesis Universe', pos: [-42000, 212000, 18000], radius: 17500, tint: '#10b981' },
-    { index: 4, name: 'Violet Quantum Universe', pos: [14000, 232000, 42000], radius: 19000, tint: '#a855f7' },
-    { index: 5, name: 'Crimson Hypernova Universe', pos: [-26000, 245000, -38000], radius: 17000, tint: '#f43f5e' },
+    { index: 1, name: 'Universe Prime (Alpha)', pos: [0, 4200, -190000], radius: 16500, tint: '#38bdf8' },
+    { index: 2, name: 'Amber Solaris Universe', pos: [188000, 5200, -22000], radius: 18000, tint: '#f59e0b' },
+    { index: 3, name: 'Emerald Genesis Universe', pos: [-180000, 3900, 68000], radius: 17500, tint: '#10b981' },
+    { index: 4, name: 'Violet Quantum Universe', pos: [38000, 4700, 205000], radius: 19000, tint: '#a855f7' },
+    { index: 5, name: 'Crimson Hypernova Universe', pos: [-156000, 5200, -162000], radius: 17000, tint: '#f43f5e' },
   ];
 
   const universes: UniverseBubbleInfo[] = universeDefs.map((ud) => {
@@ -1748,7 +1808,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
 
   const repositionHyperCosmos = (camPos: THREE.Vector3) => {
     const sx0 = Math.round(camPos.x / SECTOR_SIZE);
-    const sy0 = Math.max(2, Math.round(camPos.y / SECTOR_SIZE));
+    const sy0 = Math.round(camPos.y / SECTOR_SIZE);
     const sz0 = Math.round(camPos.z / SECTOR_SIZE);
     const key = `${sx0},${sy0},${sz0}`;
     if (key === lastHyperSectorKey) return;
@@ -1762,7 +1822,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
           if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) > 2) continue;
 
           const sx = sx0 + dx;
-          const sy = Math.max(2, sy0 + dy);
+          const sy = sy0 + dy;
           const sz = sz0 + dz;
 
           const rx = (hash3(sx, sy, sz) - 0.5) * SECTOR_SIZE * 0.72;
@@ -1794,9 +1854,14 @@ export function createCosmicSystem(): CosmicSystemHandle {
   const update = (
     elapsed: number,
     cameraPos: THREE.Vector3,
-    landedPlanet: PlanetId
+    landedPlanet: PlanetId,
+    playerScale?: number
   ) => {
     const y = Math.max(0, cameraPos.y);
+    const spaceDistance = cameraPos.length();
+    const scale = Math.max(1, playerScale ?? 1);
+    // Atmospheric fade is altitude-based; cosmic navigation uses full XYZ distance.
+    // Once in orbit, sideways travel reaches the same hierarchy as vertical travel.
     // Smooth logarithmic altitude curve from 0m ground -> 50,000m+ space (zero hard skybox swaps!)
     const logAlt = Math.log10(1 + y / 180) / Math.log10(1 + 50000 / 180);
     const spaceFactor =
@@ -1811,8 +1876,8 @@ export function createCosmicSystem(): CosmicSystemHandle {
     starMat.opacity = THREE.MathUtils.smoothstep(y, 650, 3800) * 0.94;
 
     const showOrbitalSpace = y > 2400 || landedPlanet !== 'earth';
-    const showGalaxies = y > 14000;
-    const showMultiverse = y > 55000;
+    const showGalaxies = spaceDistance > 82000 || scale >= 4;
+    const showMultiverse = spaceDistance > 165000 || scale >= 12;
 
     earthGlobe.visible = landedPlanet === 'earth' && y > 2200 && y < 120000;
     earthGlobe.position.x = cameraPos.x * 0.85;
@@ -1874,7 +1939,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
       }
     }
 
-    const inHyper = y >= 220000;
+    const inHyper = spaceDistance >= 270000 || scale >= 24;
     hyperGroup.visible = inHyper;
     if (inHyper) {
       repositionHyperCosmos(cameraPos);
@@ -1886,7 +1951,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
     let closestGalaxy: GalaxyAnchor | null = null;
     let bestGalaxyDist = Infinity;
 
-    if (y > 38000) {
+    if (spaceDistance > 36000 || scale >= 4) {
       for (const ga of localGalaxyAnchors) {
         const dSq = cameraPos.distanceToSquared(ga.position);
         if (dSq < (ga.radius * 1.35) ** 2 && dSq < bestGalaxyDist) {
@@ -1961,12 +2026,12 @@ export function createCosmicSystem(): CosmicSystemHandle {
       }
     }
 
-    const cosmicLayer = Math.max(1, Math.floor(y / SECTOR_SIZE));
+    const cosmicLayer = Math.max(1, Math.floor(Math.max(spaceDistance, scale * 12000) / SECTOR_SIZE));
     let realm: CosmicRealm = 'city';
-    if (y >= 265000) realm = 'hypercosmos';
-    else if (y >= 152000) realm = 'multiverse';
-    else if (y >= 46000) realm = 'galaxies';
-    else if (y >= 8800) realm = 'planets';
+    if (inHyper) realm = 'hypercosmos';
+    else if (showMultiverse) realm = 'multiverse';
+    else if (showGalaxies) realm = 'galaxies';
+    else if (showOrbitalSpace) realm = 'planets';
     else if (y >= 1800) realm = 'orbit';
 
     return {
@@ -2071,7 +2136,7 @@ export function createPlanetarySurface(
   const group = new THREE.Group();
   group.name = `PlanetSurface_${planetId}`;
 
-  const configs: Record<
+  const configs: Partial<Record<
     FixedPlanetId,
     {
       name: string;
@@ -2086,7 +2151,7 @@ export function createPlanetarySurface(
       tex: THREE.Texture;
       ridgeScale: number;
     }
-  > = {
+  >> = {
     mars: {
       name: 'Mars · Jezero Outpost',
       seed: 401,
@@ -2141,7 +2206,41 @@ export function createPlanetarySurface(
     },
   };
 
-  const cfg = configs[planetId];
+  const surfacePalette: Partial<Record<FixedPlanetId, { name: string; seed: number; ground: string; secondary: string; accent: string; sky: string; horizon: string; fog: string; sun: string }>> = {
+    sun: { name: 'Sun · Photosphere', seed: 901, ground: '#e85a24', secondary: '#8e281b', accent: '#ffb347', sky: '#39120b', horizon: '#d94b22', fog: '#a6381c', sun: '#fff0c2' },
+    mercury: { name: 'Mercury · Caloris Basin', seed: 911, ground: '#8c8984', secondary: '#4e4b48', accent: '#c1bbb2', sky: '#080a10', horizon: '#282a30', fog: '#202127', sun: '#fff2d6' },
+    venus: { name: 'Venus · Volcanic Highlands', seed: 921, ground: '#b98b58', secondary: '#765039', accent: '#e0b777', sky: '#6c3f20', horizon: '#d9a66f', fog: '#bd8856', sun: '#ffe5b8' },
+    jupiter: { name: 'Jupiter · Upper Cloud Deck', seed: 931, ground: '#b78d6b', secondary: '#765344', accent: '#e6c7a1', sky: '#49352e', horizon: '#b88c70', fog: '#98745e', sun: '#ffe8c8' },
+    saturn: { name: 'Saturn · Upper Cloud Deck', seed: 941, ground: '#c5a878', secondary: '#806a4c', accent: '#e8d2a7', sky: '#55432d', horizon: '#d1b17b', fog: '#a88c60', sun: '#fff0cf' },
+    uranus: { name: 'Uranus · Methane Haze', seed: 951, ground: '#70b7ba', secondary: '#386e79', accent: '#a8e1dc', sky: '#173d4b', horizon: '#6ab4bb', fog: '#4e969f', sun: '#e1fbff' },
+    neptune: { name: 'Neptune · Storm Belt', seed: 961, ground: '#315cae', secondary: '#182e69', accent: '#6e9de8', sky: '#08142f', horizon: '#315cae', fog: '#254b9c', sun: '#d9e8ff' },
+    pluto: { name: 'Pluto · Sputnik Planitia', seed: 971, ground: '#b6a391', secondary: '#74665e', accent: '#e1d2c2', sky: '#111522', horizon: '#716d77', fog: '#57545f', sun: '#f6e7d4' },
+    moon: { name: 'Earth’s Moon · Lunar Highlands', seed: 981, ground: '#a6a39e', secondary: '#55535a', accent: '#d2d0ca', sky: '#030407', horizon: '#1b1c21', fog: '#111216', sun: '#f5f0df' },
+    phobos: { name: 'Phobos · Stickney Crater', seed: 991, ground: '#8b7667', secondary: '#4d4039', accent: '#b99a83', sky: '#08080a', horizon: '#26201e', fog: '#1c1715', sun: '#f4dfc8' },
+    deimos: { name: 'Deimos · Dusty Regolith', seed: 1001, ground: '#9b8879', secondary: '#594b43', accent: '#c2aa95', sky: '#08080a', horizon: '#28211d', fog: '#1d1916', sun: '#f4dfc8' },
+    io: { name: 'Io · Sulfur Plains', seed: 1011, ground: '#c4a63d', secondary: '#77572b', accent: '#ead66a', sky: '#281d12', horizon: '#a27a32', fog: '#785a2a', sun: '#fff0c4' },
+    ganymede: { name: 'Ganymede · Grooved Ice', seed: 1021, ground: '#9a9284', secondary: '#5c6570', accent: '#d0c8b6', sky: '#070b13', horizon: '#28313d', fog: '#1c2633', sun: '#e7efff' },
+    callisto: { name: 'Callisto · Ancient Crater Fields', seed: 1031, ground: '#81776d', secondary: '#49433f', accent: '#b3a495', sky: '#07080d', horizon: '#28252a', fog: '#1c1a20', sun: '#e7e0d4' },
+    enceladus: { name: 'Enceladus · Ice Geyser Plains', seed: 1041, ground: '#c9d8df', secondary: '#7895a7', accent: '#f1f7fa', sky: '#071525', horizon: '#2e536d', fog: '#1f4058', sun: '#e8f7ff' },
+    triton: { name: 'Triton · Nitrogen Ice', seed: 1051, ground: '#b6a49c', secondary: '#726c78', accent: '#e1d3c9', sky: '#080d1c', horizon: '#3a4159', fog: '#292f47', sun: '#f3e8df' },
+    charon: { name: 'Charon · Mordor Macula', seed: 1061, ground: '#9c8c82', secondary: '#5d504b', accent: '#c6b7a9', sky: '#090a12', horizon: '#34303a', fog: '#211f28', sun: '#f1e5d9' },
+  };
+  const fallback = configs.mars!;
+  const palette = surfacePalette[planetId];
+  const cfg = configs[planetId] ?? (palette ? {
+    ...fallback,
+    name: palette.name,
+    seed: palette.seed,
+    groundColor: palette.ground,
+    secondaryColor: palette.secondary,
+    accentColor: palette.accent,
+    skyZenith: palette.sky,
+    skyHorizon: palette.horizon,
+    fogColor: palette.fog,
+    sunColor: palette.sun,
+    tex: planetId === 'sun' ? textures.sand : textures.planetRegolith,
+    ridgeScale: planetId === 'sun' ? 8 : 24,
+  } : fallback);
   const sampleHeight = (x: number, z: number): number => {
     const flatCenter = THREE.MathUtils.smoothstep(Math.hypot(x, z), 78, 240);
     const cont = planetFbm(x * 0.00055, z * 0.00055, cfg.seed, 3);
@@ -2182,8 +2281,10 @@ export function createPlanetarySurface(
   const surfaceMat = new THREE.MeshStandardMaterial({
     map: cfg.tex,
     vertexColors: true,
-    roughness: planetId === 'europa' ? 0.28 : 0.88,
+    roughness: planetId === 'europa' ? 0.28 : planetId === 'sun' ? 0.46 : 0.88,
     metalness: planetId === 'europa' ? 0.26 : 0.05,
+    emissive: planetId === 'sun' ? '#7c210c' : '#000000',
+    emissiveIntensity: planetId === 'sun' ? 0.22 : 0,
   });
 
   // Sculpted multi-part geology & alien flora (ZERO plain single cones or spheres!)

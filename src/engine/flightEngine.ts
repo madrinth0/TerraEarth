@@ -110,14 +110,28 @@ interface SpatialPortalDissolveState {
   onSwap: () => void;
 }
 
-const PLANET_TRANSITION_META: Record<
-  PlanetId,
-  { name: string; tintHex: string }
-> = {
+const PLANET_TRANSITION_META: Record<PlanetId, { name: string; tintHex: string }> = {
   earth: { name: 'Earth', tintHex: '#9ecdf7' },
+  mercury: { name: 'Mercury', tintHex: '#aaa49b' },
+  venus: { name: 'Venus', tintHex: '#e4c18d' },
   mars: { name: 'Mars', tintHex: '#d9784a' },
+  jupiter: { name: 'Jupiter', tintHex: '#d8ad83' },
+  saturn: { name: 'Saturn', tintHex: '#e3c48e' },
+  uranus: { name: 'Uranus', tintHex: '#8bd6d9' },
+  neptune: { name: 'Neptune', tintHex: '#477bdc' },
+  pluto: { name: 'Pluto', tintHex: '#b9a18d' },
+  moon: { name: 'Earth’s Moon', tintHex: '#b7b4ae' },
+  phobos: { name: 'Phobos', tintHex: '#9a8878' },
+  deimos: { name: 'Deimos', tintHex: '#a18f80' },
+  io: { name: 'Io', tintHex: '#d9b94e' },
   europa: { name: 'Europa', tintHex: '#93d5f5' },
+  ganymede: { name: 'Ganymede', tintHex: '#a89a87' },
+  callisto: { name: 'Callisto', tintHex: '#85786c' },
   titan: { name: 'Titan', tintHex: '#df9d48' },
+  enceladus: { name: 'Enceladus', tintHex: '#d9e8ef' },
+  triton: { name: 'Triton', tintHex: '#c5b6a8' },
+  charon: { name: 'Charon', tintHex: '#a89b90' },
+  sun: { name: 'Sun · Photosphere', tintHex: '#ff9a3c' },
   kepler: { name: 'Kepler-442b', tintHex: '#5fd4a0' },
   procedural: { name: 'Procedural Exoplanet', tintHex: '#38bdf8' },
 };
@@ -2565,20 +2579,13 @@ export class TerraFlightEngine {
     const altitude = Math.max(1, this.flightRig.position.y);
     const isWalking = this.vrConfig.movementMode === 'walk';
 
-    // Unbounded Infinite Cosmic Speed Curve: crisp street speed on Earth, blistering warp up into infinite galaxies!
+    // Interplanetary flight stays steerable; scale unlocks larger realms rather than
+    // secretly multiplying speed until every close approach becomes a fly-by.
     const baseSpeed = isWalking
       ? 5.4 * Math.sqrt(Math.max(0.2, this.vrConfig.playerScale))
-      : altitude > 240000
-        ? 52000 + (altitude - 240000) * 0.2
-        : altitude > 140000
-          ? 42000
-          : altitude > 42000
-            ? 15500
-            : altitude > 8500
-              ? 3900
-              : altitude > 1700
-                ? 1150
-                : THREE.MathUtils.clamp(32 + altitude * 0.56, 26, 680);
+      : altitude > 1850
+        ? THREE.MathUtils.clamp(780 + altitude * 0.055, 850, 1850)
+        : THREE.MathUtils.clamp(32 + altitude * 0.56, 26, 680);
 
     const effectiveSpeed = baseSpeed * this.vrConfig.speedMultiplier * this.wheelBoost;
 
@@ -3205,7 +3212,7 @@ export class TerraFlightEngine {
       this.interiorRoot.visible = false;
 
       // Update Infinite Continuous Cosmos (Orbit -> Solar System -> Enterable Galaxies -> Multiverse -> Infinite Hyper-Cosmos!)
-      const cosmicState = this.cosmos.update(elapsed, this._worldPos, this.landedPlanet);
+      const cosmicState = this.cosmos.update(elapsed, this._worldPos, this.landedPlanet, this.vrConfig.playerScale);
       this.nearPlanetName =
         cosmicState.nearProceduralPlanet?.spec.name ?? cosmicState.nearPlanet?.name ?? null;
       this.activeGalaxyName = cosmicState.activeGalaxyName;
@@ -3592,6 +3599,14 @@ export class TerraFlightEngine {
 
           // Smooth atmospheric approach & seamless landing on EITHER Solar System OR SpaceEngine Procedural Galaxy Planets!
           if (this.planetLandCooldown <= 0 && !this.planetTransition) {
+            const approachBody = cosmicState.nearProceduralPlanet ?? cosmicState.nearPlanet;
+            if (approachBody) {
+              const approachDistance = this._worldPos.distanceTo(approachBody.position);
+              const approachRadius = approachBody.radius;
+              const slowFactor = THREE.MathUtils.smoothstep(approachDistance, approachRadius * 1.55, approachRadius * 4.8);
+              const damping = THREE.MathUtils.lerp(0.16, 1.0, slowFactor);
+              this.velocity.multiplyScalar(Math.pow(damping, dt * 2.8));
+            }
             if (cosmicState.nearProceduralPlanet) {
               const pp = cosmicState.nearProceduralPlanet;
               const dToPlanet = this._worldPos.distanceTo(pp.position);
