@@ -87,12 +87,12 @@ export interface LivingCityExtras {
   obstacles?: ObstacleRect[];
   parkingSpots?: ParkingSpotSpec[];
   beachZones?: Array<{ x: number; z: number; w: number; d: number }>;
-  buildingEntrances?: Array<{ x: number; z: number; y?: number; label?: string; kind?: string; activity?: StreetActivity }>;
+  buildingEntrances?: Array<{ x: number; z: number; y?: number; yaw?: number; label?: string; kind?: string; activity?: StreetActivity }>;
 }
 
 type PedMood = 'calm' | 'chatting' | 'nervous' | 'angry' | 'interacting';
 type PedArchetype = 'business' | 'leisure';
-type PedMode = 'walk' | 'stationary' | 'angry-bump' | 'walking-to-car' | 'walking-to-building' | 'inside-building' | 'in-car';
+type PedMode = 'walk' | 'stationary' | 'angry-bump' | 'walking-to-car' | 'walking-to-building' | 'inside-building' | 'leaving-building' | 'in-car';
 type StreetActivity = 'phone' | 'photo' | 'coffee' | 'map' | 'pointing' | 'stretch' | 'window-shopping' | 'calling' | 'bag-carry' | 'none';
 type VehicleState = 'driving' | 'turning-in' | 'parked' | 'pulling-out';
 
@@ -2213,11 +2213,14 @@ export function createLivingCity(
           const dz = entrance.z - p.z;
           const dist = Math.hypot(dx, dz);
           if (dist < 1.8) {
+            const inwardX = -Math.sin(entrance.yaw ?? 0);
+            const inwardZ = -Math.cos(entrance.yaw ?? 0);
             p.mode = 'inside-building';
             p.bumpTimer = 9 + (p.phase % 1) * 18;
-            p.x = entrance.x;
-            p.z = entrance.z;
+            p.x = entrance.x + inwardX * 4.2;
+            p.z = entrance.z + inwardZ * 4.2;
             p.y = entrance.y ?? p.y;
+            p.yaw = Math.atan2(inwardX, inwardZ);
           } else {
             const step = Math.min(dist, 2.15 * safeDt);
             p.x += (dx / Math.max(0.001, dist)) * step;
@@ -2228,16 +2231,17 @@ export function createLivingCity(
         }
       } else if (p.mode === 'inside-building') {
         p.bumpTimer -= safeDt;
+        const entrance = p.buildingTargetIdx >= 0 ? buildingEntrances[p.buildingTargetIdx] : null;
+        if (entrance) {
+          const inwardX = -Math.sin(entrance.yaw ?? 0);
+          const inwardZ = -Math.cos(entrance.yaw ?? 0);
+          const activityPhase = p.phase + elapsed * 0.18;
+          p.x = entrance.x + inwardX * 4.2 + Math.sin(activityPhase) * 1.25;
+          p.z = entrance.z + inwardZ * 4.2 + Math.cos(activityPhase) * 1.25;
+          p.y = entrance.y ?? p.y;
+          p.yaw = Math.atan2(entrance.x - p.x, entrance.z - p.z);
+        }
         if (p.bumpTimer <= 0) {
-          const entrance = p.buildingTargetIdx >= 0 ? buildingEntrances[p.buildingTargetIdx] : null;
-          if (entrance) {
-            p.x = entrance.x + Math.sin(p.phase) * 3.8;
-            p.z = entrance.z + Math.cos(p.phase) * 3.8;
-            p.y = (entrance.y ?? p.y) + 0.14;
-            p.yaw = Math.atan2(-Math.sin(p.phase), -Math.cos(p.phase));
-            p.pos = p.axis === 'x' ? p.x : p.z;
-            p.sidewalkCoord = p.axis === 'x' ? p.z : p.x;
-          }
           const label = `${entrance?.label ?? ''} ${entrance?.kind ?? ''}`.toLowerCase();
           p.streetActivity =
             entrance?.activity ??
@@ -2254,8 +2258,34 @@ export function createLivingCity(
                       : 'none');
           p.mood = 'interacting';
           p.bumpCooldown = Math.max(p.bumpCooldown, 2.5);
+          p.mode = 'leaving-building';
+        }
+      } else if (p.mode === 'leaving-building') {
+        const entrance = p.buildingTargetIdx >= 0 ? buildingEntrances[p.buildingTargetIdx] : null;
+        if (!entrance) {
           p.mode = 'walk';
           p.buildingTargetIdx = -1;
+        } else {
+          const dx = entrance.x - p.x;
+          const dz = entrance.z - p.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 1.55) {
+            const inwardX = -Math.sin(entrance.yaw ?? 0);
+            const inwardZ = -Math.cos(entrance.yaw ?? 0);
+            p.x = entrance.x - inwardX * 1.6;
+            p.z = entrance.z - inwardZ * 1.6;
+            p.y = entrance.y ?? p.y;
+            p.pos = p.axis === 'x' ? p.x : p.z;
+            p.sidewalkCoord = p.axis === 'x' ? p.z : p.x;
+            p.mode = 'walk';
+            p.buildingTargetIdx = -1;
+            p.buildingCooldown = 35 + (p.phase % 1) * 30;
+          } else {
+            const step = Math.min(dist, 2.15 * safeDt);
+            p.x += (dx / Math.max(0.001, dist)) * step;
+            p.z += (dz / Math.max(0.001, dist)) * step;
+            p.yaw = Math.atan2(dx, dz);
+          }
         }
       } else if (p.mode === 'walk') {
         p.buildingCooldown = Math.max(0, p.buildingCooldown - safeDt);
@@ -2507,11 +2537,11 @@ export function createLivingCity(
             stride = elapsed * p.speed * 4.5 + p.phase;
           }
         }
-      } else if (p.mode === 'walking-to-car' || p.mode === 'walking-to-building') {
+      } else if (p.mode === 'walking-to-car' || p.mode === 'walking-to-building' || p.mode === 'leaving-building') {
         stride = elapsed * 2.25 * 4.6 + p.phase;
       }
 
-      const s = p.mode === 'inside-building' ? 0 : p.scale;
+      const s = p.scale;
       let headYawOff = 0;
       let headPitch = 0;
 
@@ -2541,7 +2571,7 @@ export function createLivingCity(
         headPitch = -0.34;
       }
 
-      const isWalking = (p.mode === 'walk' || p.mode === 'walking-to-car' || p.mode === 'walking-to-building') && stride !== 0;
+      const isWalking = (p.mode === 'walk' || p.mode === 'walking-to-car' || p.mode === 'walking-to-building' || p.mode === 'leaving-building') && stride !== 0;
       const legSwing = isWalking ? Math.sin(stride) * (p.mood === 'angry' ? 0.58 : 0.44) : 0;
       const bob = isWalking ? Math.abs(Math.sin(stride)) * 0.055 * s : 0;
 
