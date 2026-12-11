@@ -2065,13 +2065,15 @@ function buildProceduralUniqueInterior(
       }
     }
 
-    const serviceCounter = new THREE.Mesh(new THREE.BoxGeometry(Math.min(18, W * 0.22), 1.12, 1.6), darkWoodMat);
-    serviceCounter.position.set(mainCenterX, 0.56, D * 0.40);
-    group.add(serviceCounter);
-    for (let i = 0; i < 4; i++) {
-      const checkout = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.0, 1.2), shelfMat);
-      checkout.position.set(mainCenterX + (i - 1.5) * 3.4, 0.5, D * 0.44);
-      group.add(checkout);
+    if (!isTransit && !isMarket) {
+      const serviceCounter = new THREE.Mesh(new THREE.BoxGeometry(Math.min(18, W * 0.22), 1.12, 1.6), darkWoodMat);
+      serviceCounter.position.set(mainCenterX, 0.56, D * 0.40);
+      group.add(serviceCounter);
+      for (let i = 0; i < 4; i++) {
+        const checkout = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.0, 1.2), shelfMat);
+        checkout.position.set(mainCenterX + (i - 1.5) * 3.4, 0.5, D * 0.44);
+        group.add(checkout);
+      }
     }
     spawnNpc(mainCenterX - W * 0.24, 0, D * 0.39, 0, false, 'customer-route', '#2563eb');
     spawnNpc(mainCenterX + W * 0.24, 0, D * 0.39, Math.PI, false, 'customer-route', '#0f766e');
