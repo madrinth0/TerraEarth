@@ -1515,8 +1515,8 @@ export function createCosmicSystem(): CosmicSystemHandle {
     { id: 'uranus', name: 'Uranus', subtitle: 'Pale cyan ice giant', pos: [51000, 2850, 15500], radius: 1450, accent: '#8bd6d9', clouds: true },
     { id: 'neptune', name: 'Neptune', subtitle: 'Deep blue ice giant', pos: [65000, 3150, 13000], radius: 1500, accent: '#477bdc', clouds: true },
     { id: 'pluto', name: 'Pluto', subtitle: 'Nitrogen ice plains & rugged highlands', pos: [77000, 2900, 16600], radius: 430, accent: '#b9a18d' },
-    { id: 'europa', name: 'Europa', subtitle: 'Jupiter moon · fractured ice crust', pos: [25500, 3900, 17100], radius: 430, accent: '#93d5f5' },
-    { id: 'titan', name: 'Titan', subtitle: 'Saturn moon · methane lakes & dunes', pos: [38400, 3900, 13100], radius: 520, accent: '#df9d48' },
+    { id: 'europa', name: 'Europa', subtitle: 'Jupiter moon · fractured ice crust', pos: [27800, 3900, 18000], radius: 430, accent: '#93d5f5' },
+    { id: 'titan', name: 'Titan', subtitle: 'Saturn moon · methane lakes & dunes', pos: [40500, 3900, 13100], radius: 520, accent: '#df9d48' },
     { id: 'kepler', name: 'Kepler-442b', subtitle: 'Emerald exoplanet biosphere', pos: [90000, 3000, 30000], radius: 1580, accent: '#34d399', clouds: true },
   ];
 
@@ -1594,7 +1594,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
     { id: 'moon', name: 'Earth’s Moon', pos: [0, 3200, -6500], radius: 480, tint: '#b7b4ae' },
     { id: 'phobos', name: 'Phobos', pos: [13700, 3650, 12400], radius: 170, tint: '#9a8878' },
     { id: 'deimos', name: 'Deimos', pos: [14300, 3400, 14900], radius: 120, tint: '#a18f80' },
-    { id: 'io', name: 'Io', pos: [23500, 3900, 17000], radius: 510, tint: '#d9b94e' },
+    { id: 'io', name: 'Io', pos: [21500, 3900, 17000], radius: 510, tint: '#d9b94e' },
     { id: 'ganymede', name: 'Ganymede', pos: [26000, 3500, 11300], radius: 650, tint: '#a89a87' },
     { id: 'callisto', name: 'Callisto', pos: [27500, 4300, 18200], radius: 590, tint: '#85786c' },
     { id: 'enceladus', name: 'Enceladus', pos: [38000, 3600, 15800], radius: 260, tint: '#d9e8ef' },
