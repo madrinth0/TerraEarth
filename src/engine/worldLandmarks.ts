@@ -5,6 +5,7 @@ import {
   createOrganicTreeGeometries,
   perturbGeometryWatertight,
   applyModelSurfaceRelief,
+  safeMergeGeometries,
 } from './organicGeometry';
 import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
 import { applyUrbanFidelityShader, type UrbanShaderUniforms } from './urbanShader';
@@ -843,6 +844,26 @@ export function createTajMahalLandmarks(textures: ProceduralTextureBundle): THRE
       const minaretFinial = new THREE.Mesh(new THREE.ConeGeometry(0.22, 1.1, 8), goldMat);
       minaretFinial.position.y = 52.4;
       min.add(shaft, topDrum, topDome, minaretFinial);
+
+      // Bake the numerous same-material balcony pieces into one static mesh per minaret.
+      // This keeps the added balustrade detail from multiplying draw calls across four towers.
+      const marblePieces: THREE.BufferGeometry[] = [];
+      for (const child of [...min.children]) {
+        if (child === minaretFinial) continue;
+        const part = (child as THREE.Mesh).geometry.clone();
+        child.updateMatrix();
+        part.applyMatrix4(child.matrix);
+        marblePieces.push(part);
+        (child as THREE.Mesh).geometry.dispose();
+      }
+      const minaretGeo = safeMergeGeometries(marblePieces);
+      marblePieces.forEach((part) => part.dispose());
+      min.clear();
+      const minaretMesh = new THREE.Mesh(minaretGeo, marble);
+      minaretMesh.castShadow = true;
+      minaretMesh.receiveShadow = true;
+      min.add(minaretMesh, minaretFinial);
+
       min.position.set(sx, 8, sz);
       min.rotation.z = sx > 0 ? -0.025 : 0.025;
       min.rotation.x = sz > 0 ? 0.025 : -0.025;
@@ -897,6 +918,23 @@ export function createTajMahalLandmarks(textures: ProceduralTextureBundle): THRE
     spandrel.position.set(0, 30.85, 0.2);
     portal.add(spandrel);
 
+    // Keep the dark recess separate, but merge all surrounding marble into one façade detail mesh.
+    const portalMarble: THREE.BufferGeometry[] = [];
+    for (const child of [...portal.children]) {
+      if (child === recess) continue;
+      const part = (child as THREE.Mesh).geometry.clone();
+      child.updateMatrix();
+      part.applyMatrix4(child.matrix);
+      portalMarble.push(part);
+      (child as THREE.Mesh).geometry.dispose();
+    }
+    const portalFrameGeo = safeMergeGeometries(portalMarble);
+    portalMarble.forEach((part) => part.dispose());
+    portal.clear();
+    const portalFrame = new THREE.Mesh(portalFrameGeo, marble);
+    portalFrame.castShadow = true;
+    portal.add(recess, portalFrame);
+
     portal.position.set(Math.sin(face * Math.PI / 2) * 34.0, 0, Math.cos(face * Math.PI / 2) * 34.0);
     portal.rotation.y = face * Math.PI / 2;
     g.add(portal);
@@ -943,13 +981,37 @@ export function createGreatWallTerrainAndLandmarks(textures: ProceduralTextureBu
   });
   const roofMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.65 });
 
-  const segGeo = perturbGeometryWatertight(new THREE.BoxGeometry(24, 14, 9.5, 3, 2, 2), {
-    amplitudeX: 0.45,
-    amplitudeY: 0.55,
-    amplitudeZ: 0.42,
-    seed: 707,
-    keepBottomFlat: true,
-  });
+  const wallSegmentParts: THREE.BufferGeometry[] = [
+    perturbGeometryWatertight(new THREE.BoxGeometry(24, 14, 9.5, 3, 2, 2), {
+      amplitudeX: 0.45,
+      amplitudeY: 0.55,
+      amplitudeZ: 0.42,
+      seed: 707,
+      keepBottomFlat: true,
+    }),
+  ];
+
+  // Build the wall walk, parapets and merlons once, then merge them into the repeated segment mesh.
+  const walkway = new THREE.BoxGeometry(23.4, 0.34, 8.4);
+  walkway.translate(0, 7.12, 0);
+  wallSegmentParts.push(walkway);
+  for (const side of [-1, 1]) {
+    const parapet = new THREE.BoxGeometry(23.2, 0.82, 0.72);
+    parapet.translate(0, 7.62, side * 4.15);
+    wallSegmentParts.push(parapet);
+
+    for (const merlonX of [-9.0, -3.0, 3.0, 9.0]) {
+      const merlon = new THREE.BoxGeometry(2.05, 1.12, 0.94);
+      merlon.translate(merlonX, 8.55, side * 4.12);
+      wallSegmentParts.push(merlon);
+    }
+
+    const coping = new THREE.BoxGeometry(23.0, 0.16, 0.88);
+    coping.translate(0, 8.12, side * 4.15);
+    wallSegmentParts.push(coping);
+  }
+  const wallSegmentGeo = safeMergeGeometries(wallSegmentParts);
+  wallSegmentParts.forEach((part) => part.dispose());
 
   const steps = 68;
   for (let i = 0; i < steps; i++) {
@@ -961,38 +1023,13 @@ export function createGreatWallTerrainAndLandmarks(textures: ProceduralTextureBu
     const z1 = Math.sin(x1 * 0.0028) * 185 + Math.cos(x1 * 0.0065) * 65;
     const y1 = wallRidgeHeight(x1, z1);
 
-    const segment = new THREE.Group();
-    const seg = new THREE.Mesh(segGeo, wallMat);
+    const seg = new THREE.Mesh(wallSegmentGeo, wallMat);
+    seg.position.set((x0 + x1) * 0.5, (y0 + y1) * 0.5 + 3.5, (z0 + z1) * 0.5);
+    seg.rotation.y = -Math.atan2(z1 - z0, x1 - x0);
+    seg.rotation.z = Math.atan2(y1 - y0, Math.hypot(x1 - x0, z1 - z0));
     seg.castShadow = true;
     seg.receiveShadow = true;
-    segment.add(seg);
-
-    // Flat capstones and raised crenellations make the top read as a defended walkway.
-    const walkway = new THREE.Mesh(new THREE.BoxGeometry(23.4, 0.34, 8.4), wallMat);
-    walkway.position.y = 7.12;
-    walkway.receiveShadow = true;
-    segment.add(walkway);
-    for (const side of [-1, 1]) {
-      const parapet = new THREE.Mesh(new THREE.BoxGeometry(23.2, 0.82, 0.72), wallMat);
-      parapet.position.set(0, 7.62, side * 4.15);
-      segment.add(parapet);
-
-      for (const merlonX of [-9.0, -3.0, 3.0, 9.0]) {
-        const merlon = new THREE.Mesh(new THREE.BoxGeometry(2.05, 1.12, 0.94), wallMat);
-        merlon.position.set(merlonX, 8.55, side * 4.12);
-        merlon.castShadow = true;
-        segment.add(merlon);
-      }
-
-      const coping = new THREE.Mesh(new THREE.BoxGeometry(23.0, 0.16, 0.88), wallMat);
-      coping.position.set(0, 8.12, side * 4.15);
-      segment.add(coping);
-    }
-
-    segment.position.set((x0 + x1) * 0.5, (y0 + y1) * 0.5 + 3.5, (z0 + z1) * 0.5);
-    segment.rotation.y = -Math.atan2(z1 - z0, x1 - x0);
-    segment.rotation.z = Math.atan2(y1 - y0, Math.hypot(x1 - x0, z1 - z0));
-    g.add(segment);
+    g.add(seg);
 
     // Every 8th segment gets a weathered square Stone Beacon Watchtower + Pagoda Roof!
     if (i % 8 === 3) {
