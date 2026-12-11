@@ -463,16 +463,6 @@ export function sampleInfiniteGroundHeight(worldX: number, worldZ: number): numb
   h -= drainageIncision * drainageWeight;
   h = THREE.MathUtils.lerp(h, 2.2, urbanFlat * 0.92);
 
-  // Fine-scale geomorphology: broad heightfields alone look airbrushed at
-  // flight altitude. Add two continuous, world-space erosion bands for
-  // broken foothills, rocky shoulders and subtle ground undulation. The
-  // urban mask keeps roads, runways and city pads stable.
-  const surfaceGrain = fbm2D(worldX * 0.0091 + 18.7, worldZ * 0.0091 - 36.2, 3);
-  const talusGrain = ridgedFbm2D(worldX * 0.021 + 7.4, worldZ * 0.021 - 13.8, 2);
-  const reliefMask = landMask * (1 - urbanFlat * 0.985);
-  const foothillRelief = THREE.MathUtils.smoothstep(continental, 0.48, 0.72);
-  h += ((surfaceGrain - 0.5) * 2.1 + (talusGrain - 0.5) * 1.25 * (0.35 + foothillRelief)) * reliefMask;
-
   // 2. Smoothly blend each hero region's signature terrain over a generous 650m transition skirt!
   const dCanyon = Math.hypot(worldX - CANYON_ORIGIN[0], worldZ - CANYON_ORIGIN[1]);
   if (dCanyon < 2650) {

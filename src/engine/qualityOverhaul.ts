@@ -23,6 +23,7 @@ export function applyWorldQualityPass(
 ): WorldQualityPassStats {
   const maxAnisotropy = Math.max(1, Math.min(16, options.maxAnisotropy ?? 8));
   const castShadows = options.castShadows ?? false;
+  const seed = options.seed ?? 0;
   const seenMaterials = new Set<THREE.Material>();
   const seenTextures = new Set<THREE.Texture>();
   let meshes = 0;
@@ -36,7 +37,7 @@ export function applyWorldQualityPass(
     if (castShadows && mesh.geometry && mesh.geometry.boundingSphere === null) {
       mesh.geometry.computeBoundingSphere();
     }
-    mesh.castShadow = castShadows && mesh.castShadow;
+    if (castShadows) mesh.castShadow = true;
 
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     for (const material of materials) {
@@ -48,7 +49,12 @@ export function applyWorldQualityPass(
         // metal and glass authored as such.
         const isTransparent = Boolean((material as THREE.Material).transparent);
         if (!isTransparent && physical.roughness > 0.24 && physical.roughness < 0.94) {
-          physical.roughness = THREE.MathUtils.clamp(physical.roughness + 0.025, 0.24, 0.98);
+          let materialHash = seed >>> 0;
+          for (let i = 0; i < material.name.length; i++) {
+            materialHash = Math.imul(materialHash ^ material.name.charCodeAt(i), 16777619) >>> 0;
+          }
+          const authoredVariation = 0.012 + (materialHash % 1000) / 1000 * 0.02;
+          physical.roughness = THREE.MathUtils.clamp(physical.roughness + authoredVariation, 0.24, 0.98);
         }
         if ('envMapIntensity' in physical) {
           physical.envMapIntensity = THREE.MathUtils.clamp(
