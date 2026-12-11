@@ -1302,7 +1302,7 @@ export function createInfiniteWorld(
     }
   };
 
-  const sampleSeamlessTerrainColor = (gx: number, gz: number, y: number, out: THREE.Color) => {
+  const sampleSeamlessTerrainColor = (gx: number, gz: number, y: number, slope: number, out: THREE.Color) => {
     const bCenter = sampleInfiniteBiome(gx, gz);
     const micro = fbm2D(gx * 0.0085 + 13.7, gz * 0.0085 - 8.2);
     const fine = fbm2D(gx * 0.032 - 5.1, gz * 0.032 + 19.4);
@@ -1347,6 +1347,41 @@ export function createInfiniteWorld(
       out.lerp(_tmpColB.set('#9a8969'), alluvial * 0.16);
     }
 
+    // Exposed bedrock follows actual mesh slope, not just arbitrary height bands.
+    // Satellite imagery shows bare rock on ridges and shaded slopes cutting through vegetation.
+    const steepness = THREE.MathUtils.clamp(slope, 0, 1);
+    const slopeExposure = THREE.MathUtils.smoothstep(steepness, 0.16, 0.62) *
+      THREE.MathUtils.smoothstep(y, 8, 48);
+    if (slopeExposure > 0.015) {
+      const exposedRock = bCenter === 'canyon' || bCenter === 'badlands-mesa'
+        ? _tmpColB.set('#8b624c')
+        : bCenter === 'volcanic'
+          ? _tmpColB.set('#39383a')
+          : _tmpColB.set('#777a78');
+      out.lerp(exposedRock, slopeExposure * (bCenter === 'mountains' || bCenter === 'fjord' ? 0.62 : 0.34));
+    }
+
+    // Moisture and drainage leave darker, richer soil along river corridors and in low basins.
+    const localMoisture = fbm2D(gx * 0.00019 + 47.9, gz * 0.00019 - 28.6, 2);
+    const drainage = sampleDrainageField(gx, gz, localMoisture);
+    const wetBank = THREE.MathUtils.smoothstep(localMoisture, 0.42, 0.78) *
+      THREE.MathUtils.smoothstep(drainage.network, 0.36, 0.82);
+    if (bCenter === 'forest' || bCenter === 'rainforest' || bCenter === 'redwood-forest' ||
+        bCenter === 'cloud-forest' || bCenter === 'wetlands' || bCenter === 'mangrove') {
+      out.lerp(_tmpColB.set('#304d37'), wetBank * 0.16);
+    } else if (bCenter === 'farmland' || bCenter === 'savanna' || bCenter === 'steppe') {
+      out.lerp(_tmpColB.set('#66583b'), wetBank * 0.12);
+    }
+
+    // Wind-shaped mineral bands break up uniform desert colour without stamping a grid.
+    if (bCenter === 'desert' || bCenter === 'salt-flat' || bCenter === 'badlands-mesa' || bCenter === 'steppe') {
+      const windWarp = valueNoise2D(gx * 0.00042 + 18.3, gz * 0.00042 - 27.1);
+      const duneBand = Math.sin((gx * 0.00125 + windWarp * 2.4) * 6.283 + gz * 0.00021);
+      const mineral = valueNoise2D(gx * 0.0028 - 9.7, gz * 0.0028 + 31.4);
+      out.lerp(_tmpColB.set(bCenter === 'salt-flat' ? '#c6bfae' : '#b58b58'),
+        THREE.MathUtils.clamp((duneBand * 0.5 + 0.5) * 0.10 + (mineral - 0.5) * 0.12, 0, 0.18));
+    }
+
     // True coastal beach sand ONLY right at ocean shoreline (y < 0.55m, NEVER over dry inland plains or farmland!)
     if (y < 0.55 && bCenter !== 'megacity' && bCenter !== 'tundra' && bCenter !== 'farmland' && bCenter !== 'suburbs') {
       const sandT = THREE.MathUtils.clamp((0.55 - y) / 1.45, 0, 1);
@@ -1378,16 +1413,24 @@ export function createInfiniteWorld(
     const colors = new Float32Array(pos.count * 3);
 
     for (let i = 0; i < pos.count; i++) {
-      const lx = pos.getX(i);
-      const lz = pos.getZ(i);
-      const gx = wx0 + lx;
-      const gz = wz0 + lz;
+      const gx = wx0 + pos.getX(i);
+      const gz = wz0 + pos.getZ(i);
       const y = sampleInfiniteGroundHeight(gx, gz);
       pos.setY(i, y);
       // Continuous world-space UVs so texture never shows seams between chunks!
       uv.setXY(i, gx / 42.0, gz / 42.0);
+    }
 
-      sampleSeamlessTerrainColor(gx, gz, y, col);
+    // Derive slope from the generated heightfield itself. The same normals drive
+    // lighting and the exposed-rock colour pass, keeping terrain materials coherent.
+    geo.computeVertexNormals();
+    const terrainNormals = geo.attributes.normal as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const gx = wx0 + pos.getX(i);
+      const gz = wz0 + pos.getZ(i);
+      const y = pos.getY(i);
+      const slope = 1 - THREE.MathUtils.clamp(terrainNormals.getY(i), 0, 1);
+      sampleSeamlessTerrainColor(gx, gz, y, slope, col);
       colors[i * 3] = col.r;
       colors[i * 3 + 1] = col.g;
       colors[i * 3 + 2] = col.b;
