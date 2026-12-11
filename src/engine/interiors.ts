@@ -1767,9 +1767,9 @@ function buildProceduralUniqueInterior(
         color: '#102536', emissive: '#1e749e', emissiveIntensity: 0.48, roughness: 0.18,
       }));
       tillScreen.position.set(counterX + 1.55, 1.62, -D * 0.49);
-      const cardReader = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, 0.22), matteBlack);
+      const cardReader = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, 0.22), metalMat);
       cardReader.position.set(counterX + 2.25, 1.24, -D * 0.18);
-      const receiptPrinter = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.18, 0.24), ceramicWhite);
+      const receiptPrinter = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.18, 0.24), tileMat);
       receiptPrinter.position.set(counterX + 0.75, 1.22, -D * 0.28);
       counterEquipment.push(till, tillScreen, cardReader, receiptPrinter);
     }
