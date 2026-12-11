@@ -87,7 +87,7 @@ export interface LivingCityExtras {
   obstacles?: ObstacleRect[];
   parkingSpots?: ParkingSpotSpec[];
   beachZones?: Array<{ x: number; z: number; w: number; d: number }>;
-  buildingEntrances?: Array<{ x: number; z: number; y?: number; label?: string; kind?: string }>;
+  buildingEntrances?: Array<{ x: number; z: number; y?: number; label?: string; kind?: string; activity?: StreetActivity }>;
 }
 
 type PedMood = 'calm' | 'chatting' | 'nervous' | 'angry' | 'interacting';
@@ -2238,6 +2238,22 @@ export function createLivingCity(
             p.pos = p.axis === 'x' ? p.x : p.z;
             p.sidewalkCoord = p.axis === 'x' ? p.z : p.x;
           }
+          const label = `${entrance?.label ?? ''} ${entrance?.kind ?? ''}`.toLowerCase();
+          p.streetActivity =
+            entrance?.activity ??
+            (label.includes('coffee') || label.includes('cafe') || label.includes('starbucks')
+              ? 'coffee'
+              : label.includes('shop') || label.includes('store') || label.includes('market') || label.includes('retail')
+                ? 'bag-carry'
+                : label.includes('museum') || label.includes('gallery') || label.includes('park')
+                  ? 'photo'
+                  : label.includes('office') || label.includes('bank') || label.includes('petrol') || label.includes('fuel')
+                    ? 'phone'
+                    : label.includes('gym') || label.includes('fitness')
+                      ? 'stretch'
+                      : 'none');
+          p.mood = 'interacting';
+          p.bumpCooldown = Math.max(p.bumpCooldown, 2.5);
           p.mode = 'walk';
           p.buildingTargetIdx = -1;
         }
