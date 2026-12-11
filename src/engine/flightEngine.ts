@@ -32,6 +32,7 @@ import {
   type ResolvedWeather,
 } from './atmosphere';
 import { FlightAudioEngine } from './audio';
+import { applyWorldQualityPass } from './qualityOverhaul';
 import { BuildingDestructionSystem } from './buildingDestruction';
 import {
   createCosmicSystem,
@@ -493,6 +494,7 @@ export class TerraFlightEngine {
     // 1. Minecraft-Style Infinite Procedural Chunk World
     this.infiniteWorld = createInfiniteWorld(this.urbanUniforms, this.textures);
     this.scene.add(this.infiniteWorld.group);
+    applyWorldQualityPass(this.infiniteWorld.group, { maxAnisotropy: this.renderer.capabilities.getMaxAnisotropy(), castShadows: false, seed: 0x54455252 });
 
     // 2. Hero Landmark Hub Root (mounted continuously at destination.worldOrigin!)
     this.heroRoot = new THREE.Group();
@@ -881,6 +883,7 @@ export class TerraFlightEngine {
 
     this.unmountHeroHub();
     this.heroCity = buildHeroCity(dest.id, this.urbanUniforms, this.textures);
+    applyWorldQualityPass(this.heroCity.group, { maxAnisotropy: this.renderer.capabilities.getMaxAnisotropy(), castShadows: false, seed: dest.id.length * 7919 });
     this.loadedHubId = dest.id;
     this.loadedHubOrigin = [dest.worldOrigin[0], dest.worldOrigin[1]];
     this.heroRoot.position.set(dest.worldOrigin[0], 0, dest.worldOrigin[1]);
@@ -1091,6 +1094,7 @@ export class TerraFlightEngine {
     };
 
     const handle = createInteriorScene(type, this.textures, seed, label, geoContext);
+    applyWorldQualityPass(handle.group, { maxAnisotropy: this.renderer.capabilities.getMaxAnisotropy(), castShadows: !this.isSoftwareGl, seed });
     this.activeInteriorHandle = handle;
     this.activeInterior = type;
     this.activeBuildingLabel = nextLabel;
