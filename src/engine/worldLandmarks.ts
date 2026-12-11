@@ -388,11 +388,48 @@ export function createRomeLandmarks(textures: ProceduralTextureBundle): THREE.Gr
   const pediment = new THREE.Mesh(pGeo, travertine);
   pediment.position.set(0, 23.5, 32);
   pantheon.add(rotunda, dome, porticoRoof, pediment);
+  // Classical portico columns: fluted shafts, stepped bases and molded capitals.
+  const columnDetailParts: THREE.BufferGeometry[] = [];
   for (let c = -3; c <= 3; c++) {
-    const colMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.25, 19, 16), travertine);
-    colMesh.position.set(c * 4.4, 9.5, 38);
+    const cx = c * 4.4;
+    const colMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.25, 19, 24, 4), travertine);
+    colMesh.position.set(cx, 9.5, 38);
     pantheon.add(colMesh);
+
+    const base = new THREE.CylinderGeometry(1.42, 1.48, 0.52, 24);
+    base.translate(cx, 0.26, 38);
+    const baseUpper = new THREE.CylinderGeometry(1.28, 1.42, 0.22, 24);
+    baseUpper.translate(cx, 0.63, 38);
+    const capital = new THREE.CylinderGeometry(1.42, 1.12, 0.66, 24);
+    capital.translate(cx, 18.94, 38);
+    const abacus = new THREE.BoxGeometry(2.9, 0.28, 2.9);
+    abacus.translate(cx, 19.38, 38);
+    columnDetailParts.push(base, baseUpper, capital, abacus);
+
+    for (let flute = 0; flute < 20; flute++) {
+      const angle = (flute / 20) * Math.PI * 2;
+      const radius = 1.105;
+      const points = [
+        new THREE.Vector3(cx + Math.cos(angle) * radius, 1.05, 38 + Math.sin(angle) * radius),
+        new THREE.Vector3(cx + Math.cos(angle) * radius, 5.4, 38 + Math.sin(angle) * radius),
+        new THREE.Vector3(cx + Math.cos(angle) * radius, 13.6, 38 + Math.sin(angle) * radius),
+        new THREE.Vector3(cx + Math.cos(angle) * radius, 17.95, 38 + Math.sin(angle) * radius),
+      ];
+      columnDetailParts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 12, 0.035, 5, false));
+    }
   }
+  // Fine dentils beneath the portico cornice and a raised oculus rim finish the silhouette.
+  for (let tooth = 0; tooth < 23; tooth++) {
+    const dentil = new THREE.BoxGeometry(0.42, 0.38, 0.42);
+    dentil.translate(-15.0 + tooth * 1.36, 18.2, 40.25);
+    columnDetailParts.push(dentil);
+  }
+  const oculusRim = new THREE.TorusGeometry(2.85, 0.28, 10, 48);
+  oculusRim.translate(0, 49.15, 0);
+  columnDetailParts.push(oculusRim);
+  const columnDetails = safeMergeGeometries(columnDetailParts);
+  columnDetailParts.forEach((part) => part.dispose());
+  pantheon.add(new THREE.Mesh(columnDetails, travertine));
   pantheon.position.set(-210, 0, -145);
   g.add(pantheon);
 
