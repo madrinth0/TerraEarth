@@ -1877,18 +1877,18 @@ export function createCosmicSystem(): CosmicSystemHandle {
         ? THREE.MathUtils.clamp(Math.pow(THREE.MathUtils.clamp(logAlt, 0, 1), 1.35), 0, 1)
         : THREE.MathUtils.clamp(Math.pow(THREE.MathUtils.clamp(logAlt, 0, 1), 1.45), 0, 1);
 
-    group.visible = y > 650 || landedPlanet !== 'earth' || scale >= 1.5;
+    group.visible = y > 650 || spaceDistance > 650 || landedPlanet !== 'earth' || scale >= 1.5;
     starField.position.copy(cameraPos);
     nebulaGroup.rotation.y = elapsed * 0.00018;
     nebulaGroup.rotation.x = Math.sin(elapsed * 0.00007) * 0.012;
-    starMat.opacity = Math.max(THREE.MathUtils.smoothstep(y, 650, 3800), THREE.MathUtils.smoothstep(scale, 3, 8)) * 0.94;
+    starMat.opacity = Math.max(THREE.MathUtils.smoothstep(y, 650, 3800), THREE.MathUtils.smoothstep(spaceDistance, 650, 3800), THREE.MathUtils.smoothstep(scale, 3, 8)) * 0.94;
 
     // Match the atmosphere's solar-disk fade and the flight engine's space transition.
-    const showOrbitalSpace = y > 1800 || landedPlanet !== 'earth' || scaleState.showSolarSystem && scale >= 1.5;
+    const showOrbitalSpace = y > 1800 || spaceDistance > 1800 || landedPlanet !== 'earth' || scale >= 1.5;
     const showGalaxies = scaleState.showGalaxies;
     const showMultiverse = scaleState.showUniverses;
 
-    earthGlobe.visible = landedPlanet === 'earth' && y > 2200 && y < 120000;
+    earthGlobe.visible = landedPlanet === 'earth' && spaceDistance > 2200 && spaceDistance < 120000;
     earthGlobe.position.x = cameraPos.x * 0.85;
     earthGlobe.position.z = cameraPos.z * 0.85;
     earthSphere.rotation.y = elapsed * 0.015;
