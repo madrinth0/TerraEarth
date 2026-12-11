@@ -808,6 +808,11 @@ function buildProceduralUniqueInterior(
       metalness: blueprint.styleFamily === 'industrial' ? 0.28 : 0.05,
     });
     accentHex = bp.accentHex;
+  } else if (venueTheme === 'apple-store') {
+    floorMat = new THREE.MeshStandardMaterial({ map: textures.tileFloor, color: '#e7e9ec', roughness: 0.30, metalness: 0.05 });
+    wallMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#f5f6f7', roughness: 0.72 });
+    accentWallMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#e1e6eb', roughness: 0.62 });
+    accentHex = '#9bc9e8';
   } else if (venueTheme === 'ikea') {
     floorMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#cbd5e1', roughness: 0.55 });
     wallMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#1d4ed8', roughness: 0.48, metalness: 0.25 });
@@ -949,8 +954,10 @@ function buildProceduralUniqueInterior(
   }
 
   // Solid architectural ceiling tailored to coordinate-selected style (Hut thatch/vigas, Industrial trusses/HVAC, Minimalist coves)
-  const ceilMat = useGeoProceduralStyle
-    ? new THREE.MeshStandardMaterial({
+  const ceilMat = venueTheme === 'apple-store'
+    ? new THREE.MeshStandardMaterial({ color: '#f4f6f8', roughness: 0.86 })
+    : useGeoProceduralStyle
+      ? new THREE.MeshStandardMaterial({
         map: textures[blueprint.palette.ceilingKey] as THREE.Texture,
         color: blueprint.palette.ceilingColor,
         roughness: blueprint.styleFamily === 'hut' ? 0.95 : 0.82,
@@ -1007,19 +1014,65 @@ function buildProceduralUniqueInterior(
     group.add(skylight);
   }
 
-  // Solid architectural perimeter walls
-  const backWall = new THREE.Mesh(new THREE.BoxGeometry(W, totalH, 0.36), accentWallMat);
-  backWall.position.set(0, totalH / 2, -D / 2);
-  const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.36, totalH, D), wallMat);
-  leftWall.position.set(-W / 2, totalH / 2, 0);
-  const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.36, totalH, D), wallMat);
-  rightWall.position.set(W / 2, totalH / 2, 0);
-  const frontWall = new THREE.Mesh(new THREE.BoxGeometry(W, totalH, 0.36), wallMat);
-  frontWall.position.set(0, totalH / 2, D / 2);
-  group.add(backWall, leftWall, rightWall, frontWall);
+  // Brand-specific shell: an Apple flagship is a transparent glass pavilion, not a
+  // domestic room with opaque plaster walls and curtained windows.
+  if (venueTheme === 'apple-store') {
+    const pavilionGlass = new THREE.MeshPhysicalMaterial({
+      color: '#dceaf4', roughness: 0.08, metalness: 0.18,
+      transparent: true, opacity: 0.22, transmission: 0.32,
+      thickness: 0.08, clearcoat: 1, side: THREE.DoubleSide,
+    });
+    const frameMat = new THREE.MeshStandardMaterial({ color: '#aeb8c2', roughness: 0.28, metalness: 0.84 });
+    const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(W, totalH, 0.12), pavilionGlass);
+    rearGlass.position.set(0, totalH / 2, -D / 2);
+    const leftGlass = new THREE.Mesh(new THREE.BoxGeometry(0.12, totalH, D), pavilionGlass);
+    leftGlass.position.set(-W / 2, totalH / 2, 0);
+    const rightGlass = leftGlass.clone();
+    rightGlass.position.x = W / 2;
+    const frontLeft = new THREE.Mesh(new THREE.BoxGeometry(W * 0.5 - 1.25, totalH, 0.12), pavilionGlass);
+    frontLeft.position.set(-W * 0.25 - 0.62, totalH / 2, D / 2);
+    const frontRight = frontLeft.clone();
+    frontRight.position.x = W * 0.25 + 0.62;
+    group.add(rearGlass, leftGlass, rightGlass, frontLeft, frontRight);
+    for (let x = -W / 2; x <= W / 2 + 0.01; x += 3.2) {
+      const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.075, totalH, 0.16), frameMat);
+      mullion.position.set(x, totalH / 2, D / 2);
+      group.add(mullion);
+    }
+    for (const z of [-D / 2, D / 2]) {
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(W, 0.14, 0.20), frameMat);
+      beam.position.set(0, totalH - 0.07, z);
+      group.add(beam);
+    }
+    for (const x of [-W / 2, W / 2]) {
+      const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.16, totalH, 0.16), frameMat);
+      mullion.position.set(x, totalH / 2, 0);
+      group.add(mullion);
+    }
+    // Paired automatic glass entrance leaves and slim pull handles.
+    for (const side of [-1, 1]) {
+      const door = new THREE.Mesh(new THREE.BoxGeometry(1.12, Math.min(2.65, totalH * 0.68), 0.045), pavilionGlass);
+      door.position.set(side * 0.57, Math.min(2.65, totalH * 0.68) * 0.5, D / 2 - 0.035);
+      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.42, 8), frameMat);
+      handle.position.set(side * 0.15, 1.28, D / 2 + 0.025);
+      group.add(door, handle);
+    }
+  } else {
+    // Solid architectural perimeter walls for conventional enclosed buildings.
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(W, totalH, 0.36), accentWallMat);
+    backWall.position.set(0, totalH / 2, -D / 2);
+    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.36, totalH, D), wallMat);
+    leftWall.position.set(-W / 2, totalH / 2, 0);
+    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.36, totalH, D), wallMat);
+    rightWall.position.set(W / 2, totalH / 2, 0);
+    const frontWall = new THREE.Mesh(new THREE.BoxGeometry(W, totalH, 0.36), wallMat);
+    frontWall.position.set(0, totalH / 2, D / 2);
+    group.add(backWall, leftWall, rightWall, frontWall);
+  }
 
   // Architectural framed backlit windows with drapes/blinds (skipped in museum/library so ZERO paintings or bookcases ever clip a window, and skipped in huts/cinemas/pyramids/garages!)
   const hideSideWindows =
+    venueTheme === 'apple-store' ||
     type === 'pyramid' ||
     type === 'barn' ||
     type === 'museum' ||
@@ -1558,12 +1611,9 @@ function buildProceduralUniqueInterior(
         cameraIsland.position.set(0, 0.094, -bodyD * 0.40);
         const homeBar = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.24, 0.006, 0.018), ceramic);
         homeBar.position.set(0, 0.094, bodyD * 0.39);
-        const appTileColors = ['#43a5ed', '#8c79e8', '#5dc6a3', '#f0a35d'];
         for (let tile = 0; tile < 4; tile++) {
           const tileMesh = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.16, 0.008, bodyD * 0.10), screenAccent);
-          tileMesh.material = screenAccent;
           tileMesh.position.set((tile % 2 ? 1 : -1) * bodyW * 0.22, 0.094, -bodyD * 0.08 + Math.floor(tile / 2) * bodyD * 0.18);
-          tileMesh.scale.set(1, 1, 1);
           device.add(tileMesh);
         }
         // Angled tethered stands lift each phone/tablet screen toward the visitor.
