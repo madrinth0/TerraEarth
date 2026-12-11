@@ -1331,10 +1331,26 @@ export function createOrganicTreeGeometries(): {
   for (const [bx, by, bz, br] of blossomOffsets) {
     const stem = new THREE.CylinderGeometry(0.035, 0.045, by, 8);
     stem.translate(bx, by * 0.5, bz);
-    const corolla = new THREE.SphereGeometry(br, 12, 8);
-    corolla.scale(1.18, 0.52, 1.18);
-    corolla.translate(bx, by, bz);
+    const corolla = new THREE.SphereGeometry(br * 0.42, 10, 7);
+    corolla.scale(1.18, 0.72, 1.18);
+    corolla.translate(bx, by + 0.015, bz);
     flowerParts.push(stem, corolla);
+
+    // Five cupped petals radiate around each flower centre. Keeping the
+    // corolla separate gives the blossom a layered, readable profile.
+    for ( (let petalIndex = 0; petalIndex < 5; petalIndex++) {
+      const angle = (petalIndex / 5) * Math.PI * 2 + 0.18;
+      const petal = new THREE.SphereGeometry(1, 7, 5);
+      petal.scale(br * 0.24, br * 0.66, br * 0.15);
+      const direction = new THREE.Vector3(Math.cos(angle), 0.12, Math.sin(angle)).normalize();
+      petal.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction));
+      petal.translate(
+        bx + Math.cos(angle) * br * 0.38,
+        by + 0.025,
+        bz + Math.sin(angle) * br * 0.38
+      );
+      flowerParts.push(petal);
+    }
   }
   const wildflowerPatch = safeMergeGeometries(flowerParts);
   flowerParts.forEach((fl) => fl.dispose());
