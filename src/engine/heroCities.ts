@@ -4086,7 +4086,6 @@ export function buildHeroCity(
     parkingSpots: cityParkingSpots,
     beachZones: cityBeachZones,
     buildingEntrances: portals
-      .filter((portal) => ['shop', 'cafe', 'office', 'house', 'chalet', 'garage', 'restaurant'].includes(portal.id))
       .map((portal) => ({
         x: portal.position.x,
         y: portal.position.y,
