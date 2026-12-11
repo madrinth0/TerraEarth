@@ -684,6 +684,9 @@ const ARCHETYPE_PORTAL_STYLE: Record<
   supermarket: { accent: '#10b981', facade: '#e2e8f0', metal: '#00539f', w: 28, d: 20, h: 11, glassTint: '#d1fae5' },
   hospital: { accent: '#ef4444', facade: '#f8fafc', metal: '#dc2626', w: 26, d: 20, h: 20, glassTint: '#fee2e2' },
   arcade: { accent: '#ec4899', facade: '#1e1b4b', metal: '#22d3ee', w: 22, d: 16, h: 11, glassTint: '#f5d0fe' },
+  school: { accent: '#eab308', facade: '#e7dfc9', metal: '#475569', w: 72, d: 52, h: 16, glassTint: '#fef3c7' },
+  hotel: { accent: '#c08457', facade: '#d8c5ad', metal: '#334155', w: 48, d: 38, h: 52, glassTint: '#fef3c7' },
+  bank: { accent: '#60a5fa', facade: '#cbd5e1', metal: '#334155', w: 36, d: 28, h: 22, glassTint: '#dbeafe' },
 };
 
 /**
