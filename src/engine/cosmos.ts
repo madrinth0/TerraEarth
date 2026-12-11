@@ -1864,12 +1864,13 @@ export function createCosmicSystem(): CosmicSystemHandle {
     // Deform the actual planet surface, not just a floating decal. Planet bodies use
     // impact-ready sphere tessellation; each impact pushes a bowl inward and raises
     // an irregular ejecta rim. The operation is local to the hit hemisphere.
-    let surfaceBody: THREE.Mesh | null = null;
+    const surfaceBodyCandidates: THREE.Mesh[] = [];
     bestMesh.traverse((object) => {
-      if (!surfaceBody && (object as THREE.Mesh).isMesh && object.userData.planetSurfaceBody === true) {
-        surfaceBody = object as THREE.Mesh;
+      if ((object as THREE.Mesh).isMesh && object.userData.planetSurfaceBody === true) {
+        surfaceBodyCandidates.push(object as THREE.Mesh);
       }
     });
+    const surfaceBody = surfaceBodyCandidates[0];
     if (surfaceBody) {
       const geometry = surfaceBody.geometry as THREE.BufferGeometry;
       const positions = geometry.getAttribute('position') as THREE.BufferAttribute;
