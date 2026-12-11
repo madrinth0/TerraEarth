@@ -27,6 +27,8 @@ export function createWorldDetailKit() {
   });
   const frameMat = new THREE.MeshStandardMaterial({ color: '#c5b9a4', roughness: 0.82, metalness: 0.04 });
   const sillMat = new THREE.MeshStandardMaterial({ color: '#746f68', roughness: 0.88, metalness: 0.02 });
+  const corniceMat = new THREE.MeshStandardMaterial({ color: '#b9ad9a', roughness: 0.78 });
+  const pilasterMat = new THREE.MeshStandardMaterial({ color: '#b9ad9a', roughness: 0.86 });
 
   const bladeGeo = new THREE.BufferGeometry();
   bladeGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
@@ -61,9 +63,7 @@ export function createWorldDetailKit() {
     const glazing = new THREE.InstancedMesh(windowGeo, glassMat, maxWindows);
     const frames = new THREE.InstancedMesh(frameGeo, frameMat, maxWindows);
     const sills = new THREE.InstancedMesh(sillGeo, sillMat, maxWindows);
-    const corniceMat = new THREE.MeshStandardMaterial({ color: '#b9ad9a', roughness: 0.78 });
     const cornices = new THREE.InstancedMesh(corniceGeo, corniceMat, buildings.length * 4);
-    const pilasterMat = new THREE.MeshStandardMaterial({ color: '#b9ad9a', roughness: 0.86 });
     const pilasters = new THREE.InstancedMesh(pilasterGeo, pilasterMat, buildings.length * 4);
     glazing.name = 'Architectural glazing';
     frames.name = 'Recessed window surrounds';
