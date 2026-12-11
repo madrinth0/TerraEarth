@@ -189,39 +189,100 @@ function makeArtworkTexture(seed: number, style: 'painting' | 'hieroglyph' | 'bl
   return tex;
 }
 
+interface IndoorPlantKit {
+  pot: THREE.BufferGeometry;
+  rim: THREE.BufferGeometry;
+  soil: THREE.BufferGeometry;
+  stems: THREE.BufferGeometry[];
+  leaves: THREE.BufferGeometry[];
+  potMat: THREE.MeshStandardMaterial;
+  soilMat: THREE.MeshStandardMaterial;
+  stemMat: THREE.MeshStandardMaterial;
+  leafDark: THREE.MeshStandardMaterial;
+  leafBright: THREE.MeshStandardMaterial;
+}
+
+const indoorPlantKits = new WeakMap<ProceduralTextureBundle, IndoorPlantKit>();
+
+function getIndoorPlantKit(textures: ProceduralTextureBundle): IndoorPlantKit {
+  const cached = indoorPlantKits.get(textures);
+  if (cached) return cached;
+
+  // These assets are shared by every indoor plant using this texture bundle.
+  // Mark them persistent so disposing one interior cannot invalidate another.
+  const keep = <T extends THREE.BufferGeometry | THREE.Material>(asset: T): T => {
+    asset.userData.sharedInteriorAsset = true;
+    return asset;
+  };
+  const kit: IndoorPlantKit = {
+    pot: keep(new THREE.CylinderGeometry(0.36, 0.25, 0.58, 12)),
+    rim: keep(new THREE.TorusGeometry(0.36, 0.04, 7, 14)),
+    soil: keep(new THREE.CylinderGeometry(0.33, 0.33, 0.05, 10)),
+    stems: [0.72, 0.98, 1.24].map((h) =>
+      keep(new THREE.CylinderGeometry(0.02, 0.032, h, 5))
+    ),
+    leaves: [
+      keep(new THREE.DodecahedronGeometry(0.24, 1)),
+      keep(new THREE.DodecahedronGeometry(0.31, 1)),
+    ],
+    potMat: keep(new THREE.MeshStandardMaterial({
+      map: textures.stuccoWall, color: '#d6d3d1', roughness: 0.62, metalness: 0.08,
+    })),
+    soilMat: keep(new THREE.MeshStandardMaterial({ map: textures.dirt, roughness: 0.96 })),
+    stemMat: keep(new THREE.MeshStandardMaterial({
+      map: textures.bark, color: '#5c402c', roughness: 0.88,
+    })),
+    leafDark: keep(new THREE.MeshStandardMaterial({
+      map: textures.foliage, color: '#2b7a42', roughness: 0.56, metalness: 0.04,
+    })),
+    leafBright: keep(new THREE.MeshStandardMaterial({
+      map: textures.foliage, color: '#45a85b', roughness: 0.5, metalness: 0.05,
+    })),
+  };
+  indoorPlantKits.set(textures, kit);
+  return kit;
+}
+
 function createDetailedIndoorPlant(
   textures: ProceduralTextureBundle,
   scale = 1.0,
   potColor = '#d6d3d1'
 ): THREE.Group {
+  const kit = getIndoorPlantKit(textures);
   const g = new THREE.Group();
-  const potMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: potColor, roughness: 0.62, metalness: 0.08 });
-  const soilMat = new THREE.MeshStandardMaterial({ map: textures.dirt, roughness: 0.96 });
-  const stemMat = new THREE.MeshStandardMaterial({ map: textures.bark, color: '#5c402c', roughness: 0.88 });
-  const leafDark = new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#2b7a42', roughness: 0.56, metalness: 0.04 });
-  const leafBright = new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#45a85b', roughness: 0.5, metalness: 0.05 });
 
-  const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.25, 0.58, 12), potMat);
+  const pot = new THREE.Mesh(kit.pot, kit.potMat);
   pot.position.y = 0.29;
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.04, 7, 14), potMat);
+  pot.material = kit.potMat;
+  // Pot tint is applied per mesh, preserving the shared base material.
+  pot.material = kit.potMat;
+  pot.userData.tint = potColor;
+  if (potColor !== '#d6d3d1') {
+    pot.material = kit.potMat.clone();
+    pot.material.color.set(potColor);
+    pot.material.userData.sharedInteriorAsset = false;
+  }
+
+  const rim = new THREE.Mesh(kit.rim, kit.potMat);
   rim.rotation.x = Math.PI / 2;
   rim.position.y = 0.57;
-  const soil = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.33, 0.05, 10), soilMat);
+  const soil = new THREE.Mesh(kit.soil, kit.soilMat);
   soil.position.y = 0.55;
   g.add(pot, rim, soil);
 
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2 + (i % 2) * 0.25;
-    const h = 0.72 + (i % 3) * 0.26;
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.032, h, 5), stemMat);
+    const hIndex = i % 3;
+    const h = [0.72, 0.98, 1.24][hIndex];
+    const stem = new THREE.Mesh(kit.stems[hIndex], kit.stemMat);
     stem.position.set(Math.cos(a) * 0.1, 0.55 + h * 0.45, Math.sin(a) * 0.1);
     stem.rotation.z = -Math.cos(a) * 0.26;
     stem.rotation.x = Math.sin(a) * 0.26;
     g.add(stem);
 
     const leaf = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(0.24 + (i % 2) * 0.07, 1),
-      i % 2 === 0 ? leafDark : leafBright
+      kit.leaves[i % 2],
+      i % 2 === 0 ? kit.leafDark : kit.leafBright
     );
     leaf.scale.set(1.35, 0.42, 0.9);
     leaf.position.set(Math.cos(a) * 0.28, 0.62 + h * 0.78, Math.sin(a) * 0.28);
@@ -559,9 +620,14 @@ function disposeGroup(group: THREE.Group, disposableTextures: THREE.Texture[]): 
   group.traverse((o) => {
     const m = o as THREE.Mesh;
     if (m.isMesh) {
-      m.geometry?.dispose();
-      if (Array.isArray(m.material)) m.material.forEach((mt) => mt.dispose());
-      else m.material?.dispose();
+      if (!m.geometry?.userData.sharedInteriorAsset) m.geometry?.dispose();
+      if (Array.isArray(m.material)) {
+        m.material.forEach((mt) => {
+          if (!mt.userData.sharedInteriorAsset) mt.dispose();
+        });
+      } else if (m.material && !m.material.userData.sharedInteriorAsset) {
+        m.material.dispose();
+      }
     }
   });
 }
