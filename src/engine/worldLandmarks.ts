@@ -68,7 +68,7 @@ export function createRioLandmarks(textures: ProceduralTextureBundle): THREE.Gro
 
   // Corcovado Peak (jagged weathered granite dome + lush jungle skirt)
   const corcovado = new THREE.Group();
-  const peakGeo = perturbGeometryWatertight(new THREE.ConeGeometry(135, 205, 36, 16), {
+  const peakGeo = perturbGeometryWatertight(new THREE.CylinderGeometry(52, 145, 205, 48, 16), {
     amplitudeX: 16,
     amplitudeY: 12,
     amplitudeZ: 16,
