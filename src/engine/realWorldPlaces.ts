@@ -1727,6 +1727,7 @@ export function createRealWorldVenue(
   }
   for (const spot of parkingSpots) {
     [spot.x, spot.z] = scaleWorldPoint(spot.x, spot.z);
+    spot.y *= venueScale;
     [spot.entryX, spot.entryZ] = scaleWorldPoint(spot.entryX, spot.entryZ);
     if (spot.rampX !== undefined && spot.rampZ !== undefined) {
       [spot.rampX, spot.rampZ] = scaleWorldPoint(spot.rampX, spot.rampZ);
