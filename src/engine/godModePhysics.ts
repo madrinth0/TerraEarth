@@ -57,6 +57,7 @@ export interface GodModeWorldBridge {
     maxEjectChunks?: number
   ) => BuildingCarveResult;
   hitTestVoxelizedBuilding?: (x: number, y: number, z: number, radius: number) => boolean;
+  damageTerrainAt?: (x: number, z: number, radius: number, depth: number, seed?: number) => void;
   triggerCityPanic: (worldX: number, worldZ: number, radius: number) => void;
   restoreAllWorldEntities: () => void;
   pulseHaptic?: (handIdx: 0 | 1, intensity: number, durationMs: number) => void;
@@ -1390,6 +1391,8 @@ export class GodModePhysicsSystem {
     this.audio.playExplosion(1.1);
     bridge.triggerCityPanic(x, z, radius * 1.6);
     this.addChaos(220, x, z);
+    // Ground impacts leave a persistent crater and alter subsequent terrain-height queries.
+    bridge.damageTerrainAt?.(x, z, Math.max(7, radius * 0.56), Math.min(18, Math.max(1.2, radius * 0.13)), Math.floor(x * 13 + z * 7));
 
     // Procedurally carve huge jagged cavities out of any nearby buildings/landmarks!
     if (bridge.carveBuildingAtImpact) {
