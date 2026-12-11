@@ -234,7 +234,8 @@ export function createRomeLandmarks(textures: ProceduralTextureBundle): THREE.Gr
   const rx = 74;
   const rz = 60;
 
-  // Inner elliptical arena wall (3 tiers)
+  // Inner elliptical arena wall (3 tiers), merged to one static draw call.
+  const innerArenaParts: THREE.BufferGeometry[] = [];
   for (let i = 0; i < segCount; i++) {
     const a = (i / segCount) * Math.PI * 2;
     const x = Math.cos(a) * (rx * 0.8);
@@ -246,11 +247,9 @@ export function createRomeLandmarks(textures: ProceduralTextureBundle): THREE.Gr
       seed: 200 + i,
       keepBottomFlat: true,
     });
-    const pier = new THREE.Mesh(pierGeo, brickCore);
-    pier.position.set(x, 15, z);
-    pier.rotation.y = -a;
-    pier.castShadow = true;
-    colosseum.add(pier);
+    pierGeo.translate(x, 15, z);
+    pierGeo.rotateY(-a);
+    innerArenaParts.push(pierGeo);
 
     // Outer 4-story Roman Travertine Arcade — INTENTIONALLY collapsed on ~40% of ring like real Rome, with real open arch bays & cornices!
     const intact = i >= 2 && i <= 21;
@@ -278,10 +277,61 @@ export function createRomeLandmarks(textures: ProceduralTextureBundle): THREE.Gr
         spandrel.position.set(0, y0 + storyH - 1.3, 0);
         spandrel.castShadow = true;
         bayGroup.add(spandrel);
+
+        // True rounded Roman arch ring over the open bay, with a pronounced central keystone.
+        const archRadius = 4.15;
+        const archCenterY = y0 + 6.6;
+        const archPoints: THREE.Vector3[] = [];
+        for (let point = 0; point <= 14; point++) {
+          const angle = Math.PI - (point / 14) * Math.PI;
+          archPoints.push(new THREE.Vector3(
+            Math.cos(angle) * archRadius,
+            archCenterY + Math.sin(angle) * archRadius,
+            2.42
+          ));
+        }
+        const archCurve = new THREE.CatmullRomCurve3(archPoints);
+        const archRing = new THREE.Mesh(new THREE.TubeGeometry(archCurve, 20, 0.48, 8, false), travertine);
+        archRing.castShadow = true;
+        bayGroup.add(archRing);
+
+        const rearArchPoints = archPoints.map((point) => new THREE.Vector3(point.x, point.y, -2.42));
+        const rearArch = new THREE.Mesh(
+          new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rearArchPoints), 20, 0.42, 8, false),
+          travertine
+        );
+        bayGroup.add(rearArch);
+
+        const keystone = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.15, 4.9), travertine);
+        keystone.position.set(0, archCenterY + archRadius - 0.1, 0);
+        bayGroup.add(keystone);
       }
+
+      // Merge all travertine piers, arch rings and spandrels for this bay into one mesh.
+      const bayParts: THREE.BufferGeometry[] = [];
+      for (const child of [...bayGroup.children]) {
+        const part = (child as THREE.Mesh).geometry.clone();
+        child.updateMatrix();
+        part.applyMatrix4(child.matrix);
+        bayParts.push(part);
+        (child as THREE.Mesh).geometry.dispose();
+      }
+      const bayGeo = safeMergeGeometries(bayParts);
+      bayParts.forEach((part) => part.dispose());
+      bayGroup.clear();
+      const bayMesh = new THREE.Mesh(bayGeo, travertine);
+      bayMesh.castShadow = true;
+      bayMesh.receiveShadow = true;
+      bayGroup.add(bayMesh);
       colosseum.add(bayGroup);
     }
   }
+  const innerArenaGeo = safeMergeGeometries(innerArenaParts);
+  innerArenaParts.forEach((part) => part.dispose());
+  const innerArenaMesh = new THREE.Mesh(innerArenaGeo, brickCore);
+  innerArenaMesh.castShadow = true;
+  colosseum.add(innerArenaMesh);
+
   // Exposed Hypogeum arena labyrinth floor & subterranean walls
   const arenaFloor = new THREE.Mesh(new THREE.CylinderGeometry(rx * 0.68, rx * 0.68, 1.8, 28), travertine);
   arenaFloor.scale.set(1, 1, rz / rx);
@@ -299,10 +349,33 @@ export function createRomeLandmarks(textures: ProceduralTextureBundle): THREE.Gr
   const rotunda = new THREE.Mesh(new THREE.CylinderGeometry(28, 28.5, 24, 36), brickCore);
   rotunda.position.y = 12;
   const dome = new THREE.Mesh(
-    new THREE.SphereGeometry(27.5, 36, 20, 0, Math.PI * 2, 0, Math.PI * 0.44),
+    new THREE.SphereGeometry(27.5, 48, 28, 0, Math.PI * 2, 0, Math.PI * 0.44),
     domeLead
   );
   dome.position.y = 22;
+
+  // Concentric and meridian relief lines suggest the Pantheon's recessed coffer grid.
+  for (const y of [28, 32, 36, 40, 44, 47]) {
+    const radial = Math.sqrt(Math.max(0.5, 27.5 * 27.5 - (y - 22) * (y - 22)));
+    const band = new THREE.Mesh(new THREE.TorusGeometry(radial, 0.12, 6, 48), domeLead);
+    band.rotation.x = Math.PI / 2;
+    band.position.y = y;
+    pantheon.add(band);
+  }
+  const domeRibParts: THREE.BufferGeometry[] = [];
+  for (let rib = 0; rib < 16; rib++) {
+    const angle = (rib / 16) * Math.PI * 2;
+    const meridian: THREE.Vector3[] = [];
+    for (const y of [27.25, 29, 32, 36, 40, 44, 47.5, 49.3]) {
+      const radius = Math.sqrt(Math.max(0.25, 27.5 * 27.5 - (y - 22) * (y - 22))) * 1.006;
+      meridian.push(new THREE.Vector3(Math.cos(angle) * radius, y, Math.sin(angle) * radius));
+    }
+    domeRibParts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(meridian), 18, 0.11, 5, false));
+  }
+  const domeRibsGeo = safeMergeGeometries(domeRibParts);
+  domeRibParts.forEach((part) => part.dispose());
+  pantheon.add(new THREE.Mesh(domeRibsGeo, domeLead));
+
   const porticoRoof = new THREE.Mesh(new THREE.BoxGeometry(32, 5, 16), travertine);
   porticoRoof.position.set(0, 21, 32);
   const pShape = new THREE.Shape();
