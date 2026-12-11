@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getSeasonalState } from './worldSystems';
+import { resolveCosmicScale } from './planetaryNavigation';
 import type {
   CosmicRealm,
   PlanetId,
@@ -1865,6 +1866,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
   ) => {
     const y = Math.max(0, cameraPos.y);
     const spaceDistance = cameraPos.length();
+    const scaleState = resolveCosmicScale(playerScale ?? 1);
     const scale = Math.max(1, playerScale ?? 1);
     // Atmospheric fade is altitude-based; cosmic navigation uses full XYZ distance.
     // Once in orbit, sideways travel reaches the same hierarchy as vertical travel.
@@ -1875,16 +1877,16 @@ export function createCosmicSystem(): CosmicSystemHandle {
         ? THREE.MathUtils.clamp(Math.pow(THREE.MathUtils.clamp(logAlt, 0, 1), 1.35), 0, 1)
         : THREE.MathUtils.clamp(Math.pow(THREE.MathUtils.clamp(logAlt, 0, 1), 1.45), 0, 1);
 
-    group.visible = y > 650 || landedPlanet !== 'earth' || scale >= 4;
+    group.visible = y > 650 || landedPlanet !== 'earth' || scale >= 1.5;
     starField.position.copy(cameraPos);
     nebulaGroup.rotation.y = elapsed * 0.00018;
     nebulaGroup.rotation.x = Math.sin(elapsed * 0.00007) * 0.012;
     starMat.opacity = Math.max(THREE.MathUtils.smoothstep(y, 650, 3800), THREE.MathUtils.smoothstep(scale, 3, 8)) * 0.94;
 
     // Match the atmosphere's solar-disk fade and the flight engine's space transition.
-    const showOrbitalSpace = y > 1800 || landedPlanet !== 'earth';
-    const showGalaxies = scale >= 4;
-    const showMultiverse = scale >= 12;
+    const showOrbitalSpace = y > 1800 || landedPlanet !== 'earth' || scaleState.showSolarSystem && scale >= 1.5;
+    const showGalaxies = scaleState.showGalaxies;
+    const showMultiverse = scaleState.showUniverses;
 
     earthGlobe.visible = landedPlanet === 'earth' && y > 2200 && y < 120000;
     earthGlobe.position.x = cameraPos.x * 0.85;
@@ -1956,7 +1958,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
       }
     }
 
-    const inHyper = scale >= 24;
+    const inHyper = scaleState.showHypercosmos;
     hyperGroup.visible = inHyper;
     if (inHyper) {
       repositionHyperCosmos(cameraPos);
@@ -1968,7 +1970,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
     let closestGalaxy: GalaxyAnchor | null = null;
     let bestGalaxyDist = Infinity;
 
-    if (scale >= 4 || enteredUniverse !== null) {
+    if (scaleState.showGalaxies || enteredUniverse !== null) {
       for (const ga of localGalaxyAnchors) {
         const dSq = cameraPos.distanceToSquared(ga.position);
         if (dSq < (ga.radius * 1.35) ** 2 && dSq < bestGalaxyDist) {
