@@ -728,6 +728,14 @@ type SpecializedVenueTheme =
   | 'mall'
   | 'garage'
   | 'petrol'
+  | 'electronics'
+  | 'apparel'
+  | 'bookstore'
+  | 'pharmacy'
+  | 'department-store'
+  | 'convenience'
+  | 'hardware'
+  | 'auto-showroom'
   | 'desert-hut'
   | null;
 
@@ -757,7 +765,15 @@ function detectSpecializedVenueTheme(label?: string): SpecializedVenueTheme {
   if (l.includes('cinema') || l.includes('imax') || l.includes('theater')) return 'cinema';
   if (l.includes('mall') || l.includes('shopping centre') || l.includes('galleria')) return 'mall';
   if (l.includes('garage') || l.includes('parking')) return 'garage';
-  if (l.includes('petrol') || l.includes('fuel') || l.includes('shell')) return 'petrol';
+  if (l.includes('petrol') || l.includes('fuel') || l.includes('shell') || l.includes('gas station')) return 'petrol';
+  if (l.includes('7-eleven') || l.includes('7 eleven') || l.includes('convenience') || l.includes('corner shop')) return 'convenience';
+  if (l.includes('electronics') || l.includes('best buy') || l.includes('phone shop') || l.includes('computer store') || l.includes('tech store')) return 'electronics';
+  if (l.includes('uniqlo') || l.includes('clothing') || l.includes('apparel') || l.includes('fashion') || l.includes('boutique')) return 'apparel';
+  if (l.includes('bookstore') || l.includes('book shop') || l.includes('bookshop')) return 'bookstore';
+  if (l.includes('pharmacy') || l.includes('drugstore') || l.includes('boots') || l.includes('walgreens') || l.includes('cvs')) return 'pharmacy';
+  if (l.includes('department store') || l.includes('department-store') || l.includes('target') || l.includes('walmart') || l.includes('retail warehouse')) return 'department-store';
+  if (l.includes('hardware') || l.includes('home depot') || l.includes('b&q') || l.includes('builders merchant')) return 'hardware';
+  if (l.includes('car dealer') || l.includes('dealership') || l.includes('auto showroom')) return 'auto-showroom';
   return null;
 }
 
@@ -792,7 +808,15 @@ function buildProceduralUniqueInterior(
     venueTheme === 'cinema' ||
     venueTheme === 'mall' ||
     venueTheme === 'garage' ||
-    venueTheme === 'petrol';
+    venueTheme === 'petrol' ||
+    venueTheme === 'electronics' ||
+    venueTheme === 'apparel' ||
+    venueTheme === 'bookstore' ||
+    venueTheme === 'pharmacy' ||
+    venueTheme === 'department-store' ||
+    venueTheme === 'convenience' ||
+    venueTheme === 'hardware' ||
+    venueTheme === 'auto-showroom';
   const isMonumentLandmark =
     type === 'pyramid' || type === 'temple' || type === 'observatory' || type === 'museum' || type === 'library';
   // Activate full geographic procedural style generator for ALL non-chain, non-monument buildings (and any desert-hut portal)!
@@ -812,22 +836,44 @@ function buildProceduralUniqueInterior(
     venueTheme === 'ikea' ||
     venueTheme === 'apple-store' ||
     venueTheme === 'supermarket' ||
-    venueTheme === 'cinema';
+    venueTheme === 'cinema' ||
+    venueTheme === 'department-store' ||
+    venueTheme === 'hardware' ||
+    venueTheme === 'auto-showroom';
 
   const floorCount = useGeoProceduralStyle
     ? blueprint.floorCount
-    : venueTheme === 'cinema' || venueTheme === 'petrol' || venueTheme === 'apple-store'
+    : venueTheme === 'cinema' || venueTheme === 'petrol' || venueTheme === 'apple-store' ||
+      venueTheme === 'electronics' || venueTheme === 'apparel' || venueTheme === 'bookstore' ||
+      venueTheme === 'pharmacy' || venueTheme === 'convenience' || venueTheme === 'hardware' ||
+      venueTheme === 'auto-showroom'
       ? 1
-      : type === 'office' || venueTheme === 'mall' || (type === 'penthouse' && rand() > 0.5)
+      : type === 'office' || venueTheme === 'mall' || venueTheme === 'department-store' ||
+        venueTheme === 'ikea' || (type === 'penthouse' && rand() > 0.5)
         ? 3
         : 2;
 
-  const W = useGeoProceduralStyle
-    ? blueprint.width
-    : Math.round((isGrand ? 22 + rand() * 6 : 16 + rand() * 5) * 2) / 2;
-  const D = useGeoProceduralStyle
-    ? blueprint.depth
-    : Math.round((isGrand ? 18 + rand() * 6 : 14 + rand() * 5) * 2) / 2;
+  // Retail interiors use real building footprints, not the tiny generic-room
+  // defaults. Dimensions are metres at the 1 unit = 1 metre world scale.
+  const venueFootprint: Record<Exclude<SpecializedVenueTheme, null>, [number, number]> = {
+    ikea: [112, 78], 'apple-store': [48, 34], supermarket: [92, 66],
+    'coffee-chain': [28, 22], diner: [34, 26], 'fast-food': [30, 24],
+    restaurant: [42, 30], gym: [62, 44], cinema: [74, 58], mall: [148, 112],
+    garage: [76, 58], petrol: [38, 30], electronics: [78, 54],
+    apparel: [58, 42], bookstore: [42, 32], pharmacy: [34, 26],
+    'department-store': [108, 78], convenience: [28, 22],
+    hardware: [96, 72], 'auto-showroom': [92, 64], 'desert-hut': [18, 14],
+  };
+  const W = venueTheme
+    ? venueFootprint[venueTheme][0]
+    : useGeoProceduralStyle
+      ? blueprint.width
+      : Math.round((isGrand ? 36 + rand() * 10 : 22 + rand() * 8) * 2) / 2;
+  const D = venueTheme
+    ? venueFootprint[venueTheme][1]
+    : useGeoProceduralStyle
+      ? blueprint.depth
+      : Math.round((isGrand ? 30 + rand() * 8 : 18 + rand() * 8) * 2) / 2;
   const FH = useGeoProceduralStyle
     ? blueprint.floorHeight
     : isGrand
@@ -1680,6 +1726,101 @@ function buildProceduralUniqueInterior(
     allFans.push(...cooler.fans);
   }
   // ==================== PROCEDURAL ARCHETYPE INTERIORS (FULLY VARIED PER SEED!) ====================
+  else if (
+    venueTheme === 'electronics' || venueTheme === 'apparel' || venueTheme === 'bookstore' ||
+    venueTheme === 'pharmacy' || venueTheme === 'department-store' ||
+    venueTheme === 'convenience' || venueTheme === 'hardware' || venueTheme === 'auto-showroom'
+  ) {
+    // Category-correct retail floorplans: long aisles, realistic aisle widths,
+    // perimeter shelving, checkout/service counters and product-specific displays.
+    const isClothing = venueTheme === 'apparel';
+    const isBook = venueTheme === 'bookstore';
+    const isAuto = venueTheme === 'auto-showroom';
+    const isTech = venueTheme === 'electronics';
+    const isHome = venueTheme === 'hardware' || venueTheme === 'department-store';
+    const shelfMat = new THREE.MeshStandardMaterial({
+      color: isTech ? '#aeb8c2' : isClothing ? '#3b4149' : isBook ? '#76513a' : '#c4c8cc',
+      roughness: 0.72, metalness: isTech ? 0.42 : 0.12,
+    });
+    const productMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.68 });
+    const productColors = ['#d97706', '#2563eb', '#16a34a', '#dc6474', '#d6d3d1', '#7c3aed'];
+    const shelfGeo = new THREE.BoxGeometry(0.72, 0.12, 5.2);
+    const rackCount = isAuto ? 0 : Math.max(4, Math.floor(W / (isHome ? 10 : 8)));
+    const aisleCount = isAuto ? 0 : Math.max(3, Math.floor(D / 12));
+    const shelf = new THREE.InstancedMesh(shelfGeo, shelfMat, Math.max(1, rackCount * aisleCount * 5));
+    const productGeo = new THREE.BoxGeometry(isBook ? 0.18 : isTech ? 0.42 : 0.5, isBook ? 0.28 : 0.42, isBook ? 0.7 : 0.55);
+    const products = new THREE.InstancedMesh(productGeo, productMat, Math.max(1, rackCount * aisleCount * 18));
+    const dummy = new THREE.Object3D();
+    let shelfIndex = 0;
+    let productIndex = 0;
+    for (let aisle = 0; aisle < aisleCount; aisle++) {
+      const z = -D * 0.32 + aisle * Math.min(12, D * 0.64 / Math.max(1, aisleCount - 1));
+      for (let row = 0; row < rackCount; row++) {
+        const x = -W * 0.34 + row * (W * 0.68 / Math.max(1, rackCount - 1));
+        for (let level = 0; level < 5; level++) {
+          dummy.position.set(x, 0.45 + level * 0.5, z);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          shelf.setMatrixAt(shelfIndex++, dummy.matrix);
+        }
+        for (let item = 0; item < 18; item++) {
+          const col = item % 6;
+          const rowInShelf = Math.floor(item / 6);
+          dummy.position.set(x + (col - 2.5) * 0.58, 0.8 + rowInShelf * 0.66, z + (rowInShelf % 2 ? 0.5 : -0.5));
+          dummy.scale.setScalar(0.82 + (item % 4) * 0.08);
+          dummy.updateMatrix();
+          products.setMatrixAt(productIndex, dummy.matrix);
+          products.setColorAt(productIndex, new THREE.Color(productColors[item % productColors.length]));
+          productIndex++;
+        }
+      }
+    }
+    shelf.count = shelfIndex;
+    products.count = productIndex;
+    shelf.instanceMatrix.needsUpdate = true;
+    products.instanceMatrix.needsUpdate = true;
+    if (products.instanceColor) products.instanceColor.needsUpdate = true;
+    if (shelfIndex) group.add(shelf);
+    if (productIndex) group.add(products);
+
+    if (isClothing) {
+      const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, W * 0.58, 10), shelfMat);
+      rail.rotation.z = Math.PI / 2;
+      rail.position.set(0, 1.65, D * 0.36);
+      group.add(rail);
+      for (let i = 0; i < 14; i++) {
+        const garment = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.25, 0.12), new THREE.MeshStandardMaterial({ color: productColors[i % productColors.length], roughness: 0.82 }));
+        garment.position.set(-W * 0.26 + i * W * 0.52 / 13, 1.0, D * 0.36);
+        group.add(garment);
+      }
+    } else if (isAuto) {
+      const carPaints = ['#d7dde2', '#252a30', '#b3262d', '#244d76'].map(
+        (color) => new THREE.MeshStandardMaterial({ color, metalness: 0.72, roughness: 0.22 })
+      );
+      for (let i = 0; i < 4; i++) {
+        const car = new THREE.Group();
+        const body = new THREE.Mesh(new THREE.BoxGeometry(6.8, 1.25, 3.0), carPaints[i]);
+        body.position.y = 0.72;
+        const cabin = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.05, 2.65), new THREE.MeshPhysicalMaterial({ color: '#9bb8c7', roughness: 0.12, metalness: 0.28, transparent: true, opacity: 0.68 }));
+        cabin.position.y = 1.72;
+        car.add(body, cabin);
+        car.position.set(-W * 0.28 + i * W * 0.18, 0, 0);
+        group.add(car);
+      }
+    }
+
+    const serviceCounter = new THREE.Mesh(new THREE.BoxGeometry(Math.min(18, W * 0.22), 1.12, 1.6), darkWoodMat);
+    serviceCounter.position.set(mainCenterX, 0.56, D * 0.40);
+    group.add(serviceCounter);
+    for (let i = 0; i < 4; i++) {
+      const checkout = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.0, 1.2), shelfMat);
+      checkout.position.set(mainCenterX + (i - 1.5) * 3.4, 0.5, D * 0.44);
+      group.add(checkout);
+    }
+    spawnNpc(mainCenterX - W * 0.24, 0, D * 0.39, 0, false, 'customer-route', '#2563eb');
+    spawnNpc(mainCenterX + W * 0.24, 0, D * 0.39, Math.PI, false, 'customer-route', '#0f766e');
+  }
   else if (venueTheme === 'apple-store') {
     // Flagship technology showroom: no domestic sofas, kitchen counters or grocery shelving.
     const aluminum = new THREE.MeshStandardMaterial({
