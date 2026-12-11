@@ -45,6 +45,7 @@ import {
 import { buildHeroCity, type HeroCityHandle } from './heroCities';
 import type { GrabbableEntitySpec } from './godModeEffects';
 import { GodModePhysicsSystem, type GodModeWorldBridge } from './godModePhysics';
+import { clampMovementVector, getSpaceTravelSpeed } from './planetaryNavigation';
 import {
   createInfiniteWorld,
   getInfiniteBiomeName,
@@ -2588,9 +2589,8 @@ export class TerraFlightEngine {
     // secretly multiplying speed until every close approach becomes a fly-by.
     const baseSpeed = isWalking
       ? 5.4 * Math.sqrt(Math.max(0.2, this.vrConfig.playerScale))
-      : altitude > 1850
-        ? THREE.MathUtils.clamp(780 + altitude * 0.055, 850, 1850)
-        : THREE.MathUtils.clamp(32 + altitude * 0.56, 26, 680);
+      : getSpaceTravelSpeed(this.vrConfig.speedMultiplier, this.wheelBoost, 1) /
+        Math.max(0.25, this.vrConfig.speedMultiplier * this.wheelBoost);
 
     let bodyApproachFactor = 1;
     if (!isWalking && this.landedPlanet === 'earth') {
@@ -2708,6 +2708,8 @@ export class TerraFlightEngine {
           }
         }
       }
+
+      if (!isWalking && !brake) clampMovementVector(this.targetVelocity, effectiveSpeed * boost);
 
       const dampLambda = brake ? 7.5 : isWalking ? 8.5 : 3.8;
       this.velocity.x = THREE.MathUtils.damp(this.velocity.x, this.targetVelocity.x, dampLambda, dt);
