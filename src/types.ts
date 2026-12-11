@@ -60,7 +60,9 @@ export type ActiveInterior =
   | 'arcade'
   | 'school'
   | 'hotel'
-  | 'bank';
+  | 'bank'
+  | 'mall'
+  | 'cinema';
 
 export type InteriorArchetype = Exclude<ActiveInterior, 'none'>;
 
