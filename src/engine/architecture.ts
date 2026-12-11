@@ -687,7 +687,7 @@ const ARCHETYPE_PORTAL_STYLE: Record<
 };
 
 /**
- * Grounded Architectural Streetfront Entrance Building for Walkable Portals (all 13 interior archetypes!):
+ * Grounded Architectural Streetfront Entrance Building for every supported interior archetype:
  * Real load-bearing architectural entrance with concrete plinth, columns, cantilevered awning,
  * warm illuminated glass doors, and subtle sky-guide beam.
  */
