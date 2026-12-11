@@ -301,6 +301,27 @@ function addArchitecturalSurfaceRelief(
           sillSide.translate(0.505, y + 0.055, x);
           detailParts.push(sillFront, sillSide);
         }
+        // Deep window reveals and lintels give the existing building archetypes
+        // a readable facade profile instead of relying on a flat shader overlay.
+        for (const x of [-0.25, 0.25]) {
+          for (const face of [-1, 1]) {
+            const jambA = new THREE.BoxGeometry(0.014, 0.13, 0.026);
+            jambA.translate(x - 0.078, y + 0.11, face * 0.505);
+            const jambB = new THREE.BoxGeometry(0.014, 0.13, 0.026);
+            jambB.translate(x + 0.078, y + 0.11, face * 0.505);
+            const lintel = new THREE.BoxGeometry(0.17, 0.014, 0.026);
+            lintel.translate(x, y + 0.175, face * 0.505);
+            detailParts.push(jambA, jambB, lintel);
+
+            const sideJambA = new THREE.BoxGeometry(0.026, 0.13, 0.014);
+            sideJambA.translate(face * 0.505, y + 0.11, x - 0.078);
+            const sideJambB = new THREE.BoxGeometry(0.026, 0.13, 0.014);
+            sideJambB.translate(face * 0.505, y + 0.11, x + 0.078);
+            const sideLintel = new THREE.BoxGeometry(0.026, 0.014, 0.17);
+            sideLintel.translate(face * 0.505, y + 0.175, x);
+            detailParts.push(sideJambA, sideJambB, sideLintel);
+          }
+        }
       }
     }
     for (const x of [-0.47, 0.47]) {
@@ -878,8 +899,52 @@ export function createOrganicTreeGeometries(): {
       seed: 910 + idx * 23,
     });
   });
-  const broadCanopy = safeMergeGeometries(lobes);
+  let broadCanopy = safeMergeGeometries(lobes);
   lobes.forEach((l) => l.dispose());
+
+  // Add actual leaf forms to the existing deciduous crown. The old lobed silhouette
+  // remains the structural canopy; these deterministic low-poly leaves break up its
+  // smooth surface at close range without creating extra draw calls.
+  const leafDetailParts: THREE.BufferGeometry[] = [];
+  const leafAxis = new THREE.Vector3(0, 1, 0);
+  for (let lobe = 0; lobe < lobeSpecs.length; lobe++) {
+    const [cx, cy, cz, rx, ry, rz] = lobeSpecs[lobe];
+    const leafCount = lobe === 0 ? 24 : 15;
+    for (let leafIndex = 0; leafIndex < leafCount; leafIndex++) {
+      const u = (leafIndex + 0.5) / leafCount;
+      const azimuth = leafIndex * 2.399963229728653 + lobe * 0.73;
+      const vertical = 1 - 2 * u;
+      const radial = Math.sqrt(Math.max(0, 1 - vertical * vertical));
+      const nx = Math.cos(azimuth) * radial;
+      const ny = vertical;
+      const nz = Math.sin(azimuth) * radial;
+      const jitter = (hash3f(leafIndex, lobe, 3, 1103) - 0.5) * 0.28;
+      const surface = new THREE.Vector3(
+        cx + nx * rx * (0.88 + jitter),
+        cy + ny * ry * (0.88 + jitter),
+        cz + nz * rz * (0.88 + jitter)
+      );
+      const outward = new THREE.Vector3(nx, ny, nz).normalize();
+      const tangent = new THREE.Vector3(-Math.sin(azimuth), 0.22 + (hash3f(leafIndex, lobe, 5, 1117) - 0.5) * 0.3, Math.cos(azimuth)).normalize();
+      const leaf = new THREE.SphereGeometry(1, 6, 4);
+      const length = 0.24 + hash3f(leafIndex, lobe, 7, 1129) * 0.22;
+      leaf.scale(0.065 + hash3f(leafIndex, lobe, 9, 1151) * 0.025, length, 0.035);
+      const rotation = new THREE.Quaternion().setFromUnitVectors(leafAxis, tangent);
+      leaf.applyQuaternion(rotation);
+      leaf.translate(
+        surface.x + outward.x * 0.10,
+        surface.y + outward.y * 0.10,
+        surface.z + outward.z * 0.10
+      );
+      leafDetailParts.push(leaf);
+    }
+  }
+  const leafDetail = safeMergeGeometries(leafDetailParts);
+  leafDetailParts.forEach((part) => part.dispose());
+  const detailedCanopy = safeMergeGeometries([broadCanopy, leafDetail]);
+  broadCanopy.dispose();
+  leafDetail.dispose();
+  broadCanopy = detailedCanopy;
 
   // 3. Layered scalloped conifer/pine canopy (5 overlapping high-segment drooping bough skirts instead of 7-sided cones!)
   const pineTiers = [
