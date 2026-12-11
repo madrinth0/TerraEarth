@@ -2475,6 +2475,7 @@ function populateExpandedUrbanDistrict(
   const windowGeo = new THREE.BoxGeometry(1, 1, 0.16);
   const frameGeo = new THREE.BoxGeometry(1.18, 1.32, 0.22);
   const mullionGeo = new THREE.BoxGeometry(0.045, 1.82, 0.19);
+  const floorBandGeo = new THREE.BoxGeometry(1, 1, 1);
   const balconyParts: THREE.BufferGeometry[] = [];
   const balconySlab = new THREE.BoxGeometry(1.9, 0.12, 0.78);
   balconySlab.translate(0, -0.82, 0.18);
@@ -2506,19 +2507,24 @@ function populateExpandedUrbanDistrict(
   const frameInst = new THREE.InstancedMesh(frameGeo, frameMat, maxFacadeWindows);
   const mullionMat = new THREE.MeshStandardMaterial({ color: '#526170', roughness: 0.38, metalness: 0.76 });
   const mullionInst = new THREE.InstancedMesh(mullionGeo, mullionMat, maxFacadeWindows);
+  const floorBandMat = new THREE.MeshStandardMaterial({ color: '#8b929b', roughness: 0.64, metalness: 0.28, map: textures.concrete, normalMap: textures.concreteNormal });
+  const floorBandInst = new THREE.InstancedMesh(floorBandGeo, floorBandMat, maxFacadeWindows);
   const balconyMat = new THREE.MeshStandardMaterial({ color: '#87939d', roughness: 0.48, metalness: 0.66 });
   const balconyInst = new THREE.InstancedMesh(balconyGeo, balconyMat, 1800);
   windowInst.name = 'RevampedFacadeGlazing';
   frameInst.name = 'RevampedFacadeStoneFrames';
   mullionInst.name = 'FacadeVerticalMullions';
+  floorBandInst.name = 'FacadeHorizontalFloorCourses';
   balconyInst.name = 'ResidentialProjectingBalconies';
   windowInst.castShadow = false; windowInst.receiveShadow = true;
   frameInst.castShadow = true; frameInst.receiveShadow = true;
   mullionInst.castShadow = true; mullionInst.receiveShadow = true;
+  floorBandInst.castShadow = true; floorBandInst.receiveShadow = true;
   balconyInst.castShadow = true; balconyInst.receiveShadow = true;
   const facadeDummy = new THREE.Object3D();
   const balconyDummy = new THREE.Object3D();
   let balconyCount = 0;
+  let floorBandCount = 0;
   const facadeColor = new THREE.Color();
   let facadeCount = 0;
   for (const spec of facadeSpecs) {
@@ -2559,6 +2565,20 @@ function populateExpandedUrbanDistrict(
           facadeDummy.updateMatrix();
           mullionInst.setMatrixAt(facadeCount, facadeDummy.matrix);
 
+          // Projecting belt courses create real floor separation and catch light across
+          // long tower elevations; on homes they read as masonry string courses.
+          facadeDummy.position.set(wx, spec.y + row * spec.floorStep + 0.12, wz);
+          facadeDummy.rotation.set(0, faceYaw, 0);
+          facadeDummy.scale.set(side.span + 0.18, 0.14, 0.28);
+          facadeDummy.updateMatrix();
+          floorBandInst.setMatrixAt(floorBandCount, facadeDummy.matrix);
+          floorBandInst.setColorAt(floorBandCount, spec.kind === 'tower'
+            ? new THREE.Color('#788897')
+            : spec.kind === 'residential'
+              ? new THREE.Color('#b9a28d')
+              : new THREE.Color('#8d969e'));
+          floorBandCount++;
+
           // Residential street fronts gain real projecting balconies, not painted-on window grids.
           if (spec.kind === 'residential' && sideIndex === 0 && row % 2 === 0 && colIndex % 2 === 0 && balconyCount < 1800) {
             balconyDummy.position.set(
@@ -2584,17 +2604,22 @@ function populateExpandedUrbanDistrict(
   windowInst.count = facadeCount;
   frameInst.count = facadeCount;
   mullionInst.count = facadeCount;
+  floorBandInst.count = floorBandCount;
   balconyInst.count = balconyCount;
   windowInst.instanceMatrix.needsUpdate = true;
   frameInst.instanceMatrix.needsUpdate = true;
   mullionInst.instanceMatrix.needsUpdate = true;
+  floorBandInst.instanceMatrix.needsUpdate = true;
+  if (floorBandInst.instanceColor) floorBandInst.instanceColor.needsUpdate = true;
   balconyInst.instanceMatrix.needsUpdate = true;
   if (windowInst.instanceColor) windowInst.instanceColor.needsUpdate = true;
   windowInst.computeBoundingSphere();
   frameInst.computeBoundingSphere();
   mullionInst.computeBoundingSphere();
+  floorBandInst.computeBoundingSphere();
   balconyInst.computeBoundingSphere();
   if (facadeCount > 0) parent.add(frameInst, mullionInst, windowInst);
+  if (floorBandCount > 0) parent.add(floorBandInst);
   if (balconyCount > 0) parent.add(balconyInst);
 
     podiumInst.count = tPlaced;
