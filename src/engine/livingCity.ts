@@ -301,8 +301,35 @@ export function buildSculptedChassisGeo(): THREE.BufferGeometry {
   const rightFender = new THREE.BoxGeometry(0.08, 0.34, 0.88);
   rightFender.translate(0.46, 0.38, 0);
 
-  const merged = safeMergeGeometries([body, frontLip, rearDiffuser, leftFender, rightFender]);
-  [body, frontLip, rearDiffuser, leftFender, rightFender].forEach((p) => p.dispose());
+  // Wheel-arch lips and rocker trim add readable body transitions around the wheel wells.
+  const details: THREE.BufferGeometry[] = [body, frontLip, rearDiffuser, leftFender, rightFender];
+  for (const side of [-1, 1]) {
+    for (const z of [-0.29, 0.29]) {
+      const arch = new THREE.TorusGeometry(0.255, 0.035, 6, 18, Math.PI);
+      arch.rotation.z = Math.PI;
+      arch.rotation.y = Math.PI / 2;
+      arch.scale(1, 1.08, 1);
+      arch.translate(side * 0.475, 0.34, z);
+      details.push(arch);
+    }
+    const rocker = new THREE.BoxGeometry(0.075, 0.10, 0.58);
+    rocker.translate(side * 0.48, 0.12, 0);
+    details.push(rocker);
+    for (const z of [-0.24, 0.24]) {
+      const archBolt = new THREE.CylinderGeometry(0.018, 0.018, 0.018, 8);
+      archBolt.rotateZ(Math.PI / 2);
+      archBolt.translate(side * 0.49, 0.34, z);
+      details.push(archBolt);
+    }
+  }
+  // Front grille bars are physical geometry, not a flat dark rectangle.
+  for (let y = 0; y < 4; y++) {
+    const grilleBar = new THREE.BoxGeometry(0.38, 0.018, 0.025);
+    grilleBar.translate(0, 0.27 + y * 0.055, 0.525);
+    details.push(grilleBar);
+  }
+  const merged = safeMergeGeometries(details);
+  details.forEach((p) => p.dispose());
   return merged;
 }
 
@@ -334,8 +361,28 @@ export function buildSculptedCabinGeo(): THREE.BufferGeometry {
   const mirrorR = new THREE.BoxGeometry(0.14, 0.14, 0.09);
   mirrorR.translate(0.52, 0.14, 0.3);
 
-  const merged = safeMergeGeometries([greenhouse, mirrorL, mirrorR]);
-  [greenhouse, mirrorL, mirrorR].forEach((p) => p.dispose());
+  const details: THREE.BufferGeometry[] = [greenhouse, mirrorL, mirrorR];
+  // Slim A/B/C pillars, door beltline and side window divisions.
+  for (const side of [-1, 1]) {
+    for (const [x, y] of [[-0.43, 0.38], [-0.12, 0.43], [0.23, 0.42]] as const) {
+      const pillar = new THREE.BoxGeometry(0.035, 0.82, 0.035);
+      pillar.rotateZ(-0.20);
+      pillar.translate(side * 0.405, y, x);
+      details.push(pillar);
+    }
+    const belt = new THREE.BoxGeometry(0.025, 0.035, 0.72);
+    belt.translate(side * 0.435, -0.015, 0);
+    details.push(belt);
+    const mirrorStem = new THREE.CylinderGeometry(0.018, 0.018, 0.12, 6);
+    mirrorStem.rotateZ(Math.PI / 2);
+    mirrorStem.translate(side * 0.52, 0.18, 0.3);
+    details.push(mirrorStem);
+  }
+  const roofSeam = new THREE.BoxGeometry(0.72, 0.018, 0.018);
+  roofSeam.translate(0, 0.91, 0);
+  details.push(roofSeam);
+  const merged = safeMergeGeometries(details);
+  details.forEach((p) => p.dispose());
   return merged;
 }
 

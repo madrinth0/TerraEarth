@@ -1550,9 +1550,17 @@ export function createDetailedDumpsterGeo(): THREE.BufferGeometry {
  */
 export function createSlattedCrateGeo(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  const core = new THREE.BoxGeometry(0.94, 0.94, 0.94);
-  core.translate(0, 0.5, 0);
-  parts.push(core);
+  // Individual boards with narrow gaps; no solid cube hidden behind the slats.
+  for (const y of [0.18, 0.38, 0.62, 0.82]) {
+    for (const face of [-1, 1]) {
+      const board = new THREE.BoxGeometry(0.82, 0.16, 0.035);
+      board.translate(0, y, face * 0.475);
+      parts.push(board);
+      const sideBoard = new THREE.BoxGeometry(0.035, 0.16, 0.82);
+      sideBoard.translate(face * 0.475, y, 0);
+      parts.push(sideBoard);
+    }
+  }
   // Corner framing posts & top/bottom rails
   for (const sx of [-0.47, 0.47]) {
     for (const sz of [-0.47, 0.47]) {
@@ -1572,6 +1580,16 @@ export function createSlattedCrateGeo(): THREE.BufferGeometry {
       rail.translate(sx, sy, 0);
       parts.push(rail);
     }
+  }
+  // Diagonal braces across both broad faces, with end grain caps.
+  for (const face of [-1, 1]) {
+    const brace = new THREE.BoxGeometry(0.095, 1.02, 0.045);
+    brace.rotateZ(-Math.PI / 4);
+    brace.translate(0, 0.5, face * 0.505);
+    parts.push(brace);
+    const cap = new THREE.BoxGeometry(0.98, 0.055, 0.98);
+    cap.translate(0, 0.99, 0);
+    parts.push(cap);
   }
   const merged = safeMergeGeometries(parts);
   parts.forEach((p) => p.dispose());
@@ -1596,8 +1614,16 @@ export function createParkBenchGeo(): THREE.BufferGeometry {
     back.translate(0, 0.72 + i * 0.18, -0.27 - i * 0.03);
     parts.push(back);
   }
+  // Three additional seat slats and a lower stretcher make the bench read as a built object.
+  for (let i = 0; i < 3; i++) {
+    const slat = new THREE.BoxGeometry(2.1, 0.045, 0.12);
+    slat.translate(0, 0.46, -0.16 + i * 0.17);
+    parts.push(slat);
+  }
+  const stretcher = new THREE.BoxGeometry(1.72, 0.055, 0.07);
+  stretcher.translate(0, 0.22, -0.03);
+  parts.push(stretcher);
   // Cast-iron side frames & legs
-  for (const sx of [-0.88, 0.88]) {
     const legF = new THREE.BoxGeometry(0.07, 0.46, 0.07);
     legF.translate(sx, 0.23, 0.18);
     const legB = new THREE.BoxGeometry(0.07, 0.92, 0.07);
@@ -1626,10 +1652,25 @@ export function createFireHydrantGeo(): THREE.BufferGeometry {
   bonnet.translate(0, 0.75, 0);
   const nut = new THREE.CylinderGeometry(0.045, 0.045, 0.08, 6);
   nut.translate(0, 0.92, 0);
-  const nozzle = new THREE.CylinderGeometry(0.065, 0.065, 0.44, 8);
-  nozzle.rotateZ(Math.PI / 2);
-  nozzle.translate(0, 0.58, 0);
-  parts.push(base, barrel, collar, bonnet, nut, nozzle);
+  for (const side of [-1, 1]) {
+    const nozzle = new THREE.CylinderGeometry(0.065, 0.078, 0.28, 10);
+    nozzle.rotateZ(side * Math.PI / 2);
+    nozzle.translate(side * 0.19, 0.55, 0);
+    const cap = new THREE.CylinderGeometry(0.09, 0.09, 0.045, 10);
+    cap.rotateZ(Math.PI / 2);
+    cap.translate(side * 0.34, 0.55, 0);
+    const chainLink = new THREE.TorusGeometry(0.045, 0.012, 5, 10);
+    chainLink.rotateY(Math.PI / 2);
+    chainLink.translate(side * 0.28, 0.43, 0.10);
+    parts.push(nozzle, cap, chainLink);
+  }
+  for (let bolt = 0; bolt < 8; bolt++) {
+    const a = (bolt / 8) * Math.PI * 2;
+    const fastener = new THREE.SphereGeometry(0.025, 6, 5);
+    fastener.translate(Math.cos(a) * 0.205, 0.12, Math.sin(a) * 0.205);
+    parts.push(fastener);
+  }
+  parts.push(base, barrel, collar, bonnet, nut);
   const merged = safeMergeGeometries(parts);
   parts.forEach((p) => p.dispose());
   return merged;
