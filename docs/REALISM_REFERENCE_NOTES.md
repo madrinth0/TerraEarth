@@ -19,6 +19,10 @@ This document records the visual and technical principles used while tuning proc
 
 ## Architecture and interiors
 
+- [Electronics mega-store modular environment — Fab](https://www.fab.com/fr/listings/94d5e04b-7f3c-4983-b2f9-6296e443d5ec): large-format electronics retail with product islands, long aisles, display walls and service zones.
+- [University bookstore retail interior](https://universitystores.org/): books, apparel, merchandise tables, browsing aisles and realistic customer circulation.
+- [Modern multi-section retail store interior](https://sorou.jp/spot/gp-ChIJf7vl-yjd4): separate product departments, wide central aisles and varied shelf heights.
+- [Procedural settlements and terrain-following roads — threejs-city](https://askalice.github.io/threejs-worldgen/city/): lot planning, population density, road gradients, bridges and terrain grading.
 - [Apple Sanlitun flagship store — New Atlas](https://newatlas.com/architecture/foster-partners-apple-store-china/): display tables, actual phones and computers, glass walls, timber ceiling, service areas and staff circulation.
 - [Apple Brompton Road — Foster + Partners](https://www.metalocus.es/es/noticias/foster-partners-finaliza-la-tienda-de-apple-brompton-road): timber ceiling, stone columns, planted interior and a clear central circulation route.
 - [Weathered Tuscan masonry](https://www.gettyimages.com/): irregular stone blocks, mortar variation, recessed openings, shutters, stains and softened edges.
@@ -44,6 +48,7 @@ The uploaded destruction example is the visual target for staged structural fail
 - [Three.js performance measurements](https://spareilleux.github.io/learn/threejs/08-performance-instancing-batching-lod/): measure CPU and GPU costs; use instancing for repeated geometry and distance-based LOD for detail.
 - [Three.js optimization discussion](https://discourse.threejs.org/t/how-can-i-optimise-my-three-js-rendering/42251): preserve frustum culling, avoid merging entire landscapes into one giant mesh, and use instancing and spatial indexes.
 - [Three.js performance guide](https://github.com/CloudAI-X/threejs-skills/blob/main/skills/threejs-performance/SKILL.md): profile draw calls, geometry, texture memory and frame time before selecting an optimization.
+- [100K procedural rocks, optimized — three.js forum](https://discourse.threejs.org/t/100k-procedural-rocks-brutally-optimized/89578): multi-level LOD, distant shader simplification, precomputed transforms, dirty-buffer uploads and pooling.
 
 ## Translation into game systems
 
