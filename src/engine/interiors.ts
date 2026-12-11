@@ -2029,9 +2029,10 @@ function buildProceduralUniqueInterior(
         group.add(spot);
       }
     }
-    const appleVisitorRoute = tablePositions.map(([tx, tz]) => ({
-      x: tx, y: 0, z: tz + 1.62, task: 'browse' as const,
-    })).concat([{ x: barX - 2.8, y: 0, z: barZ + 1.55, task: 'service' as const }]);
+    const appleVisitorRoute: Array<{ x: number; y: number; z: number; task: 'browse' | 'service' }> = [
+      ...tablePositions.map(([tx, tz]) => ({ x: tx, y: 0, z: tz + 1.62, task: 'browse' as const })),
+      { x: barX - 2.8, y: 0, z: barZ + 1.55, task: 'service' },
+    ];
     spawnNpc(mainCenterX - 4.6, 0, D / 2 - 2.8, Math.PI, false, 'venue-visitor', '#2563eb', appleVisitorRoute);
     spawnNpc(mainCenterX + 4.6, 0, D / 2 - 2.8, Math.PI, false, 'venue-visitor', '#0f766e', [...appleVisitorRoute].reverse());
   }
@@ -2781,6 +2782,18 @@ function buildProceduralUniqueInterior(
       pl.position.set(px, py, pz);
       group.add(pl);
     }
+  }
+
+  // Every remaining interior gets a real visitor loop too. Named venues above supply
+  // exact object-adjacent task points; generic homes, offices and public buildings use
+  // clear circulation points beside their central furniture and service surfaces.
+  if (!animatedPeople.some((person) => person.role === 'venue-visitor')) {
+    const genericTaskRoute: Array<{ x: number; y: number; z: number; task: 'browse' | 'service' | 'eat' }> = [
+      { x: mainCenterX - W * 0.22, y: 0, z: -D * 0.18, task: type === 'house' || type === 'apartment' ? 'eat' : 'browse' },
+      { x: mainCenterX + W * 0.2, y: 0, z: D * 0.02, task: type === 'office' || type === 'observatory' ? 'service' : 'browse' },
+      { x: mainCenterX, y: 0, z: -D * 0.32, task: 'browse' },
+    ];
+    spawnNpc(mainCenterX, 0, D / 2 - 2.8, Math.PI, false, 'venue-visitor', '#477b78', genericTaskRoute);
   }
 
   // Keep unused corrugated material disposed cleanly if not added to scene
