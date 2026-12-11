@@ -306,8 +306,8 @@ export function buildSculptedChassisGeo(): THREE.BufferGeometry {
   for (const side of [-1, 1]) {
     for (const z of [-0.29, 0.29]) {
       const arch = new THREE.TorusGeometry(0.255, 0.035, 6, 18, Math.PI);
-      arch.rotation.z = Math.PI;
-      arch.rotation.y = Math.PI / 2;
+      arch.rotateZ(Math.PI);
+      arch.rotateY(Math.PI / 2);
       arch.scale(1, 1.08, 1);
       arch.translate(side * 0.475, 0.34, z);
       details.push(arch);
