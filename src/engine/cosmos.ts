@@ -1505,16 +1505,16 @@ export function createCosmicSystem(): CosmicSystemHandle {
     hasMoon?: boolean;
   }> = [
     { id: 'mercury', name: 'Mercury', subtitle: 'Cratered iron-rich inner planet', pos: [3900, 2850, 14500], radius: 520, accent: '#aaa49b' },
-    { id: 'venus', name: 'Venus', subtitle: 'Cloud-covered volcanic world', pos: [7200, 3150, 13100], radius: 1080, accent: '#e4c18d', clouds: true },
-    { id: 'mars', name: 'Mars', subtitle: 'Red Valles Canyon & Outpost', pos: [13600, 3000, 13300], radius: 760, accent: '#f97316' },
-    { id: 'jupiter', name: 'Jupiter', subtitle: 'Great Red Spot & turbulent cloud bands', pos: [24800, 3000, 15100], radius: 2350, accent: '#d8ad83', clouds: true },
-    { id: 'saturn', name: 'Saturn', subtitle: 'Rings, Cassini Division & shepherd moons', pos: [37200, 3000, 12500], radius: 2050, accent: '#e3c48e', rings: true, clouds: true },
-    { id: 'uranus', name: 'Uranus', subtitle: 'Pale cyan ice giant', pos: [51000, 2850, 15500], radius: 1450, accent: '#8bd6d9', clouds: true },
-    { id: 'neptune', name: 'Neptune', subtitle: 'Deep blue ice giant', pos: [65000, 3150, 13000], radius: 1500, accent: '#477bdc', clouds: true },
-    { id: 'pluto', name: 'Pluto', subtitle: 'Nitrogen ice plains & rugged highlands', pos: [77000, 2900, 16600], radius: 430, accent: '#b9a18d' },
-    { id: 'europa', name: 'Europa', subtitle: 'Jupiter moon · fractured ice crust', pos: [27800, 3900, 18000], radius: 430, accent: '#93d5f5' },
-    { id: 'titan', name: 'Titan', subtitle: 'Saturn moon · methane lakes & dunes', pos: [40500, 3900, 13100], radius: 520, accent: '#df9d48' },
-    { id: 'kepler', name: 'Kepler-442b', subtitle: 'Emerald exoplanet biosphere', pos: [90000, 3000, 30000], radius: 1580, accent: '#34d399', clouds: true },
+    { id: 'venus', name: 'Venus', subtitle: 'Cloud-covered volcanic world', pos: [2500, 3150, 21000], radius: 1080, accent: '#e4c18d', clouds: true },
+    { id: 'mars', name: 'Mars', subtitle: 'Red Valles Canyon & Outpost', pos: [-14500, 3000, 26300], radius: 760, accent: '#f97316' },
+    { id: 'jupiter', name: 'Jupiter', subtitle: 'Great Red Spot & turbulent cloud bands', pos: [-24000, 3000, 0], radius: 2350, accent: '#d8ad83', clouds: true },
+    { id: 'saturn', name: 'Saturn', subtitle: 'Rings, Cassini Division & shepherd moons', pos: [0, 3000, -26000], radius: 2050, accent: '#e3c48e', rings: true, clouds: true },
+    { id: 'uranus', name: 'Uranus', subtitle: 'Pale cyan ice giant', pos: [45900, 2850, -12500], radius: 1450, accent: '#8bd6d9', clouds: true },
+    { id: 'neptune', name: 'Neptune', subtitle: 'Deep blue ice giant', pos: [52000, 3150, 66000], radius: 1500, accent: '#477bdc', clouds: true },
+    { id: 'pluto', name: 'Pluto', subtitle: 'Nitrogen ice plains & rugged highlands', pos: [-40000, 2900, 83000], radius: 430, accent: '#b9a18d' },
+    { id: 'europa', name: 'Europa', subtitle: 'Jupiter moon · fractured ice crust', pos: [-21800, 3900, 2500], radius: 430, accent: '#93d5f5' },
+    { id: 'titan', name: 'Titan', subtitle: 'Saturn moon · methane lakes & dunes', pos: [3200, 3900, -26000], radius: 520, accent: '#df9d48' },
+    { id: 'kepler', name: 'Kepler-442b', subtitle: 'Emerald exoplanet biosphere', pos: [120000, 3000, 30000], radius: 1580, accent: '#34d399', clouds: true },
   ];
 
   const planets: SpacePlanetInfo[] = planetSpecs.map((spec, idx) => {
@@ -1589,14 +1589,14 @@ export function createCosmicSystem(): CosmicSystemHandle {
   // Moons are independent landable bodies, not decorative child meshes.
   const moonSpecs: Array<{ id: FixedPlanetId; name: string; pos: [number, number, number]; radius: number; tint: string }> = [
     { id: 'moon', name: 'Earth’s Moon', pos: [0, 3200, -6500], radius: 480, tint: '#b7b4ae' },
-    { id: 'phobos', name: 'Phobos', pos: [13700, 3650, 12400], radius: 170, tint: '#9a8878' },
-    { id: 'deimos', name: 'Deimos', pos: [14300, 3400, 14900], radius: 120, tint: '#a18f80' },
-    { id: 'io', name: 'Io', pos: [21500, 3900, 17000], radius: 510, tint: '#d9b94e' },
-    { id: 'ganymede', name: 'Ganymede', pos: [26000, 3500, 11300], radius: 650, tint: '#a89a87' },
-    { id: 'callisto', name: 'Callisto', pos: [27500, 4300, 18200], radius: 590, tint: '#85786c' },
-    { id: 'enceladus', name: 'Enceladus', pos: [38000, 3600, 15800], radius: 260, tint: '#d9e8ef' },
-    { id: 'triton', name: 'Triton', pos: [66000, 3700, 15200], radius: 380, tint: '#c5b6a8' },
-    { id: 'charon', name: 'Charon', pos: [77800, 3400, 17300], radius: 260, tint: '#a89b90' },
+    { id: 'phobos', name: 'Phobos', pos: [-13900, 3650, 25400], radius: 170, tint: '#9a8878' },
+    { id: 'deimos', name: 'Deimos', pos: [-13000, 3400, 28000], radius: 120, tint: '#a18f80' },
+    { id: 'io', name: 'Io', pos: [-27500, 3900, 0], radius: 510, tint: '#d9b94e' },
+    { id: 'ganymede', name: 'Ganymede', pos: [-22000, 3500, -4000], radius: 650, tint: '#a89a87' },
+    { id: 'callisto', name: 'Callisto', pos: [-20000, 4300, 4000], radius: 590, tint: '#85786c' },
+    { id: 'enceladus', name: 'Enceladus', pos: [-3700, 3600, -24400], radius: 260, tint: '#d9e8ef' },
+    { id: 'triton', name: 'Triton', pos: [54000, 3700, 68000], radius: 380, tint: '#c5b6a8' },
+    { id: 'charon', name: 'Charon', pos: [-38600, 3400, 84000], radius: 260, tint: '#a89b90' },
   ];
   for (const moonSpec of moonSpecs) {
     const moonGroup = new THREE.Group();
