@@ -2587,6 +2587,7 @@ export class TerraFlightEngine {
       this.camera.quaternion.setFromEuler(this._euler);
     }
 
+    clampMovementVector(this.targetVelocity, walkSpeed);
     this.velocity.x = THREE.MathUtils.damp(this.velocity.x, this.targetVelocity.x, 8.5, dt);
     this.velocity.z = THREE.MathUtils.damp(this.velocity.z, this.targetVelocity.z, 8.5, dt);
 
@@ -2894,6 +2895,7 @@ export class TerraFlightEngine {
       }
     }
 
+    clampMovementVector(this.targetVelocity, effectiveSpeed * (isWalking ? 1 : 1.45));
     this.velocity.x = THREE.MathUtils.damp(this.velocity.x, this.targetVelocity.x, 4.2, dt);
     this.velocity.y = THREE.MathUtils.damp(this.velocity.y, this.targetVelocity.y, 4.2, dt);
     this.velocity.z = THREE.MathUtils.damp(this.velocity.z, this.targetVelocity.z, 4.2, dt);
