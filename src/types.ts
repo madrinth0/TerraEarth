@@ -56,6 +56,10 @@ export type ActiveInterior =
 export type InteriorArchetype = Exclude<ActiveInterior, 'none'>;
 
 export type MovementMode = 'fly' | 'walk';
+export type ControlScheme = 'standard' | 'left-handed' | 'stick-only';
+export type FlySteeringMode = 'controller' | 'head';
+export type SandboxSpawnPreset = 'car' | 'helicopter' | 'boulder' | 'crowd' | 'barrel-stack' | 'ufo' | 'planet';
+export type WorldDisasterKind = 'tornado' | 'meteor-shower' | 'ufo-invasion' | 'earthquake' | 'fireworks';
 export type CosmicRealm =
   | 'city'
   | 'ocean'
@@ -217,11 +221,36 @@ export interface VrPerformanceConfig {
   profile: PerformanceProfile;
   comfortVignette: boolean;
   snapTurn: boolean;
+  turnSpeed: number;
+  invertPitch: boolean;
+  controlScheme: ControlScheme;
+  flySteering: FlySteeringMode;
   playerScale: number; // 0.15 (tiny) .. 1.0 (human) .. 35.0 (titan god)
   speedMultiplier: number; // 0.15 (slow stroll) .. 25.0 (warp)
   movementMode: MovementMode;
   audioEnabled: boolean;
   autopilotOrbit: boolean;
+  peopleDensity: number;
+  gravityScale: number;
+  timeRate: number;
+  globalTimeScale: number;
+  experimentalHyperSpeed: boolean;
+  experimentalSuperJump: boolean;
+  experimentalBouncyPhysics: boolean;
+  experimentalDestructionScale: number;
+  experimentalWireframe: boolean;
+  showPerfOverlay: boolean;
+  foveationLevel: number;
+  xrFramebufferScale: number;
+  dynamicResolution: boolean;
+  lodEnabled: boolean;
+  simLodEnabled: boolean;
+  agentCapsEnabled: boolean;
+  spatialHashEnabled: boolean;
+  timeSliceEnabled: boolean;
+  cloudLowCost: boolean;
+  buildingLodEnabled: boolean;
+  qualityPreset: 'auto' | 'performance' | 'quality';
 }
 
 export interface NearPortalInfo {
