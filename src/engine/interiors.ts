@@ -2056,7 +2056,12 @@ function buildProceduralUniqueInterior(
       }
     }
     if (isMarket) {
-      // Open market hall with vendor counters and produce crates, not supermarket aisles.
+      // Open market hall with vendor counters and instanced produce, not supermarket aisles.
+      const produceMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.82 });
+      const produceGeo = new THREE.BoxGeometry(0.55, 0.42, 0.55);
+      const produceInstances = new THREE.InstancedMesh(produceGeo, produceMat, 48);
+      const produceDummy = new THREE.Object3D();
+      let produceIndex = 0;
       for (let stall = 0; stall < 8; stall++) {
         const x = -W * 0.34 + (stall % 4) * W * 0.22;
         const z = -D * 0.24 + Math.floor(stall / 4) * D * 0.46;
@@ -2064,12 +2069,19 @@ function buildProceduralUniqueInterior(
         counter.position.set(x, 0.5, z);
         group.add(counter);
         for (let crate = 0; crate < 6; crate++) {
-          const produce = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.42, 0.55), productMat);
-          produce.position.set(x - 1.8 + (crate % 3) * 1.8, 1.2, z - 0.65 + Math.floor(crate / 3) * 1.3);
-          produce.material = new THREE.MeshStandardMaterial({ color: productColors[crate % productColors.length], roughness: 0.82 });
-          group.add(produce);
+          produceDummy.position.set(x - 1.8 + (crate % 3) * 1.8, 1.2, z - 0.65 + Math.floor(crate / 3) * 1.3);
+          produceDummy.rotation.set(0, 0, 0);
+          produceDummy.scale.setScalar(0.9 + (crate % 3) * 0.08);
+          produceDummy.updateMatrix();
+          produceInstances.setMatrixAt(produceIndex, produceDummy.matrix);
+          produceInstances.setColorAt(produceIndex, new THREE.Color(productColors[crate % productColors.length]));
+          produceIndex++;
         }
       }
+      produceInstances.count = produceIndex;
+      produceInstances.instanceMatrix.needsUpdate = true;
+      if (produceInstances.instanceColor) produceInstances.instanceColor.needsUpdate = true;
+      group.add(produceInstances);
     }
 
     if (!isTransit && !isMarket) {
