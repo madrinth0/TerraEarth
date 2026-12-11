@@ -74,3 +74,12 @@ Implementation principles:
 - Use distance-tiered simulation: full AI nearby, simplified schedule/state updates at medium distance, and abstract catch-up for distant NPCs.
 - NPC tasks should have destinations and actions. A parked car, petrol station, shop and building entrance should be linked by reachable paths and explicit interaction points.
 - Track renderer draw calls, triangles, geometry and texture counts during profiling; dispose resources only when their ownership ends.
+
+
+## Implemented controls and simulation hooks
+
+- God Mode desktop spawner: F1 human, F2 tree, F3 car, F4 meteorite/boulder, F5 aircraft.
+- Cosmic scale tiers are selected with the existing player-size control: planetary, galaxy, universe and hypercosmos.
+- Space flight uses W/A/S/D plus Q/E for vertical movement; the camera direction supports diagonal and arbitrary 3D flight.
+- God Mode shockwaves add persistent crater records, refresh nearby streamed terrain chunks and update subsequent ground-height queries.
+- Nearby pedestrians can choose supported shop, café, office, house, chalet, garage and restaurant entrances, walk to the portal, remain inside for a visit interval, and leave again.
