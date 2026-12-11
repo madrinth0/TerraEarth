@@ -987,6 +987,8 @@ export function createTajMahalLandmarks(textures: ProceduralTextureBundle): THRE
     roughness: 0.94,
     metalness: 0.0,
   });
+  const pietraMat = new THREE.MeshStandardMaterial({ color: '#8f4a42', roughness: 0.52, metalness: 0.04 });
+  const jadeInlayMat = new THREE.MeshStandardMaterial({ color: '#3f7767', roughness: 0.48, metalness: 0.04 });
   for (let face = 0; face < 4; face++) {
     const portal = new THREE.Group();
     const opening = new THREE.Shape();
@@ -1044,6 +1046,25 @@ export function createTajMahalLandmarks(textures: ProceduralTextureBundle): THRE
     const portalFrame = new THREE.Mesh(portalFrameGeo, marble);
     portalFrame.castShadow = true;
     portal.add(recess, portalFrame);
+
+    // Restrained pietra-dura rosette above each iwan, with radial stone petals and
+    // a contrasting jade border so the marble elevations have more than plain white mass.
+    const rosetteRing = new THREE.Mesh(new THREE.TorusGeometry(1.25, 0.075, 8, 32), pietraMat);
+    rosetteRing.position.set(0, 26.0, 0.34);
+    const rosetteInner = new THREE.Mesh(new THREE.CircleGeometry(0.88, 24), jadeInlayMat);
+    rosetteInner.position.set(0, 26.0, 0.33);
+    const rosetteParts: THREE.BufferGeometry[] = [];
+    for (let petal = 0; petal < 8; petal++) {
+      const angle = (petal / 8) * Math.PI * 2;
+      const motif = new THREE.SphereGeometry(0.22, 8, 6);
+      motif.scale(0.72, 1.42, 0.32);
+      motif.rotateZ(angle);
+      motif.translate(Math.cos(angle) * 0.48, 26.0 + Math.sin(angle) * 0.48, 0.38);
+      rosetteParts.push(motif);
+    }
+    const rosettePetalsGeo = safeMergeGeometries(rosetteParts);
+    rosetteParts.forEach((part) => part.dispose());
+    portal.add(rosetteRing, rosetteInner, new THREE.Mesh(rosettePetalsGeo, pietraMat));
 
     portal.position.set(Math.sin(face * Math.PI / 2) * 34.0, 0, Math.cos(face * Math.PI / 2) * 34.0);
     portal.rotation.y = face * Math.PI / 2;
