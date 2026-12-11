@@ -1513,9 +1513,13 @@ function buildProceduralUniqueInterior(
       normalMap: getProceduralNormalMap(textures.woodFloor),
     });
     const screen = new THREE.MeshPhysicalMaterial({
-      color: '#101820', roughness: 0.12, metalness: 0.34,
-      clearcoat: 1, clearcoatRoughness: 0.08,
+      color: '#162b40', emissive: '#183b5b', emissiveIntensity: 0.42,
+      roughness: 0.12, metalness: 0.24, clearcoat: 1, clearcoatRoughness: 0.08,
     });
+    const screenAccent = new THREE.MeshStandardMaterial({
+      color: '#b9e7ff', emissive: '#54b8ff', emissiveIntensity: 0.65, roughness: 0.22,
+    });
+    const demoStandMat = new THREE.MeshStandardMaterial({ color: '#aab2ba', roughness: 0.28, metalness: 0.82 });
     const screenGlow = new THREE.MeshStandardMaterial({
       color: '#b7d9ef', emissive: '#6ab8ed', emissiveIntensity: 0.28,
       roughness: 0.28, metalness: 0.12,
@@ -1550,10 +1554,23 @@ function buildProceduralUniqueInterior(
       if (kind === 'phone' || kind === 'tablet') {
         const glass = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.9, 0.018, bodyD * 0.91), screen);
         glass.position.y = 0.082;
-        device.add(glass);
+        const cameraIsland = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.28, 0.009, 0.045), graphite);
+        cameraIsland.position.set(0, 0.094, -bodyD * 0.40);
         const homeBar = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.24, 0.006, 0.018), ceramic);
-        homeBar.position.set(0, 0.093, bodyD * 0.39);
-        device.add(homeBar);
+        homeBar.position.set(0, 0.094, bodyD * 0.39);
+        const appTileColors = ['#43a5ed', '#8c79e8', '#5dc6a3', '#f0a35d'];
+        for (let tile = 0; tile < 4; tile++) {
+          const tileMesh = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.16, 0.008, bodyD * 0.10), screenAccent);
+          tileMesh.material = screenAccent;
+          tileMesh.position.set((tile % 2 ? 1 : -1) * bodyW * 0.22, 0.094, -bodyD * 0.08 + Math.floor(tile / 2) * bodyD * 0.18);
+          tileMesh.scale.set(1, 1, 1);
+          device.add(tileMesh);
+        }
+        // Angled tethered stands lift each phone/tablet screen toward the visitor.
+        const stand = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.72, 0.035, 0.12), demoStandMat);
+        stand.position.set(0, 0.015, -bodyD * 0.28);
+        stand.rotation.x = -0.16;
+        device.add(glass, cameraIsland, homeBar, stand);
       } else if (kind === 'laptop') {
         const hinge = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.92, 0.035, 0.035), graphite);
         hinge.position.set(0, 0.12, -bodyD * 0.42);
@@ -1576,6 +1593,7 @@ function buildProceduralUniqueInterior(
       }
       device.position.set(x, 0.72, z);
       device.rotation.y = variant * 0.11;
+      if (kind === 'phone' || kind === 'tablet') device.rotation.x = -0.12;
       group.add(device);
     };
 

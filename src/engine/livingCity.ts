@@ -525,24 +525,19 @@ function buildPedestrianGeometries() {
   shoulders.translate(0, 0.25, 0);
   const collar = new THREE.CylinderGeometry(0.088, 0.12, 0.095, 8);
   collar.translate(0, 0.32, 0);
-  // Layered jacket lapels & front placket/tie
-  const lapelL = new THREE.BoxGeometry(0.065, 0.24, 0.035);
-  lapelL.rotateZ(-0.22);
-  lapelL.translate(-0.065, 0.16, 0.135);
-  const lapelR = new THREE.BoxGeometry(0.065, 0.24, 0.035);
-  lapelR.rotateZ(0.22);
-  lapelR.translate(0.065, 0.16, 0.135);
-  const tiePlacket = new THREE.BoxGeometry(0.042, 0.28, 0.028);
-  tiePlacket.translate(0, 0.10, 0.14);
-  // Waist belt & center buckle
-  const belt = new THREE.CylinderGeometry(0.174, 0.176, 0.048, 10);
-  belt.scale(1.13, 1, 0.76);
-  belt.translate(0, -0.14, 0);
-  const buckle = new THREE.BoxGeometry(0.055, 0.056, 0.03);
-  buckle.translate(0, -0.14, 0.135);
+  // Everyday shirt details: a soft crew neckline, stitched hem and subtle chest pocket.
+  const collarRim = new THREE.TorusGeometry(0.083, 0.014, 5, 12);
+  collarRim.rotateX(Math.PI / 2);
+  collarRim.translate(0, 0.285, 0.008);
+  const shirtHem = new THREE.BoxGeometry(0.31, 0.018, 0.018);
+  shirtHem.translate(0, -0.115, 0.124);
+  const chestPocket = new THREE.BoxGeometry(0.085, 0.095, 0.018);
+  chestPocket.translate(0.092, 0.17, 0.132);
+  const pocketSeam = new THREE.BoxGeometry(0.072, 0.008, 0.008);
+  pocketSeam.translate(0.092, 0.213, 0.145);
   const neck = new THREE.CylinderGeometry(0.056, 0.064, 0.1, 8);
   neck.translate(0, 0.39, 0);
-  const torsoParts = [chest, waist, shoulders, collar, lapelL, lapelR, tiePlacket, belt, buckle, neck];
+  const torsoParts = [chest, waist, shoulders, collar, collarRim, shirtHem, chestPocket, pocketSeam, neck];
   const torso = safeMergeGeometries(torsoParts);
   torsoParts.forEach((p) => p.dispose());
 

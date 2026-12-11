@@ -1070,12 +1070,35 @@ export function createRealWorldVenue(
     stonePlinth.position.set(0, 0.12, -1.0);
     root.add(glassPavilion, floatingRoof, stonePlinth);
 
-    // Interior blonde-oak Genius Bar & product tables visible through the glass walls
+    // Product tables are populated even when viewed from outside through the glass cube.
+    const exteriorPhoneMat = new THREE.MeshPhysicalMaterial({
+      color: '#172b3f', emissive: '#173b59', emissiveIntensity: 0.38,
+      roughness: 0.12, metalness: 0.3, clearcoat: 1,
+    });
+    const exteriorAluminum = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.25, metalness: 0.84 });
     for (const tx of [-5.5, 0, 5.5]) {
       for (const tz of [-5.2, -1.2]) {
         const table = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.9, 1.6), oakTableMat);
         table.position.set(tx, 0.55, tz);
+        table.castShadow = true;
+        table.receiveShadow = true;
         root.add(table);
+        for (let product = 0; product < 3; product++) {
+          const phone = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.055, 0.68), exteriorAluminum);
+          phone.position.set(tx - 0.92 + product * 0.92, 1.04, tz);
+          phone.rotation.x = -0.12;
+          const display = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.012, 0.62), exteriorPhoneMat);
+          display.position.set(phone.position.x, 1.075, tz);
+          display.rotation.x = -0.12;
+          root.add(phone, display);
+        }
+        const tablet = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.055, 0.9), exteriorAluminum);
+        tablet.position.set(tx, 1.04, tz + 0.48);
+        tablet.rotation.x = -0.12;
+        const tabletScreen = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.012, 0.82), exteriorPhoneMat);
+        tabletScreen.position.set(tx, 1.075, tz + 0.48);
+        tabletScreen.rotation.x = -0.12;
+        root.add(tablet, tabletScreen);
       }
     }
 
