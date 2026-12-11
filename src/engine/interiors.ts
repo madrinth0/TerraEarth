@@ -808,7 +808,14 @@ function buildProceduralUniqueInterior(
   const labelHash = (customLabel || '').split('').reduce((acc, ch) => (Math.imul(acc, 31) + ch.charCodeAt(0)) | 0, 0);
   const uniqueSeed = (seed * 97 + type.length * 41 + labelHash) >>> 0;
   const rand = seededRand(uniqueSeed);
-  const venueTheme = detectSpecializedVenueTheme(customLabel);
+  const venueTheme = detectSpecializedVenueTheme(customLabel) ?? (
+    type === 'supermarket' ? 'supermarket' :
+    type === 'hospital' ? 'hospital' :
+    type === 'tech-store' ? 'electronics' :
+    type === 'arcade' ? 'arcade' :
+    type === 'office' ? 'office' :
+    null
+  );
 
   // Coordinate- & Biome-Driven Procedural Interior Blueprint (Hut, Industrial, Minimalist)
   const blueprint = resolveProceduralInteriorBlueprint(type, seed, geoContext, customLabel);
