@@ -2220,13 +2220,13 @@ function populateExpandedUrbanDistrict(
   const townhouseRoofParts: THREE.BufferGeometry[] = [];
   const roofSlope = Math.atan2(0.30, 0.54);
   for (const side of [-1, 1]) {
-    for (let column = 0; column < 8; column++) {
-      const localX = side * (0.075 + column * 0.052);
-      const roofY = 0.74 + (1 - Math.abs(localX) / 0.54) * 0.30 + 0.004;
-      for (let row = 0; row < 5; row++) {
-        const tile = new THREE.BoxGeometry(0.052, 0.006, 0.17);
+    for (let column = 0; column < 12; column++) {
+      const localX = side * (0.035 + column * 0.041);
+      const roofY = 0.74 + (1 - Math.abs(localX) / 0.54) * 0.30 + 0.003;
+      for (let row = 0; row < 10; row++) {
+        const tile = new THREE.BoxGeometry(0.037, 0.004, 0.086);
         tile.rotateZ(side < 0 ? roofSlope : -roofSlope);
-        tile.translate(localX, roofY, -0.36 + row * 0.18);
+        tile.translate(localX, roofY, -0.405 + row * 0.09);
         townhouseRoofParts.push(tile);
       }
     }
