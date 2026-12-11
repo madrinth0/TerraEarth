@@ -1220,6 +1220,54 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
   base.position.y = 4;
   opera.add(base);
 
+  // The opera shells sit on a working glass foyer, not a featureless concrete plinth.
+  const foyerGlass = new THREE.MeshPhysicalMaterial({
+    color: '#9fb9c8', roughness: 0.12, metalness: 0.24,
+    transparent: true, opacity: 0.48, clearcoat: 1,
+  });
+  const foyerFrame = new THREE.MeshStandardMaterial({ color: '#64717b', roughness: 0.34, metalness: 0.78 });
+  const foyerDoor = new THREE.MeshPhysicalMaterial({
+    color: '#d7e4ea', roughness: 0.12, metalness: 0.3, clearcoat: 1,
+  });
+  // North-facing public entrance glazing, divided into tall, human-scale bays.
+  for (let bay = 0; bay < 10; bay++) {
+    const bx = -41.4 + bay * 9.2;
+    const pane = new THREE.Mesh(new THREE.BoxGeometry(8.72, 5.8, 0.16), foyerGlass);
+    pane.position.set(bx, 4.9, 33.12);
+    const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.16, 6.2, 0.22), foyerFrame);
+    mullion.position.set(bx + 4.52, 4.9, 33.18);
+    opera.add(pane, mullion);
+  }
+  for (const side of [-1, 1]) {
+    for (let bay = 0; bay < 7; bay++) {
+      const bz = -27 + bay * 8.8;
+      const pane = new THREE.Mesh(new THREE.BoxGeometry(0.16, 5.8, 8.3), foyerGlass);
+      pane.position.set(side * 46.12, 4.9, bz);
+      const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.22, 6.2, 0.14), foyerFrame);
+      mullion.position.set(side * 46.18, 4.9, bz + 4.15);
+      opera.add(pane, mullion);
+    }
+  }
+  const entranceHeader = new THREE.Mesh(new THREE.BoxGeometry(18.5, 0.38, 0.48), foyerFrame);
+  entranceHeader.position.set(0, 8.15, 33.25);
+  const leftDoor = new THREE.Mesh(new THREE.BoxGeometry(2.0, 5.6, 0.12), foyerDoor);
+  leftDoor.position.set(-1.02, 4.8, 33.28);
+  const rightDoor = leftDoor.clone();
+  rightDoor.position.x = 1.02;
+  opera.add(entranceHeader, leftDoor, rightDoor);
+  // Broad approach stair and landing anchor the public entrance to the harbour promenade.
+  for (let step = 0; step < 5; step++) {
+    const stair = new THREE.Mesh(
+      new THREE.BoxGeometry(24 + step * 2.2, 0.42, 1.25),
+      podiumMat
+    );
+    stair.position.set(0, 0.22 + step * 0.42, 36.8 + step * 1.2);
+    opera.add(stair);
+  }
+  const entryLanding = new THREE.Mesh(new THREE.BoxGeometry(29, 0.36, 3.0), podiumMat);
+  entryLanding.position.set(0, 2.2, 43.0);
+  opera.add(entryLanding);
+
   const shellSpecs: Array<[number, number, number, number, number]> = [
     [-22, 10, -10, 26, 0.25],
     [-4, 10, -10, 36, 0.18],
