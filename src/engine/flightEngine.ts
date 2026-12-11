@@ -581,6 +581,8 @@ export class TerraFlightEngine {
         ),
       hitTestVoxelizedBuilding: (x: number, y: number, z: number, radius: number) =>
         this.buildingDestruction.hitTestVoxelizedCell(x, y, z, radius),
+      damageTerrainAt: (x: number, z: number, radius: number, depth: number, seed?: number) =>
+        this.infiniteWorld.damageTerrainAt(x, z, radius, depth, seed),
       triggerCityPanic: (worldX: number, worldZ: number, radius: number) => {
         if (this.heroCity && this.loadedHubOrigin) {
           this.heroCity.triggerPanic(
