@@ -823,6 +823,8 @@ function buildProceduralUniqueInterior(
     type === 'school' ? 'school' :
     type === 'hotel' ? 'hotel' :
     type === 'bank' ? 'bank' :
+    type === 'mall' ? 'mall' :
+    type === 'cinema' ? 'cinema' :
     null
   );
 
