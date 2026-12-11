@@ -839,6 +839,7 @@ export class GodModePhysicsSystem {
     this.boatCabinInst.setMatrixAt(idx, this._zeroMatrix);
     this.boulderInst.setMatrixAt(idx, this._zeroMatrix);
     this.planetInst.setMatrixAt(idx, this._zeroMatrix);
+    this.planetInst.instanceMatrix.needsUpdate = true;
     for (const variant of this.chunkBodyVariants) variant.setMatrixAt(idx, this._zeroMatrix);
     this.chunkRebarInst.setMatrixAt(idx, this._zeroMatrix);
     this.propInst.setMatrixAt(idx, this._zeroMatrix);
