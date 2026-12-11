@@ -820,13 +820,13 @@ export class TerraFlightEngine {
     const heldTxt =
       godStats.grabbedLeftLabel || godStats.grabbedRightLabel
         ? `HELD: ${godStats.grabbedLeftLabel ?? godStats.grabbedRightLabel}`
-        : `GRIP: GRAB · TRIG: POWER · ${this.vrConfig.playerScale.toFixed(1)}x`;
+        : `GRIP: GRAB · TRIG: POWER · F1-F6 SPAWN`;
     ctx.fillText(
       isGod
         ? heldTxt
         : this.nearNpcInfo && !this.activeDialogueSession
           ? `A-BTN: TALK TO ${this.nearNpcInfo.name.split(' ')[0].toUpperCase()}`
-          : `HDG ${Math.round(hdg)}° · SIZE ${this.vrConfig.playerScale.toFixed(1)}x`,
+          : `HDG ${Math.round(hdg)}° · SIZE ${this.vrConfig.playerScale.toFixed(1)}x · [ ] SCALE`,
       20,
       110,
       360
