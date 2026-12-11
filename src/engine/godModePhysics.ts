@@ -58,6 +58,7 @@ export interface GodModeWorldBridge {
   ) => BuildingCarveResult;
   hitTestVoxelizedBuilding?: (x: number, y: number, z: number, radius: number) => boolean;
   damageTerrainAt?: (x: number, z: number, radius: number, depth: number, seed?: number) => void;
+  damagePlanetAt?: (x: number, y: number, z: number, impactRadius: number, seed?: number) => boolean;
   triggerCityPanic: (worldX: number, worldZ: number, radius: number) => void;
   restoreAllWorldEntities: () => void;
   pulseHaptic?: (handIdx: 0 | 1, intensity: number, durationMs: number) => void;
@@ -1694,6 +1695,19 @@ export class GodModePhysicsSystem {
         }
       }
 
+      const hitPlanet = bridge.damagePlanetAt?.(
+        m.x, m.y, m.z, m.radius, Math.floor(m.age * 1000 + m.x * 13 + m.z * 7)
+      ) ?? false;
+      if (hitPlanet) {
+        m.active = false;
+        this.meteorInst.setMatrixAt(i, this._zeroMatrix);
+        this.effects.spawnExplosion(m.x, m.y, m.z, Math.min(3.2, m.radius / 5), m.y - m.radius);
+        this.effects.spawnShockwave(m.x, m.y, m.z, m.radius * 8, '#e2a46a');
+        this.audio.playExplosion(1.2);
+        this.addChaos(240, m.x, m.z);
+        continue;
+      }
+
       const gy = bridge.getGroundHeightAt(m.x, m.z);
       if (meteorHitBuilding || m.y <= gy + m.radius * 0.5 || m.age > 6.5) {
         m.active = false;
@@ -1730,6 +1744,17 @@ export class GodModePhysicsSystem {
       b.x += b.vx * dt;
       b.y += b.vy * dt;
       b.z += b.vz * dt;
+      if (
+        b.carveProbeTimer <= 0 &&
+        bridge.damagePlanetAt?.(b.x, b.y, b.z, b.radius, Math.floor(b.age * 1000 + b.x * 11 + b.z * 5))
+      ) {
+        this.effects.spawnExplosion(b.x, b.y, b.z, Math.min(2.8, b.radius / 5), b.y - b.radius);
+        this.effects.spawnShockwave(b.x, b.y, b.z, Math.max(12, b.radius * 5), '#d5b28a');
+        this.audio.playMetalCrunch(0.9);
+        this.addChaos(160, b.x, b.z);
+        this.releaseBodySlot(i);
+        continue;
+      }
       b.rx += b.vrx * dt;
       b.ry += b.vry * dt;
       b.rz += b.vrz * dt;
