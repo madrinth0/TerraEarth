@@ -307,6 +307,17 @@ export function createRealWorldVenue(
   root.position.set(placement.x, 0, placement.z);
   root.rotation.y = placement.rotY;
 
+  // The older venue shells were authored like tiny kiosks. Scale each building,
+  // forecourt and entrance together so the exterior matches its full-size interior.
+  const venueScaleByKind: Partial<Record<RealWorldVenueKind, number>> = {
+    ikea: 2.8, tesco: 2.5, costco: 2.5, walmart: 2.5, target: 2.5,
+    'apple-store': 2.4, uniqlo: 2.7, '7-eleven': 1.9,
+    starbucks: 1.8, 'shopping-centre': 3.2, gym: 2.0,
+    'parking-garage': 2.0, 'petrol-station': 2.0, cinema: 2.5,
+    hospital: 2.6, mcdonalds: 1.9,
+  };
+  const venueScale = venueScaleByKind[placement.kind] ?? 1.8;
+
   const portals: StreetPortal[] = [];
   const parkingSpots: ParkingSpotSpec[] = [];
   const obstacles: ObstacleRect[] = [];
@@ -340,7 +351,7 @@ export function createRealWorldVenue(
   });
 
   const addPortal = (archetype: InteriorArchetype, label: string, localDoorX: number, localDoorZ: number) => {
-    const [wx, wz] = toWorldXZ(placement.x, placement.z, placement.rotY, localDoorX, localDoorZ);
+    const [wx, wz] = toWorldXZ(placement.x, placement.z, placement.rotY, localDoorX * venueScale, localDoorZ * venueScale);
     portals.push(createLandmarkDoorPortal(archetype, label, wx, 0, wz, placement.seed, placement.rotY));
   };
 
@@ -1692,13 +1703,41 @@ export function createRealWorldVenue(
   }
 
   applyModelSurfaceRelief(root, placement.seed + 501);
+  root.scale.setScalar(venueScale);
+
+  // Keep collision, parking and NPC entry metadata in sync with the enlarged
+  // exterior. Uniform scaling preserves each entrance/parking yaw.
+  const scaleWorldPoint = (x: number, z: number): [number, number] => [
+    placement.x + (x - placement.x) * venueScale,
+    placement.z + (z - placement.z) * venueScale,
+  ];
+  for (const obstacle of obstacles) {
+    const corners = [
+      scaleWorldPoint(obstacle.minX, obstacle.minZ),
+      scaleWorldPoint(obstacle.maxX, obstacle.minZ),
+      scaleWorldPoint(obstacle.maxX, obstacle.maxZ),
+      scaleWorldPoint(obstacle.minX, obstacle.maxZ),
+    ];
+    obstacle.minX = Math.min(...corners.map((p) => p[0]));
+    obstacle.maxX = Math.max(...corners.map((p) => p[0]));
+    obstacle.minZ = Math.min(...corners.map((p) => p[1]));
+    obstacle.maxZ = Math.max(...corners.map((p) => p[1]));
+  }
+  for (const spot of parkingSpots) {
+    [spot.x, spot.z] = scaleWorldPoint(spot.x, spot.z);
+    [spot.entryX, spot.entryZ] = scaleWorldPoint(spot.entryX, spot.entryZ);
+    if (spot.rampX !== undefined && spot.rampZ !== undefined) {
+      [spot.rampX, spot.rampZ] = scaleWorldPoint(spot.rampX, spot.rampZ);
+    }
+    if (spot.rampY !== undefined) spot.rampY *= venueScale;
+  }
 
   return {
     group: root,
     portals,
     parkingSpots,
     obstacles,
-    clearCenter: { x: placement.x, z: placement.z, r: clearR },
+    clearCenter: { x: placement.x, z: placement.z, r: clearR * venueScale },
   };
 }
 
