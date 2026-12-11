@@ -56,7 +56,7 @@ export interface VrMenuCallbacks {
   onChangeShaderConfig: (next: ShaderEnhancementConfig) => void;
   onChangeAtmosphereConfig: (next: AtmosphereConfig) => void;
   onChangeVrConfig: (next: VrPerformanceConfig) => void;
-  onDumpPerfTelemetry: () => void;
+  onDumpPerfTelemetry?: () => void;
   onResetCamera: () => void;
   onExitVR: () => void;
 }
@@ -1323,7 +1323,7 @@ export class VrInteractiveMenu {
         'Dump Perf',
         false,
         '#a855f7',
-        () => cb.onDumpPerfTelemetry()
+        () => cb.onDumpPerfTelemetry?.()
       );
       const qSteps: Array<'low' | 'medium' | 'high' | 'auto'> = ['auto', 'low', 'medium', 'high'];
       const nextQ = qSteps[(qSteps.indexOf(snap.vrConfig.qualityPreset ?? 'auto') + 1) % qSteps.length];
