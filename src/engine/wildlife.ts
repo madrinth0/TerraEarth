@@ -1322,6 +1322,49 @@ function buildLandSpeciesBodyGeometry(kind: LandSpecies): THREE.BufferGeometry {
     parts.push(chest, shoulder, haunch, neck, skull, muzzle, earL, earR, tail);
   }
 
+  // Small, correctly placed eye geometry is shared by the existing species bodies.
+  // The coordinates follow the +Z-facing head convention used by the animal rigs.
+  const eyeAnchors: Partial<Record<LandSpecies, [number, number, number, number]>> = {
+    deer: [0.17, 1.92, 1.06, 0.052],
+    camel: [0.15, 2.43, 1.58, 0.05],
+    giraffe: [0.12, 4.54, 1.52, 0.052],
+    bear: [0.24, 1.42, 1.47, 0.06],
+    elephant: [0.34, 2.46, 1.94, 0.065],
+    lion: [0.14, 1.29, 1.36, 0.052],
+    zebra: [0.13, 2.11, 1.43, 0.048],
+    horse: [0.13, 2.11, 1.43, 0.048],
+    rhino: [0.21, 1.57, 1.91, 0.052],
+    wolf: [0.12, 1.08, 1.00, 0.045],
+    fox: [0.12, 1.08, 1.00, 0.045],
+    lynx: [0.13, 1.16, 1.05, 0.045],
+    cow: [0.14, 1.42, 1.42, 0.05],
+    gorilla: [0.20, 1.68, 0.82, 0.055],
+    crocodile: [0.28, 0.46, 1.62, 0.048],
+    penguin: [0.105, 1.20, 0.20, 0.038],
+    flamingo: [0.075, 2.03, 0.46, 0.032],
+    kangaroo: [0.10, 1.84, 0.72, 0.04],
+    panda: [0.20, 1.27, 1.32, 0.052],
+    moose: [0.17, 1.95, 1.06, 0.052],
+    bison: [0.16, 1.62, 1.30, 0.052],
+    rabbit: [0.10, 0.82, 0.55, 0.034],
+    otter: [0.09, 0.62, 0.78, 0.034],
+    squirrel: [0.075, 0.78, 0.42, 0.028],
+    boar: [0.12, 1.08, 0.98, 0.042],
+    raccoon: [0.12, 0.98, 0.88, 0.04],
+    'bighorn-sheep': [0.14, 1.54, 1.20, 0.045],
+    meerkat: [0.07, 1.08, 0.42, 0.032],
+  };
+  const eye = eyeAnchors[kind];
+  if (eye) {
+    const [eyeX, eyeY, eyeZ, eyeRadius] = eye;
+    for (const side of [-1, 1]) {
+      const eyeGeo = new THREE.SphereGeometry(eyeRadius, 10, 8);
+      eyeGeo.scale(1.0, 0.82, 0.62);
+      eyeGeo.translate(side * eyeX, eyeY, eyeZ);
+      parts.push(eyeGeo);
+    }
+  }
+
   const merged = safeMergeGeometries(parts);
   parts.forEach((p) => p.dispose());
   const organic = perturbGeometryWatertight(merged, {
@@ -1333,6 +1376,15 @@ function buildLandSpeciesBodyGeometry(kind: LandSpecies): THREE.BufferGeometry {
 
   // Paint distinctive per-vertex coat markings (Zebra/Tiger stripes, Panda patches, Giraffe reticulations, Penguin tuxedo, Flamingo beak, Fox tail tip)
   return paintVertexPattern(organic, (x, y, z) => {
+    const eye = eyeAnchors[kind];
+    if (eye) {
+      const [eyeX, eyeY, eyeZ, eyeRadius] = eye;
+      const eyeDistance = Math.min(
+        Math.hypot(x - eyeX, y - eyeY, z - eyeZ),
+        Math.hypot(x + eyeX, y - eyeY, z - eyeZ)
+      );
+      if (eyeDistance < eyeRadius * 1.18) return [0.035, 0.028, 0.022];
+    }
     if (kind === 'zebra') {
       const stripe = Math.sin(z * 16.5 + y * 5.0) > 0.05;
       return stripe ? [0.96, 0.96, 0.96] : [0.14, 0.14, 0.16];
