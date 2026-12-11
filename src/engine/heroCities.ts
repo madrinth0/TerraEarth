@@ -35,11 +35,13 @@ import {
   createFireHydrantGeo,
   createImperfectBuildingArchetypes,
   createOrganicTreeGeometries,
+  applyModelSurfaceRelief,
   createParkBenchGeo,
   createSlattedCrateGeo,
   perturbGeometryWatertight,
+  safeMergeGeometries,
 } from './organicGeometry';
-import type { ProceduralTextureBundle } from './proceduralTextures';
+import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
 import {
   applyUrbanFidelityShader,
   applyWeatherSurfaceShader,
@@ -67,6 +69,8 @@ import type {
 
 export interface HeroCityHandle {
   group: THREE.Group;
+  /** Local-coordinate road graph used to join the prebuilt district to streamed roads. */
+  roadSpecs: RoadLaneSpec[];
   portals: StreetPortal[];
   carCount: number;
   pedestrianCount: number;
@@ -115,7 +119,7 @@ function makeUrbanMat(
   const mat = new THREE.MeshStandardMaterial({
     color,
     map: opts?.map ?? null,
-    normalMap: opts?.normalMap ?? null,
+    normalMap: opts?.normalMap ?? getProceduralNormalMap(opts?.map),
     normalScale: opts?.normalScale ?? (opts?.normalMap ? new THREE.Vector2(0.2, 0.2) : new THREE.Vector2(1, 1)),
     roughness: opts?.roughness ?? 0.84,
     metalness: opts?.metalness ?? 0.14,
@@ -136,6 +140,8 @@ function makeMetalMat(
   return new THREE.MeshStandardMaterial({
     color,
     map: textures.metal,
+    normalMap: getProceduralNormalMap(textures.metal),
+    normalScale: new THREE.Vector2(0.22, 0.22),
     roughness,
     metalness,
   });
@@ -326,22 +332,40 @@ function addGrassPark(
     parent.add(benchInst);
   }
 
-  // Multi-part Organic Imperfect Instanced Trees — strictly excluded from pond & walking paths!
+  // Species-mixed instancing: one shared mesh per species keeps draw calls low while
+  // avoiding the old forest of identical broadleaf crowns.
   const orgTrees = createOrganicTreeGeometries();
-  const trunkGeo = opts.palmStyle ? orgTrees.palmTrunk : orgTrees.trunk;
-  const trunks = new THREE.InstancedMesh(
-    trunkGeo,
-    new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.4, 0.4), color: '#7a5946', roughness: 0.92 }),
+  const treeTrunkMeshes = [
+    new THREE.InstancedMesh(orgTrees.trunk, new THREE.MeshStandardMaterial({
+      map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.34, 0.34),
+      color: '#7a5946', roughness: 0.94,
+    }), opts.treeCount),
+    new THREE.InstancedMesh(orgTrees.palmTrunk, new THREE.MeshStandardMaterial({
+      map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.34, 0.34),
+      color: '#8a6747', roughness: 0.92,
+    }), opts.treeCount),
+  ];
+  const canopySpecs = opts.palmStyle
+    ? [
+        { geo: orgTrees.palmFronds, color: '#4d8a3a', weight: 1 },
+      ]
+    : [
+        { geo: orgTrees.broadCanopy, color: '#3d7c3b', weight: 0.43 },
+        { geo: orgTrees.pineCanopy, color: '#285d38', weight: 0.25 },
+        { geo: orgTrees.acaciaCanopy, color: '#6d9142', weight: 0.16 },
+        { geo: orgTrees.weepingWillowCanopy, color: '#4d8550', weight: 0.16 },
+      ];
+  const canopyMeshes = canopySpecs.map((spec) => new THREE.InstancedMesh(
+    spec.geo,
+    new THREE.MeshStandardMaterial({
+      map: textures.foliage, normalMap: textures.foliageNormal,
+      normalScale: new THREE.Vector2(0.22, 0.22), color: spec.color,
+      roughness: 0.9, metalness: 0.0,
+    }),
     opts.treeCount
-  );
-
-  const canopyGeo = opts.palmStyle ? orgTrees.palmFronds : orgTrees.broadCanopy;
-  const canopies = new THREE.InstancedMesh(
-    canopyGeo,
-    new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.2, 0.2), color: '#4d9247', roughness: 0.86, metalness: 0.02 }),
-    opts.treeCount
-  );
-
+  ));
+  const trunkCounts = [0, 0];
+  const canopyCounts = canopyMeshes.map(() => 0);
   const dummy = new THREE.Object3D();
   const col = new THREE.Color();
   let placed = 0;
@@ -356,21 +380,45 @@ function addGrassPark(
     dummy.rotation.set((rand() - 0.5) * 0.1, rand() * Math.PI * 2, (rand() - 0.5) * 0.1);
     dummy.scale.set(s * (0.9 + rand() * 0.22), s * (0.85 + rand() * 0.42), s * (0.9 + rand() * 0.22));
     dummy.updateMatrix();
-    trunks.setMatrixAt(placed, dummy.matrix);
-    canopies.setMatrixAt(placed, dummy.matrix);
 
-    col.set(opts.palmStyle ? '#4d8a3a' : '#357437').offsetHSL((rand() - 0.5) * 0.07, (rand() - 0.5) * 0.08, (rand() - 0.5) * 0.14);
-    canopies.setColorAt(placed, col);
+    const canopyRoll = rand();
+    let canopyIndex = 0;
+    if (canopySpecs.length > 1) {
+      let cumulative = 0;
+      for (let si = 0; si < canopySpecs.length; si++) {
+        cumulative += canopySpecs[si].weight;
+        if (canopyRoll <= cumulative) { canopyIndex = si; break; }
+      }
+    }
+    const trunkIndex = opts.palmStyle ? 1 : 0;
+    const ti = trunkCounts[trunkIndex]++;
+    const ci = canopyCounts[canopyIndex]++;
+    treeTrunkMeshes[trunkIndex].setMatrixAt(ti, dummy.matrix);
+    canopyMeshes[canopyIndex].setMatrixAt(ci, dummy.matrix);
+
+    col.set(canopySpecs[canopyIndex].color).offsetHSL(
+      (rand() - 0.5) * 0.065,
+      (rand() - 0.5) * 0.08,
+      (rand() - 0.5) * 0.16
+    );
+    canopyMeshes[canopyIndex].setColorAt(ci, col);
     placed++;
   }
-  trunks.count = placed;
-  canopies.count = placed;
-  trunks.instanceMatrix.needsUpdate = true;
-  canopies.instanceMatrix.needsUpdate = true;
-  if (canopies.instanceColor) canopies.instanceColor.needsUpdate = true;
-  trunks.computeBoundingSphere();
-  canopies.computeBoundingSphere();
-  parent.add(trunks, canopies);
+  for (let i = 0; i < treeTrunkMeshes.length; i++) {
+    const inst = treeTrunkMeshes[i];
+    inst.count = trunkCounts[i];
+    inst.instanceMatrix.needsUpdate = true;
+    inst.computeBoundingSphere();
+    if (inst.count > 0) parent.add(inst);
+  }
+  for (let i = 0; i < canopyMeshes.length; i++) {
+    const inst = canopyMeshes[i];
+    inst.count = canopyCounts[i];
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    inst.computeBoundingSphere();
+    if (inst.count > 0) parent.add(inst);
+  }
 
   // Botanical Park Undergrowth: Lush Fern/Shrub Clusters, Wildflower Beds & Shaded Woodland Mushroom/Fungi Colonies
   const shrubCount = Math.max(18, Math.round(opts.treeCount * 0.45));
@@ -476,7 +524,7 @@ function addOutskirtFarmAndHay(
   // Packed dirt farmyard + grass field border
   const dirtPad = new THREE.Mesh(
     new THREE.BoxGeometry(115, 0.34, 92),
-    new THREE.MeshStandardMaterial({ map: textures.dirt, roughness: 0.96 })
+    new THREE.MeshStandardMaterial({ map: textures.dirt, normalMap: getProceduralNormalMap(textures.dirt), normalScale: new THREE.Vector2(0.24, 0.24), roughness: 0.96 })
   );
   dirtPad.position.y = 0.17;
   dirtPad.receiveShadow = true;
@@ -503,7 +551,7 @@ function addOutskirtFarmAndHay(
   g.add(barnBase, roof, silo, siloDome);
 
   // Golden Hay Bales (Cylindrical Rolled Bales + Stacked Rectangular Hay Bales!)
-  const hayMat = new THREE.MeshStandardMaterial({ map: textures.hay, roughness: 0.94, metalness: 0.02 });
+  const hayMat = new THREE.MeshStandardMaterial({ map: textures.hay, normalMap: getProceduralNormalMap(textures.hay), normalScale: new THREE.Vector2(0.24, 0.24), roughness: 0.94, metalness: 0.02 });
   const roundGeo = new THREE.CylinderGeometry(1.45, 1.45, 2.2, 14);
   roundGeo.rotateZ(Math.PI / 2);
   const roundBales = new THREE.InstancedMesh(roundGeo, hayMat, 22);
@@ -576,21 +624,21 @@ function addUrbanGritAlleywaysAndLitter(
 
   // 1. Cobble Service Alleyways branching off main avenues with detailed corrugated Dumpsters, Slatted Crates & Hydrants!
   const alleyMat = new THREE.MeshStandardMaterial({
-    map: textures.alleyCobble,
+    map: textures.alleyCobble, normalMap: getProceduralNormalMap(textures.alleyCobble), normalScale: new THREE.Vector2(0.24, 0.24),
     roughness: 0.90,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
   const dumpsterMat = new THREE.MeshStandardMaterial({
-    map: textures.metal,
+    map: textures.metal, normalMap: getProceduralNormalMap(textures.metal), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#1e4a3b',
     roughness: 0.56,
     metalness: 0.52,
   });
-  const lidMat = new THREE.MeshStandardMaterial({ map: textures.metal, color: '#24272c', roughness: 0.72, metalness: 0.35 });
+  const lidMat = new THREE.MeshStandardMaterial({ map: textures.metal, normalMap: getProceduralNormalMap(textures.metal), normalScale: new THREE.Vector2(0.24, 0.24), color: '#24272c', roughness: 0.72, metalness: 0.35 });
   const crateMat = new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.4, 0.4), color: '#a88154', roughness: 0.88 });
-  const hydrantMat = new THREE.MeshStandardMaterial({ map: textures.metal, color: '#b91c1c', roughness: 0.42, metalness: 0.55 });
+  const hydrantMat = new THREE.MeshStandardMaterial({ map: textures.metal, normalMap: getProceduralNormalMap(textures.metal), normalScale: new THREE.Vector2(0.24, 0.24), color: '#b91c1c', roughness: 0.42, metalness: 0.55 });
   const dumpsterGeo = createDetailedDumpsterGeo();
   const crateGeo = createSlattedCrateGeo();
   const hydrantGeo = createFireHydrantGeo();
@@ -663,7 +711,7 @@ function addUrbanGritAlleywaysAndLitter(
   const grimeGeo = new THREE.PlaneGeometry(1, 1);
   grimeGeo.rotateX(-Math.PI / 2);
   const grimeMat = new THREE.MeshStandardMaterial({
-    map: textures.grimeDecal,
+    map: textures.grimeDecal, normalMap: getProceduralNormalMap(textures.grimeDecal), normalScale: new THREE.Vector2(0.24, 0.24),
     transparent: true,
     opacity: 0.62,
     depthWrite: false,
@@ -2160,10 +2208,34 @@ function populateExpandedUrbanDistrict(
   const archetypes = createImperfectBuildingArchetypes();
 
   const podiumMat = makeUrbanMat('#7a828c', uniforms, { roughness: 0.68, metalness: 0.16, style: 0.22, map: textures.concrete, normalMap: textures.concreteNormal });
-  const shaftMat = makeUrbanMat(config.baseColor, uniforms, { roughness: 0.78, metalness: 0.12, style: 0.52, map: textures.stuccoWall, normalMap: textures.stuccoWallNormal });
+  const shaftMat = makeUrbanMat(config.baseColor, uniforms, { roughness: 0.78, metalness: 0.12, style: 0.52, map: textures.stuccoWall, normalMap: textures.stuccoWallNormal, facadeWindows: false });
   const artDecoMat = makeUrbanMat('#b9ad9b', uniforms, { roughness: 0.88, metalness: 0.04, style: 0.24, map: textures.sandstone, normalMap: textures.sandstoneNormal });
   const villaMat = makeUrbanMat('#c8b99f', uniforms, { roughness: 0.92, metalness: 0.01, style: 0.73, map: textures.stuccoWall, normalMap: textures.concreteNormal });
-  const brickMat = makeUrbanMat('#b56e57', uniforms, { roughness: 0.78, metalness: 0.06, style: 0.12, map: textures.brick });
+  const brickMat = makeUrbanMat('#b56e57', uniforms, { roughness: 0.78, metalness: 0.06, style: 0.12, map: textures.brick, normalMap: getProceduralNormalMap(textures.brick) ?? undefined, normalScale: new THREE.Vector2(0.22, 0.22) });
+  const townhouseRoofMat = new THREE.MeshStandardMaterial({
+    color: '#46515d', roughness: 0.86, metalness: 0.04,
+    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone),
+    normalScale: new THREE.Vector2(0.16, 0.16),
+  });
+  const townhouseRoofParts: THREE.BufferGeometry[] = [];
+  const roofSlope = Math.atan2(0.30, 0.54);
+  for (const side of [-1, 1]) {
+    for (let column = 0; column < 12; column++) {
+      const localX = side * (0.035 + column * 0.041);
+      const roofY = 0.74 + (1 - Math.abs(localX) / 0.54) * 0.30 + 0.003;
+      for (let row = 0; row < 10; row++) {
+        const tile = new THREE.BoxGeometry(0.037, 0.004, 0.086);
+        tile.rotateZ(side < 0 ? roofSlope : -roofSlope);
+        tile.translate(localX, roofY, -0.405 + row * 0.09);
+        townhouseRoofParts.push(tile);
+      }
+    }
+  }
+  const roofRidge = new THREE.BoxGeometry(0.055, 0.018, 0.98);
+  roofRidge.translate(0, 1.045, 0);
+  townhouseRoofParts.push(roofRidge);
+  const townhouseRoofGeo = safeMergeGeometries(townhouseRoofParts);
+  townhouseRoofParts.forEach((part) => part.dispose());
   const warehouseMat = makeMetalMat(textures, '#7d8a99', 0.45, 0.62);
   const mechMat = makeMetalMat(textures, '#5c6878', 0.4, 0.72);
 
@@ -2183,7 +2255,7 @@ function populateExpandedUrbanDistrict(
     new THREE.InstancedMesh(archetypes.glassAtrium, shaftMat, towerMax),
     new THREE.InstancedMesh(archetypes.terraceTower, villaMat, towerMax),
   ];
-  const shaftVariantCounts = [0, 0, 0, 0, 0, 0];
+  const shaftVariantCounts = shaftVariants.map(() => 0);
   const setbackInst = new THREE.InstancedMesh(
     config.haussmannMode ? archetypes.gabledTownhouse : archetypes.chamferedTower,
     shaftMat,
@@ -2195,6 +2267,7 @@ function populateExpandedUrbanDistrict(
     brickMat,
     brickMax
   );
+  const townhouseRoofInst = new THREE.InstancedMesh(townhouseRoofGeo, townhouseRoofMat, brickMax);
   const warehouseInst = new THREE.InstancedMesh(archetypes.sawtoothWarehouse, warehouseMat, warehouseMax);
   podiumInst.castShadow = true;
   podiumInst.receiveShadow = true;
@@ -2205,6 +2278,8 @@ function populateExpandedUrbanDistrict(
   warehouseInst.receiveShadow = true;
   brickInst.castShadow = true;
   brickInst.receiveShadow = true;
+  townhouseRoofInst.castShadow = true;
+  townhouseRoofInst.receiveShadow = true;
 
   const dummy = new THREE.Object3D();
   const col = new THREE.Color();
@@ -2213,10 +2288,11 @@ function populateExpandedUrbanDistrict(
   let tPlaced = 0;
   let sbPlaced = 0;
   let bPlaced = 0;
+  let townhouseRoofCount = 0;
   let wPlaced = 0;
   let attempts = 0;
   const acceptedBuildingFootprints: Array<{ x: number; z: number; halfW: number; halfD: number }> = [];
-  const facadeSpecs: Array<{ x: number; z: number; width: number; depth: number; y: number; height: number; rotation: number; floorStep: number; seed: number }> = [];
+  const facadeSpecs: Array<{ x: number; z: number; width: number; depth: number; y: number; height: number; rotation: number; floorStep: number; seed: number; kind: 'residential' | 'tower' | 'warehouse' }> = [];
   const footprintBlocked = (x: number, z: number, width: number, depth: number): boolean =>
     acceptedBuildingFootprints.some((f) => Math.abs(x - f.x) < width * 0.5 + f.halfW + 7 && Math.abs(z - f.z) < depth * 0.5 + f.halfD + 7);
 
@@ -2288,7 +2364,7 @@ function populateExpandedUrbanDistrict(
       dummy.updateMatrix();
       warehouseInst.setMatrixAt(wPlaced++, dummy.matrix);
       activeBuildingCollector?.push({ x, z, width: ww, depth: wd, height: wh, rotation: rotY, kind: 'warehouse' });
-      facadeSpecs.push({ x, z, width: ww, depth: wd, y: 1.4, height: wh, rotation: rotY, floorStep: 3.8, seed: config.seed + wPlaced * 17 });
+      facadeSpecs.push({ x, z, width: ww, depth: wd, y: 1.4, height: wh, rotation: rotY, floorStep: 3.8, seed: config.seed + wPlaced * 17, kind: 'warehouse' });
       continue;
     }
 
@@ -2303,10 +2379,17 @@ function populateExpandedUrbanDistrict(
       dummy.scale.set(bw, bh, bd);
       dummy.updateMatrix();
       brickInst.setMatrixAt(bPlaced, dummy.matrix);
+      if (!config.haussmannMode && townhouseRoofCount < brickMax) {
+        dummy.position.set(x, 1.2, z);
+        dummy.rotation.set(0, rotY, 0);
+        dummy.scale.set(bw, bh, bd);
+        dummy.updateMatrix();
+        townhouseRoofInst.setMatrixAt(townhouseRoofCount++, dummy.matrix);
+      }
       col.set('#b87058').offsetHSL((rand() - 0.5) * 0.05, 0, (rand() - 0.5) * 0.14);
       brickInst.setColorAt(bPlaced, col);
       activeBuildingCollector?.push({ x, z, width: bw, depth: bd, height: bh, rotation: rotY, kind: 'residential' });
-      facadeSpecs.push({ x, z, width: bw, depth: bd, y: 1.2, height: bh, rotation: rotY, floorStep: 3.2, seed: config.seed + bPlaced * 23 });
+      facadeSpecs.push({ x, z, width: bw, depth: bd, y: 1.2, height: bh, rotation: rotY, floorStep: 3.2, seed: config.seed + bPlaced * 23, kind: 'residential' });
 
       // Register enterable townhouses, cafés, shops & libraries directly on real city blocks!
       if (config.outPortals && config.outPortals.length < 36 && bPlaced % 4 === 0) {
@@ -2394,7 +2477,7 @@ function populateExpandedUrbanDistrict(
       rotation: rotY,
       kind: roofY > 42 ? 'tower' : 'commercial',
     });
-    facadeSpecs.push({ x, z, width: env.shaftW, depth: env.shaftD, y: env.podiumH + 1.4, height: env.shaftH, rotation: rotY, floorStep: 4.2, seed: config.seed + tPlaced * 31 });
+    facadeSpecs.push({ x, z, width: env.shaftW, depth: env.shaftD, y: env.podiumH + 1.4, height: env.shaftH, rotation: rotY, floorStep: 4.2, seed: config.seed + tPlaced * 31, kind: 'tower' });
 
     // Register enterable skyscraper lobbies, sky penthouses, offices, museums & cafés!
     if (config.outPortals && config.outPortals.length < 36 && tPlaced % 14 === 2) {
@@ -2425,7 +2508,45 @@ function populateExpandedUrbanDistrict(
   // every generated structure an actual readable facade at city scale.
   const maxFacadeWindows = 26000;
   const windowGeo = new THREE.BoxGeometry(1, 1, 0.16);
-  const frameGeo = new THREE.BoxGeometry(1.18, 1.32, 0.22);
+  // A frame must be an open ring. The former solid stone box sat in front of
+  // the glazing and concealed most of every generated window.
+  const frameParts: THREE.BufferGeometry[] = [];
+  const jambLeft = new THREE.BoxGeometry(0.09, 1.32, 0.22);
+  jambLeft.translate(-0.545, 0, 0);
+  const jambRight = new THREE.BoxGeometry(0.09, 1.32, 0.22);
+  jambRight.translate(0.545, 0, 0);
+  const lintel = new THREE.BoxGeometry(1.18, 0.09, 0.22);
+  lintel.translate(0, 0.615, 0);
+  const sill = new THREE.BoxGeometry(1.22, 0.12, 0.28);
+  sill.translate(0, -0.60, 0.025);
+  frameParts.push(jambLeft, jambRight, lintel, sill);
+  const frameGeo = safeMergeGeometries(frameParts);
+  frameParts.forEach((part) => part.dispose());
+  const mullionGeo = new THREE.BoxGeometry(0.045, 1.82, 0.19);
+  const floorBandGeo = new THREE.BoxGeometry(1, 1, 1);
+  const cornerPierGeo = new THREE.BoxGeometry(1, 1, 1);
+  const entranceDoorGeo = new THREE.BoxGeometry(1, 1, 1);
+  const balconyParts: THREE.BufferGeometry[] = [];
+  const balconySlab = new THREE.BoxGeometry(1.9, 0.12, 0.78);
+  balconySlab.translate(0, -0.82, 0.18);
+  balconyParts.push(balconySlab);
+  const balconyTopRail = new THREE.BoxGeometry(1.9, 0.055, 0.055);
+  balconyTopRail.translate(0, -0.10, 0.53);
+  balconyParts.push(balconyTopRail);
+  for (let bx = -0.86; bx <= 0.87; bx += 0.22) {
+    const baluster = new THREE.BoxGeometry(0.035, 0.70, 0.035);
+    baluster.translate(bx, -0.46, 0.53);
+    balconyParts.push(baluster);
+  }
+  for (const side of [-1, 1]) {
+    const sideRail = new THREE.BoxGeometry(0.055, 0.055, 0.72);
+    sideRail.translate(side * 0.92, -0.10, 0.18);
+    const sidePost = new THREE.BoxGeometry(0.04, 0.70, 0.04);
+    sidePost.translate(side * 0.92, -0.46, 0.18);
+    balconyParts.push(sideRail, sidePost);
+  }
+  const balconyGeo = safeMergeGeometries(balconyParts);
+  balconyParts.forEach((part) => part.dispose());
   const windowMat = new THREE.MeshPhysicalMaterial({
     color: '#8eabc0', roughness: 0.19, metalness: 0.58,
     clearcoat: 0.85, clearcoatRoughness: 0.16,
@@ -2434,16 +2555,86 @@ function populateExpandedUrbanDistrict(
   const frameMat = new THREE.MeshStandardMaterial({ color: '#69727d', roughness: 0.72, metalness: 0.28, map: textures.concrete, normalMap: textures.concreteNormal });
   const windowInst = new THREE.InstancedMesh(windowGeo, windowMat, maxFacadeWindows);
   const frameInst = new THREE.InstancedMesh(frameGeo, frameMat, maxFacadeWindows);
+  const mullionMat = new THREE.MeshStandardMaterial({ color: '#526170', roughness: 0.38, metalness: 0.76 });
+  const mullionInst = new THREE.InstancedMesh(mullionGeo, mullionMat, maxFacadeWindows);
+  const floorBandMat = new THREE.MeshStandardMaterial({ color: '#8b929b', roughness: 0.64, metalness: 0.28, map: textures.concrete, normalMap: textures.concreteNormal });
+  const floorBandInst = new THREE.InstancedMesh(floorBandGeo, floorBandMat, maxFacadeWindows);
+  const cornerPierMat = new THREE.MeshStandardMaterial({ color: '#9299a0', roughness: 0.62, metalness: 0.24, map: textures.concrete, normalMap: textures.concreteNormal });
+  const cornerPierInst = new THREE.InstancedMesh(cornerPierGeo, cornerPierMat, maxFacadeWindows);
+  const entranceDoorMat = new THREE.MeshPhysicalMaterial({
+    color: '#243746', roughness: 0.18, metalness: 0.28,
+    clearcoat: 1, clearcoatRoughness: 0.12,
+  });
+  const entranceDoorInst = new THREE.InstancedMesh(entranceDoorGeo, entranceDoorMat, maxFacadeWindows);
+  const balconyMat = new THREE.MeshStandardMaterial({ color: '#87939d', roughness: 0.48, metalness: 0.66 });
+  const balconyInst = new THREE.InstancedMesh(balconyGeo, balconyMat, 1800);
   windowInst.name = 'RevampedFacadeGlazing';
   frameInst.name = 'RevampedFacadeStoneFrames';
+  mullionInst.name = 'FacadeVerticalMullions';
+  floorBandInst.name = 'FacadeHorizontalFloorCourses';
+  cornerPierInst.name = 'FacadeCornerPilasters';
+  entranceDoorInst.name = 'BuildingStreetEntranceDoors';
+  balconyInst.name = 'ResidentialProjectingBalconies';
   windowInst.castShadow = false; windowInst.receiveShadow = true;
   frameInst.castShadow = true; frameInst.receiveShadow = true;
+  mullionInst.castShadow = true; mullionInst.receiveShadow = true;
+  floorBandInst.castShadow = true; floorBandInst.receiveShadow = true;
+  cornerPierInst.castShadow = true; cornerPierInst.receiveShadow = true;
+  entranceDoorInst.castShadow = false; entranceDoorInst.receiveShadow = true;
+  balconyInst.castShadow = true; balconyInst.receiveShadow = true;
   const facadeDummy = new THREE.Object3D();
+  const balconyDummy = new THREE.Object3D();
+  let balconyCount = 0;
+  let floorBandCount = 0;
+  let cornerPierCount = 0;
+  let entranceDoorCount = 0;
   const facadeColor = new THREE.Color();
   let facadeCount = 0;
   for (const spec of facadeSpecs) {
     const cos = Math.cos(spec.rotation), sin = Math.sin(spec.rotation);
     const floors = Math.max(1, Math.floor((spec.height - 1.5) / spec.floorStep));
+    if (spec.kind !== 'warehouse' && entranceDoorCount < maxFacadeWindows) {
+      // Skyscraper lobby doors sit on the wider ground podium, not halfway up the shaft.
+      const frontOffset = spec.depth * 0.5 + (spec.kind === 'tower' ? 4.0 : 0.17);
+      facadeDummy.position.set(
+        spec.x + frontOffset * sin,
+        spec.kind === 'tower' ? 1.72 : spec.y + 1.30,
+        spec.z + frontOffset * cos
+      );
+      facadeDummy.rotation.set(0, spec.rotation, 0);
+      facadeDummy.scale.set(
+        spec.kind === 'tower' ? 2.0 : 0.92,
+        spec.kind === 'tower' ? 3.35 : 2.45,
+        0.14
+      );
+      facadeDummy.updateMatrix();
+      entranceDoorInst.setMatrixAt(entranceDoorCount, facadeDummy.matrix);
+      entranceDoorInst.setColorAt(entranceDoorCount, spec.kind === 'tower'
+        ? new THREE.Color('#172d40')
+        : new THREE.Color('#493a32'));
+      entranceDoorCount++;
+    }
+    if (spec.kind !== 'warehouse' && cornerPierCount + 4 <= maxFacadeWindows) {
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const localX = sx * (spec.width * 0.5 - 0.14);
+          const localZ = sz * (spec.depth * 0.5 - 0.14);
+          facadeDummy.position.set(
+            spec.x + localX * cos + localZ * sin,
+            spec.y + spec.height * 0.5,
+            spec.z - localX * sin + localZ * cos
+          );
+          facadeDummy.rotation.set(0, spec.rotation, 0);
+          facadeDummy.scale.set(spec.kind === 'tower' ? 0.42 : 0.30, spec.height, spec.kind === 'tower' ? 0.42 : 0.30);
+          facadeDummy.updateMatrix();
+          cornerPierInst.setMatrixAt(cornerPierCount, facadeDummy.matrix);
+          cornerPierInst.setColorAt(cornerPierCount, spec.kind === 'tower'
+            ? new THREE.Color('#87949e')
+            : new THREE.Color('#b7a18c'));
+          cornerPierCount++;
+        }
+      }
+    }
     const sides: Array<{ axis: 'x' | 'z'; sign: number; span: number; offset: number }> = [
       { axis: 'z', sign: 1, span: spec.width, offset: spec.depth * 0.5 },
       { axis: 'z', sign: -1, span: spec.width, offset: -spec.depth * 0.5 },
@@ -2473,6 +2664,39 @@ function populateExpandedUrbanDistrict(
           facadeDummy.scale.set(width, height, 1);
           facadeDummy.updateMatrix();
           frameInst.setMatrixAt(facadeCount, facadeDummy.matrix);
+          facadeDummy.position.set(wx, wy, wz);
+          facadeDummy.rotation.set(0, faceYaw, 0);
+          facadeDummy.scale.set(1, 1, 1);
+          facadeDummy.updateMatrix();
+          mullionInst.setMatrixAt(facadeCount, facadeDummy.matrix);
+
+          // Projecting belt courses create real floor separation and catch light across
+          // long tower elevations; on homes they read as masonry string courses.
+          facadeDummy.position.set(wx, spec.y + row * spec.floorStep + 0.12, wz);
+          facadeDummy.rotation.set(0, faceYaw, 0);
+          facadeDummy.scale.set(side.span + 0.18, 0.14, 0.28);
+          facadeDummy.updateMatrix();
+          floorBandInst.setMatrixAt(floorBandCount, facadeDummy.matrix);
+          floorBandInst.setColorAt(floorBandCount, spec.kind === 'tower'
+            ? new THREE.Color('#788897')
+            : spec.kind === 'residential'
+              ? new THREE.Color('#b9a28d')
+              : new THREE.Color('#8d969e'));
+          floorBandCount++;
+
+          // Residential street fronts gain real projecting balconies, not painted-on window grids.
+          if (spec.kind === 'residential' && sideIndex === 0 && row % 2 === 0 && colIndex % 2 === 0 && balconyCount < 1800) {
+            balconyDummy.position.set(
+              wx + Math.sin(faceYaw) * 0.38,
+              wy,
+              wz + Math.cos(faceYaw) * 0.38
+            );
+            balconyDummy.rotation.set(0, faceYaw, 0);
+            balconyDummy.scale.set(Math.min(1, width / 1.55), 1, 1);
+            balconyDummy.updateMatrix();
+            balconyInst.setMatrixAt(balconyCount++, balconyDummy.matrix);
+          }
+
           const lit = ((spec.seed + row * 13 + colIndex * 7 + sideIndex * 5) % 19) < 3;
           facadeColor.set(lit ? '#e8c98b' : (row % 3 === 0 ? '#7793a8' : '#526f86'));
           facadeColor.offsetHSL(0, 0, (((spec.seed + colIndex * 3) % 7) - 3) * 0.012);
@@ -2484,20 +2708,44 @@ function populateExpandedUrbanDistrict(
   }
   windowInst.count = facadeCount;
   frameInst.count = facadeCount;
+  mullionInst.count = facadeCount;
+  floorBandInst.count = floorBandCount;
+  cornerPierInst.count = cornerPierCount;
+  entranceDoorInst.count = entranceDoorCount;
+  balconyInst.count = balconyCount;
   windowInst.instanceMatrix.needsUpdate = true;
   frameInst.instanceMatrix.needsUpdate = true;
+  mullionInst.instanceMatrix.needsUpdate = true;
+  floorBandInst.instanceMatrix.needsUpdate = true;
+  if (floorBandInst.instanceColor) floorBandInst.instanceColor.needsUpdate = true;
+  cornerPierInst.instanceMatrix.needsUpdate = true;
+  if (cornerPierInst.instanceColor) cornerPierInst.instanceColor.needsUpdate = true;
+  entranceDoorInst.instanceMatrix.needsUpdate = true;
+  if (entranceDoorInst.instanceColor) entranceDoorInst.instanceColor.needsUpdate = true;
+  balconyInst.instanceMatrix.needsUpdate = true;
   if (windowInst.instanceColor) windowInst.instanceColor.needsUpdate = true;
-  windowInst.computeBoundingSphere(); frameInst.computeBoundingSphere();
-  if (facadeCount > 0) parent.add(frameInst, windowInst);
+  windowInst.computeBoundingSphere();
+  frameInst.computeBoundingSphere();
+  mullionInst.computeBoundingSphere();
+  floorBandInst.computeBoundingSphere();
+  cornerPierInst.computeBoundingSphere();
+  entranceDoorInst.computeBoundingSphere();
+  balconyInst.computeBoundingSphere();
+  if (facadeCount > 0) parent.add(frameInst, mullionInst, windowInst);
+  if (floorBandCount > 0) parent.add(floorBandInst);
+  if (cornerPierCount > 0) parent.add(cornerPierInst);
+  if (entranceDoorCount > 0) parent.add(entranceDoorInst);
+  if (balconyCount > 0) parent.add(balconyInst);
 
     podiumInst.count = tPlaced;
   shaftVariants.forEach((mesh, index) => { mesh.count = shaftVariantCounts[index]; });
   setbackInst.count = sbPlaced;
   mechInst.count = tPlaced;
   brickInst.count = bPlaced;
+  townhouseRoofInst.count = townhouseRoofCount;
   warehouseInst.count = wPlaced;
 
-  for (const inst of [podiumInst, ...shaftVariants, setbackInst, mechInst, brickInst, warehouseInst]) {
+  for (const inst of [podiumInst, ...shaftVariants, setbackInst, mechInst, brickInst, townhouseRoofInst, warehouseInst]) {
     inst.instanceMatrix.needsUpdate = true;
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
     inst.computeBoundingSphere();
@@ -2662,11 +2910,17 @@ export function buildHeroCity(
   if (destinationId === 'new-york') {
     const empire = createEmpireStateBuilding(uniforms, textures);
     const owtc = createOneWTC(uniforms, textures);
+    // Give the hero skyline's large exposed surfaces actual deterministic relief,
+    // rather than leaving every tower as a perfectly clean extrusion.
+    applyModelSurfaceRelief(empire, 3101);
+    applyModelSurfaceRelief(owtc, 3107);
     // Positioned cleanly inside the West Midtown block (-262, 165) — 90m clear of Central Park West (x=-172)!
     owtc.position.set(-262, 0, 165);
     const chrysler = createChryslerBuilding(uniforms, textures);
+    applyModelSurfaceRelief(chrysler, 3113);
     chrysler.position.set(150, 0, -130);
     const liberty = createStatueOfLiberty(textures);
+    applyModelSurfaceRelief(liberty, 3119);
     liberty.position.set(-345, -2, 415);
     liberty.rotation.y = 0.65;
 
@@ -3507,7 +3761,7 @@ export function buildHeroCity(
         { roughness: 0.86, map: textures.sandstone }
       );
       const domeMat = new THREE.MeshStandardMaterial({
-        map: textures.metal,
+        map: textures.metal, normalMap: getProceduralNormalMap(textures.metal), normalScale: new THREE.Vector2(0.24, 0.24),
         color: theme === 'mediterranean' ? '#2563eb' : '#4a7c66',
         roughness: 0.42,
         metalness: 0.58,
@@ -3836,6 +4090,7 @@ export function buildHeroCity(
 
   return {
     group,
+    roadSpecs: finalRoads,
     portals,
     carCount: livingCity.carCount,
     pedestrianCount: livingCity.pedestrianCount,

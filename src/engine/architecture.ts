@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { InteriorArchetype } from '../types';
 import type { StreetPortal } from './interiors';
-import type { ProceduralTextureBundle } from './proceduralTextures';
+import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
+import { applyModelSurfaceRelief } from './organicGeometry';
 import { applyUrbanFidelityShader, type UrbanShaderUniforms } from './urbanShader';
 
 export interface StructuralEnvelope {
@@ -127,11 +128,12 @@ export function createStrutBetween(
 function makeEngineeredMat(
   color: string,
   uniforms: UrbanShaderUniforms,
-  opts?: { roughness?: number; metalness?: number; style?: number; map?: THREE.Texture }
+  opts?: { roughness?: number; metalness?: number; style?: number; map?: THREE.Texture; normalMap?: THREE.Texture }
 ): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color,
     map: opts?.map ?? null,
+    normalMap: opts?.normalMap ?? getProceduralNormalMap(opts?.map),
     roughness: opts?.roughness ?? 0.84,
     metalness: opts?.metalness ?? 0.14,
   });
@@ -150,6 +152,8 @@ function makeBrushedMetal(
   return new THREE.MeshStandardMaterial({
     color,
     map: textures.metal,
+    normalMap: getProceduralNormalMap(textures.metal),
+    normalScale: new THREE.Vector2(0.22, 0.22),
     roughness,
     metalness,
   });
@@ -468,6 +472,7 @@ export function createEngineeredSuspensionBridge(opts: {
   hangers.computeBoundingSphere();
   g.add(hangers);
 
+  applyModelSurfaceRelief(g, 2309);
   return g;
 }
 
@@ -602,6 +607,7 @@ export function createStoneArchBridge(opts: {
     }
   }
 
+  applyModelSurfaceRelief(g, 2411);
   return g;
 }
 
@@ -615,7 +621,7 @@ export function addWaterfrontSeawalls(
   channel: { axis: 'x' | 'z'; center: number; halfWidth: number }
 ): void {
   const wallMat = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#8e9399',
     roughness: 0.86,
     metalness: 0.08,
@@ -700,7 +706,7 @@ export function createGroundedPortalBuilding(
   });
   const metalMat = makeBrushedMetal(textures, st.metal, 0.28, 0.8);
   const concreteMat = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#9ca3af',
     roughness: 0.86,
   });
@@ -773,6 +779,8 @@ export function createGroundedPortalBuilding(
   );
   beam.position.set(0, bH + 34, -bD * 0.5 - 1.5);
   mesh.add(beam);
+
+  applyModelSurfaceRelief(mesh, seed + 53);
 
   return {
     id,

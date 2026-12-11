@@ -4,8 +4,10 @@ import {
   createImperfectBuildingArchetypes,
   createOrganicTreeGeometries,
   perturbGeometryWatertight,
+  applyModelSurfaceRelief,
+  safeMergeGeometries,
 } from './organicGeometry';
-import type { ProceduralTextureBundle } from './proceduralTextures';
+import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
 import { applyUrbanFidelityShader, type UrbanShaderUniforms } from './urbanShader';
 
 function makeUrbanMat(
@@ -16,7 +18,7 @@ function makeUrbanMat(
   const mat = new THREE.MeshStandardMaterial({
     color,
     map: opts?.map ?? null,
-    normalMap: opts?.normalMap ?? null,
+    normalMap: opts?.normalMap ?? getProceduralNormalMap(opts?.map),
     roughness: opts?.roughness ?? 0.62,
     metalness: opts?.metalness ?? 0.18,
   });
@@ -35,6 +37,8 @@ function makeMetalMat(
   return new THREE.MeshStandardMaterial({
     color,
     map: textures.metal,
+    normalMap: getProceduralNormalMap(textures.metal),
+    normalScale: new THREE.Vector2(0.22, 0.22),
     roughness,
     metalness,
   });
@@ -52,12 +56,12 @@ export function createRioLandmarks(textures: ProceduralTextureBundle): THREE.Gro
     roughness: 0.94,
   });
   const jungleMat = new THREE.MeshStandardMaterial({
-    map: textures.grass,
+    map: textures.grass, normalMap: getProceduralNormalMap(textures.grass), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#255c2b',
     roughness: 0.9,
   });
   const soapstoneMat = new THREE.MeshStandardMaterial({
-    map: textures.concrete,
+    map: textures.concrete, normalMap: getProceduralNormalMap(textures.concrete), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#e5e0d5',
     roughness: 0.72,
   });
@@ -197,6 +201,7 @@ export function createRioLandmarks(textures: ProceduralTextureBundle): THREE.Gro
   sugarloaf.castShadow = true;
   g.add(sugarloaf);
 
+  applyModelSurfaceRelief(g, 901);
   return g;
 }
 
@@ -206,7 +211,7 @@ export function createRioLandmarks(textures: ProceduralTextureBundle): THREE.Gro
 export function createRomeLandmarks(textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
   const travertine = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#d9c6a3',
     roughness: 0.88,
   });
@@ -217,7 +222,7 @@ export function createRomeLandmarks(textures: ProceduralTextureBundle): THREE.Gr
     roughness: 0.9,
   });
   const domeLead = new THREE.MeshStandardMaterial({
-    map: textures.metal,
+    map: textures.metal, normalMap: getProceduralNormalMap(textures.metal), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#6b7280',
     roughness: 0.62,
     metalness: 0.35,
@@ -229,7 +234,8 @@ export function createRomeLandmarks(textures: ProceduralTextureBundle): THREE.Gr
   const rx = 74;
   const rz = 60;
 
-  // Inner elliptical arena wall (3 tiers)
+  // Inner elliptical arena wall (3 tiers), merged to one static draw call.
+  const innerArenaParts: THREE.BufferGeometry[] = [];
   for (let i = 0; i < segCount; i++) {
     const a = (i / segCount) * Math.PI * 2;
     const x = Math.cos(a) * (rx * 0.8);
@@ -241,11 +247,9 @@ export function createRomeLandmarks(textures: ProceduralTextureBundle): THREE.Gr
       seed: 200 + i,
       keepBottomFlat: true,
     });
-    const pier = new THREE.Mesh(pierGeo, brickCore);
-    pier.position.set(x, 15, z);
-    pier.rotation.y = -a;
-    pier.castShadow = true;
-    colosseum.add(pier);
+    pierGeo.translate(x, 15, z);
+    pierGeo.rotateY(-a);
+    innerArenaParts.push(pierGeo);
 
     // Outer 4-story Roman Travertine Arcade — INTENTIONALLY collapsed on ~40% of ring like real Rome, with real open arch bays & cornices!
     const intact = i >= 2 && i <= 21;
@@ -273,10 +277,61 @@ export function createRomeLandmarks(textures: ProceduralTextureBundle): THREE.Gr
         spandrel.position.set(0, y0 + storyH - 1.3, 0);
         spandrel.castShadow = true;
         bayGroup.add(spandrel);
+
+        // True rounded Roman arch ring over the open bay, with a pronounced central keystone.
+        const archRadius = 4.15;
+        const archCenterY = y0 + 6.6;
+        const archPoints: THREE.Vector3[] = [];
+        for (let point = 0; point <= 14; point++) {
+          const angle = Math.PI - (point / 14) * Math.PI;
+          archPoints.push(new THREE.Vector3(
+            Math.cos(angle) * archRadius,
+            archCenterY + Math.sin(angle) * archRadius,
+            2.42
+          ));
+        }
+        const archCurve = new THREE.CatmullRomCurve3(archPoints);
+        const archRing = new THREE.Mesh(new THREE.TubeGeometry(archCurve, 20, 0.48, 8, false), travertine);
+        archRing.castShadow = true;
+        bayGroup.add(archRing);
+
+        const rearArchPoints = archPoints.map((point) => new THREE.Vector3(point.x, point.y, -2.42));
+        const rearArch = new THREE.Mesh(
+          new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rearArchPoints), 20, 0.42, 8, false),
+          travertine
+        );
+        bayGroup.add(rearArch);
+
+        const keystone = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.15, 4.9), travertine);
+        keystone.position.set(0, archCenterY + archRadius - 0.1, 0);
+        bayGroup.add(keystone);
       }
+
+      // Merge all travertine piers, arch rings and spandrels for this bay into one mesh.
+      const bayParts: THREE.BufferGeometry[] = [];
+      for (const child of [...bayGroup.children]) {
+        const part = (child as THREE.Mesh).geometry.clone();
+        child.updateMatrix();
+        part.applyMatrix4(child.matrix);
+        bayParts.push(part);
+        (child as THREE.Mesh).geometry.dispose();
+      }
+      const bayGeo = safeMergeGeometries(bayParts);
+      bayParts.forEach((part) => part.dispose());
+      bayGroup.clear();
+      const bayMesh = new THREE.Mesh(bayGeo, travertine);
+      bayMesh.castShadow = true;
+      bayMesh.receiveShadow = true;
+      bayGroup.add(bayMesh);
       colosseum.add(bayGroup);
     }
   }
+  const innerArenaGeo = safeMergeGeometries(innerArenaParts);
+  innerArenaParts.forEach((part) => part.dispose());
+  const innerArenaMesh = new THREE.Mesh(innerArenaGeo, brickCore);
+  innerArenaMesh.castShadow = true;
+  colosseum.add(innerArenaMesh);
+
   // Exposed Hypogeum arena labyrinth floor & subterranean walls
   const arenaFloor = new THREE.Mesh(new THREE.CylinderGeometry(rx * 0.68, rx * 0.68, 1.8, 28), travertine);
   arenaFloor.scale.set(1, 1, rz / rx);
@@ -294,10 +349,33 @@ export function createRomeLandmarks(textures: ProceduralTextureBundle): THREE.Gr
   const rotunda = new THREE.Mesh(new THREE.CylinderGeometry(28, 28.5, 24, 36), brickCore);
   rotunda.position.y = 12;
   const dome = new THREE.Mesh(
-    new THREE.SphereGeometry(27.5, 36, 20, 0, Math.PI * 2, 0, Math.PI * 0.44),
+    new THREE.SphereGeometry(27.5, 48, 28, 0, Math.PI * 2, 0, Math.PI * 0.44),
     domeLead
   );
   dome.position.y = 22;
+
+  // Concentric and meridian relief lines suggest the Pantheon's recessed coffer grid.
+  for (const y of [28, 32, 36, 40, 44, 47]) {
+    const radial = Math.sqrt(Math.max(0.5, 27.5 * 27.5 - (y - 22) * (y - 22)));
+    const band = new THREE.Mesh(new THREE.TorusGeometry(radial, 0.12, 6, 48), domeLead);
+    band.rotation.x = Math.PI / 2;
+    band.position.y = y;
+    pantheon.add(band);
+  }
+  const domeRibParts: THREE.BufferGeometry[] = [];
+  for (let rib = 0; rib < 16; rib++) {
+    const angle = (rib / 16) * Math.PI * 2;
+    const meridian: THREE.Vector3[] = [];
+    for (const y of [27.25, 29, 32, 36, 40, 44, 47.5, 49.3]) {
+      const radius = Math.sqrt(Math.max(0.25, 27.5 * 27.5 - (y - 22) * (y - 22))) * 1.006;
+      meridian.push(new THREE.Vector3(Math.cos(angle) * radius, y, Math.sin(angle) * radius));
+    }
+    domeRibParts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(meridian), 18, 0.11, 5, false));
+  }
+  const domeRibsGeo = safeMergeGeometries(domeRibParts);
+  domeRibParts.forEach((part) => part.dispose());
+  pantheon.add(new THREE.Mesh(domeRibsGeo, domeLead));
+
   const porticoRoof = new THREE.Mesh(new THREE.BoxGeometry(32, 5, 16), travertine);
   porticoRoof.position.set(0, 21, 32);
   const pShape = new THREE.Shape();
@@ -310,14 +388,52 @@ export function createRomeLandmarks(textures: ProceduralTextureBundle): THREE.Gr
   const pediment = new THREE.Mesh(pGeo, travertine);
   pediment.position.set(0, 23.5, 32);
   pantheon.add(rotunda, dome, porticoRoof, pediment);
+  // Classical portico columns: fluted shafts, stepped bases and molded capitals.
+  const columnDetailParts: THREE.BufferGeometry[] = [];
   for (let c = -3; c <= 3; c++) {
-    const colMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.25, 19, 16), travertine);
-    colMesh.position.set(c * 4.4, 9.5, 38);
+    const cx = c * 4.4;
+    const colMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.25, 19, 24, 4), travertine);
+    colMesh.position.set(cx, 9.5, 38);
     pantheon.add(colMesh);
+
+    const base = new THREE.CylinderGeometry(1.42, 1.48, 0.52, 24);
+    base.translate(cx, 0.26, 38);
+    const baseUpper = new THREE.CylinderGeometry(1.28, 1.42, 0.22, 24);
+    baseUpper.translate(cx, 0.63, 38);
+    const capital = new THREE.CylinderGeometry(1.42, 1.12, 0.66, 24);
+    capital.translate(cx, 18.94, 38);
+    const abacus = new THREE.BoxGeometry(2.9, 0.28, 2.9);
+    abacus.translate(cx, 19.38, 38);
+    columnDetailParts.push(base, baseUpper, capital, abacus);
+
+    for (let flute = 0; flute < 20; flute++) {
+      const angle = (flute / 20) * Math.PI * 2;
+      const radius = 1.105;
+      const points = [
+        new THREE.Vector3(cx + Math.cos(angle) * radius, 1.05, 38 + Math.sin(angle) * radius),
+        new THREE.Vector3(cx + Math.cos(angle) * radius, 5.4, 38 + Math.sin(angle) * radius),
+        new THREE.Vector3(cx + Math.cos(angle) * radius, 13.6, 38 + Math.sin(angle) * radius),
+        new THREE.Vector3(cx + Math.cos(angle) * radius, 17.95, 38 + Math.sin(angle) * radius),
+      ];
+      columnDetailParts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 12, 0.035, 5, false));
+    }
   }
+  // Fine dentils beneath the portico cornice and a raised oculus rim finish the silhouette.
+  for (let tooth = 0; tooth < 23; tooth++) {
+    const dentil = new THREE.BoxGeometry(0.42, 0.38, 0.42);
+    dentil.translate(-15.0 + tooth * 1.36, 18.2, 40.25);
+    columnDetailParts.push(dentil);
+  }
+  const oculusRim = new THREE.TorusGeometry(2.85, 0.28, 10, 48);
+  oculusRim.translate(0, 49.15, 0);
+  columnDetailParts.push(oculusRim);
+  const columnDetails = safeMergeGeometries(columnDetailParts);
+  columnDetailParts.forEach((part) => part.dispose());
+  pantheon.add(new THREE.Mesh(columnDetails, travertine));
   pantheon.position.set(-210, 0, -145);
   g.add(pantheon);
 
+  applyModelSurfaceRelief(g, 1001);
   return g;
 }
 
@@ -327,12 +443,12 @@ export function createRomeLandmarks(textures: ProceduralTextureBundle): THREE.Gr
 export function createAthensLandmarks(textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
   const rockMat = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#9c9282',
     roughness: 0.95,
   });
   const marbleMat = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#ebe2cf',
     roughness: 0.78,
   });
@@ -355,7 +471,7 @@ export function createAthensLandmarks(textures: ProceduralTextureBundle): THREE.
   // triglyph entablature, PROPERLY ALIGNED triangular ExtrudeGeometry pediments & inner cella sanctuary!
   const parthenon = new THREE.Group();
   const darkMarble = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#d4cab5',
     roughness: 0.82,
   });
@@ -473,6 +589,7 @@ export function createAthensLandmarks(textures: ProceduralTextureBundle): THREE.
   parthenon.position.set(0, 73.2, -15);
   parthenon.rotation.y = 0.24;
   g.add(parthenon);
+  applyModelSurfaceRelief(g, 1103);
   return g;
 }
 
@@ -524,7 +641,7 @@ export function createSwissAlpsTerrainAndLandmarks(textures: ProceduralTextureBu
   hornGeo.computeVertexNormals();
   const matterhorn = new THREE.Mesh(
     hornGeo,
-    new THREE.MeshStandardMaterial({ map: textures.mountainRock, vertexColors: true, roughness: 0.86 })
+    new THREE.MeshStandardMaterial({ map: textures.mountainRock, normalMap: getProceduralNormalMap(textures.mountainRock), normalScale: new THREE.Vector2(0.24, 0.24), vertexColors: true, roughness: 0.86 })
   );
   matterhorn.position.set(-40, 195, -240);
   matterhorn.castShadow = true;
@@ -532,7 +649,7 @@ export function createSwissAlpsTerrainAndLandmarks(textures: ProceduralTextureBu
 
   // Cozy Gabled Swiss Timber Chalets in Zermatt Valley!
   const arch = createImperfectBuildingArchetypes();
-  const chaletMat = new THREE.MeshStandardMaterial({ map: textures.brick, color: '#8f5e3e', roughness: 0.88 });
+  const chaletMat = new THREE.MeshStandardMaterial({ map: textures.brick, normalMap: getProceduralNormalMap(textures.brick), normalScale: new THREE.Vector2(0.24, 0.24), color: '#8f5e3e', roughness: 0.88 });
   const chalets = new THREE.InstancedMesh(arch.gabledTownhouse, chaletMat, 75);
   const dummy = new THREE.Object3D();
   for (let i = 0; i < 75; i++) {
@@ -587,6 +704,7 @@ export function createSwissAlpsTerrainAndLandmarks(textures: ProceduralTextureBu
   pines.computeBoundingSphere();
   g.add(trunks, pines);
 
+  applyModelSurfaceRelief(g, 1201);
   return g;
 }
 
@@ -631,7 +749,7 @@ export function createDubaiLandmarks(
   const sailGroup = new THREE.Group();
   const island = new THREE.Mesh(
     new THREE.CylinderGeometry(54, 64, 6.5, 20),
-    new THREE.MeshStandardMaterial({ map: textures.sand, color: '#e6c78c', roughness: 0.88 })
+    new THREE.MeshStandardMaterial({ map: textures.sand, normalMap: getProceduralNormalMap(textures.sand), normalScale: new THREE.Vector2(0.24, 0.24), color: '#e6c78c', roughness: 0.88 })
   );
   island.position.y = 1;
   const seawallRing = new THREE.Mesh(new THREE.TorusGeometry(55, 2.2, 8, 28), silverMat);
@@ -673,13 +791,14 @@ export function createDubaiLandmarks(
   heliSupport.position.set(8, 126.5, 0);
 
   // Curved causeway bridge connecting the private island cleanly toward mainland Dubai
-  const causeway = new THREE.Mesh(new THREE.BoxGeometry(110, 3.2, 12), new THREE.MeshStandardMaterial({ map: textures.asphalt, roughness: 0.78 }));
+  const causeway = new THREE.Mesh(new THREE.BoxGeometry(110, 3.2, 12), new THREE.MeshStandardMaterial({ map: textures.asphalt, normalMap: getProceduralNormalMap(textures.asphalt), normalScale: new THREE.Vector2(0.24, 0.24), roughness: 0.78 }));
   causeway.position.set(-92, 3.2, 0);
 
   sailGroup.add(island, seawallRing, sailMesh, skyRestaurant, mast, helipad, heliSupport, causeway);
   sailGroup.position.set(320, 0, 210);
   g.add(sailGroup);
 
+  applyModelSurfaceRelief(g, 1301);
   return g;
 }
 
@@ -689,13 +808,13 @@ export function createDubaiLandmarks(
 export function createTajMahalLandmarks(textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
   const marble = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#f7f3eb',
     roughness: 0.42,
     metalness: 0.08,
   });
   const redSandstone = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#a84b36',
     roughness: 0.82,
   });
@@ -730,20 +849,56 @@ export function createTajMahalLandmarks(textures: ProceduralTextureBundle): THRE
     new THREE.Vector2(4.2, 34),
     new THREE.Vector2(0.5, 39),
   ];
-  const mainDome = new THREE.Mesh(new THREE.LatheGeometry(domePts, 24), marble);
+  const mainDome = new THREE.Mesh(new THREE.LatheGeometry(domePts, 32), marble);
   mainDome.position.y = 39;
   mainDome.castShadow = true;
-  const finial = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.9, 10, 8), goldMat);
-  finial.position.y = 82;
-  g.add(mainDome, finial);
+  g.add(mainDome);
+
+  // Eight fine raised marble ribs follow the actual onion profile instead of reading as a smooth sphere.
+  const ribProfile = domePts.map(([radius, height]) =>
+    new THREE.Vector3(radius * 1.012, height + 39, 0)
+  );
+  const ribCurve = new THREE.CatmullRomCurve3(ribProfile);
+  for (let rib = 0; rib < 8; rib++) {
+    const angle = (rib / 8) * Math.PI * 2;
+    const points = ribCurve.getPoints(28).map((point) => new THREE.Vector3(
+      point.x * Math.sin(angle),
+      point.y,
+      point.x * Math.cos(angle)
+    ));
+    const curve = new THREE.CatmullRomCurve3(points);
+    const ribGeo = new THREE.TubeGeometry(curve, 28, 0.12, 5, false);
+    g.add(new THREE.Mesh(ribGeo, marble));
+  }
+  const finialBase = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 1.12, 0.7, 12), goldMat);
+  finialBase.position.y = 78.6;
+  const finialNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.42, 3.1, 10), goldMat);
+  finialNeck.position.y = 80.4;
+  const finial = new THREE.Mesh(new THREE.ConeGeometry(0.32, 2.1, 10), goldMat);
+  finial.position.y = 83.0;
+  g.add(finialBase, finialNeck, finial);
 
   // 4 Corner Chhatri Pavilion Domes
   for (const sx of [-20, 20]) {
     for (const sz of [-20, 20]) {
-      const ch = new THREE.Mesh(new THREE.LatheGeometry(domePts, 14), marble);
+      const ch = new THREE.Mesh(new THREE.LatheGeometry(domePts, 18), marble);
       ch.scale.setScalar(0.32);
       ch.position.set(sx, 40, sz);
       g.add(ch);
+
+      // The four corner kiosks sit on slender columns, not directly on the roof slab.
+      for (const cx of [-1, 1]) {
+        for (const cz of [-1, 1]) {
+          const column = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.34, 5.6, 10), marble);
+          column.position.set(sx + cx * 3.15, 36.8, sz + cz * 3.15);
+          const capital = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.32, 0.34, 10), marble);
+          capital.position.set(sx + cx * 3.15, 39.75, sz + cz * 3.15);
+          g.add(column, capital);
+        }
+      }
+      const kioskBase = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 5.5, 0.42, 16), marble);
+      kioskBase.position.set(sx, 40.15, sz);
+      g.add(kioskBase);
     }
   }
 
@@ -753,9 +908,72 @@ export function createTajMahalLandmarks(textures: ProceduralTextureBundle): THRE
       const min = new THREE.Group();
       const shaft = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 4.2, 48, 14), marble);
       shaft.position.y = 24;
-      const topDome = new THREE.Mesh(new THREE.SphereGeometry(2.8, 12, 8), marble);
-      topDome.position.y = 50;
-      min.add(shaft, topDome);
+      const baseCollar = new THREE.Mesh(new THREE.CylinderGeometry(4.35, 4.45, 0.72, 16), marble);
+      baseCollar.position.y = 1.0;
+      min.add(baseCollar);
+
+      // Three projecting octagonal balconies, each with a continuous rail and individual balusters.
+      const balconyLevels = [
+        { y: 14.5, radius: 4.05 },
+        { y: 28.5, radius: 3.55 },
+        { y: 41.0, radius: 3.12 },
+      ];
+      for (const level of balconyLevels) {
+        const deck = new THREE.Mesh(
+          new THREE.CylinderGeometry(level.radius, level.radius + 0.24, 0.48, 16),
+          marble
+        );
+        deck.position.y = level.y;
+        min.add(deck);
+
+        const rail = new THREE.Mesh(
+          new THREE.TorusGeometry(level.radius - 0.16, 0.105, 7, 24),
+          marble
+        );
+        rail.rotation.x = Math.PI / 2;
+        rail.position.y = level.y + 0.95;
+        min.add(rail);
+
+        for (let post = 0; post < 16; post++) {
+          const a = (post / 16) * Math.PI * 2;
+          const baluster = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.09, 0.82, 7), marble);
+          baluster.position.set(
+            Math.cos(a) * (level.radius - 0.16),
+            level.y + 0.52,
+            Math.sin(a) * (level.radius - 0.16)
+          );
+          min.add(baluster);
+        }
+      }
+
+      const topDrum = new THREE.Mesh(new THREE.CylinderGeometry(2.85, 3.05, 1.05, 16), marble);
+      topDrum.position.y = 47.3;
+      const topDome = new THREE.Mesh(new THREE.SphereGeometry(2.8, 16, 10), marble);
+      topDome.scale.y = 0.78;
+      topDome.position.y = 49.9;
+      const minaretFinial = new THREE.Mesh(new THREE.ConeGeometry(0.22, 1.1, 8), goldMat);
+      minaretFinial.position.y = 52.4;
+      min.add(shaft, topDrum, topDome, minaretFinial);
+
+      // Bake the numerous same-material balcony pieces into one static mesh per minaret.
+      // This keeps the added balustrade detail from multiplying draw calls across four towers.
+      const marblePieces: THREE.BufferGeometry[] = [];
+      for (const child of [...min.children]) {
+        if (child === minaretFinial) continue;
+        const part = (child as THREE.Mesh).geometry.clone();
+        child.updateMatrix();
+        part.applyMatrix4(child.matrix);
+        marblePieces.push(part);
+        (child as THREE.Mesh).geometry.dispose();
+      }
+      const minaretGeo = safeMergeGeometries(marblePieces);
+      marblePieces.forEach((part) => part.dispose());
+      min.clear();
+      const minaretMesh = new THREE.Mesh(minaretGeo, marble);
+      minaretMesh.castShadow = true;
+      minaretMesh.receiveShadow = true;
+      min.add(minaretMesh, minaretFinial);
+
       min.position.set(sx, 8, sz);
       min.rotation.z = sx > 0 ? -0.025 : 0.025;
       min.rotation.x = sz > 0 ? 0.025 : -0.025;
@@ -763,13 +981,118 @@ export function createTajMahalLandmarks(textures: ProceduralTextureBundle): THRE
     }
   }
 
+  // Recessed monumental iwans on all four faces of the mausoleum, with layered marble archivolts.
+  const recessMat = new THREE.MeshStandardMaterial({
+    color: '#51423d',
+    roughness: 0.94,
+    metalness: 0.0,
+  });
+  const pietraMat = new THREE.MeshStandardMaterial({ color: '#8f4a42', roughness: 0.52, metalness: 0.04 });
+  const jadeInlayMat = new THREE.MeshStandardMaterial({ color: '#3f7767', roughness: 0.48, metalness: 0.04 });
+  for (let face = 0; face < 4; face++) {
+    const portal = new THREE.Group();
+    const opening = new THREE.Shape();
+    opening.moveTo(-5.8, 0);
+    opening.lineTo(-5.8, 14.5);
+    opening.quadraticCurveTo(-5.8, 22, 0, 22);
+    opening.quadraticCurveTo(5.8, 22, 5.8, 14.5);
+    opening.lineTo(5.8, 0);
+    opening.closePath();
+    const recess = new THREE.Mesh(
+      new THREE.ExtrudeGeometry(opening, { depth: 0.22, bevelEnabled: false, curveSegments: 10 }),
+      recessMat
+    );
+    recess.position.set(0, 8, 0);
+    portal.add(recess);
+
+    const frameCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-6.8, 8.2, 0.18),
+      new THREE.Vector3(-6.8, 22.8, 0.18),
+      new THREE.Vector3(-5.9, 28.0, 0.18),
+      new THREE.Vector3(-3.5, 30.0, 0.18),
+      new THREE.Vector3(0, 30.5, 0.18),
+      new THREE.Vector3(3.5, 30.0, 0.18),
+      new THREE.Vector3(5.9, 28.0, 0.18),
+      new THREE.Vector3(6.8, 22.8, 0.18),
+      new THREE.Vector3(6.8, 8.2, 0.18),
+    ]);
+    portal.add(new THREE.Mesh(new THREE.TubeGeometry(frameCurve, 28, 0.52, 8, false), marble));
+
+    for (const side of [-1, 1]) {
+      const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.85, 14.5, 0.9), marble);
+      jamb.position.set(side * 6.8, 15.25, 0.22);
+      const capital = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.65, 1.05), marble);
+      capital.position.set(side * 6.8, 22.65, 0.22);
+      portal.add(jamb, capital);
+    }
+
+    const spandrel = new THREE.Mesh(new THREE.BoxGeometry(14.6, 1.0, 0.74), marble);
+    spandrel.position.set(0, 30.85, 0.2);
+    portal.add(spandrel);
+
+    // Keep the dark recess separate, but merge all surrounding marble into one façade detail mesh.
+    const portalMarble: THREE.BufferGeometry[] = [];
+    for (const child of [...portal.children]) {
+      if (child === recess) continue;
+      const part = (child as THREE.Mesh).geometry.clone();
+      child.updateMatrix();
+      part.applyMatrix4(child.matrix);
+      portalMarble.push(part);
+      (child as THREE.Mesh).geometry.dispose();
+    }
+    const portalFrameGeo = safeMergeGeometries(portalMarble);
+    portalMarble.forEach((part) => part.dispose());
+    portal.clear();
+    const portalFrame = new THREE.Mesh(portalFrameGeo, marble);
+    portalFrame.castShadow = true;
+    portal.add(recess, portalFrame);
+
+    // Restrained pietra-dura rosette above each iwan, with radial stone petals and
+    // a contrasting jade border so the marble elevations have more than plain white mass.
+    const rosetteRing = new THREE.Mesh(new THREE.TorusGeometry(1.25, 0.075, 8, 32), pietraMat);
+    rosetteRing.position.set(0, 26.0, 0.34);
+    const rosetteInner = new THREE.Mesh(new THREE.CircleGeometry(0.88, 24), jadeInlayMat);
+    rosetteInner.position.set(0, 26.0, 0.33);
+    const rosetteParts: THREE.BufferGeometry[] = [];
+    for (let petal = 0; petal < 8; petal++) {
+      const angle = (petal / 8) * Math.PI * 2;
+      const motif = new THREE.SphereGeometry(0.22, 8, 6);
+      motif.scale(0.72, 1.42, 0.32);
+      motif.rotateZ(angle);
+      motif.translate(Math.cos(angle) * 0.48, 26.0 + Math.sin(angle) * 0.48, 0.38);
+      rosetteParts.push(motif);
+    }
+    const rosettePetalsGeo = safeMergeGeometries(rosetteParts);
+    rosetteParts.forEach((part) => part.dispose());
+    portal.add(rosetteRing, rosetteInner, new THREE.Mesh(rosettePetalsGeo, pietraMat));
+
+    portal.position.set(Math.sin(face * Math.PI / 2) * 34.0, 0, Math.cos(face * Math.PI / 2) * 34.0);
+    portal.rotation.y = face * Math.PI / 2;
+    g.add(portal);
+  }
+
   // Charbagh Reflecting Pool & Red Sandstone Darwaza Gate
   const pool = new THREE.Mesh(new THREE.BoxGeometry(16, 0.6, 210), poolWater);
   pool.position.set(0, 0.4, 168);
+  const poolCurb = new THREE.Mesh(new THREE.BoxGeometry(18.5, 0.35, 212.5), marble);
+  poolCurb.position.set(0, 0.18, 168);
   const gate = new THREE.Mesh(new THREE.BoxGeometry(44, 24, 22), redSandstone);
   gate.position.set(0, 12, 290);
-  g.add(pool, gate);
+  g.add(pool, poolCurb, gate);
 
+  // The main gateway gains an inset pointed doorway and a high contrast stone surround.
+  const gateDoor = new THREE.Mesh(new THREE.BoxGeometry(12, 17, 0.45), recessMat);
+  gateDoor.position.set(0, 8.5, 278.8);
+  const gateLintel = new THREE.Mesh(new THREE.BoxGeometry(15, 1.1, 1.0), marble);
+  gateLintel.position.set(0, 17.4, 279.0);
+  const gatePiers = [-1, 1].map((side) => {
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(1.1, 18, 1.0), marble);
+    pier.position.set(side * 7.0, 9, 279.0);
+    return pier;
+  });
+  g.add(gateDoor, gateLintel, ...gatePiers);
+
+  applyModelSurfaceRelief(g, 1409);
   return g;
 }
 
@@ -783,19 +1106,43 @@ export function createGreatWallTerrainAndLandmarks(textures: ProceduralTextureBu
 
   // Winding Weathered Stone Great Wall segments + Watchtowers along the undulating dragon spine!
   const wallMat = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#b5afa2',
     roughness: 0.9,
   });
   const roofMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.65 });
 
-  const segGeo = perturbGeometryWatertight(new THREE.BoxGeometry(24, 14, 9.5, 3, 2, 2), {
-    amplitudeX: 0.45,
-    amplitudeY: 0.55,
-    amplitudeZ: 0.42,
-    seed: 707,
-    keepBottomFlat: true,
-  });
+  const wallSegmentParts: THREE.BufferGeometry[] = [
+    perturbGeometryWatertight(new THREE.BoxGeometry(24, 14, 9.5, 3, 2, 2), {
+      amplitudeX: 0.45,
+      amplitudeY: 0.55,
+      amplitudeZ: 0.42,
+      seed: 707,
+      keepBottomFlat: true,
+    }),
+  ];
+
+  // Build the wall walk, parapets and merlons once, then merge them into the repeated segment mesh.
+  const walkway = new THREE.BoxGeometry(23.4, 0.34, 8.4);
+  walkway.translate(0, 7.12, 0);
+  wallSegmentParts.push(walkway);
+  for (const side of [-1, 1]) {
+    const parapet = new THREE.BoxGeometry(23.2, 0.82, 0.72);
+    parapet.translate(0, 7.62, side * 4.15);
+    wallSegmentParts.push(parapet);
+
+    for (const merlonX of [-9.0, -3.0, 3.0, 9.0]) {
+      const merlon = new THREE.BoxGeometry(2.05, 1.12, 0.94);
+      merlon.translate(merlonX, 8.55, side * 4.12);
+      wallSegmentParts.push(merlon);
+    }
+
+    const coping = new THREE.BoxGeometry(23.0, 0.16, 0.88);
+    coping.translate(0, 8.12, side * 4.15);
+    wallSegmentParts.push(coping);
+  }
+  const wallSegmentGeo = safeMergeGeometries(wallSegmentParts);
+  wallSegmentParts.forEach((part) => part.dispose());
 
   const steps = 68;
   for (let i = 0; i < steps; i++) {
@@ -807,11 +1154,12 @@ export function createGreatWallTerrainAndLandmarks(textures: ProceduralTextureBu
     const z1 = Math.sin(x1 * 0.0028) * 185 + Math.cos(x1 * 0.0065) * 65;
     const y1 = wallRidgeHeight(x1, z1);
 
-    const seg = new THREE.Mesh(segGeo, wallMat);
+    const seg = new THREE.Mesh(wallSegmentGeo, wallMat);
     seg.position.set((x0 + x1) * 0.5, (y0 + y1) * 0.5 + 3.5, (z0 + z1) * 0.5);
     seg.rotation.y = -Math.atan2(z1 - z0, x1 - x0);
     seg.rotation.z = Math.atan2(y1 - y0, Math.hypot(x1 - x0, z1 - z0));
     seg.castShadow = true;
+    seg.receiveShadow = true;
     g.add(seg);
 
     // Every 8th segment gets a weathered square Stone Beacon Watchtower + Pagoda Roof!
@@ -829,15 +1177,77 @@ export function createGreatWallTerrainAndLandmarks(textures: ProceduralTextureBu
       body.castShadow = true;
       const lowerEave = new THREE.Mesh(new THREE.CylinderGeometry(8.2, 12.6, 2.8, 16), roofMat);
       lowerEave.position.y = 20.4;
+      const windowMat = new THREE.MeshStandardMaterial({
+        color: '#282f39',
+        roughness: 0.92,
+        metalness: 0.02,
+      });
+      // Recessed arrow slits on each elevation and a deep entrance below the upper eave.
+      for (let face = 0; face < 4; face++) {
+        const slit = new THREE.Mesh(new THREE.BoxGeometry(0.72, 4.6, 0.16), windowMat);
+        slit.position.set(0, 10.5, 8.58);
+        slit.rotation.y = face * Math.PI / 2;
+        tower.add(slit);
+      }
+      const doorway = new THREE.Mesh(new THREE.BoxGeometry(3.2, 5.8, 0.2), windowMat);
+      doorway.position.set(0, 2.8, 8.62);
+      tower.add(doorway);
+
+      // Corner buttresses, framed arrow slits and a short processional stair give
+      // the watchtower a constructed stone silhouette rather than a bare box.
+      const towerDetailParts: THREE.BufferGeometry[] = [];
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const pier = new THREE.BoxGeometry(0.62, 19.5, 0.62);
+          pier.translate(sx * 7.85, 9.8, sz * 7.85);
+          towerDetailParts.push(pier);
+        }
+      }
+      for (const side of [-1, 1]) {
+        const jamb = new THREE.BoxGeometry(0.16, 5.0, 0.34);
+        jamb.translate(side * 0.52, 10.5, 8.72);
+        towerDetailParts.push(jamb);
+      }
+      const slitHead = new THREE.BoxGeometry(1.18, 0.16, 0.38);
+      slitHead.translate(0, 13.0, 8.72);
+      const slitSill = new THREE.BoxGeometry(1.18, 0.16, 0.42);
+      slitSill.translate(0, 8.0, 8.74);
+      towerDetailParts.push(slitHead, slitSill);
+      for (let step = 0; step < 4; step++) {
+        const stair = new THREE.BoxGeometry(4.8, 0.12, 0.82);
+        stair.translate(0, 0.06 + step * 0.12, 11.1 - step * 0.76);
+        towerDetailParts.push(stair);
+      }
+      const doorJambL = new THREE.BoxGeometry(0.22, 5.9, 0.42);
+      doorJambL.translate(-1.72, 2.85, 8.76);
+      const doorJambR = new THREE.BoxGeometry(0.22, 5.9, 0.42);
+      doorJambR.translate(1.72, 2.85, 8.76);
+      const doorLintel = new THREE.BoxGeometry(3.7, 0.28, 0.46);
+      doorLintel.translate(0, 5.72, 8.76);
+      towerDetailParts.push(doorJambL, doorJambR, doorLintel);
+      const towerDetailGeo = safeMergeGeometries(towerDetailParts);
+      towerDetailParts.forEach((part) => part.dispose());
+      const towerDetails = new THREE.Mesh(towerDetailGeo, wallMat);
+      towerDetails.castShadow = true;
+      towerDetails.receiveShadow = true;
+      tower.add(towerDetails);
+
+      const upperDrum = new THREE.Mesh(new THREE.CylinderGeometry(7.7, 9.6, 1.25, 16), roofMat);
+      upperDrum.position.y = 22.3;
       const upperPagoda = new THREE.Mesh(new THREE.ConeGeometry(9.6, 4.8, 16), roofMat);
-      upperPagoda.position.y = 23.6;
-      tower.add(body, lowerEave, upperPagoda);
+      upperPagoda.position.y = 25.1;
+      const roofCap = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 2.1, 0.9, 12), roofMat);
+      roofCap.position.y = 27.75;
+      const roofFinial = new THREE.Mesh(new THREE.ConeGeometry(0.65, 2.2, 8), roofMat);
+      roofFinial.position.y = 29.3;
+      tower.add(body, lowerEave, upperDrum, upperPagoda, roofCap, roofFinial);
       tower.position.set(x0, y0, z0);
       tower.rotation.y = -Math.atan2(z1 - z0, x1 - x0);
       g.add(tower);
     }
   }
 
+  applyModelSurfaceRelief(g, 1511);
   return g;
 }
 
@@ -853,13 +1263,13 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
     clearcoat: 0.65,
   });
   const podiumMat = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#c7b8a3',
     roughness: 0.8,
   });
   const steelArchMat = makeMetalMat(textures, '#64748b', 0.42, 0.72);
   const pylonStone = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
+    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#a89f91',
     roughness: 0.85,
   });
@@ -870,6 +1280,54 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
   base.position.y = 4;
   opera.add(base);
 
+  // The opera shells sit on a working glass foyer, not a featureless concrete plinth.
+  const foyerGlass = new THREE.MeshPhysicalMaterial({
+    color: '#9fb9c8', roughness: 0.12, metalness: 0.24,
+    transparent: true, opacity: 0.48, clearcoat: 1,
+  });
+  const foyerFrame = new THREE.MeshStandardMaterial({ color: '#64717b', roughness: 0.34, metalness: 0.78 });
+  const foyerDoor = new THREE.MeshPhysicalMaterial({
+    color: '#d7e4ea', roughness: 0.12, metalness: 0.3, clearcoat: 1,
+  });
+  // North-facing public entrance glazing, divided into tall, human-scale bays.
+  for (let bay = 0; bay < 10; bay++) {
+    const bx = -41.4 + bay * 9.2;
+    const pane = new THREE.Mesh(new THREE.BoxGeometry(8.72, 5.8, 0.16), foyerGlass);
+    pane.position.set(bx, 4.9, 33.12);
+    const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.16, 6.2, 0.22), foyerFrame);
+    mullion.position.set(bx + 4.52, 4.9, 33.18);
+    opera.add(pane, mullion);
+  }
+  for (const side of [-1, 1]) {
+    for (let bay = 0; bay < 7; bay++) {
+      const bz = -27 + bay * 8.8;
+      const pane = new THREE.Mesh(new THREE.BoxGeometry(0.16, 5.8, 8.3), foyerGlass);
+      pane.position.set(side * 46.12, 4.9, bz);
+      const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.22, 6.2, 0.14), foyerFrame);
+      mullion.position.set(side * 46.18, 4.9, bz + 4.15);
+      opera.add(pane, mullion);
+    }
+  }
+  const entranceHeader = new THREE.Mesh(new THREE.BoxGeometry(18.5, 0.38, 0.48), foyerFrame);
+  entranceHeader.position.set(0, 8.15, 33.25);
+  const leftDoor = new THREE.Mesh(new THREE.BoxGeometry(2.0, 5.6, 0.12), foyerDoor);
+  leftDoor.position.set(-1.02, 4.8, 33.28);
+  const rightDoor = leftDoor.clone();
+  rightDoor.position.x = 1.02;
+  opera.add(entranceHeader, leftDoor, rightDoor);
+  // Broad approach stair and landing anchor the public entrance to the harbour promenade.
+  for (let step = 0; step < 5; step++) {
+    const stair = new THREE.Mesh(
+      new THREE.BoxGeometry(24 + step * 2.2, 0.42, 1.25),
+      podiumMat
+    );
+    stair.position.set(0, 0.22 + step * 0.42, 36.8 + step * 1.2);
+    opera.add(stair);
+  }
+  const entryLanding = new THREE.Mesh(new THREE.BoxGeometry(29, 0.36, 3.0), podiumMat);
+  entryLanding.position.set(0, 2.2, 43.0);
+  opera.add(entryLanding);
+
   const shellSpecs: Array<[number, number, number, number, number]> = [
     [-22, 10, -10, 26, 0.25],
     [-4, 10, -10, 36, 0.18],
@@ -879,13 +1337,40 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
     [10, 10, 14, 23, -0.18],
   ];
   for (const [sx, sy, sz, h, tilt] of shellSpecs) {
-    const shellGeo = new THREE.SphereGeometry(h * 0.58, 16, 12, 0, Math.PI * 0.72, 0, Math.PI * 0.62);
+    const shellRadius = h * 0.58;
+    const phiLength = Math.PI * 0.72;
+    const thetaLength = Math.PI * 0.62;
+    const shellGeo = new THREE.SphereGeometry(shellRadius, 24, 18, 0, phiLength, 0, thetaLength);
     shellGeo.scale(0.65, 1.35, 1.0);
     const shell = new THREE.Mesh(shellGeo, shellMat);
     shell.position.set(sx, sy, sz);
     shell.rotation.set(0, tilt > 0 ? 0.2 : Math.PI - 0.2, tilt);
     shell.castShadow = true;
     opera.add(shell);
+
+    // Fine raised seam ribs follow the curved shell surface instead of floating as straight bars.
+    const ribParts: THREE.BufferGeometry[] = [];
+    for (let rib = 0; rib < 7; rib++) {
+      const phi = 0.07 + (rib / 6) * (phiLength - 0.14);
+      const points: THREE.Vector3[] = [];
+      for (let sample = 0; sample <= 16; sample++) {
+        const theta = 0.10 + (sample / 16) * (thetaLength - 0.10);
+        const r = shellRadius * 1.006;
+        points.push(new THREE.Vector3(
+          r * Math.sin(theta) * Math.cos(phi),
+          r * Math.cos(theta),
+          r * Math.sin(theta) * Math.sin(phi)
+        ));
+      }
+      ribParts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 20, 0.12, 5, false));
+    }
+    const ribGeo = safeMergeGeometries(ribParts);
+    ribParts.forEach((part) => part.dispose());
+    ribGeo.scale(0.65, 1.35, 1.0);
+    const ribs = new THREE.Mesh(ribGeo, shellMat);
+    ribs.position.copy(shell.position);
+    ribs.rotation.copy(shell.rotation);
+    opera.add(ribs);
   }
   opera.position.set(115, 0, 45);
   g.add(opera);
@@ -969,6 +1454,7 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
   for (const xSide of [-11, 11]) {
     const upperPts: THREE.Vector3[] = [];
     const lowerPts: THREE.Vector3[] = [];
+    const hangerParts: THREE.BufferGeometry[] = [];
     for (let s = 0; s <= 18; s++) {
       const t = s / 18;
       const z = THREE.MathUtils.lerp(-144, 144, t);
@@ -978,13 +1464,16 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
       if (s > 1 && s < 17) {
         const h = 34 + parabola * 74 - 32;
         if (h > 4) {
-          const hanger = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, h, 5), steelArchMat);
-          hanger.position.set(xSide, 32 + h * 0.5, z);
-          bridge.add(hanger);
+          const hanger = new THREE.CylinderGeometry(0.45, 0.45, h, 5);
+          hanger.translate(xSide, 32 + h * 0.5, z);
+          hangerParts.push(hanger);
         }
       }
     }
+    const hangerGeo = safeMergeGeometries(hangerParts);
+    hangerParts.forEach((part) => part.dispose());
     bridge.add(
+      new THREE.Mesh(hangerGeo, steelArchMat),
       new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(upperPts), 24, 1.9, 6, false), steelArchMat),
       new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(lowerPts), 24, 1.6, 6, false), steelArchMat)
     );
@@ -992,6 +1481,7 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
   bridge.position.set(-75, 0, -25);
   g.add(bridge);
 
+  applyModelSurfaceRelief(g, 1601);
   return g;
 }
 
@@ -1000,8 +1490,8 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
  */
 export function createReykjavikLandmarks(textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
-  const concreteMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#dce1e8', roughness: 0.72 });
-  const basaltMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#373b42', roughness: 0.94 });
+  const concreteMat = new THREE.MeshStandardMaterial({ map: textures.concrete, normalMap: getProceduralNormalMap(textures.concrete), normalScale: new THREE.Vector2(0.24, 0.24), color: '#dce1e8', roughness: 0.72 });
+  const basaltMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24), color: '#373b42', roughness: 0.94 });
   const lagoonMat = new THREE.MeshPhysicalMaterial({
     color: '#38bdf8',
     emissive: '#0ea5e9',
@@ -1055,5 +1545,6 @@ export function createReykjavikLandmarks(textures: ProceduralTextureBundle): THR
     g.add(berg);
   }
 
+  applyModelSurfaceRelief(g, 1709);
   return g;
 }

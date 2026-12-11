@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import type { GrabbableEntitySpec } from './godModeEffects';
 import { safeMergeGeometries } from './organicGeometry';
-import type { ProceduralTextureBundle } from './proceduralTextures';
+import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
 
 const MAX_DESTRUCTIBLE_BUILDINGS = 28;
 const MAX_INTACT_CELLS = 12000;
 const MAX_DAMAGED_CELLS = 5000;
+const DAMAGED_VARIANT_COUNT = 4;
+const MAX_DAMAGED_CELLS_PER_VARIANT = Math.ceil(MAX_DAMAGED_CELLS / DAMAGED_VARIANT_COUNT);
 const MAX_REBAR_INSTANCES = 4200;
 
 interface HiddenSourceRef {
@@ -54,6 +56,37 @@ export interface BuildingCarveResult {
   chunks: GrabbableEntitySpec[];
 }
 
+function buildFracturedMasonryGeometry(seed = 1, reliefScale = 0.17): THREE.BufferGeometry {
+  // Shared chipped relief with deterministic offsets for coincident vertices.
+  const geo = new THREE.BoxGeometry(1, 1, 1, 3, 3, 3);
+  const positions = geo.getAttribute('position') as THREE.BufferAttribute;
+  const normals = geo.getAttribute('normal') as THREE.BufferAttribute;
+  const hash = (x: number, y: number, z: number): number => {
+    let h = Math.imul(Math.round(x * 100) + 17 + seed * 13, 374761393);
+    h ^= Math.imul(Math.round(y * 100) + 31, 668265263);
+    h ^= Math.imul(Math.round(z * 100) + 47, 2147483647);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  };
+  for (let i = 0; i < positions.count; i++) {
+    const x = positions.getX(i);
+    const y = positions.getY(i);
+    const z = positions.getZ(i);
+    const relief = (hash(x, y, z) - 0.5) * reliefScale;
+    const edgeFactor = 0.55 + 0.45 * Math.max(Math.abs(normals.getX(i)), Math.abs(normals.getY(i)), Math.abs(normals.getZ(i)));
+    positions.setXYZ(
+      i,
+      x + normals.getX(i) * relief * edgeFactor,
+      y + normals.getY(i) * relief * edgeFactor,
+      z + normals.getZ(i) * relief * edgeFactor
+    );
+  }
+  positions.needsUpdate = true;
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
 function buildRebarClusterGeo(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const offsets: Array<[number, number, number, number, number]> = [
@@ -99,7 +132,7 @@ export class BuildingDestructionSystem {
 
   // Single-draw-call pooled InstancedMeshes for all carved/damaged buildings
   private intactInst: THREE.InstancedMesh;
-  private damagedInst: THREE.InstancedMesh;
+  private damagedInst: THREE.InstancedMesh[] = [];
   private rebarInst: THREE.InstancedMesh;
 
   // Zero-GC scratch helpers
@@ -136,19 +169,32 @@ export class BuildingDestructionSystem {
     this.intactInst.count = 0;
     this.group.add(this.intactInst);
 
-    const damagedGeo = new THREE.BoxGeometry(1, 1, 1);
-    const damagedMat = new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      map: textures.alleyCobble,
-      roughness: 0.92,
-      metalness: 0.12,
-    });
-    this.disposables.push(damagedGeo, damagedMat);
-    this.damagedInst = new THREE.InstancedMesh(damagedGeo, damagedMat, MAX_DAMAGED_CELLS);
-    this.damagedInst.frustumCulled = false;
-    this.damagedInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.damagedInst.count = 0;
-    this.group.add(this.damagedInst);
+    const debrisMaterials: Array<{ map: THREE.Texture; roughness: number; metalness: number }> = [
+      { map: textures.concrete, roughness: 0.96, metalness: 0.04 },
+      { map: textures.brick, roughness: 0.91, metalness: 0.02 },
+      { map: textures.sandstone, roughness: 0.94, metalness: 0.01 },
+      { map: textures.mountainRock, roughness: 0.98, metalness: 0.0 },
+    ];
+    const debrisRelief = [0.17, 0.22, 0.13, 0.27];
+    for (let variant = 0; variant < DAMAGED_VARIANT_COUNT; variant++) {
+      const geo = buildFracturedMasonryGeometry(variant + 1, debrisRelief[variant]);
+      const surface = debrisMaterials[variant];
+      const mat = new THREE.MeshStandardMaterial({
+        color: '#d4d0c8',
+        map: surface.map,
+        normalMap: getProceduralNormalMap(surface.map),
+        normalScale: new THREE.Vector2(0.34, 0.34),
+        roughness: surface.roughness,
+        metalness: surface.metalness,
+      });
+      this.disposables.push(geo, mat);
+      const inst = new THREE.InstancedMesh(geo, mat, MAX_DAMAGED_CELLS_PER_VARIANT);
+      inst.frustumCulled = false;
+      inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      inst.count = 0;
+      this.damagedInst.push(inst);
+      this.group.add(inst);
+    }
 
     const rebarGeo = buildRebarClusterGeo();
     const rebarMat = new THREE.MeshStandardMaterial({
@@ -338,27 +384,40 @@ export class BuildingDestructionSystem {
     let sampled = 0;
     this._raycaster.near = 0.001;
     this._raycaster.far = Math.max(w, h, d) * 2 + 10;
-    for (let iy = 0; iy < ny; iy++) {
-      for (let iz = 0; iz < nz; iz++) {
-        for (let ix = 0; ix < nx; ix++) {
-          const px = bounds.minX + (ix + 0.5) * (w / nx);
-          const py = bounds.minY + (iy + 0.5) * (h / ny);
-          const pz = bounds.minZ + (iz + 0.5) * (d / nz);
-          this._rayOrigin.set(px, py, pz);
-          this._rayDir.set(1, 0.00073, 0.00031).normalize();
-          this._raycaster.set(this._rayOrigin, this._rayDir);
-          this._intersectResults.length = 0;
-          this._raycaster.intersectObject(mesh, false, this._intersectResults);
-          let crossings = 0;
-          for (let hi = 0; hi < this._intersectResults.length; hi++) {
-            const crossing = this._intersectResults[hi];
-            if (instanceId !== undefined && crossing.instanceId !== instanceId) continue;
-            crossings++;
+
+    // Closed landmarks need both entry and exit intersections for parity sampling.
+    // FrontSide raycasts miss back faces from inside the mesh, which made the
+    // occupancy test fall back to a rectangular AABB and flatten pyramids/domes.
+    const sourceMaterials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const originalSides = sourceMaterials.map((material) => material.side);
+    for (const material of sourceMaterials) material.side = THREE.DoubleSide;
+    try {
+      for (let iy = 0; iy < ny; iy++) {
+        for (let iz = 0; iz < nz; iz++) {
+          for (let ix = 0; ix < nx; ix++) {
+            const px = bounds.minX + (ix + 0.5) * (w / nx);
+            const py = bounds.minY + (iy + 0.5) * (h / ny);
+            const pz = bounds.minZ + (iz + 0.5) * (d / nz);
+            this._rayOrigin.set(px, py, pz);
+            this._rayDir.set(1, 0.00073, 0.00031).normalize();
+            this._raycaster.set(this._rayOrigin, this._rayDir);
+            this._intersectResults.length = 0;
+            this._raycaster.intersectObject(mesh, false, this._intersectResults);
+            let crossings = 0;
+            for (let hi = 0; hi < this._intersectResults.length; hi++) {
+              const crossing = this._intersectResults[hi];
+              if (instanceId !== undefined && crossing.instanceId !== instanceId) continue;
+              crossings++;
+            }
+            sampled++;
+            if ((crossings & 1) === 1) occupied++;
+            else cells[(iy * nz + iz) * nx + ix] = 0;
           }
-          sampled++;
-          if ((crossings & 1) === 1) occupied++;
-          else cells[(iy * nz + iz) * nx + ix] = 0;
         }
+      }
+    } finally {
+      for (let i = 0; i < sourceMaterials.length; i++) {
+        sourceMaterials[i].side = originalSides[i];
       }
     }
     const occupancyRatio = sampled > 0 ? occupied / sampled : 1;
@@ -931,6 +990,7 @@ export class BuildingDestructionSystem {
 
     let intactIdx = 0;
     let damagedIdx = 0;
+    const damagedVariantCounts = new Array<number>(DAMAGED_VARIANT_COUNT).fill(0);
     let rebarIdx = 0;
 
     for (let bi = 0; bi < this.buildings.length; bi++) {
@@ -965,9 +1025,15 @@ export class BuildingDestructionSystem {
               const fracture = 0.78 + Math.abs(variation) * 0.15;
               this._dummy.scale.set(vb.cellW * fracture, vb.cellH * (0.72 + Math.abs(Math.cos(variation * 4)) * 0.2), vb.cellD * (0.78 + Math.abs(variation) * 0.14));
               this._dummy.updateMatrix();
-              this.damagedInst.setMatrixAt(damagedIdx, this._dummy.matrix);
-              this._color.copy(vb.damagedColor).multiplyScalar(0.76 + (variation + 1) * 0.12);
-              this.damagedInst.setColorAt(damagedIdx, this._color);
+              const variant = ((ix * 17 + iy * 31 + iz * 47 + vb.id * 13) >>> 0) % DAMAGED_VARIANT_COUNT;
+              const variantIndex = damagedVariantCounts[variant];
+              if (variantIndex < MAX_DAMAGED_CELLS_PER_VARIANT) {
+                const inst = this.damagedInst[variant];
+                inst.setMatrixAt(variantIndex, this._dummy.matrix);
+                this._color.copy(vb.damagedColor).multiplyScalar(0.76 + (variation + 1) * 0.12);
+                inst.setColorAt(variantIndex, this._color);
+                damagedVariantCounts[variant]++;
+              }
               damagedIdx++;
 
               if (rebarIdx < MAX_REBAR_INSTANCES) {
@@ -991,9 +1057,12 @@ export class BuildingDestructionSystem {
     this.intactInst.instanceMatrix.needsUpdate = true;
     if (this.intactInst.instanceColor) this.intactInst.instanceColor.needsUpdate = true;
 
-    this.damagedInst.count = damagedIdx;
-    this.damagedInst.instanceMatrix.needsUpdate = true;
-    if (this.damagedInst.instanceColor) this.damagedInst.instanceColor.needsUpdate = true;
+    for (let variant = 0; variant < this.damagedInst.length; variant++) {
+      const inst = this.damagedInst[variant];
+      inst.count = damagedVariantCounts[variant];
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    }
 
     this.rebarInst.count = rebarIdx;
     this.rebarInst.instanceMatrix.needsUpdate = true;
@@ -1009,10 +1078,10 @@ export class BuildingDestructionSystem {
     }
     this.buildings.length = 0;
     this.intactInst.count = 0;
-    this.damagedInst.count = 0;
+    for (const inst of this.damagedInst) inst.count = 0;
     this.rebarInst.count = 0;
     this.intactInst.instanceMatrix.needsUpdate = true;
-    this.damagedInst.instanceMatrix.needsUpdate = true;
+    for (const inst of this.damagedInst) inst.instanceMatrix.needsUpdate = true;
     this.rebarInst.instanceMatrix.needsUpdate = true;
     this.visualsDirty = false;
   }

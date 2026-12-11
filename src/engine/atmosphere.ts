@@ -29,6 +29,8 @@ export interface PlanetAtmosphereOverride {
   skyHorizon: string;
   fogColor: string;
   sunColor: string;
+  /** Suppress the atmospheric sun disk when the player is already on the Sun. */
+  hideSunDisk?: boolean;
 }
 
 export interface AtmosphereSystem {
@@ -75,6 +77,7 @@ void main() {
  */
 const SKY_FRAGMENT_SHADER = /* glsl */ `
 uniform vec3 uSunDir;
+uniform float uSunDiskMask;
 uniform vec3 uZenithColor;
 uniform vec3 uHorizonColor;
 uniform vec3 uGroundColor;
@@ -142,7 +145,7 @@ void main() {
   float sunDisk = smoothstep(0.9991, 0.99975, cosTheta);
 
   vec3 sunTint = mix(vec3(1.0, 0.56, 0.24), vec3(1.0, 0.96, 0.88), clamp(sunDir.y * 2.5, 0.0, 1.0));
-  float sunMask = (1.0 - uOvercast * 0.84) * (1.0 - uSpaceFactor * 0.85);
+  float sunMask = (1.0 - uOvercast * 0.84) * (1.0 - smoothstep(0.05, 0.30, uSpaceFactor)) * uSunDiskMask;
   float mieGain = (0.35 + 0.65 * uScatterStrength) * (0.7 + 0.35 * uTurbidity);
   skyCol += sunTint * (
     clamp(mieBroad * 0.42, 0.0, 1.2) * mieGain * (1.0 - uNightFactor * 0.88) +
@@ -322,6 +325,7 @@ export function createAtmosphereSystem(
 
   const skyUniforms = {
     uSunDir: { value: new THREE.Vector3(0.6, 0.22, 0.75).normalize() },
+    uSunDiskMask: { value: 1.0 },
     uZenithColor: { value: new THREE.Color('#1a3d7c') },
     uHorizonColor: { value: new THREE.Color('#f4a66a') },
     uGroundColor: { value: new THREE.Color('#1c2432') },
@@ -774,6 +778,7 @@ export function createAtmosphereSystem(
     _hemiGnd.set('#4a4238').lerp(_ground, 0.25).lerp(_tmpCol.set('#0b0f19'), nightFactor);
 
     skyUniforms.uSunDir.value.copy(_sunVec);
+    skyUniforms.uSunDiskMask.value = planetOverride?.hideSunDisk ? 0 : 1;
     skyUniforms.uZenithColor.value.copy(_zenith);
     skyUniforms.uHorizonColor.value.copy(_horizon);
     skyUniforms.uGroundColor.value.copy(_ground);

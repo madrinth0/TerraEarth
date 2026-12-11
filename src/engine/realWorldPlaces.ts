@@ -1,9 +1,10 @@
 import * as THREE from 'three';
+import { applyModelSurfaceRelief } from './organicGeometry';
 import type { InteriorArchetype } from '../types';
 import { createLandmarkDoorPortal } from './architecture';
 import type { StreetPortal } from './interiors';
 import type { ObstacleRect, ParkingSpotSpec } from './livingCity';
-import type { ProceduralTextureBundle } from './proceduralTextures';
+import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
 import type { UrbanShaderUniforms } from './urbanShader';
 
 export type RealWorldVenueKind =
@@ -532,7 +533,7 @@ export function createRealWorldVenue(
     addPortal('shop', `Costco Wholesale Warehouse${placement.cityTag ? ` (${placement.cityTag})` : ''}`, -4, 5.8);
   } else if (placement.kind === 'starbucks') {
     clearR = 22;
-    const timberMat = new THREE.MeshStandardMaterial({ map: textures.woodFloor, color: '#6b4423', roughness: 0.78 });
+    const timberMat = new THREE.MeshStandardMaterial({ map: textures.woodFloor, normalMap: getProceduralNormalMap(textures.woodFloor), normalScale: new THREE.Vector2(0.24, 0.24), color: '#6b4423', roughness: 0.78 });
     const darkBrick = new THREE.MeshStandardMaterial({ map: textures.brick, normalMap: textures.brickNormal, normalScale: new THREE.Vector2(0.28, 0.28), color: '#27272a', roughness: 0.8 });
     const sbGreen = new THREE.MeshStandardMaterial({ color: '#00704a', roughness: 0.42 });
 
@@ -1055,7 +1056,7 @@ export function createRealWorldVenue(
       metalness: 0.65,
     });
     const oakTableMat = new THREE.MeshStandardMaterial({
-      map: textures.woodFloor,
+      map: textures.woodFloor, normalMap: getProceduralNormalMap(textures.woodFloor), normalScale: new THREE.Vector2(0.24, 0.24),
       color: '#d6b388',
       roughness: 0.72,
     });
@@ -1069,12 +1070,35 @@ export function createRealWorldVenue(
     stonePlinth.position.set(0, 0.12, -1.0);
     root.add(glassPavilion, floatingRoof, stonePlinth);
 
-    // Interior blonde-oak Genius Bar & product tables visible through the glass walls
+    // Product tables are populated even when viewed from outside through the glass cube.
+    const exteriorPhoneMat = new THREE.MeshPhysicalMaterial({
+      color: '#172b3f', emissive: '#173b59', emissiveIntensity: 0.38,
+      roughness: 0.12, metalness: 0.3, clearcoat: 1,
+    });
+    const exteriorAluminum = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.25, metalness: 0.84 });
     for (const tx of [-5.5, 0, 5.5]) {
       for (const tz of [-5.2, -1.2]) {
         const table = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.9, 1.6), oakTableMat);
         table.position.set(tx, 0.55, tz);
+        table.castShadow = true;
+        table.receiveShadow = true;
         root.add(table);
+        for (let product = 0; product < 3; product++) {
+          const phone = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.055, 0.68), exteriorAluminum);
+          phone.position.set(tx - 0.92 + product * 0.92, 1.04, tz);
+          phone.rotation.x = -0.12;
+          const display = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.012, 0.62), exteriorPhoneMat);
+          display.position.set(phone.position.x, 1.075, tz);
+          display.rotation.x = -0.12;
+          root.add(phone, display);
+        }
+        const tablet = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.055, 0.9), exteriorAluminum);
+        tablet.position.set(tx, 1.04, tz + 0.48);
+        tablet.rotation.x = -0.12;
+        const tabletScreen = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.012, 0.82), exteriorPhoneMat);
+        tabletScreen.position.set(tx, 1.075, tz + 0.48);
+        tabletScreen.rotation.x = -0.12;
+        root.add(tablet, tabletScreen);
       }
     }
 
@@ -1293,7 +1317,7 @@ export function createRealWorldVenue(
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
     });
-    const timberMat = new THREE.MeshStandardMaterial({ map: textures.woodFloor, color: '#92623a', roughness: 0.84 });
+    const timberMat = new THREE.MeshStandardMaterial({ map: textures.woodFloor, normalMap: getProceduralNormalMap(textures.woodFloor), normalScale: new THREE.Vector2(0.24, 0.24), color: '#92623a', roughness: 0.84 });
     const stringLightMat = new THREE.MeshStandardMaterial({
       color: '#fef08a',
       emissive: '#f59e0b',
@@ -1382,7 +1406,7 @@ export function createRealWorldVenue(
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
     });
-    const woodMat = new THREE.MeshStandardMaterial({ map: textures.woodFloor, color: '#855834', roughness: 0.86 });
+    const woodMat = new THREE.MeshStandardMaterial({ map: textures.woodFloor, normalMap: getProceduralNormalMap(textures.woodFloor), normalScale: new THREE.Vector2(0.24, 0.24), color: '#855834', roughness: 0.86 });
     const canopyGreen = new THREE.MeshStandardMaterial({ color: '#15803d', roughness: 0.8 });
     const canopyCream = new THREE.MeshStandardMaterial({ color: '#fef3c7', roughness: 0.8 });
 
@@ -1512,7 +1536,7 @@ export function createRealWorldVenue(
   } else if (placement.kind === 'street-concert') {
     // ACTIVE SOCIAL MEETUP: Outdoor Amphitheatre & Live Street Concert Stage
     clearR = 30;
-    const stageDeckMat = new THREE.MeshStandardMaterial({ map: textures.woodFloor, color: '#3f2e21', roughness: 0.82 });
+    const stageDeckMat = new THREE.MeshStandardMaterial({ map: textures.woodFloor, normalMap: getProceduralNormalMap(textures.woodFloor), normalScale: new THREE.Vector2(0.24, 0.24), color: '#3f2e21', roughness: 0.82 });
     const shellMat = new THREE.MeshStandardMaterial({
       map: textures.stuccoWall, normalMap: textures.stuccoWallNormal, normalScale: new THREE.Vector2(0.28, 0.28),
       color: '#f8fafc',
@@ -1667,6 +1691,8 @@ export function createRealWorldVenue(
     addPortal('cafe', `Star Burger Drive-Thru Diner${placement.cityTag ? ` (${placement.cityTag})` : ''}`, 0, 3.0);
   }
 
+  applyModelSurfaceRelief(root, placement.seed + 501);
+
   return {
     group: root,
     portals,
@@ -1732,7 +1758,7 @@ export function createRealLifeBeach(
     opacity: 0.82,
   });
   const boardMat = new THREE.MeshStandardMaterial({
-    map: textures.woodFloor,
+    map: textures.woodFloor, normalMap: getProceduralNormalMap(textures.woodFloor), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#b48a62',
     roughness: 0.84,
   });
@@ -1863,6 +1889,8 @@ export function createRealLifeBeach(
       g.add(palm);
     }
   }
+
+  applyModelSurfaceRelief(g, opts.seed + 701);
 
   return {
     group: g,

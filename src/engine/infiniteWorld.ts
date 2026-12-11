@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { composeWatershedNetwork } from './worldSystems';
 import { DESTINATIONS } from '../data/destinations';
 import type { DestinationId } from '../types';
 import { computeStructuralEnvelope } from './architecture';
@@ -6,6 +7,7 @@ import {
   buildDualLampGeo,
   buildSculptedCabinGeo,
   buildSculptedChassisGeo,
+  type RoadLaneSpec,
 } from './livingCity';
 import {
   createFireHydrantGeo,
@@ -14,7 +16,7 @@ import {
   createParkBenchGeo,
   perturbGeometryWatertight,
 } from './organicGeometry';
-import type { ProceduralTextureBundle } from './proceduralTextures';
+import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
 import { createRealWorldVenue, type RealWorldVenueKind } from './realWorldPlaces';
 import {
   applyUrbanFidelityShader,
@@ -66,7 +68,8 @@ export interface InfiniteWorldHandle {
     worldX: number,
     worldZ: number,
     activeHubId: DestinationId | null,
-    activeHubOrigin: [number, number] | null
+    activeHubOrigin: [number, number] | null,
+    activeHubRoads?: RoadLaneSpec[]
   ) => { biomeName: string; biomeKind: InfiniteBiomeKind; groundHeight: number };
   updateTraffic: (
     elapsed: number,
@@ -90,7 +93,7 @@ export interface InfiniteWorldHandle {
 const CHUNK_SIZE = 320;
 const STREAM_RADIUS = 3; // 7x7 chunks around camera (~2,240m span)
 const EVICT_RADIUS = 4;
-const HERO_CITY_CORE_RADIUS = 1040;
+const HERO_CITY_CORE_RADIUS = 1200;
 
 function hash2(ix: number, iz: number): number {
   let h = Math.imul(ix, 374761393) + Math.imul(iz, 668265263);
@@ -331,14 +334,16 @@ export function sampleInfiniteBiome(worldX: number, worldZ: number): InfiniteBio
     const dz = Math.abs(worldZ - d.worldOrigin[1]);
     if (dx > 2250 || dz > 2250) continue;
     const dist = Math.hypot(dx, dz);
-    if (dist < 1640) return 'suburbs';
-    if (dist < 2180) return 'farmland';
+    if (dist < HERO_CITY_CORE_RADIUS) return 'megacity';
+    if (dist < 1780) return 'megacity';
+    if (dist < 2220) return 'suburbs';
+    if (dist < 2520) return 'farmland';
   }
 
   // Infinite deterministic 24-biome climate + geology noise!
   const continental = fbm2D(worldX * 0.0002 + 11.3, worldZ * 0.0002 - 7.1, 3);
   const heat = fbm2D(worldX * 0.00017 - 34.7, worldZ * 0.00017 + 19.2, 2);
-  const moisture = fbm2D(worldX * 0.00019 + 47.9, worldZ * 0.00019 - 28.6, 2);
+  const moisture = valueNoise2D(worldX * 0.00019 + 47.9, worldZ * 0.00019 - 28.6);
   const urban = fbm2D(worldX * 0.0004 + 82.1, worldZ * 0.0004 + 53.4, 2);
 
   if (continental < 0.27) return 'ocean';
@@ -374,6 +379,52 @@ export function sampleInfiniteBiome(worldX: number, worldZ: number): InfiniteBio
  * 100% Continuous, C1-smooth planetary heightfield across ALL 24 biomes & 124 hero hubs!
  * Every adjacent chunk edge evaluates the exact same continuous function — ZERO 100m cliff walls or gaps!
  */
+/**
+ * Continuous geological fields shared by every chunk and by all terrain queries.
+ * The warped ridge field creates connected mountain belts; contour-based drainage
+ * cuts broad river valleys and smaller tributaries into the same height function.
+ * All inputs are absolute world coordinates, so chunk borders are deterministic.
+ */
+function sampleTectonicUplift(worldX: number, worldZ: number, continental: number): number {
+  const warpX = (valueNoise2D(worldX * 0.000115 + 31.7, worldZ * 0.000115 - 8.4) - 0.5) * 820;
+  const warpZ = (valueNoise2D(worldX * 0.000115 - 17.2, worldZ * 0.000115 + 42.1) - 0.5) * 820;
+  const wx = (worldX + warpX) * 0.00052 + 4.8;
+  const wz = (worldZ + warpZ) * 0.00052 - 12.6;
+  const broadRidge = 1 - Math.abs(valueNoise2D(wx, wz) * 2 - 1);
+  const fineRidge = 1 - Math.abs(valueNoise2D(wx * 2.7 + 3.1, wz * 2.7 - 6.4) * 2 - 1);
+  const belt = broadRidge * 0.72 + fineRidge * 0.28;
+  const crest = Math.pow(Math.max(0, belt - 0.34), 1.72);
+  const foothill = Math.pow(Math.max(0, belt - 0.22), 1.35);
+  const continentalMask = THREE.MathUtils.smoothstep(continental, 0.53, 0.76);
+  return (crest * 235 + foothill * 34) * continentalMask;
+}
+
+interface DrainageFieldSample {
+  network: number;
+  floodplain: number;
+  flow: number;
+}
+
+function sampleDrainageField(worldX: number, worldZ: number, moisture: number): DrainageFieldSample {
+  // Stable world-space channel field. Main channels follow the broad basin contours;
+  // a second, finer field cuts feeder channels into the same drainage corridors.
+  const basin = valueNoise2D(worldX * 0.00031 + 71.3, worldZ * 0.00031 - 29.1);
+  const tributary = valueNoise2D(worldX * 0.00083 - 16.8, worldZ * 0.00083 + 53.2);
+  const feeder = valueNoise2D(worldX * 0.00171 + 24.6, worldZ * 0.00171 - 61.8);
+  const mainChannel = Math.min(Math.abs(basin - 0.37), Math.abs(basin - 0.55), Math.abs(basin - 0.71));
+  const tributaryDistance = Math.min(Math.abs(tributary - 0.29), Math.abs(tributary - 0.52), Math.abs(tributary - 0.75));
+  const feederDistance = Math.abs(feeder - 0.5);
+  return composeWatershedNetwork(mainChannel, tributaryDistance, feederDistance, moisture);
+}
+
+function sampleDrainageIncision(worldX: number, worldZ: number, moisture: number): number {
+  const field = sampleDrainageField(worldX, worldZ, moisture);
+  // Higher-order channels cut deeper than weak feeder channels; floodplains
+  // broaden the valley floor without flattening the surrounding watershed.
+  const incision = (3.2 + moisture * 15.8) * field.flow;
+  return incision + field.floodplain * (1.2 + moisture * 2.4);
+}
+
 export function sampleInfiniteGroundHeight(worldX: number, worldZ: number): number {
   // 1. Base continuous procedural Earth topography (multi-octave ridged mountains + rolling valleys + atolls)
   const continental = fbm2D(worldX * 0.0002 + 11.3, worldZ * 0.0002 - 7.1, 3);
@@ -390,6 +441,9 @@ export function sampleInfiniteGroundHeight(worldX: number, worldZ: number): numb
   const mtnWeight = THREE.MathUtils.smoothstep(continental, 0.65, 0.79);
   const ridgeNoise = ridgedFbm2D(worldX * 0.00085 + 5, worldZ * 0.00085 - 9, 4);
   const ridgeH = Math.pow(Math.max(0, ridgeNoise - 0.18), 1.55) * 285;
+  const moisture = fbm2D(worldX * 0.00019 + 47.9, worldZ * 0.00019 - 28.6, 2);
+  const tectonicUplift = sampleTectonicUplift(worldX, worldZ, continental);
+  const drainageIncision = sampleDrainageIncision(worldX, worldZ, moisture);
 
   // Urban valleys gently flatten toward 2.2m dry elevation so procedural suburbs/megacities never sit below water
   const urbanFlat =
@@ -401,9 +455,12 @@ export function sampleInfiniteGroundHeight(worldX: number, worldZ: number): numb
 
   let h = THREE.MathUtils.lerp(
     oceanBase,
-    1.8 + roll * 26 + ridgeH * mtnWeight - tundraDepress,
+    1.8 + roll * 26 + ridgeH * mtnWeight + tectonicUplift - tundraDepress,
     landMask
   );
+  // Fluvial erosion is strongest in moist, elevated terrain and fades naturally across dry basins.
+  const drainageWeight = landMask * (1 - urbanFlat) * THREE.MathUtils.smoothstep(continental, 0.31, 0.48);
+  h -= drainageIncision * drainageWeight;
   h = THREE.MathUtils.lerp(h, 2.2, urbanFlat * 0.92);
 
   // 2. Smoothly blend each hero region's signature terrain over a generous 650m transition skirt!
@@ -508,6 +565,8 @@ export function createInfiniteWorld(
 ): InfiniteWorldHandle {
   const group = new THREE.Group();
   group.name = 'InfiniteProceduralWorld';
+  // The active prebuilt city controls a density fade in the streamed fringe, so the two city systems overlap visually rather than ending at a hard radius.
+  let activeHubBlendOrigin: [number, number] | null = null;
 
   const archetypes = createImperfectBuildingArchetypes();
   const organicTrees = createOrganicTreeGeometries();
@@ -569,6 +628,15 @@ export function createInfiniteWorld(
       }),
       { puddleBias: 0.1, allowSnow: false }
     ),
+    riverWater: new THREE.MeshStandardMaterial({
+      color: '#397f9a',
+      roughness: 0.2,
+      metalness: 0.04,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
     lavaGlow: new THREE.MeshStandardMaterial({
       color: '#ff5722',
       emissive: '#ff4500',
@@ -636,16 +704,23 @@ export function createInfiniteWorld(
     sandstoneBldg: makeUrban('#d4be98', 0.18, textures.sandstone),
     stuccoBldg: makeUrban('#dfd8ce', 0.16, textures.stuccoWall),
     barnWood: new THREE.MeshStandardMaterial({ map: textures.brick, normalMap: textures.brickNormal, normalScale: new THREE.Vector2(0.28, 0.28), color: '#9c362c', roughness: 0.86 }),
-    roofMetal: new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#64748b', roughness: 0.42, metalness: 0.68 }),
+    roofMetal: new THREE.MeshStandardMaterial({
+      map: textures.corrugatedMetal,
+      normalMap: textures.corrugatedMetalNormal,
+      normalScale: new THREE.Vector2(0.32, 0.32),
+      color: '#64748b',
+      roughness: 0.42,
+      metalness: 0.68,
+    }),
     hay: new THREE.MeshStandardMaterial({ map: textures.hay, roughness: 0.94 }),
     trunk: new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.42, 0.42), color: '#7a5944', roughness: 0.96 }),
     foliage: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#4c8e45', roughness: 0.94 }),
     jungleFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#2b7d40', roughness: 0.94 }),
     acaciaFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#829c46', roughness: 0.95 }),
-    pine: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#336d45', roughness: 0.88 }),
-    cherryBlossomFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#f9a8d4', roughness: 0.84 }),
-    redwoodFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#245836', roughness: 0.86 }),
-    cypressFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#5c7a3e', roughness: 0.86 }),
+    pine: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: getProceduralNormalMap(textures.foliage), normalScale: new THREE.Vector2(0.18, 0.18), color: '#336d45', roughness: 0.88 }),
+    cherryBlossomFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: getProceduralNormalMap(textures.foliage), normalScale: new THREE.Vector2(0.18, 0.18), color: '#f9a8d4', roughness: 0.84 }),
+    redwoodFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: getProceduralNormalMap(textures.foliage), normalScale: new THREE.Vector2(0.18, 0.18), color: '#245836', roughness: 0.86 }),
+    cypressFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: getProceduralNormalMap(textures.foliage), normalScale: new THREE.Vector2(0.18, 0.18), color: '#5c7a3e', roughness: 0.86 }),
     willowFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#5fa348', roughness: 0.85 }),
     fernFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#3b823e', roughness: 0.86 }),
     cactusFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#3d7844', roughness: 0.84 }),
@@ -699,7 +774,14 @@ export function createInfiniteWorld(
     }),
     { puddleBias: 0.25 }
   );
-  const guardrailMat = new THREE.MeshStandardMaterial({ map: textures.metal, color: '#b4bcc8', roughness: 0.55, metalness: 0.52 });
+  const guardrailMat = new THREE.MeshStandardMaterial({
+    map: textures.metal,
+    normalMap: textures.metalNormal,
+    normalScale: new THREE.Vector2(0.2, 0.2),
+    color: '#b4bcc8',
+    roughness: 0.55,
+    metalness: 0.52,
+  });
   const beachSandMat = new THREE.MeshStandardMaterial({ map: textures.sand, normalMap: textures.sandNormal, normalScale: new THREE.Vector2(0.2, 0.2), color: '#ecd5a4', roughness: 0.92 });
   const beachUmbMat = new THREE.MeshStandardMaterial({ color: '#0ea5e9', roughness: 0.72 });
 
@@ -764,6 +846,7 @@ export function createInfiniteWorld(
     const skirtW = isUrban ? halfW + 0.72 : halfW + 2.4;
     const postPositions: Array<{ x: number; y: number; z: number }> = [];
     const pierPositions: Array<{ x: number; yTop: number; z: number }> = [];
+    const laneDashSpecs: Array<{ x: number; y: number; z: number; yaw: number }> = [];
     let validRunVerts = 0;
     let prevDeckY = 0;
 
@@ -868,6 +951,17 @@ export function createInfiniteWorld(
       }
       validRunVerts++;
 
+      // Dashed centre markings follow the same curved centreline and deck elevation
+      // as the road mesh, so markings remain aligned across streamed chunk boundaries.
+      if (width >= 7.5) {
+        laneDashSpecs.push({
+          x: cxWorld,
+          y: hDeckCenter + 0.105,
+          z: czWorld,
+          yaw: Math.atan2(tx, tz),
+        });
+      }
+
       if ((isMountainPath || isBridgeSpan) && s % 2 === 0) {
         postPositions.push(
           { x: lx - perpX * 0.45, y: yL, z: lz - perpZ * 0.45 },
@@ -890,6 +984,22 @@ export function createInfiniteWorld(
       const mesh = new THREE.Mesh(geo, isMountainPath ? mountainRoadMat : wildHighwayMat);
       mesh.receiveShadow = true;
       cg.add(mesh);
+
+      if (laneDashSpecs.length > 0) {
+        const dashGeo = new THREE.BoxGeometry(0.22, 0.035, 4.2);
+        disposableGeos.push(dashGeo);
+        const dashes = new THREE.InstancedMesh(dashGeo, sharedMats.crosswalk, laneDashSpecs.length);
+        laneDashSpecs.forEach((mark, index) => {
+          dummy.position.set(mark.x, mark.y, mark.z);
+          dummy.rotation.set(0, mark.yaw, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          dashes.setMatrixAt(index, dummy.matrix);
+        });
+        dashes.instanceMatrix.needsUpdate = true;
+        dashes.computeBoundingSphere();
+        cg.add(dashes);
+      }
 
       const sGeo = new THREE.BufferGeometry();
       sGeo.setAttribute('position', new THREE.Float32BufferAttribute(skirtPos, 3));
@@ -934,6 +1044,131 @@ export function createInfiniteWorld(
   };
 
   const chunks = new Map<string, StreamedChunk>();
+  const cityRoadConnectorGroup = new THREE.Group();
+  cityRoadConnectorGroup.name = 'PrebuiltToProceduralRoadConnectors';
+  group.add(cityRoadConnectorGroup);
+  let roadConnectorHubKey = '';
+
+  const rebuildCityRoadConnectors = (origin: [number, number] | null, roads: RoadLaneSpec[]): void => {
+    for (const child of [...cityRoadConnectorGroup.children]) {
+      cityRoadConnectorGroup.remove(child);
+      const mesh = child as THREE.Mesh;
+      if (mesh.geometry) mesh.geometry.dispose();
+    }
+    if (!origin || roads.length === 0) return;
+
+    const seenEndpoints = new Set<string>();
+    const roadWidth = 8.8;
+    for (const road of roads) {
+      const endpoints: Array<{ x: number; z: number; outX: number; outZ: number }> = road.axis === 'x'
+        ? [
+            { x: road.min, z: road.center, outX: -1, outZ: 0 },
+            { x: road.max, z: road.center, outX: 1, outZ: 0 },
+          ]
+        : [
+            { x: road.center, z: road.min, outX: 0, outZ: -1 },
+            { x: road.center, z: road.max, outX: 0, outZ: 1 },
+          ];
+
+      for (const endpoint of endpoints) {
+        const startX = origin[0] + endpoint.x;
+        const startZ = origin[1] + endpoint.z;
+        const startRadius = Math.hypot(startX - origin[0], startZ - origin[1]);
+        if (startRadius < 820 || startRadius > 1420) continue;
+        const endpointKey = `${Math.round(startX / 5)},${Math.round(startZ / 5)}`;
+        if (seenEndpoints.has(endpointKey)) continue;
+        seenEndpoints.add(endpointKey);
+
+        let target: { x: number; z: number; axis: 'x' | 'z'; corridorIdx: number } | null = null;
+        let bestDistanceSq = Number.POSITIVE_INFINITY;
+        const baseX = Math.round(startX / (CHUNK_SIZE * 2)) * 2;
+        const baseZ = Math.round(startZ / (CHUNK_SIZE * 2)) * 2;
+        for (let offset = -4; offset <= 4; offset += 2) {
+          const xCorridor = baseX + offset;
+          const xRoad = xCorridor * CHUNK_SIZE + getGlobalCorridorOffset(startZ, xCorridor);
+          const xTargetRadius = Math.hypot(xRoad - origin[0], startZ - origin[1]);
+          if (xTargetRadius > HERO_CITY_CORE_RADIUS + 55 && xTargetRadius < HERO_CITY_CORE_RADIUS + 1050) {
+            const dx = xRoad - startX;
+            const dz = 0;
+            const d2 = dx * dx + dz * dz;
+            if (d2 < bestDistanceSq) {
+              bestDistanceSq = d2;
+              target = { x: xRoad, z: startZ, axis: 'z', corridorIdx: xCorridor };
+            }
+          }
+
+          const zCorridor = baseZ + offset;
+          const zRoad = zCorridor * CHUNK_SIZE + getGlobalCorridorOffset(startX, zCorridor);
+          const zTargetRadius = Math.hypot(startX - origin[0], zRoad - origin[1]);
+          if (zTargetRadius > HERO_CITY_CORE_RADIUS + 55 && zTargetRadius < HERO_CITY_CORE_RADIUS + 1050) {
+            const dx = 0;
+            const dz = zRoad - startZ;
+            const d2 = dx * dx + dz * dz;
+            if (d2 < bestDistanceSq) {
+              bestDistanceSq = d2;
+              target = { x: startX, z: zRoad, axis: 'x', corridorIdx: zCorridor };
+            }
+          }
+        }
+        if (!target || bestDistanceSq < 65 * 65 || bestDistanceSq > 1050 * 1050) continue;
+        if (sampleInfiniteBiome(target.x, target.z) === 'ocean' || sampleInfiniteGroundHeight(target.x, target.z) < -1.25) continue;
+
+        const start = new THREE.Vector3(startX, sampleInfiniteGroundHeight(startX, startZ) + 0.34, startZ);
+        const targetAlong = target.axis === 'z' ? target.z : target.x;
+        const end = new THREE.Vector3(
+          target.x,
+          sampleRoadDeckHeight(target.x, target.z, targetAlong, target.corridorIdx),
+          target.z
+        );
+        const dx = end.x - start.x;
+        const dz = end.z - start.z;
+        const distance = Math.hypot(dx, dz);
+        const outLength = Math.min(190, distance * 0.38);
+        const control1 = start.clone().add(new THREE.Vector3(endpoint.outX * outLength, 0, endpoint.outZ * outLength));
+        const targetDirection = target.axis === 'x'
+          ? new THREE.Vector3(Math.sign(dx) || 1, 0, 0)
+          : new THREE.Vector3(0, 0, Math.sign(dz) || 1);
+        const control2 = end.clone().addScaledVector(targetDirection, -Math.min(150, distance * 0.3));
+        const curve = new THREE.CubicBezierCurve3(start, control1, control2, end);
+        const points = curve.getPoints(Math.max(18, Math.ceil(distance / 18)));
+        const positions: number[] = [];
+        const uvs: number[] = [];
+        const indices: number[] = [];
+        for (let i = 0; i < points.length; i++) {
+          const point = points[i];
+          const tangent = curve.getTangent(i / (points.length - 1)).normalize();
+          const perpX = -tangent.z;
+          const perpZ = tangent.x;
+          const leftX = point.x + perpX * roadWidth * 0.5;
+          const leftZ = point.z + perpZ * roadWidth * 0.5;
+          const rightX = point.x - perpX * roadWidth * 0.5;
+          const rightZ = point.z - perpZ * roadWidth * 0.5;
+          const leftY = sampleInfiniteGroundHeight(leftX, leftZ) + 0.38;
+          const rightY = sampleInfiniteGroundHeight(rightX, rightZ) + 0.38;
+          positions.push(leftX, leftY, leftZ, rightX, rightY, rightZ);
+          const v = i * distance / Math.max(1, points.length - 1) / 18;
+          uvs.push(0, v, 1, v);
+          if (i > 0) {
+            const a = (i - 1) * 2;
+            const b = a + 1;
+            const c = i * 2;
+            const d = c + 1;
+            indices.push(a, c, b, b, c, d);
+          }
+        }
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+        geometry.setIndex(indices);
+        geometry.computeVertexNormals();
+        geometry.computeBoundingSphere();
+        const connector = new THREE.Mesh(geometry, sharedMats.asphalt);
+        connector.name = 'CityToGlobalRoadConnector';
+        connector.receiveShadow = true;
+        cityRoadConnectorGroup.add(connector);
+      }
+    }
+  };
   const dummy = new THREE.Object3D();
   const col = new THREE.Color();
 
@@ -1081,7 +1316,7 @@ export function createInfiniteWorld(
     }
   };
 
-  const sampleSeamlessTerrainColor = (gx: number, gz: number, y: number, out: THREE.Color) => {
+  const sampleSeamlessTerrainColor = (gx: number, gz: number, y: number, slope: number, out: THREE.Color) => {
     const bCenter = sampleInfiniteBiome(gx, gz);
     const micro = fbm2D(gx * 0.0085 + 13.7, gz * 0.0085 - 8.2);
     const fine = fbm2D(gx * 0.032 - 5.1, gz * 0.032 + 19.4);
@@ -1107,6 +1342,60 @@ export function createInfiniteWorld(
       out.setRGB(accR / 6.0, accG / 6.0, accB / 6.0);
     }
 
+    // Geological surface strata: exposed rock on steep/high terrain, mineral bands in arid
+    // badlands, and damp alluvial sediment around the generated drainage network.
+    const rockField = 1 - Math.abs(valueNoise2D(gx * 0.00105 + 22.4, gz * 0.00105 - 41.8) * 2 - 1);
+    const mineralField = valueNoise2D(gx * 0.0031 - 9.2, gz * 0.0031 + 17.6);
+    const elevationExposure = THREE.MathUtils.smoothstep(y, 42, 138);
+    const ridgeExposure = THREE.MathUtils.smoothstep(rockField, 0.54, 0.84);
+    const dryRock = THREE.MathUtils.clamp(elevationExposure * 0.62 + ridgeExposure * 0.48, 0, 0.82);
+    if (bCenter === 'mountains' || bCenter === 'alpine-meadow' || bCenter === 'fjord' || bCenter === 'badlands-mesa' || bCenter === 'canyon') {
+      const rockTint = bCenter === 'canyon' || bCenter === 'badlands-mesa'
+        ? _tmpColB.set('#98745a')
+        : _tmpColB.set('#777b7b');
+      out.lerp(rockTint, dryRock * (bCenter === 'canyon' || bCenter === 'badlands-mesa' ? 0.48 : 0.58));
+      out.offsetHSL((mineralField - 0.5) * 0.018, 0, (rockField - 0.5) * 0.12);
+    }
+    const alluvial = (1 - THREE.MathUtils.smoothstep(Math.abs(y - 1.4), 0.4, 5.5)) * THREE.MathUtils.smoothstep(micro, 0.38, 0.68);
+    if (bCenter !== 'megacity' && bCenter !== 'suburbs' && bCenter !== 'farmland') {
+      out.lerp(_tmpColB.set('#9a8969'), alluvial * 0.16);
+    }
+
+    // Exposed bedrock follows actual mesh slope, not just arbitrary height bands.
+    // Satellite imagery shows bare rock on ridges and shaded slopes cutting through vegetation.
+    const steepness = THREE.MathUtils.clamp(slope, 0, 1);
+    const slopeExposure = THREE.MathUtils.smoothstep(steepness, 0.16, 0.62) *
+      THREE.MathUtils.smoothstep(y, 8, 48);
+    if (slopeExposure > 0.015) {
+      const exposedRock = bCenter === 'canyon' || bCenter === 'badlands-mesa'
+        ? _tmpColB.set('#8b624c')
+        : bCenter === 'volcanic'
+          ? _tmpColB.set('#39383a')
+          : _tmpColB.set('#777a78');
+      out.lerp(exposedRock, slopeExposure * (bCenter === 'mountains' || bCenter === 'fjord' ? 0.62 : 0.34));
+    }
+
+    // Moisture and drainage leave darker, richer soil along river corridors and in low basins.
+    const localMoisture = fbm2D(gx * 0.00019 + 47.9, gz * 0.00019 - 28.6, 2);
+    const drainage = sampleDrainageField(gx, gz, localMoisture);
+    const wetBank = THREE.MathUtils.smoothstep(localMoisture, 0.42, 0.78) *
+      THREE.MathUtils.smoothstep(drainage.network, 0.36, 0.82);
+    if (bCenter === 'forest' || bCenter === 'rainforest' || bCenter === 'redwood-forest' ||
+        bCenter === 'cloud-forest' || bCenter === 'wetlands' || bCenter === 'mangrove') {
+      out.lerp(_tmpColB.set('#304d37'), wetBank * 0.16);
+    } else if (bCenter === 'farmland' || bCenter === 'savanna' || bCenter === 'steppe') {
+      out.lerp(_tmpColB.set('#66583b'), wetBank * 0.12);
+    }
+
+    // Wind-shaped mineral bands break up uniform desert colour without stamping a grid.
+    if (bCenter === 'desert' || bCenter === 'salt-flat' || bCenter === 'badlands-mesa' || bCenter === 'steppe') {
+      const windWarp = valueNoise2D(gx * 0.00042 + 18.3, gz * 0.00042 - 27.1);
+      const duneBand = Math.sin((gx * 0.00125 + windWarp * 2.4) * 6.283 + gz * 0.00021);
+      const mineral = valueNoise2D(gx * 0.0028 - 9.7, gz * 0.0028 + 31.4);
+      out.lerp(_tmpColB.set(bCenter === 'salt-flat' ? '#c6bfae' : '#b58b58'),
+        THREE.MathUtils.clamp((duneBand * 0.5 + 0.5) * 0.10 + (mineral - 0.5) * 0.12, 0, 0.18));
+    }
+
     // True coastal beach sand ONLY right at ocean shoreline (y < 0.55m, NEVER over dry inland plains or farmland!)
     if (y < 0.55 && bCenter !== 'megacity' && bCenter !== 'tundra' && bCenter !== 'farmland' && bCenter !== 'suburbs') {
       const sandT = THREE.MathUtils.clamp((0.55 - y) / 1.45, 0, 1);
@@ -1123,13 +1412,14 @@ export function createInfiniteWorld(
     wx0: number,
     wz0: number,
     segs: number,
-    biome: InfiniteBiomeKind
-  ): { mesh: THREE.Mesh; geo: THREE.PlaneGeometry } {
-    // A consistent 28x28 grid keeps adjacent biome edges aligned and trims
-    // vertex work versus the old forced 32-42 segment meshes. Fine surface detail
-    // now comes from the PBR normal maps rather than extra terrain triangles.
-    void segs; // Retained in the signature so biome call sites stay self-documenting.
-    const denseSegs = 28;
+    biome: InfiniteBiomeKind,
+    detailScale = 1
+  ): { mesh: THREE.Mesh; geo: THREE.BufferGeometry } {
+    // Three geometry tiers: close terrain gets silhouette detail; medium/far
+    // chunks trade triangles for normal-map detail. Edge skirts hide T-junctions
+    // between adjacent tiers without forcing every streamed chunk to max density.
+    const densityFactor = detailScale >= 0.9 ? 0.86 : detailScale >= 0.7 ? 0.64 : 0.43;
+    const denseSegs = THREE.MathUtils.clamp(Math.round(segs * densityFactor), 14, 36);
     const geo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, denseSegs, denseSegs);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position as THREE.BufferAttribute;
@@ -1137,28 +1427,177 @@ export function createInfiniteWorld(
     const colors = new Float32Array(pos.count * 3);
 
     for (let i = 0; i < pos.count; i++) {
-      const lx = pos.getX(i);
-      const lz = pos.getZ(i);
-      const gx = wx0 + lx;
-      const gz = wz0 + lz;
+      const gx = wx0 + pos.getX(i);
+      const gz = wz0 + pos.getZ(i);
       const y = sampleInfiniteGroundHeight(gx, gz);
       pos.setY(i, y);
       // Continuous world-space UVs so texture never shows seams between chunks!
       uv.setXY(i, gx / 42.0, gz / 42.0);
+    }
 
-      sampleSeamlessTerrainColor(gx, gz, y, col);
+    // Derive slope from the generated heightfield itself. The same normals drive
+    // lighting and the exposed-rock colour pass, keeping terrain materials coherent.
+    geo.computeVertexNormals();
+    const terrainNormals = geo.attributes.normal as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const gx = wx0 + pos.getX(i);
+      const gz = wz0 + pos.getZ(i);
+      const y = pos.getY(i);
+      const slope = 1 - THREE.MathUtils.clamp(terrainNormals.getY(i), 0, 1);
+      sampleSeamlessTerrainColor(gx, gz, y, slope, col);
       colors[i * 3] = col.r;
       colors[i * 3 + 1] = col.g;
       colors[i * 3 + 2] = col.b;
     }
 
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+    // Add downward skirts around all four chunk edges. They overlap lower LOD
+    // neighbours, preventing horizon cracks while retaining independently sized grids.
+    const baseIndex = geo.index ? Array.from(geo.index.array as ArrayLike<number>) : [];
+    const positionData = Array.from((geo.attributes.position as THREE.BufferAttribute).array as ArrayLike<number>);
+    const colorData = Array.from(colors);
+    const uvData = Array.from((geo.attributes.uv as THREE.BufferAttribute).array as ArrayLike<number>);
+    const skirtIndices: number[] = [];
+    const edgeEpsilon = 0.01;
+    const edges: Array<{ side: 'x' | 'z'; value: number; reverse: boolean }> = [
+      { side: 'z', value: -CHUNK_SIZE * 0.5, reverse: false },
+      { side: 'z', value: CHUNK_SIZE * 0.5, reverse: true },
+      { side: 'x', value: -CHUNK_SIZE * 0.5, reverse: true },
+      { side: 'x', value: CHUNK_SIZE * 0.5, reverse: false },
+    ];
+    const skirtDepth = biome === 'ocean' ? 36 : 22;
+    for (const edge of edges) {
+      const points: Array<{ index: number; along: number }> = [];
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const z = pos.getZ(i);
+        const edgeCoord = edge.side === 'x' ? x : z;
+        if (Math.abs(edgeCoord - edge.value) <= edgeEpsilon) {
+          points.push({ index: i, along: edge.side === 'x' ? z : x });
+        }
+      }
+      points.sort((a, b) => edge.reverse ? b.along - a.along : a.along - b.along);
+      const topIndices: number[] = [];
+      const bottomIndices: number[] = [];
+      for (const point of points) {
+        const i = point.index;
+        const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+        const c = i * 3;
+        const top = positionData.length / 3;
+        positionData.push(x, y, z, x, y - skirtDepth, z);
+        const shade = 0.72;
+        colorData.push(colors[c], colors[c + 1], colors[c + 2], colors[c] * shade, colors[c + 1] * shade, colors[c + 2] * shade);
+        uvData.push(uv.getX(i), uv.getY(i), uv.getX(i), uv.getY(i) + skirtDepth / 42);
+        topIndices.push(top);
+        bottomIndices.push(top + 1);
+      }
+      for (let i = 0; i < topIndices.length - 1; i++) {
+        const a = topIndices[i], b = topIndices[i + 1], c = bottomIndices[i], d = bottomIndices[i + 1];
+        skirtIndices.push(a, b, c, b, d, c);
+      }
+    }
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positionData, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colorData, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvData, 2));
+    // skirt indices were authored against the already-appended vertex array.
+    geo.setIndex([...baseIndex, ...skirtIndices]);
     geo.computeVertexNormals();
+    geo.computeBoundingBox();
+    geo.computeBoundingSphere();
 
     const mat = biome === 'ocean' ? sharedMats.oceanFloor : sharedMats.seamlessTerrain;
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.set(wx0, 0, wz0);
     mesh.receiveShadow = true;
+    return { mesh, geo };
+  }
+
+  function buildRiverSurfaceMesh(
+    wx0: number,
+    wz0: number,
+    biome: InfiniteBiomeKind
+  ): { mesh: THREE.Mesh; geo: THREE.BufferGeometry } | null {
+    if (biome === 'desert' || biome === 'salt-flat' || biome === 'ocean' || biome === 'coral-atoll') return null;
+
+    // A coarse, world-anchored drainage overlay keeps water aligned across chunk borders.
+    // Cell-centre classification avoids emitting thousands of tiny isolated water particles.
+    const divisions = 40;
+    const step = CHUNK_SIZE / divisions;
+    const cellHeights = new Float32Array(divisions * divisions);
+    const active = new Uint8Array(divisions * divisions);
+    let activeCount = 0;
+
+    for (let z = 0; z < divisions; z++) {
+      for (let x = 0; x < divisions; x++) {
+        const worldX = wx0 - CHUNK_SIZE * 0.5 + (x + 0.5) * step;
+        const worldZ = wz0 - CHUNK_SIZE * 0.5 + (z + 0.5) * step;
+        const moisture = fbm2D(worldX * 0.00019 + 47.9, worldZ * 0.00019 - 28.6, 2);
+        if (moisture < 0.24) continue;
+        const field = sampleDrainageField(worldX, worldZ, moisture);
+        if (field.network < 0.34) continue;
+        const bedHeight = sampleInfiniteGroundHeight(worldX, worldZ);
+        if (bedHeight < 1.25) continue;
+        const index = z * divisions + x;
+        active[index] = 1;
+        cellHeights[index] = bedHeight + 0.72;
+        activeCount++;
+      }
+    }
+
+    if (activeCount < 3) return null;
+
+    const vertexCount = (divisions + 1) * (divisions + 1);
+    const positions = new Float32Array(vertexCount * 3);
+    const uvs = new Float32Array(vertexCount * 2);
+    const sums = new Float32Array(vertexCount);
+    const counts = new Uint8Array(vertexCount);
+    const indices: number[] = [];
+    const vertexIndex = (x: number, z: number) => z * (divisions + 1) + x;
+
+    // Average adjacent channel samples at shared corners so neighbouring cells form one ribbon.
+    for (let z = 0; z < divisions; z++) {
+      for (let x = 0; x < divisions; x++) {
+        const cell = z * divisions + x;
+        if (!active[cell]) continue;
+        const y = cellHeights[cell];
+        for (const [vx, vz] of [[x, z], [x + 1, z], [x, z + 1], [x + 1, z + 1]] as const) {
+          const vi = vertexIndex(vx, vz);
+          sums[vi] += y;
+          counts[vi]++;
+        }
+        const a = vertexIndex(x, z);
+        const b = vertexIndex(x + 1, z);
+        const c = vertexIndex(x, z + 1);
+        const d = vertexIndex(x + 1, z + 1);
+        // Up-facing winding in Three.js Y-up coordinates.
+        indices.push(a, c, b, b, c, d);
+      }
+    }
+
+    for (let z = 0; z <= divisions; z++) {
+      for (let x = 0; x <= divisions; x++) {
+        const vi = vertexIndex(x, z);
+        const px = -CHUNK_SIZE * 0.5 + x * step;
+        const pz = -CHUNK_SIZE * 0.5 + z * step;
+        positions[vi * 3] = px;
+        positions[vi * 3 + 1] = counts[vi] ? sums[vi] / counts[vi] : 0;
+        positions[vi * 3 + 2] = pz;
+        uvs[vi * 2] = px / 18;
+        uvs[vi * 2 + 1] = pz / 18;
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+    const mesh = new THREE.Mesh(geo, sharedMats.riverWater);
+    mesh.position.set(wx0, 0, wz0);
+    mesh.renderOrder = 2;
+    mesh.frustumCulled = true;
     return { mesh, geo };
   }
 
@@ -1231,21 +1670,28 @@ export function createInfiniteWorld(
   const lampPoleMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.52, metalness: 0.68 });
   const lampGlowMat = new THREE.MeshBasicMaterial({ color: '#fef08a' });
   const hydrantMat = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.48, metalness: 0.22 });
-  const benchMat = new THREE.MeshStandardMaterial({ map: textures.bark, color: '#8d6442', roughness: 0.86 });
-  const waterTowerMat = new THREE.MeshStandardMaterial({ map: textures.bark, color: '#9c7856', roughness: 0.88 });
+  const benchMat = new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: getProceduralNormalMap(textures.bark), normalScale: new THREE.Vector2(0.22, 0.22), color: '#8d6442', roughness: 0.86 });
+  const waterTowerMat = new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: getProceduralNormalMap(textures.bark), normalScale: new THREE.Vector2(0.22, 0.22), color: '#9c7856', roughness: 0.88 });
   const awningMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.82 });
   const neonSignMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
   const pedBodyMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.84 });
   const pedHeadMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.82 });
-  const bambooHutMat = new THREE.MeshStandardMaterial({ map: textures.hay, color: '#c4a66a', roughness: 0.92 });
-  const timberCabinMat = new THREE.MeshStandardMaterial({ map: textures.bark, color: '#875c3c', roughness: 0.9 });
-  const geothermalOutpostMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#475569', roughness: 0.62, metalness: 0.45 });
+  const bambooHutMat = new THREE.MeshStandardMaterial({ map: textures.hay, normalMap: getProceduralNormalMap(textures.hay), normalScale: new THREE.Vector2(0.2, 0.2), color: '#c4a66a', roughness: 0.92 });
+  const timberCabinMat = new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: getProceduralNormalMap(textures.bark), normalScale: new THREE.Vector2(0.24, 0.24), color: '#875c3c', roughness: 0.9 });
+  const geothermalOutpostMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, normalMap: textures.corrugatedMetalNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#475569', roughness: 0.62, metalness: 0.45 });
 
   function buildChunk(cx: number, cz: number, detailScale = 1): StreamedChunk {
     const key = `${cx},${cz}`;
     const wx0 = cx * CHUNK_SIZE;
     const wz0 = cz * CHUNK_SIZE;
     const biome = sampleInfiniteBiome(wx0, wz0);
+    const hubDistance = activeHubBlendOrigin
+      ? Math.hypot(wx0 + CHUNK_SIZE * 0.5 - activeHubBlendOrigin[0], wz0 + CHUNK_SIZE * 0.5 - activeHubBlendOrigin[1])
+      : Number.POSITIVE_INFINITY;
+    // Prebuilt districts taper into the streamed city over a kilometre instead of meeting it as a hard procedural seam.
+    const hubTransitionWeight = activeHubBlendOrigin
+      ? 1 - THREE.MathUtils.smoothstep(hubDistance, HERO_CITY_CORE_RADIUS, HERO_CITY_CORE_RADIUS + 1000)
+      : 1;
     const rand = chunkRand(cx, cz, 19);
     const cg = new THREE.Group();
     const disposableGeos: THREE.BufferGeometry[] = [];
@@ -1271,9 +1717,14 @@ export function createInfiniteWorld(
     ) {
       const segs =
         biome === 'canyon' || biome === 'badlands-mesa' || biome === 'mountains' || biome === 'volcanic' ? 42 : 34;
-      const { mesh, geo } = buildHeightfieldMesh(wx0, wz0, segs, biome);
+      const { mesh, geo } = buildHeightfieldMesh(wx0, wz0, segs, biome, detailScale);
       disposableGeos.push(geo);
       cg.add(mesh);
+      const riverSurface = buildRiverSurfaceMesh(wx0, wz0, biome);
+      if (riverSurface) {
+        disposableGeos.push(riverSurface.geo);
+        cg.add(riverSurface.mesh);
+      }
       worldDetails.addGroundDetails(cg, { x: wx0, z: wz0, seed: chunkSeedBase + 1409, biome, size: CHUNK_SIZE, sampleHeight: sampleInfiniteGroundHeight, isClear: (x, z) => !isNearGlobalHighway(x, z, 12) });
 
       // LARGE DENSE TREE & JUNGLE CLUSTERS across all forested & highland biomes (90fps InstancedMesh!)
@@ -2055,7 +2506,7 @@ export function createInfiniteWorld(
       }
     } else {
       // 'suburbs' or 'megacity' — Continuous stitched terrain mesh + crisp streets + enterable houses/offices!
-      const isMega = biome === 'megacity';
+      const isMega = biome === 'megacity' && hubTransitionWeight > 0.32;
       const { mesh: terrainMesh, geo: terrainGeo } = buildHeightfieldMesh(wx0, wz0, 14, biome);
       disposableGeos.push(terrainGeo);
       cg.add(terrainMesh);
@@ -2150,7 +2601,8 @@ export function createInfiniteWorld(
         }
       }
 
-      const bldgTarget = Math.max(8, Math.round((isMega ? 24 : 20) * detailScale));
+      const targetBuildings = biome === 'megacity' ? THREE.MathUtils.lerp(20, 24, hubTransitionWeight) : 20;
+      const bldgTarget = Math.max(1, Math.round(targetBuildings * detailScale * hubTransitionWeight));
       const styleSeed = Math.abs((cx * 73856093) ^ (cz * 19349663));
       const towerStyles = [
         archetypes.chamferedTower,
@@ -2164,7 +2616,10 @@ export function createInfiniteWorld(
         archetypes.terracedMidrise,
         archetypes.sawtoothWarehouse,
       ];
-      const shaftGeo = isMega
+      // Mix tower and neighbourhood silhouettes probabilistically across the fringe instead of switching archetype sets at one distance.
+      const towerStyleBlend = biome === 'megacity' ? hubTransitionWeight : 0;
+      const useTowerStyle = rand() < towerStyleBlend;
+      const shaftGeo = useTowerStyle
         ? towerStyles[styleSeed % towerStyles.length]
         : neighborhoodStyles[styleSeed % neighborhoodStyles.length];
       const podiumInst = new THREE.InstancedMesh(archetypes.weatheredPodium, sharedMats.podium, bldgTarget);
@@ -2219,7 +2674,13 @@ export function createInfiniteWorld(
             const maxCornerY = Math.max(gy, c1, c2, c3, c4);
             if (minCornerY < 1.6 || maxCornerY - minCornerY > 3.2) continue;
 
-            const rawH = isMega ? 34 + rand() * 135 : 9 + rand() * 21;
+            const suburbanHeight = 9 + rand() * 21;
+            const towerHeight = 34 + rand() * 135;
+            const rawH = THREE.MathUtils.lerp(
+              suburbanHeight,
+              towerHeight,
+              biome === 'megacity' ? hubTransitionWeight : 0
+            );
             const env = computeStructuralEnvelope({
               rawWidth: 14 + rand() * 12,
               rawDepth: 14 + rand() * 12,
@@ -2744,7 +3205,7 @@ export function createInfiniteWorld(
 
       // Street & Park Trees in BOTH Suburbs (34) AND Megacity (18 NYC boulevard trees!)
       {
-        const tCount = isMega ? 18 : 34;
+        const tCount = Math.round(THREE.MathUtils.lerp(34, 18, biome === 'megacity' ? hubTransitionWeight : 0));
         const trunks = new THREE.InstancedMesh(organicTrees.trunk, sharedMats.trunk, tCount);
         const leaves = new THREE.InstancedMesh(organicTrees.broadCanopy, sharedMats.foliage, tCount);
         let tPlaced = 0;
@@ -2879,8 +3340,15 @@ export function createInfiniteWorld(
     worldX: number,
     worldZ: number,
     activeHubId: DestinationId | null,
-    activeHubOrigin: [number, number] | null
+    activeHubOrigin: [number, number] | null,
+    activeHubRoads: RoadLaneSpec[] = []
   ) => {
+    const isNaturalTerrainHub =
+      activeHubId === 'grand-canyon' ||
+      activeHubId === 'swiss-alps' ||
+      activeHubId === 'great-wall' ||
+      activeHubId === 'giza';
+    activeHubBlendOrigin = activeHubOrigin && !isNaturalTerrainHub ? activeHubOrigin : null;
     // Hide horizon guide threads within 2,400m so ZERO orange beams ever loom behind landmarks!
     for (const b of beaconEntries) {
       b.mesh.visible = Math.hypot(worldX - b.x, worldZ - b.z) > 2400;
@@ -2888,21 +3356,22 @@ export function createInfiniteWorld(
 
     const pcx = Math.round(worldX / CHUNK_SIZE);
     const pcz = Math.round(worldZ / CHUNK_SIZE);
-    const isNaturalTerrainHub =
-      activeHubId === 'grand-canyon' ||
-      activeHubId === 'swiss-alps' ||
-      activeHubId === 'great-wall' ||
-      activeHubId === 'giza';
     const hubKey =
       activeHubId && activeHubOrigin ? `${activeHubId}:${activeHubOrigin[0]},${activeHubOrigin[1]}` : 'none';
+    if (hubKey !== roadConnectorHubKey) {
+      rebuildCityRoadConnectors(activeHubOrigin, isNaturalTerrainHub ? [] : activeHubRoads);
+      roadConnectorHubKey = hubKey;
+    }
 
     const isInsideFlatUrbanHub = (cx: number, cz: number): boolean => {
       if (!activeHubOrigin || isNaturalTerrainHub) return false;
-      const dx = Math.abs(cx * CHUNK_SIZE - activeHubOrigin[0]);
-      const dz = Math.abs(cz * CHUNK_SIZE - activeHubOrigin[1]);
+      const chunkCenterX = (cx + 0.5) * CHUNK_SIZE;
+      const chunkCenterZ = (cz + 0.5) * CHUNK_SIZE;
+      const dx = Math.abs(chunkCenterX - activeHubOrigin[0]);
+      const dz = Math.abs(chunkCenterZ - activeHubOrigin[1]);
       // Test the nearest point of the chunk square against the round city footprint.
-      // This excludes chunks that actually overlap the prebuilt city, but keeps the
-      // diagonal countryside chunks alive instead of carving a giant square hole.
+      // Use the actual chunk centre; treating its lower-left corner as the centre
+      // accidentally suppresses an extra half-chunk of streamed countryside.
       const nearestX = Math.max(0, dx - CHUNK_SIZE * 0.5);
       const nearestZ = Math.max(0, dz - CHUNK_SIZE * 0.5);
       return nearestX * nearestX + nearestZ * nearestZ < HERO_CITY_CORE_RADIUS * HERO_CITY_CORE_RADIUS;
@@ -3170,6 +3639,11 @@ export function createInfiniteWorld(
       disposeChunk(ch);
     }
     chunks.clear();
+    cityRoadConnectorGroup.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (mesh.geometry) mesh.geometry.dispose();
+    });
+    cityRoadConnectorGroup.clear();
     archetypes.dispose();
     organicTrees.dispose();
     boulderGeo.dispose();

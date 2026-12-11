@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getCitySchedule } from './worldSystems';
 import type { CrowdMoodCounts, DestinationId } from '../types';
 import { type BridgeElevationProfile, evaluateBridgeElevation } from './architecture';
 import { safeMergeGeometries } from './organicGeometry';
@@ -300,8 +301,78 @@ export function buildSculptedChassisGeo(): THREE.BufferGeometry {
   const rightFender = new THREE.BoxGeometry(0.08, 0.34, 0.88);
   rightFender.translate(0.46, 0.38, 0);
 
-  const merged = safeMergeGeometries([body, frontLip, rearDiffuser, leftFender, rightFender]);
-  [body, frontLip, rearDiffuser, leftFender, rightFender].forEach((p) => p.dispose());
+  // Wheel-arch lips and rocker trim add readable body transitions around the wheel wells.
+  const details: THREE.BufferGeometry[] = [body, frontLip, rearDiffuser, leftFender, rightFender];
+  for (const side of [-1, 1]) {
+    for (const z of [-0.29, 0.29]) {
+      const arch = new THREE.TorusGeometry(0.255, 0.035, 6, 18, Math.PI);
+      arch.rotateZ(Math.PI);
+      arch.rotateY(Math.PI / 2);
+      arch.scale(1, 1.08, 1);
+      arch.translate(side * 0.475, 0.34, z);
+      details.push(arch);
+    }
+    const rocker = new THREE.BoxGeometry(0.075, 0.10, 0.58);
+    rocker.translate(side * 0.48, 0.12, 0);
+    details.push(rocker);
+    for (const z of [-0.24, 0.24]) {
+      const archBolt = new THREE.CylinderGeometry(0.018, 0.018, 0.018, 8);
+      archBolt.rotateZ(Math.PI / 2);
+      archBolt.translate(side * 0.49, 0.34, z);
+      details.push(archBolt);
+    }
+  }
+  // Front grille bars are physical geometry, not a flat dark rectangle.
+  for (let y = 0; y < 4; y++) {
+    const grilleBar = new THREE.BoxGeometry(0.38, 0.018, 0.025);
+    grilleBar.translate(0, 0.27 + y * 0.055, 0.525);
+    details.push(grilleBar);
+  }
+
+  // Pressed-metal hood character lines catch highlights and break up the
+  // otherwise broad, featureless bonnet on every vehicle body.
+  for (const side of [-1, 1]) {
+    const hoodCrease = new THREE.BoxGeometry(0.018, 0.014, 0.34);
+    hoodCrease.rotateX(-0.08);
+    hoodCrease.translate(side * 0.29, 0.82, 0.27);
+    details.push(hoodCrease);
+
+    // Raised door shut-lines and handles are modeled into the body silhouette.
+    // They remain part of the single instanced chassis draw call.
+    const frontDoorSeam = new THREE.BoxGeometry(0.012, 0.43, 0.018);
+    frontDoorSeam.translate(side * 0.492, 0.48, 0.035);
+    details.push(frontDoorSeam);
+    const rearDoorSeam = new THREE.BoxGeometry(0.012, 0.38, 0.018);
+    rearDoorSeam.translate(side * 0.492, 0.46, -0.235);
+    details.push(rearDoorSeam);
+
+    const frontHandle = new THREE.BoxGeometry(0.018, 0.035, 0.105);
+    frontHandle.translate(side * 0.505, 0.59, 0.12);
+    details.push(frontHandle);
+    const rearHandle = new THREE.BoxGeometry(0.018, 0.035, 0.095);
+    rearHandle.translate(side * 0.505, 0.57, -0.14);
+    details.push(rearHandle);
+
+    // A lower pressed sill and shoulder crease give the side panels more depth.
+    const shoulderCrease = new THREE.BoxGeometry(0.018, 0.022, 0.58);
+    shoulderCrease.translate(side * 0.493, 0.39, 0);
+    details.push(shoulderCrease);
+    const lowerSill = new THREE.BoxGeometry(0.022, 0.035, 0.48);
+    lowerSill.translate(side * 0.493, 0.19, 0);
+    details.push(lowerSill);
+  }
+
+  // A recessed-looking plate surround and rear deck lip finish the front/rear ends.
+  const frontPlate = new THREE.BoxGeometry(0.30, 0.105, 0.018);
+  frontPlate.translate(0, 0.19, 0.535);
+  const rearPlate = new THREE.BoxGeometry(0.28, 0.095, 0.018);
+  rearPlate.translate(0, 0.27, -0.535);
+  const rearDeckLip = new THREE.BoxGeometry(0.72, 0.035, 0.055);
+  rearDeckLip.translate(0, 0.79, -0.43);
+  details.push(frontPlate, rearPlate, rearDeckLip);
+
+  const merged = safeMergeGeometries(details);
+  details.forEach((p) => p.dispose());
   return merged;
 }
 
@@ -333,8 +404,88 @@ export function buildSculptedCabinGeo(): THREE.BufferGeometry {
   const mirrorR = new THREE.BoxGeometry(0.14, 0.14, 0.09);
   mirrorR.translate(0.52, 0.14, 0.3);
 
-  const merged = safeMergeGeometries([greenhouse, mirrorL, mirrorR]);
-  [greenhouse, mirrorL, mirrorR].forEach((p) => p.dispose());
+  const details: THREE.BufferGeometry[] = [greenhouse, mirrorL, mirrorR];
+  // Slim A/B/C pillars, door beltline and side window divisions.
+  for (const side of [-1, 1]) {
+    for (const [x, y] of [[-0.43, 0.38], [-0.12, 0.43], [0.23, 0.42]] as const) {
+      const pillar = new THREE.BoxGeometry(0.035, 0.82, 0.035);
+      pillar.rotateZ(-0.20);
+      pillar.translate(side * 0.405, y, x);
+      details.push(pillar);
+    }
+    const belt = new THREE.BoxGeometry(0.025, 0.035, 0.72);
+    belt.translate(side * 0.435, -0.015, 0);
+    details.push(belt);
+    const mirrorStem = new THREE.CylinderGeometry(0.018, 0.018, 0.12, 6);
+    mirrorStem.rotateZ(Math.PI / 2);
+    mirrorStem.translate(side * 0.52, 0.18, 0.3);
+    details.push(mirrorStem);
+  }
+  const roofSeam = new THREE.BoxGeometry(0.72, 0.018, 0.018);
+  roofSeam.translate(0, 0.91, 0);
+  details.push(roofSeam);
+  const merged = safeMergeGeometries(details);
+  details.forEach((p) => p.dispose());
+  return merged;
+}
+
+/**
+ * Tinted glass panes for the existing shared car cabin. Side windows follow the roofline
+ * and two sloped screens sit on the front/rear faces of the greenhouse.
+ */
+function buildVehicleGlassGeo(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const windowPolygons: Array<Array<[number, number]>> = [
+    [[0.27, 0.27], [0.18, 0.79], [-0.025, 0.79], [-0.07, 0.27]],
+    [[-0.13, 0.27], [-0.105, 0.79], [-0.24, 0.79], [-0.32, 0.27]],
+  ];
+
+  for (const side of [-1, 1]) {
+    for (const polygon of windowPolygons) {
+      const shape = new THREE.Shape();
+      polygon.forEach(([z, y], index) => {
+        const x = side * z;
+        if (index === 0) shape.moveTo(x, y);
+        else shape.lineTo(x, y);
+      });
+      shape.closePath();
+      const pane = new THREE.ShapeGeometry(shape);
+      pane.rotateY(-side * Math.PI / 2);
+      pane.translate(side * 0.407, 0, 0);
+      parts.push(pane);
+    }
+  }
+
+  const windscreen = new THREE.PlaneGeometry(0.69, 0.98);
+  windscreen.rotateX(-0.22);
+  windscreen.translate(0, 0.43, 0.355);
+  parts.push(windscreen);
+
+  const rearScreen = new THREE.PlaneGeometry(0.66, 0.86);
+  rearScreen.rotateX(0.20);
+  rearScreen.translate(0, 0.43, -0.365);
+  parts.push(rearScreen);
+
+  const merged = safeMergeGeometries(parts);
+  parts.forEach((part) => part.dispose());
+  return merged;
+}
+
+/** Small flush door pulls, duplicated to both sides of every existing vehicle body. */
+function buildVehicleHandleGeo(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  for (const side of [-1, 1]) {
+    for (const z of [-0.12, 0.18]) {
+      const handle = new THREE.BoxGeometry(0.026, 0.032, 0.13);
+      handle.translate(side * 0.452, 0.18, z);
+      parts.push(handle);
+      const recess = new THREE.BoxGeometry(0.018, 0.065, 0.18);
+      recess.translate(side * 0.444, 0.18, z);
+      parts.push(recess);
+    }
+  }
+  const merged = safeMergeGeometries(parts);
+  parts.forEach((part) => part.dispose());
   return merged;
 }
 
@@ -374,24 +525,19 @@ function buildPedestrianGeometries() {
   shoulders.translate(0, 0.25, 0);
   const collar = new THREE.CylinderGeometry(0.088, 0.12, 0.095, 8);
   collar.translate(0, 0.32, 0);
-  // Layered jacket lapels & front placket/tie
-  const lapelL = new THREE.BoxGeometry(0.065, 0.24, 0.035);
-  lapelL.rotateZ(-0.22);
-  lapelL.translate(-0.065, 0.16, 0.135);
-  const lapelR = new THREE.BoxGeometry(0.065, 0.24, 0.035);
-  lapelR.rotateZ(0.22);
-  lapelR.translate(0.065, 0.16, 0.135);
-  const tiePlacket = new THREE.BoxGeometry(0.042, 0.28, 0.028);
-  tiePlacket.translate(0, 0.10, 0.14);
-  // Waist belt & center buckle
-  const belt = new THREE.CylinderGeometry(0.174, 0.176, 0.048, 10);
-  belt.scale(1.13, 1, 0.76);
-  belt.translate(0, -0.14, 0);
-  const buckle = new THREE.BoxGeometry(0.055, 0.056, 0.03);
-  buckle.translate(0, -0.14, 0.135);
+  // Everyday shirt details: a soft crew neckline, stitched hem and subtle chest pocket.
+  const collarRim = new THREE.TorusGeometry(0.083, 0.014, 5, 12);
+  collarRim.rotateX(Math.PI / 2);
+  collarRim.translate(0, 0.285, 0.008);
+  const shirtHem = new THREE.BoxGeometry(0.31, 0.018, 0.018);
+  shirtHem.translate(0, -0.115, 0.124);
+  const chestPocket = new THREE.BoxGeometry(0.085, 0.095, 0.018);
+  chestPocket.translate(0.092, 0.17, 0.132);
+  const pocketSeam = new THREE.BoxGeometry(0.072, 0.008, 0.008);
+  pocketSeam.translate(0.092, 0.213, 0.145);
   const neck = new THREE.CylinderGeometry(0.056, 0.064, 0.1, 8);
   neck.translate(0, 0.39, 0);
-  const torsoParts = [chest, waist, shoulders, collar, lapelL, lapelR, tiePlacket, belt, buckle, neck];
+  const torsoParts = [chest, waist, shoulders, collar, collarRim, shirtHem, chestPocket, pocketSeam, neck];
   const torso = safeMergeGeometries(torsoParts);
   torsoParts.forEach((p) => p.dispose());
 
@@ -412,6 +558,33 @@ function buildPedestrianGeometries() {
   const headParts = [cranium, jaw, nose, earL, earR];
   const head = safeMergeGeometries(headParts);
   headParts.forEach((p) => p.dispose());
+
+  // Distinct instanced eye whites, irises, brows and mouths keep faces readable
+  // without baking dark markings into the variable skin-tone material.
+  const eyeParts: THREE.BufferGeometry[] = [];
+  const faceDetailParts: THREE.BufferGeometry[] = [];
+  for (const side of [-1, 1]) {
+    const sclera = new THREE.SphereGeometry(0.018, 8, 6);
+    sclera.scale(1.15, 0.72, 0.52);
+    sclera.translate(side * 0.047, 0.018, 0.112);
+    eyeParts.push(sclera);
+    const iris = new THREE.SphereGeometry(0.009, 7, 5);
+    iris.translate(side * 0.047, 0.017, 0.124);
+    faceDetailParts.push(iris);
+    const brow = new THREE.BoxGeometry(0.052, 0.009, 0.014);
+    brow.translate(side * 0.048, 0.052, 0.108);
+    faceDetailParts.push(brow);
+  }
+  const mouthCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.026, -0.062, 0.114),
+    new THREE.Vector3(0, -0.068, 0.123),
+    new THREE.Vector3(0.026, -0.062, 0.114),
+  ]);
+  faceDetailParts.push(new THREE.TubeGeometry(mouthCurve, 5, 0.0045, 4, false));
+  const eyes = safeMergeGeometries(eyeParts);
+  const faceDetails = safeMergeGeometries(faceDetailParts);
+  eyeParts.forEach((part) => part.dispose());
+  faceDetailParts.forEach((part) => part.dispose());
 
   // Multi-layered sculpted 3D hair (crown volume, textured side locks, back flow, swept fringe bangs)
   const hairCrown = new THREE.SphereGeometry(0.138, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.64);
@@ -452,6 +625,11 @@ function buildPedestrianGeometries() {
   upperArmL.translate(0, -0.145, 0);
   const foreArmL = new THREE.CylinderGeometry(0.047, 0.037, 0.25, 8);
   foreArmL.translate(0, -0.395, 0.016);
+  const shoulderCapL = new THREE.SphereGeometry(0.061, 8, 6);
+  shoulderCapL.scale(1, 1.0, 0.86);
+  shoulderCapL.translate(0, -0.012, 0);
+  const elbowJointL = new THREE.SphereGeometry(0.047, 8, 6);
+  elbowJointL.translate(0, -0.285, 0.012);
   const cuffL = new THREE.CylinderGeometry(0.044, 0.044, 0.045, 8);
   cuffL.translate(0, -0.455, 0.02);
   const watchBand = new THREE.CylinderGeometry(0.041, 0.041, 0.034, 8);
@@ -459,33 +637,74 @@ function buildPedestrianGeometries() {
   const watchDial = new THREE.CylinderGeometry(0.026, 0.026, 0.018, 8);
   watchDial.rotateZ(Math.PI / 2);
   watchDial.translate(-0.038, -0.495, 0.024);
-  const handL = new THREE.SphereGeometry(0.04, 6, 6);
-  handL.translate(0, -0.55, 0.026);
-  const armLParts = [upperArmL, foreArmL, cuffL, watchBand, watchDial, handL];
+  const armLParts = [upperArmL, foreArmL, shoulderCapL, elbowJointL, cuffL, watchBand, watchDial];
   const armL = safeMergeGeometries(armLParts);
   armLParts.forEach((p) => p.dispose());
+
+  // Hands use the pedestrian's skin material rather than inheriting their sleeve colour.
+  const handLParts: THREE.BufferGeometry[] = [];
+  const palmL = new THREE.SphereGeometry(0.041, 9, 7);
+  palmL.scale(0.84, 1.0, 0.78);
+  palmL.translate(0, -0.55, 0.026);
+  handLParts.push(palmL);
+  for (let finger = 0; finger < 4; finger++) {
+    const fx = -0.024 + finger * 0.016;
+    const digit = new THREE.CylinderGeometry(0.009, 0.010, 0.075, 7);
+    digit.translate(fx, -0.605, 0.045);
+    handLParts.push(digit);
+  }
+  const thumbL = new THREE.CylinderGeometry(0.010, 0.012, 0.062, 7);
+  thumbL.rotateZ(-0.68);
+  thumbL.translate(-0.045, -0.568, 0.028);
+  handLParts.push(thumbL);
+  const handL = safeMergeGeometries(handLParts);
+  handLParts.forEach((part) => part.dispose());
 
   // Right arm with sleeve cuff
   const upperArmR = new THREE.CylinderGeometry(0.056, 0.047, 0.29, 8);
   upperArmR.translate(0, -0.145, 0);
   const foreArmR = new THREE.CylinderGeometry(0.047, 0.037, 0.25, 8);
   foreArmR.translate(0, -0.395, 0.016);
+  const shoulderCapR = new THREE.SphereGeometry(0.061, 8, 6);
+  shoulderCapR.scale(1, 1.0, 0.86);
+  shoulderCapR.translate(0, -0.012, 0);
+  const elbowJointR = new THREE.SphereGeometry(0.047, 8, 6);
+  elbowJointR.translate(0, -0.285, 0.012);
   const cuffR = new THREE.CylinderGeometry(0.044, 0.044, 0.045, 8);
   cuffR.translate(0, -0.455, 0.02);
-  const handR = new THREE.SphereGeometry(0.04, 6, 6);
-  handR.translate(0, -0.55, 0.026);
-  const armRParts = [upperArmR, foreArmR, cuffR, handR];
+  const armRParts = [upperArmR, foreArmR, shoulderCapR, elbowJointR, cuffR];
   const armR = safeMergeGeometries(armRParts);
   armRParts.forEach((p) => p.dispose());
+  const handRParts: THREE.BufferGeometry[] = [];
+  const palmR = new THREE.SphereGeometry(0.041, 9, 7);
+  palmR.scale(0.84, 1.0, 0.78);
+  palmR.translate(0, -0.55, 0.026);
+  handRParts.push(palmR);
+  for (let finger = 0; finger < 4; finger++) {
+    const fx = -0.024 + finger * 0.016;
+    const digit = new THREE.CylinderGeometry(0.009, 0.010, 0.075, 7);
+    digit.translate(fx, -0.605, 0.045);
+    handRParts.push(digit);
+  }
+  const thumbR = new THREE.CylinderGeometry(0.010, 0.012, 0.062, 7);
+  thumbR.rotateZ(0.68);
+  thumbR.translate(0.045, -0.568, 0.028);
+  handRParts.push(thumbR);
+  const handR = safeMergeGeometries(handRParts);
+  handRParts.forEach((part) => part.dispose());
 
   // Trouser leg (thigh + shin + hem cuff)
   const thigh = new THREE.CylinderGeometry(0.078, 0.062, 0.34, 8);
   thigh.translate(0, -0.17, 0);
   const shin = new THREE.CylinderGeometry(0.061, 0.048, 0.32, 8);
   shin.translate(0, -0.49, 0);
+  const kneeJoint = new THREE.SphereGeometry(0.064, 8, 6);
+  kneeJoint.translate(0, -0.335, 0.006);
   const pantHem = new THREE.CylinderGeometry(0.054, 0.055, 0.045, 8);
   pantHem.translate(0, -0.625, 0);
-  const legParts = [thigh, shin, pantHem];
+  const ankleFold = new THREE.CylinderGeometry(0.052, 0.052, 0.055, 8);
+  ankleFold.translate(0, -0.635, 0);
+  const legParts = [thigh, shin, kneeJoint, pantHem, ankleFold];
   const leg = safeMergeGeometries(legParts);
   legParts.forEach((p) => p.dispose());
 
@@ -516,7 +735,7 @@ function buildPedestrianGeometries() {
   const hat = safeMergeGeometries(hatParts);
   hatParts.forEach((p) => p.dispose());
 
-  return { torso, head, hair, armL, armR, leg, shoe, hat };
+  return { torso, head, eyes, faceDetails, hair, armL, armR, handL, handR, leg, shoe, hat };
 }
 
 /**
@@ -999,6 +1218,30 @@ export function createLivingCity(
   const cabinInst = new THREE.InstancedMesh(cabinGeo, cabinMat, Math.max(1, carN));
   cabinInst.frustumCulled = false;
 
+  const glassGeo = buildVehicleGlassGeo();
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: '#86b8d2',
+    roughness: 0.16,
+    metalness: 0.18,
+    transparent: true,
+    opacity: 0.58,
+    clearcoat: 1,
+    clearcoatRoughness: 0.08,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const glassInst = new THREE.InstancedMesh(glassGeo, glassMat, Math.max(1, carN));
+  glassInst.frustumCulled = false;
+
+  const handleGeo = buildVehicleHandleGeo();
+  const handleMat = new THREE.MeshStandardMaterial({
+    color: '#aeb8c5',
+    roughness: 0.34,
+    metalness: 0.82,
+  });
+  const handleInst = new THREE.InstancedMesh(handleGeo, handleMat, Math.max(1, carN));
+  handleInst.frustumCulled = false;
+
   const headlightGeo = buildDualLampGeo();
   const headlightMat = new THREE.MeshStandardMaterial({
     color: '#fffbeb',
@@ -1017,11 +1260,35 @@ export function createLivingCity(
   const taillightInst = new THREE.InstancedMesh(taillightGeo, taillightMat, Math.max(1, carN));
   taillightInst.frustumCulled = false;
 
-  const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.28, 12);
+  const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.28, 16, 2);
   wheelGeo.rotateZ(Math.PI / 2);
-  const wheelMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.82, metalness: 0.22 });
+  const wheelMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.86, metalness: 0.08 });
   const wheelInst = new THREE.InstancedMesh(wheelGeo, wheelMat, Math.max(1, carN * 4));
   wheelInst.frustumCulled = false;
+
+  // Separate alloy faces make each wheel read as a tyre, rim and hub instead of a black cylinder.
+  const rimParts: THREE.BufferGeometry[] = [];
+  const rimRing = new THREE.TorusGeometry(0.225, 0.026, 7, 16);
+  rimRing.rotateY(Math.PI / 2);
+  const rimHub = new THREE.CylinderGeometry(0.115, 0.115, 0.052, 12);
+  rimHub.rotateZ(Math.PI / 2);
+  rimParts.push(rimRing, rimHub);
+  for (let spokeIndex = 0; spokeIndex < 5; spokeIndex++) {
+    const spoke = new THREE.BoxGeometry(0.052, 0.30, 0.052);
+    spoke.translate(0, 0.135, 0);
+    spoke.rotateX((spokeIndex / 5) * Math.PI * 2);
+    spoke.rotateY(Math.PI / 2);
+    rimParts.push(spoke);
+  }
+  const rimGeo = safeMergeGeometries(rimParts);
+  rimParts.forEach((part) => part.dispose());
+  const rimMat = new THREE.MeshStandardMaterial({
+    color: '#aeb8c5',
+    roughness: 0.34,
+    metalness: 0.82,
+  });
+  const rimInst = new THREE.InstancedMesh(rimGeo, rimMat, Math.max(1, carN * 4));
+  rimInst.frustumCulled = false;
 
   const tmpCol = new THREE.Color();
   for (let i = 0; i < carN; i++) {
@@ -1038,7 +1305,7 @@ export function createLivingCity(
   }
   if (chassisInst.instanceColor) chassisInst.instanceColor.needsUpdate = true;
 
-  group.add(chassisInst, cabinInst, headlightInst, taillightInst, wheelInst);
+  group.add(chassisInst, cabinInst, glassInst, handleInst, headlightInst, taillightInst, wheelInst, rimInst);
 
   // --- Sculpted Articulated Multi-Part Expressive Citizens (with Watches, Hats, Shoes & 16 Hair Colors!) ---
   const pedN = pedestrians.length;
@@ -1050,6 +1317,12 @@ export function createLivingCity(
   const headMat = new THREE.MeshStandardMaterial({ roughness: 0.68, metalness: 0.02 });
   const headInst = new THREE.InstancedMesh(pedGeos.head, headMat, Math.max(1, pedN));
   headInst.frustumCulled = false;
+  const eyeMat = new THREE.MeshStandardMaterial({ color: '#f5f2e9', roughness: 0.58 });
+  const eyeInst = new THREE.InstancedMesh(pedGeos.eyes, eyeMat, Math.max(1, pedN));
+  eyeInst.frustumCulled = false;
+  const faceDetailMat = new THREE.MeshStandardMaterial({ color: '#382b25', roughness: 0.72 });
+  const faceDetailInst = new THREE.InstancedMesh(pedGeos.faceDetails, faceDetailMat, Math.max(1, pedN));
+  faceDetailInst.frustumCulled = false;
 
   const hairMat = new THREE.MeshStandardMaterial({ roughness: 0.72, metalness: 0.08, vertexColors: true });
   const hairInst = new THREE.InstancedMesh(pedGeos.hair, hairMat, Math.max(1, pedN));
@@ -1059,11 +1332,35 @@ export function createLivingCity(
   const hatInst = new THREE.InstancedMesh(pedGeos.hat, hatMat, Math.max(1, pedN));
   hatInst.frustumCulled = false;
 
+  const backpackParts: THREE.BufferGeometry[] = [];
+  const backpackBody = new THREE.BoxGeometry(0.29, 0.36, 0.13);
+  backpackBody.translate(0, 0, -0.17);
+  const backpackTop = new THREE.BoxGeometry(0.31, 0.075, 0.15);
+  backpackTop.translate(0, 0.19, -0.17);
+  const backpackPocket = new THREE.BoxGeometry(0.20, 0.13, 0.025);
+  backpackPocket.translate(0, -0.08, -0.244);
+  backpackParts.push(backpackBody, backpackTop, backpackPocket);
+  for (const side of [-1, 1]) {
+    const strap = new THREE.BoxGeometry(0.045, 0.40, 0.05);
+    strap.translate(side * 0.105, 0.01, -0.075);
+    backpackParts.push(strap);
+  }
+  const backpackGeo = safeMergeGeometries(backpackParts);
+  backpackParts.forEach((part) => part.dispose());
+  const backpackMat = new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0.04 });
+  const backpackInst = new THREE.InstancedMesh(backpackGeo, backpackMat, Math.max(1, pedN));
+  backpackInst.frustumCulled = false;
+
   const armMat = new THREE.MeshStandardMaterial({ roughness: 0.76, metalness: 0.08 });
   const armLInst = new THREE.InstancedMesh(pedGeos.armL, armMat, Math.max(1, pedN));
   const armRInst = new THREE.InstancedMesh(pedGeos.armR, armMat, Math.max(1, pedN));
   armLInst.frustumCulled = false;
   armRInst.frustumCulled = false;
+  const skinMat = new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0.01 });
+  const handLInst = new THREE.InstancedMesh(pedGeos.handL, skinMat, Math.max(1, pedN));
+  const handRInst = new THREE.InstancedMesh(pedGeos.handR, skinMat, Math.max(1, pedN));
+  handLInst.frustumCulled = false;
+  handRInst.frustumCulled = false;
 
   const legMat = new THREE.MeshStandardMaterial({ roughness: 0.84, metalness: 0.04 });
   const legLInst = new THREE.InstancedMesh(pedGeos.leg, legMat, Math.max(1, pedN));
@@ -1088,6 +1385,7 @@ export function createLivingCity(
   const trouserColors = ['#1e293b', '#27272a', '#334155', '#1d3557', '#3b2f2f', '#475569', '#57534e', '#1e3a8a', '#6b6258', '#3f4c5c', '#8b8178', '#293241', '#4a4e69', '#5c677d', '#7f6a55', '#36454f'];
   const shoeColors = ['#f8fafc', '#111827', '#78350f', '#dc2626', '#1d4ed8', '#d97706', '#475569', '#3f3f46'];
   const hatColors = ['#1e293b', '#78350f', '#d6c3a5', '#dc2626', '#1d4ed8', '#3f3f46', '#b45309', '#0f766e'];
+  const backpackColors = ['#263746', '#7c3f32', '#315b4c', '#39465c', '#5c4a3a', '#343b46'];
   const skinColors = ['#f5cba7', '#f1c27d', '#e0ac69', '#c68642', '#8d5524', '#6b4226'];
   const hairColors = [
     '#1c1411', // espresso
@@ -1141,12 +1439,16 @@ export function createLivingCity(
 
     tmpCol.set(skinColors[Math.floor(rand() * skinColors.length)]);
     headInst.setColorAt(i, tmpCol);
+    handLInst.setColorAt(i, tmpCol);
+    handRInst.setColorAt(i, tmpCol);
 
     tmpCol.set(hairColors[Math.floor(rand() * hairColors.length)]);
     hairInst.setColorAt(i, tmpCol);
 
     tmpCol.set(hatColors[Math.floor(rand() * hatColors.length)]);
     hatInst.setColorAt(i, tmpCol);
+    tmpCol.set(backpackColors[Math.floor(rand() * backpackColors.length)]);
+    backpackInst.setColorAt(i, tmpCol);
 
     setPedMoodColor(i, p.mood);
   }
@@ -1154,13 +1456,18 @@ export function createLivingCity(
     torsoInst,
     armLInst,
     armRInst,
+    handLInst,
+    handRInst,
     legLInst,
     legRInst,
     shoeLInst,
     shoeRInst,
     headInst,
+    eyeInst,
+    faceDetailInst,
     hairInst,
     hatInst,
+    backpackInst,
     moodInst,
   ].forEach((inst) => {
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
@@ -1171,10 +1478,15 @@ export function createLivingCity(
     group.add(
       torsoInst,
       headInst,
+      eyeInst,
+      faceDetailInst,
       hairInst,
       hatInst,
+      backpackInst,
       armLInst,
       armRInst,
+      handLInst,
+      handRInst,
       legLInst,
       legRInst,
       shoeLInst,
@@ -1364,7 +1676,16 @@ export function createLivingCity(
   ) => {
     const safeDt = Math.min(dt, 0.05);
     frameCounter++;
-    const zAxisGreen = Math.floor(elapsed / 9.0) % 2 === 0;
+    const citySchedule = getCitySchedule(elapsed);
+    const signalPhase = elapsed % 24;
+    const zAxisSignal: 'green' | 'amber' | 'red' =
+      signalPhase < 9 ? 'green' : signalPhase < 11 ? 'amber' : 'red';
+    const xAxisSignal: 'green' | 'amber' | 'red' =
+      signalPhase >= 12 && signalPhase < 21
+        ? 'green'
+        : signalPhase >= 21 && signalPhase < 23
+          ? 'amber'
+          : 'red';
     moodColorDirty = false;
 
     // 1. Surroundings-Aware, Bridge-Climbing & Parking Vehicle Kinematics
@@ -1374,7 +1695,11 @@ export function createLivingCity(
       if (v.parkCooldown > 0) v.parkCooldown -= safeDt;
 
       if (v.state === 'driving') {
-        let targetSpeed = v.maxSpeed;
+        // Rush-hour traffic moves more cautiously; late-night streets recover some
+        // speed without bypassing the existing headway, junction or pedestrian checks.
+        const rushHourFactor = 1 - citySchedule.commute * 0.18;
+        const nightFactor = citySchedule.nightlife > 0.55 ? 0.94 : 1;
+        let targetSpeed = v.maxSpeed * rushHourFactor * nightFactor;
         const laneList = laneBuckets.get(v.laneKey);
 
         // A) Safe headway behind other cars in the same lane
@@ -1432,8 +1757,8 @@ export function createLivingCity(
 
         // D) Traffic signals at ground intersections (never stop on elevated bridge ramps!)
         if (v.yHeight < 1.8) {
-          const isGreen = v.axis === 'z' ? zAxisGreen : !zAxisGreen;
-          if (!isGreen) {
+          const signal = v.axis === 'z' ? zAxisSignal : xAxisSignal;
+          if (signal !== 'green') {
             for (const ix of intersections) {
               const crossMatch = Math.abs(v.laneCoord - (v.axis === 'z' ? ix.x : ix.z)) < 6.5;
               if (!crossMatch) continue;
@@ -1441,8 +1766,11 @@ export function createLivingCity(
               const stopLine = ixAlong - v.dir * (11.5 + v.length * 0.5);
               const distToStop = (stopLine - v.pos) * v.dir;
               if (distToStop > -0.5 && distToStop < 18) {
+                // On amber, vehicles already too close to stop safely are allowed through.
+                if (signal === 'amber' && distToStop < 5.5) continue;
                 const brakeT = THREE.MathUtils.clamp(distToStop / 18, 0, 1);
-                targetSpeed = Math.min(targetSpeed, brakeT * v.maxSpeed * 0.65);
+                const brakeStrength = signal === 'amber' ? 0.82 : 0.65;
+                targetSpeed = Math.min(targetSpeed, brakeT * v.maxSpeed * brakeStrength);
                 if (distToStop < 1.6) targetSpeed = 0;
               }
             }
@@ -1672,9 +2000,14 @@ export function createLivingCity(
       if (v.hijacked) {
         chassisInst.setMatrixAt(i, zeroMat);
         cabinInst.setMatrixAt(i, zeroMat);
+        glassInst.setMatrixAt(i, zeroMat);
+        handleInst.setMatrixAt(i, zeroMat);
         headlightInst.setMatrixAt(i, zeroMat);
         taillightInst.setMatrixAt(i, zeroMat);
-        for (let w = 0; w < 4; w++) wheelInst.setMatrixAt(i * 4 + w, zeroMat);
+        for (let w = 0; w < 4; w++) {
+          wheelInst.setMatrixAt(i * 4 + w, zeroMat);
+          rimInst.setMatrixAt(i * 4 + w, zeroMat);
+        }
         continue;
       }
       const cx = v.worldX;
@@ -1718,6 +2051,8 @@ export function createLivingCity(
       dummy.scale.set(v.width * 0.88, cabH, cabL);
       dummy.updateMatrix();
       cabinInst.setMatrixAt(i, dummy.matrix);
+      glassInst.setMatrixAt(i, dummy.matrix);
+      handleInst.setMatrixAt(i, dummy.matrix);
 
       const halfL = v.length * 0.5 + 0.03;
       const lampScale = v.state === 'parked' ? 0.001 : 1; // Headlights switch off when parked, turn on when driver starts car!
@@ -1754,16 +2089,30 @@ export function createLivingCity(
           dummy.rotation.set(v.pitch, v.yaw, 0, 'YXZ');
           dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
-          wheelInst.setMatrixAt(wi++, dummy.matrix);
+          wheelInst.setMatrixAt(wi, dummy.matrix);
+
+          // Alloy face is offset onto the outward-facing sidewall of this tyre.
+          const outward = lx < 0 ? -1 : 1;
+          dummy.position.set(
+            wx + rightX * outward * 0.145,
+            wy,
+            wz + rightZ * outward * 0.145
+          );
+          dummy.updateMatrix();
+          rimInst.setMatrixAt(wi, dummy.matrix);
+          wi++;
         }
       }
     }
     if (carN > 0) {
       chassisInst.instanceMatrix.needsUpdate = true;
       cabinInst.instanceMatrix.needsUpdate = true;
+      glassInst.instanceMatrix.needsUpdate = true;
+      handleInst.instanceMatrix.needsUpdate = true;
       headlightInst.instanceMatrix.needsUpdate = true;
       taillightInst.instanceMatrix.needsUpdate = true;
       wheelInst.instanceMatrix.needsUpdate = true;
+      rimInst.instanceMatrix.needsUpdate = true;
     }
 
     // 2. Environment-Aware Pedestrians: Obstacle Avoidance, Angry Bumping & Boarding Parked Cars
@@ -1863,7 +2212,10 @@ export function createLivingCity(
             Math.sin(elapsed * (p.streetActivity === 'photo' ? 0.22 : 0.42) + p.landmarkLookPhase) > (p.streetActivity === 'photo' ? 0.45 : 0.84);
           const pauseWave = p.mood === 'interacting' ? Math.sin(elapsed * 0.55 + p.phase) : 1;
           if (!pausedForInteraction && !landmarkPause && pauseWave > -0.15) {
-            p.pos += p.speed * p.dir * safeDt;
+            const schedulePace = p.archetype === 'business'
+              ? 0.88 + citySchedule.commute * 0.24
+              : 0.78 + citySchedule.leisure * 0.22 + citySchedule.nightlife * 0.08;
+            p.pos += p.speed * schedulePace * p.dir * safeDt;
             if (p.dir === 1 && p.pos > p.maxBound) p.dir = -1;
             if (p.dir === -1 && p.pos < p.minBound) p.dir = 1;
           }
@@ -2007,10 +2359,15 @@ export function createLivingCity(
       if (p.mode === 'in-car' || p.hijacked) {
         torsoInst.setMatrixAt(i, zeroMat);
         headInst.setMatrixAt(i, zeroMat);
+        eyeInst.setMatrixAt(i, zeroMat);
+        faceDetailInst.setMatrixAt(i, zeroMat);
         hairInst.setMatrixAt(i, zeroMat);
         hatInst.setMatrixAt(i, zeroMat);
+        backpackInst.setMatrixAt(i, zeroMat);
         armLInst.setMatrixAt(i, zeroMat);
         armRInst.setMatrixAt(i, zeroMat);
+        handLInst.setMatrixAt(i, zeroMat);
+        handRInst.setMatrixAt(i, zeroMat);
         legLInst.setMatrixAt(i, zeroMat);
         legRInst.setMatrixAt(i, zeroMat);
         shoeLInst.setMatrixAt(i, zeroMat);
@@ -2212,11 +2569,27 @@ export function createLivingCity(
       dummy.scale.setScalar(s);
       dummy.updateMatrix();
       headInst.setMatrixAt(i, dummy.matrix);
+      eyeInst.setMatrixAt(i, dummy.matrix);
+      faceDetailInst.setMatrixAt(i, dummy.matrix);
       // Vary hair volume slightly per pedestrian (short crop vs medium wave vs fuller crown)
       const hairStyleMod = i % 3 === 0 ? 1.08 : i % 3 === 1 ? 0.96 : 1.02;
       dummy.scale.set(s * hairStyleMod, s * (i % 4 === 0 ? 1.12 : 1.0), s * hairStyleMod);
       dummy.updateMatrix();
       hairInst.setMatrixAt(i, dummy.matrix);
+
+      // A small share of commuters and students carry backpacks, adding outfit variety.
+      if (i % 8 === 0 && !p.isBeachgoer) {
+        dummy.position.set(x, y0 + 1.05 * s, z);
+        dummy.rotation.set(torsoLean * 0.25, yaw, 0, 'YXZ');
+        dummy.scale.setScalar(s);
+        dummy.updateMatrix();
+        backpackInst.setMatrixAt(i, dummy.matrix);
+      } else {
+        dummy.position.set(x, -10, z);
+        dummy.scale.setScalar(0.0001);
+        dummy.updateMatrix();
+        backpackInst.setMatrixAt(i, dummy.matrix);
+      }
 
       // ~42% of pedestrians wear hats (fedoras, sun hats, baseball caps, beanies)
       if (i % 7 < 3) {
@@ -2236,12 +2609,14 @@ export function createLivingCity(
       dummy.scale.setScalar(s);
       dummy.updateMatrix();
       armLInst.setMatrixAt(i, dummy.matrix);
+      handLInst.setMatrixAt(i, dummy.matrix);
 
       dummy.position.set(x + cosY * shoulderOff, y0 + 1.3 * s, z - sinY * shoulderOff);
       dummy.rotation.set(armRPitch, yaw, armRRoll, 'YXZ');
       dummy.scale.setScalar(s);
       dummy.updateMatrix();
       armRInst.setMatrixAt(i, dummy.matrix);
+      handRInst.setMatrixAt(i, dummy.matrix);
 
       const hipOff = 0.115 * s;
       dummy.position.set(x - cosY * hipOff, y0 + 0.73 * s, z + sinY * hipOff);
@@ -2292,10 +2667,15 @@ export function createLivingCity(
     if (pedN > 0) {
       torsoInst.instanceMatrix.needsUpdate = true;
       headInst.instanceMatrix.needsUpdate = true;
+      eyeInst.instanceMatrix.needsUpdate = true;
+      faceDetailInst.instanceMatrix.needsUpdate = true;
       hairInst.instanceMatrix.needsUpdate = true;
       hatInst.instanceMatrix.needsUpdate = true;
+      backpackInst.instanceMatrix.needsUpdate = true;
       armLInst.instanceMatrix.needsUpdate = true;
       armRInst.instanceMatrix.needsUpdate = true;
+      handLInst.instanceMatrix.needsUpdate = true;
+      handRInst.instanceMatrix.needsUpdate = true;
       legLInst.instanceMatrix.needsUpdate = true;
       legRInst.instanceMatrix.needsUpdate = true;
       shoeLInst.instanceMatrix.needsUpdate = true;
@@ -2370,25 +2750,40 @@ export function createLivingCity(
     chassisMat.dispose();
     cabinGeo.dispose();
     cabinMat.dispose();
+    glassGeo.dispose();
+    glassMat.dispose();
+    handleGeo.dispose();
+    handleMat.dispose();
     headlightGeo.dispose();
     headlightMat.dispose();
     taillightGeo.dispose();
     taillightMat.dispose();
     wheelGeo.dispose();
     wheelMat.dispose();
+    rimGeo.dispose();
+    rimMat.dispose();
     pedGeos.torso.dispose();
     pedGeos.head.dispose();
+    pedGeos.eyes.dispose();
+    pedGeos.faceDetails.dispose();
     pedGeos.hair.dispose();
     pedGeos.hat.dispose();
+    backpackGeo.dispose();
     pedGeos.armL.dispose();
     pedGeos.armR.dispose();
+    pedGeos.handL.dispose();
+    pedGeos.handR.dispose();
     pedGeos.leg.dispose();
     pedGeos.shoe.dispose();
     torsoMat.dispose();
     headMat.dispose();
+    eyeMat.dispose();
+    faceDetailMat.dispose();
     hairMat.dispose();
     hatMat.dispose();
+    backpackMat.dispose();
     armMat.dispose();
+    skinMat.dispose();
     legMat.dispose();
     shoeMat.dispose();
     moodGeo.dispose();
@@ -2487,10 +2882,15 @@ export function createLivingCity(
     p.hijacked = true;
     torsoInst.setMatrixAt(bestIdx, zeroMat);
     headInst.setMatrixAt(bestIdx, zeroMat);
+    eyeInst.setMatrixAt(bestIdx, zeroMat);
+    faceDetailInst.setMatrixAt(bestIdx, zeroMat);
     hairInst.setMatrixAt(bestIdx, zeroMat);
     hatInst.setMatrixAt(bestIdx, zeroMat);
+    backpackInst.setMatrixAt(bestIdx, zeroMat);
     armLInst.setMatrixAt(bestIdx, zeroMat);
     armRInst.setMatrixAt(bestIdx, zeroMat);
+    handLInst.setMatrixAt(bestIdx, zeroMat);
+    handRInst.setMatrixAt(bestIdx, zeroMat);
     legLInst.setMatrixAt(bestIdx, zeroMat);
     legRInst.setMatrixAt(bestIdx, zeroMat);
     shoeLInst.setMatrixAt(bestIdx, zeroMat);
@@ -2500,8 +2900,11 @@ export function createLivingCity(
     headInst.instanceMatrix.needsUpdate = true;
     hairInst.instanceMatrix.needsUpdate = true;
     hatInst.instanceMatrix.needsUpdate = true;
+    backpackInst.instanceMatrix.needsUpdate = true;
     armLInst.instanceMatrix.needsUpdate = true;
     armRInst.instanceMatrix.needsUpdate = true;
+    handLInst.instanceMatrix.needsUpdate = true;
+    handRInst.instanceMatrix.needsUpdate = true;
     legLInst.instanceMatrix.needsUpdate = true;
     legRInst.instanceMatrix.needsUpdate = true;
     shoeLInst.instanceMatrix.needsUpdate = true;

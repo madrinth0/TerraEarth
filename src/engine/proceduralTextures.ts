@@ -1,5 +1,12 @@
 import * as THREE from 'three';
 
+const proceduralNormalMaps = new WeakMap<THREE.Texture, THREE.Texture>();
+
+/** Resolve the authored tangent-space normal map paired with a procedural albedo. */
+export function getProceduralNormalMap(texture?: THREE.Texture | null): THREE.Texture | null {
+  return texture ? (proceduralNormalMaps.get(texture) ?? null) : null;
+}
+
 export interface ProceduralTextureBundle {
   grass: THREE.CanvasTexture;
   dirt: THREE.CanvasTexture;
@@ -25,6 +32,15 @@ export interface ProceduralTextureBundle {
   bloodSplatter: THREE.CanvasTexture;
   scorchDecal: THREE.CanvasTexture;
   grassNormal: THREE.CanvasTexture;
+  dirtNormal: THREE.CanvasTexture;
+  hayNormal: THREE.CanvasTexture;
+  alleyCobbleNormal: THREE.CanvasTexture;
+  metalNormal: THREE.CanvasTexture;
+  woodFloorNormal: THREE.CanvasTexture;
+  officeCarpetNormal: THREE.CanvasTexture;
+  tileFloorNormal: THREE.CanvasTexture;
+  planetRegolithNormal: THREE.CanvasTexture;
+  animalHideNormal: THREE.CanvasTexture;
   brickNormal: THREE.CanvasTexture;
   sandstoneNormal: THREE.CanvasTexture;
   stuccoWallNormal: THREE.CanvasTexture;
@@ -84,8 +100,16 @@ function createNormalTexture(
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      const dx = (heightAt(x + 1, y) - heightAt(x - 1, y)) * strength;
-      const dy = (heightAt(x, y + 1) - heightAt(x, y - 1)) * strength;
+      // 3x3 Sobel gradients retain pores and chips without turning every pixel
+      // into a hard plastic-looking normal discontinuity.
+      const dx = (
+        heightAt(x + 1, y - 1) + 2 * heightAt(x + 1, y) + heightAt(x + 1, y + 1) -
+        heightAt(x - 1, y - 1) - 2 * heightAt(x - 1, y) - heightAt(x - 1, y + 1)
+      ) * (strength * 0.25);
+      const dy = (
+        heightAt(x - 1, y + 1) + 2 * heightAt(x, y + 1) + heightAt(x + 1, y + 1) -
+        heightAt(x - 1, y - 1) - 2 * heightAt(x, y - 1) - heightAt(x + 1, y - 1)
+      ) * (strength * 0.25);
       let nx = -dx;
       let ny = -dy;
       let nz = 1;
@@ -1161,6 +1185,24 @@ function createScorchDecalCanvas(): HTMLCanvasElement {
  * directional marks before normal maps are derived from the height signal.
  * Seeded output keeps the same world/material stable between launches.
  */
+function withSeededRandom<T>(seed: number, build: () => T): T {
+  // Texture authoring is synchronous. Scope the seeded stream to one canvas builder
+  // and restore Math.random immediately so the rest of the application is untouched.
+  const originalRandom = Math.random;
+  let state = seed >>> 0;
+  Math.random = () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  try {
+    return build();
+  } finally {
+    Math.random = originalRandom;
+  }
+}
+
 function applySurfaceMicrodetail(canvas: HTMLCanvasElement, seed: number, family: 'masonry' | 'concrete' | 'metal' | 'road' | 'stone' | 'organic' | 'sand'): void {
   const size = canvas.width;
   const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
@@ -1173,14 +1215,34 @@ function applySurfaceMicrodetail(canvas: HTMLCanvasElement, seed: number, family
   };
   const pixels = ctx.getImageData(0, 0, size, size);
   const data = pixels.data;
-  // Multi-scale deterministic grain, with a lower contrast at broad scales.
+  const hashGrid = (x: number, y: number): number => {
+    let h = Math.imul(x + seed * 17, 374761393) ^ Math.imul(y - seed * 31, 668265263);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  };
+  const tileNoise = (x: number, y: number, cell: number): number => {
+    const cells = Math.max(1, Math.ceil(size / cell));
+    const gx = x / cell, gy = y / cell;
+    const ix = Math.floor(gx), iy = Math.floor(gy);
+    const fx0 = gx - ix, fy0 = gy - iy;
+    const fx = fx0 * fx0 * (3 - 2 * fx0), fy = fy0 * fy0 * (3 - 2 * fy0);
+    const a = hashGrid(((ix % cells) + cells) % cells, ((iy % cells) + cells) % cells);
+    const b = hashGrid(((ix + 1) % cells + cells) % cells, ((iy % cells) + cells) % cells);
+    const c = hashGrid(((ix % cells) + cells) % cells, ((iy + 1) % cells + cells) % cells);
+    const d = hashGrid(((ix + 1) % cells + cells) % cells, ((iy + 1) % cells + cells) % cells);
+    return THREE.MathUtils.lerp(THREE.MathUtils.lerp(a, b, fx), THREE.MathUtils.lerp(c, d, fx), fy);
+  };
+  // Tileable multi-scale variation creates broad natural mottling beneath fine grain.
   for (let y = 0; y < size; y++) {
     const band = Math.sin(y * (family === 'metal' ? 0.19 : 0.071) + seed) * (family === 'metal' ? 4.2 : 1.8);
     for (let x = 0; x < size; x++) {
       const i = (y * size + x) * 4;
-      const n = (rnd() - 0.5) * (family === 'organic' ? 20 : family === 'sand' ? 13 : 17);
-      const coarse = Math.sin(x * 0.037 + seed * 0.13) * Math.cos(y * 0.029 - seed * 0.07) * 3.2;
-      const v = n + coarse + band;
+      const n = (rnd() - 0.5) * (family === 'organic' ? 14 : family === 'sand' ? 11 : 13);
+      const broad = (tileNoise(x, y, 128) - 0.5) * (family === 'metal' ? 2.2 : 10.5);
+      const medium = (tileNoise(x, y, 32) - 0.5) * (family === 'metal' ? 1.5 : 5.2);
+      const fine = (tileNoise(x, y, 8) - 0.5) * 2.0;
+      const coarse = Math.sin(x * 0.037 + seed * 0.13) * Math.cos(y * 0.029 - seed * 0.07) * 1.8;
+      const v = n + broad + medium + fine + coarse + band;
       data[i] = Math.max(0, Math.min(255, data[i] + v));
       data[i + 1] = Math.max(0, Math.min(255, data[i + 1] + v * 0.92));
       data[i + 2] = Math.max(0, Math.min(255, data[i + 2] + v * 0.82));
@@ -1228,78 +1290,106 @@ function applySurfaceMicrodetail(canvas: HTMLCanvasElement, seed: number, family
 export function createProceduralTextureBundle(
   maxAnisotropy: number
 ): ProceduralTextureBundle {
-  const grassCanvas = createGrassCanvas();
+  const grassCanvas = withSeededRandom(101, createGrassCanvas);
   // Authored surface finish pass: each material gets a distinct microstructure.
   applySurfaceMicrodetail(grassCanvas, 101, 'organic');
 
-  const concreteCanvas = createConcreteCanvas();
+  const concreteCanvas = withSeededRandom(505, createConcreteCanvas);
   applySurfaceMicrodetail(concreteCanvas, 202, 'concrete');
-  const asphaltCanvas = createAsphaltCanvas();
+  const asphaltCanvas = withSeededRandom(808, createAsphaltCanvas);
   applySurfaceMicrodetail(asphaltCanvas, 303, 'road');
-  const sandCanvas = createDesertSandCanvas();
+  const sandCanvas = withSeededRandom(1001, createDesertSandCanvas);
   applySurfaceMicrodetail(sandCanvas, 404, 'sand');
-  const mountainRockCanvas = createMountainRockCanvas();
+  const mountainRockCanvas = withSeededRandom(1405, createMountainRockCanvas);
   applySurfaceMicrodetail(mountainRockCanvas, 505, 'stone');
   const grass = finalizeTexture(grassCanvas, 24, 24, maxAnisotropy);
-  const dirtCanvas = createDirtCanvas();
+  const dirtCanvas = withSeededRandom(202, createDirtCanvas);
   applySurfaceMicrodetail(dirtCanvas, 1203, 'organic');
   const dirt = finalizeTexture(dirtCanvas, 18, 18, maxAnisotropy);
-  const hayCanvas = createHayCanvas();
+  const hayCanvas = withSeededRandom(303, createHayCanvas);
   applySurfaceMicrodetail(hayCanvas, 1204, 'organic');
   const hay = finalizeTexture(hayCanvas, 3, 3, maxAnisotropy);
-  const brickCanvas = createBrickCanvas();
+  const brickCanvas = withSeededRandom(404, createBrickCanvas);
   applySurfaceMicrodetail(brickCanvas, 606, 'masonry');
   const brick = finalizeTexture(brickCanvas, 4, 4, maxAnisotropy);
   const concrete = finalizeTexture(concreteCanvas, 6, 6, maxAnisotropy);
-  const alleyCanvas = createAlleyCobbleCanvas();
+  const alleyCanvas = withSeededRandom(606, createAlleyCobbleCanvas);
   applySurfaceMicrodetail(alleyCanvas, 1205, 'stone');
   const alleyCobble = finalizeTexture(alleyCanvas, 4, 18, maxAnisotropy);
-  const metalCanvas = createBrushedMetalCanvas();
+  const metalCanvas = withSeededRandom(707, createBrushedMetalCanvas);
   applySurfaceMicrodetail(metalCanvas, 1206, 'metal');
   const metal = finalizeTexture(metalCanvas, 4, 8, maxAnisotropy);
   const asphalt = finalizeTexture(asphaltCanvas, 1, 28, maxAnisotropy);
-  const sandstoneCanvas = createSandstoneCanvas();
+  const sandstoneCanvas = withSeededRandom(909, createSandstoneCanvas);
   applySurfaceMicrodetail(sandstoneCanvas, 707, 'stone');
   const sandstone = finalizeTexture(sandstoneCanvas, 14, 14, maxAnisotropy);
   const sand = finalizeTexture(sandCanvas, 36, 36, maxAnisotropy);
-  const woodCanvas = createWoodFloorCanvas();
+  const woodCanvas = withSeededRandom(1102, createWoodFloorCanvas);
   applySurfaceMicrodetail(woodCanvas, 1207, 'organic');
   const woodFloor = finalizeTexture(woodCanvas, 6, 6, maxAnisotropy);
-  const carpetCanvas = createOfficeCarpetCanvas();
+  const carpetCanvas = withSeededRandom(1203, createOfficeCarpetCanvas);
   applySurfaceMicrodetail(carpetCanvas, 1208, 'organic');
   const officeCarpet = finalizeTexture(carpetCanvas, 10, 10, maxAnisotropy);
-  const tileCanvas = createTileFloorCanvas();
+  const tileCanvas = withSeededRandom(1304, createTileFloorCanvas);
   applySurfaceMicrodetail(tileCanvas, 1209, 'stone');
   const tileFloor = finalizeTexture(tileCanvas, 8, 8, maxAnisotropy);
-  const grimeDecal = finalizeTexture(createGrimeDecalCanvas(), 1, 1, maxAnisotropy, true);
+  const grimeDecal = finalizeTexture(withSeededRandom(2314, createGrimeDecalCanvas), 1, 1, maxAnisotropy, true);
   const mountainRock = finalizeTexture(mountainRockCanvas, 10, 10, maxAnisotropy);
   const grassNormal = createNormalTexture(grassCanvas, 24, 24, maxAnisotropy, 3.2);
+  const dirtNormal = createNormalTexture(dirtCanvas, 18, 18, maxAnisotropy, 3.4);
+  const hayNormal = createNormalTexture(hayCanvas, 3, 3, maxAnisotropy, 2.6);
+  const alleyCobbleNormal = createNormalTexture(alleyCanvas, 4, 18, maxAnisotropy, 5.0);
+  const metalNormal = createNormalTexture(metalCanvas, 4, 8, maxAnisotropy, 2.8);
+  const woodFloorNormal = createNormalTexture(woodCanvas, 6, 6, maxAnisotropy, 3.2);
+  const officeCarpetNormal = createNormalTexture(carpetCanvas, 10, 10, maxAnisotropy, 1.8);
+  const tileFloorNormal = createNormalTexture(tileCanvas, 8, 8, maxAnisotropy, 3.4);
   const concreteNormal = createNormalTexture(concreteCanvas, 6, 6, maxAnisotropy, 4.0);
   const asphaltNormal = createNormalTexture(asphaltCanvas, 1, 28, maxAnisotropy, 5.0);
   const sandNormal = createNormalTexture(sandCanvas, 36, 36, maxAnisotropy, 3.6);
   const mountainRockNormal = createNormalTexture(mountainRockCanvas, 10, 10, maxAnisotropy, 5.2);
   const brickNormal = createNormalTexture(brickCanvas, 4, 4, maxAnisotropy, 3.8);
   const sandstoneNormal = createNormalTexture(sandstoneCanvas, 14, 14, maxAnisotropy, 3.4);
-  const stuccoCanvas = createStuccoWallCanvas();
+
+  const stuccoCanvas = withSeededRandom(1809, createStuccoWallCanvas);
   applySurfaceMicrodetail(stuccoCanvas, 808, 'concrete');
+  const stuccoWall = finalizeTexture(stuccoCanvas, 3, 3, maxAnisotropy);
   const stuccoWallNormal = createNormalTexture(stuccoCanvas, 3, 3, maxAnisotropy, 4.2);
-  const planetRegolith = finalizeTexture(createPlanetRegolithCanvas(), 16, 16, maxAnisotropy);
-  const barkCanvas = createBarkCanvas();
+
+  const planetRegolithCanvas = withSeededRandom(1506, createPlanetRegolithCanvas);
+  applySurfaceMicrodetail(planetRegolithCanvas, 1301, 'stone');
+  const planetRegolith = finalizeTexture(planetRegolithCanvas, 16, 16, maxAnisotropy);
+  const planetRegolithNormal = createNormalTexture(planetRegolithCanvas, 16, 16, maxAnisotropy, 4.8);
+
+  const barkCanvas = withSeededRandom(1607, createBarkCanvas);
   applySurfaceMicrodetail(barkCanvas, 909, 'organic');
-  const foliageCanvas = createFoliageCanvas();
+  const foliageCanvas = withSeededRandom(1708, createFoliageCanvas);
   applySurfaceMicrodetail(foliageCanvas, 1001, 'organic');
-  const corrugatedMetalCanvas = createCorrugatedMetalCanvas();
+  const corrugatedMetalCanvas = withSeededRandom(1910, createCorrugatedMetalCanvas);
   applySurfaceMicrodetail(corrugatedMetalCanvas, 1102, 'metal');
   const bark = finalizeTexture(barkCanvas, 2, 3, maxAnisotropy);
   const foliage = finalizeTexture(foliageCanvas, 2, 2, maxAnisotropy);
-  const stuccoWall = finalizeTexture(stuccoCanvas, 3, 3, maxAnisotropy);
   const corrugatedMetal = finalizeTexture(corrugatedMetalCanvas, 4, 2, maxAnisotropy);
   const barkNormal = createNormalTexture(barkCanvas, 2, 3, maxAnisotropy, 4.8);
   const foliageNormal = createNormalTexture(foliageCanvas, 2, 2, maxAnisotropy, 2.4);
   const corrugatedMetalNormal = createNormalTexture(corrugatedMetalCanvas, 4, 2, maxAnisotropy, 4.2);
-  const animalHide = finalizeTexture(createAnimalHideCanvas(), 2, 2, maxAnisotropy);
-  const bloodSplatter = finalizeTexture(createBloodSplatterCanvas(), 1, 1, maxAnisotropy, true);
-  const scorchDecal = finalizeTexture(createScorchDecalCanvas(), 1, 1, maxAnisotropy, true);
+
+  const animalHideCanvas = withSeededRandom(2011, createAnimalHideCanvas);
+  applySurfaceMicrodetail(animalHideCanvas, 1401, 'organic');
+  const animalHide = finalizeTexture(animalHideCanvas, 2, 2, maxAnisotropy);
+  const animalHideNormal = createNormalTexture(animalHideCanvas, 2, 2, maxAnisotropy, 2.2);
+  const bloodSplatter = finalizeTexture(withSeededRandom(2112, createBloodSplatterCanvas), 1, 1, maxAnisotropy, true);
+  const scorchDecal = finalizeTexture(withSeededRandom(2213, createScorchDecalCanvas), 1, 1, maxAnisotropy, true);
+
+  const normalPairs: Array<[THREE.Texture, THREE.Texture]> = [
+    [grass, grassNormal], [dirt, dirtNormal], [hay, hayNormal], [brick, brickNormal],
+    [concrete, concreteNormal], [alleyCobble, alleyCobbleNormal], [metal, metalNormal],
+    [asphalt, asphaltNormal], [sandstone, sandstoneNormal], [sand, sandNormal],
+    [woodFloor, woodFloorNormal], [officeCarpet, officeCarpetNormal], [tileFloor, tileFloorNormal],
+    [mountainRock, mountainRockNormal], [planetRegolith, planetRegolithNormal],
+    [bark, barkNormal], [foliage, foliageNormal], [stuccoWall, stuccoWallNormal],
+    [corrugatedMetal, corrugatedMetalNormal], [animalHide, animalHideNormal],
+  ];
+  for (const [albedo, normal] of normalPairs) proceduralNormalMaps.set(albedo, normal);
 
   return {
     grass,
@@ -1326,6 +1416,15 @@ export function createProceduralTextureBundle(
     bloodSplatter,
     scorchDecal,
     grassNormal,
+    dirtNormal,
+    hayNormal,
+    alleyCobbleNormal,
+    metalNormal,
+    woodFloorNormal,
+    officeCarpetNormal,
+    tileFloorNormal,
+    planetRegolithNormal,
+    animalHideNormal,
     brickNormal,
     sandstoneNormal,
     stuccoWallNormal,
@@ -1361,6 +1460,15 @@ export function createProceduralTextureBundle(
       bloodSplatter.dispose();
       scorchDecal.dispose();
       grassNormal.dispose();
+      dirtNormal.dispose();
+      hayNormal.dispose();
+      alleyCobbleNormal.dispose();
+      metalNormal.dispose();
+      woodFloorNormal.dispose();
+      officeCarpetNormal.dispose();
+      tileFloorNormal.dispose();
+      planetRegolithNormal.dispose();
+      animalHideNormal.dispose();
       brickNormal.dispose();
       sandstoneNormal.dispose();
       stuccoWallNormal.dispose();

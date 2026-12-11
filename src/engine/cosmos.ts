@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getSeasonalState } from './worldSystems';
 import type {
   CosmicRealm,
   PlanetId,
@@ -6,7 +7,24 @@ import type {
   ProceduralPlanetSpec,
 } from '../types';
 import { perturbGeometryWatertight, safeMergeGeometries } from './organicGeometry';
-import type { ProceduralTextureBundle } from './proceduralTextures';
+import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
+
+function applyCosmicSurfaceNormals(root: THREE.Object3D): void {
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.material) return;
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const material of materials) {
+      const standard = material as THREE.MeshStandardMaterial;
+      if (!standard.isMeshStandardMaterial || !standard.map || standard.normalMap) continue;
+      const normal = getProceduralNormalMap(standard.map);
+      if (!normal) continue;
+      standard.normalMap = normal;
+      standard.normalScale.set(0.42, 0.42);
+      standard.needsUpdate = true;
+    }
+  });
+}
 
 export type FixedPlanetId = Exclude<PlanetId, 'earth' | 'procedural'>;
 
@@ -33,7 +51,7 @@ export interface UniverseBubbleInfo {
   position: THREE.Vector3;
   radius: number;
   tintHex: string;
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
 }
 
 export interface CosmicSystemHandle {
@@ -43,7 +61,8 @@ export interface CosmicSystemHandle {
   update: (
     elapsed: number,
     cameraPos: THREE.Vector3,
-    landedPlanet: PlanetId
+    landedPlanet: PlanetId,
+    playerScale?: number
   ) => {
     realm: CosmicRealm;
     spaceFactor: number;
@@ -477,6 +496,65 @@ function createPlanetaryRingTexture(tintHex: string, seed: number): THREE.Canvas
 }
 
 /** Swirling Semi-Transparent Planetary Cloud Deck Texture */
+function createEarthCityLightsTexture(seed: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D context unavailable for Earth city lights');
+  const rand = seededRand(seed);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const earthLandSeed = 5 * 1013 + 'earth'.charCodeAt(0) * 37;
+  for (let cluster = 0; cluster < 185; cluster++) {
+    const cx = 24 + rand() * 976;
+    const cy = 78 + rand() * 356;
+    const u = cx / canvas.width;
+    const v = cy / canvas.height;
+    const phi = v * Math.PI;
+    const theta = u * Math.PI * 2;
+    const sinPhi = Math.sin(phi);
+    const sx = Math.cos(theta) * sinPhi * 3.0;
+    const sy = Math.cos(phi) * 3.0;
+    const sz = Math.sin(theta) * sinPhi * 3.0;
+    const landMask = planetFbm(sx + sy * 0.6, sz - sy * 0.4, earthLandSeed, 4);
+    const absLatitude = Math.abs(v * 2 - 1);
+    const latitudePopulation = 1 - THREE.MathUtils.smoothstep(absLatitude, 0.34, 0.94);
+    // City concentrations follow the Earth land texture and taper toward polar latitudes.
+    if (landMask < 0.5 || rand() > 0.18 + latitudePopulation * 0.82) continue;
+    const radiusX = 3 + rand() * 17;
+    const radiusY = 2 + rand() * 9;
+    const strength = 0.12 + rand() * 0.42;
+    const radius = Math.max(radiusX, radiusY) * 2.8;
+    const gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+    gradient.addColorStop(0, `rgba(255, 202, 116, ${strength})`);
+    gradient.addColorStop(0.28, `rgba(255, 178, 92, ${strength * 0.56})`);
+    gradient.addColorStop(1, 'rgba(255, 164, 72, 0)');
+    ctx.fillStyle = gradient;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(radiusX / Math.max(radiusX, radiusY), radiusY / Math.max(radiusX, radiusY));
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    const cityCount = 4 + Math.floor(rand() * 16);
+    for (let i = 0; i < cityCount; i++) {
+      const angle = rand() * Math.PI * 2;
+      const distance = Math.sqrt(rand()) * Math.max(radiusX, radiusY);
+      const x = cx + Math.cos(angle) * distance;
+      const y = cy + Math.sin(angle) * distance * 0.55;
+      const r = 0.45 + rand() * 1.05;
+      ctx.fillStyle = `rgba(255, ${190 + Math.floor(rand() * 55)}, ${112 + Math.floor(rand() * 60)}, ${0.22 + rand() * 0.62})`;
+      ctx.fillRect(x, y, r, r);
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.anisotropy = 2;
+  return texture;
+}
+
 function createCloudLayerTexture(seed: number, tint = '#ffffff'): THREE.CanvasTexture {
   const w = 512;
   const h = 256;
@@ -590,11 +668,9 @@ function createProceduralPlanetTexture(spec: ProceduralPlanetSpec): THREE.Canvas
 }
 
 /** High-Detail Solar System Planet Textures (Earth, Mars, Europa, Titan/Saturn, Kepler, Moon) */
-function createPlanetTexture(
-  kind: 'earth' | 'mars' | 'europa' | 'kepler' | 'titan' | 'moon'
-): THREE.CanvasTexture {
-  const w = 512;
-  const h = 256;
+function createPlanetTexture(kind: string): THREE.CanvasTexture {
+  const w = 1024;
+  const h = 512;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -604,6 +680,12 @@ function createPlanetTexture(
   const seed = kind.length * 1013 + kind.charCodeAt(0) * 37;
   const cTmp = new THREE.Color();
   const cScratch = new THREE.Color();
+  const gasPlanetPalettes: Record<string, [string, string, string]> = {
+    jupiter: ['#d6b08a', '#936d56', '#f1d6b4'],
+    saturn: ['#d8c092', '#9c825b', '#f4e3bb'],
+    uranus: ['#9bd5d3', '#5d9eaa', '#c6eeee'],
+    neptune: ['#3769c5', '#193c91', '#79a9ed'],
+  };
 
   for (let y = 0; y < h; y++) {
     const v = y / h;
@@ -619,6 +701,7 @@ function createPlanetTexture(
 
       const n1 = planetFbm(sx + sy * 0.6, sz - sy * 0.4, seed, 4);
       const n2 = planetFbm(sx * 2.8 + 4.3, sz * 2.8 - 2.9 + sy * 1.6, seed + 59, 3);
+      const micro = planetFbm(sx * 10.5 + 13.7, sz * 10.5 - 8.1 + sy * 5.2, seed + 127, 2);
       const ridge = 1.0 - Math.abs(n2 * 2 - 1);
 
       if (kind === 'earth') {
@@ -647,10 +730,23 @@ function createPlanetTexture(
           cTmp.set('#188a68').lerp(cScratch.set('#34d399'), ridge * 0.65).lerp(cScratch.set('#0f5e4b'), (n1 - 0.48) * 1.5);
         }
         if (lat > 0.85) cTmp.lerp(cScratch.set('#e0f7fa'), 0.82);
-      } else if (kind === 'moon') {
+      } else if (kind === 'moon' || kind === 'mercury' || kind === 'phobos' || kind === 'deimos' || kind === 'ganymede' || kind === 'callisto' || kind === 'pluto' || kind === 'charon' || kind === 'enceladus' || kind === 'triton') {
         const maria = n1 < 0.44 ? 0.58 : 0.92;
         const g = (0.58 + n2 * 0.32) * maria;
         cTmp.setRGB(g, g * 0.99, g * 0.96);
+        if (kind === 'mercury') cTmp.lerp(cScratch.set('#9d9184'), ridge * 0.22);
+        if (kind === 'pluto' || kind === 'charon') cTmp.lerp(cScratch.set('#b69b83'), n2 * 0.24);
+        if (kind === 'enceladus') cTmp.lerp(cScratch.set('#e6f3f7'), n1 * 0.36);
+      } else if (kind === 'venus') {
+        const volcanic = 1 - Math.abs(n2 * 2 - 1);
+        cTmp.set('#b9824c').lerp(cScratch.set('#e5bd7e'), n1 * 0.52).lerp(cScratch.set('#654b3b'), volcanic * 0.24);
+      } else if (kind === 'jupiter' || kind === 'saturn' || kind === 'uranus' || kind === 'neptune') {
+        const bands = Math.sin(v * Math.PI * (kind === 'jupiter' ? 19 : 13) + n1 * 5.2 + n2 * 2.0) * 0.5 + 0.5;
+        const palette = gasPlanetPalettes[kind];
+        cTmp.set(palette[0]).lerp(cScratch.set(palette[1]), bands * 0.62).lerp(cScratch.set(palette[2]), ridge * 0.2);
+        if (kind === 'jupiter' && Math.hypot((u - 0.64) * 3.1, (v - 0.64) * 6.2) < 0.34) cTmp.lerp(cScratch.set('#d66e45'), 0.68);
+      } else if (kind === 'io') {
+        cTmp.set('#d8b94b').lerp(cScratch.set('#9b5d27'), ridge * 0.52).lerp(cScratch.set('#e9df9a'), n1 * 0.28);
       } else {
         // Saturn / Titan rich banded atmosphere + storm oval!
         const shear = Math.sin(v * Math.PI * 14.0 + n1 * 3.5) * 0.5 + 0.5;
@@ -659,7 +755,9 @@ function createPlanetTexture(
         if (stormD < 0.38) cTmp.lerp(cScratch.set('#e08b4a'), (1 - stormD / 0.38) * 0.72);
       }
 
-      const shade = 0.88 + n2 * 0.24;
+      // High-frequency mineral grain and cloud breakup keeps the enlarged map from looking airbrushed.
+      cTmp.offsetHSL((micro - 0.5) * 0.018, (micro - 0.5) * 0.045, (micro - 0.5) * 0.12);
+      const shade = 0.82 + n2 * 0.24 + (micro - 0.5) * 0.16;
       const idx = (y * w + x) * 4;
       data[idx] = Math.min(255, Math.round(cTmp.r * shade * 255));
       data[idx + 1] = Math.min(255, Math.round(cTmp.g * shade * 255));
@@ -677,26 +775,86 @@ function createPlanetTexture(
   return tex;
 }
 
+function createSunSurfaceTexture(): THREE.CanvasTexture {
+  const width = 512;
+  const height = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d')!;
+  const image = ctx.createImageData(width, height);
+  const rand = seededRand(7319);
+  const spots = Array.from({ length: 18 }, () => ({
+    x: rand(),
+    y: 0.12 + rand() * 0.76,
+    radius: 0.012 + rand() * 0.028,
+    strength: 0.08 + rand() * 0.20,
+  }));
+  for (let y = 0; y < height; y++) {
+    const v = y / height;
+    for (let x = 0; x < width; x++) {
+      const u = x / width;
+      const grain = rand();
+      const granulation = Math.sin(u * 710 + Math.sin(v * 51) * 3.4) * 0.5
+        + Math.sin(v * 430 + Math.cos(u * 37) * 2.2) * 0.3
+        + (grain - 0.5) * 0.55;
+      let spot = 0;
+      for (const s of spots) {
+        const dx = Math.min(Math.abs(u - s.x), 1 - Math.abs(u - s.x));
+        const d = Math.hypot(dx, (v - s.y) * 1.65);
+        spot = Math.max(spot, Math.max(0, 1 - d / s.radius) * s.strength);
+      }
+      const glow = THREE.MathUtils.clamp(0.56 + granulation * 0.22 - spot, 0, 1);
+      const i = (y * width + x) * 4;
+      image.data[i] = 255;
+      image.data[i + 1] = Math.round(112 + glow * 126);
+      image.data[i + 2] = Math.round(24 + glow * 74);
+      image.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function createStarSpriteTexture(): THREE.CanvasTexture {
-  const size = 64;
+  const size = 96;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
-  const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-  grad.addColorStop(0, 'rgba(255,255,255,1)');
-  grad.addColorStop(0.28, 'rgba(255,255,255,0.75)');
-  grad.addColorStop(0.65, 'rgba(180,210,255,0.18)');
-  grad.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = grad;
+  const center = size * 0.5;
+  const halo = ctx.createRadialGradient(center, center, 0, center, center, center);
+  halo.addColorStop(0, 'rgba(255,255,255,1)');
+  halo.addColorStop(0.12, 'rgba(255,255,255,0.92)');
+  halo.addColorStop(0.34, 'rgba(205,225,255,0.42)');
+  halo.addColorStop(0.72, 'rgba(125,165,255,0.09)');
+  halo.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = halo;
   ctx.fillRect(0, 0, size, size);
+  // Four restrained diffraction spikes give bright stars a crisp optical point rather than a soft blob.
+  ctx.save();
+  ctx.translate(center, center);
+  for (let axis = 0; axis < 2; axis++) {
+    ctx.rotate(Math.PI * 0.5);
+    const spike = ctx.createLinearGradient(0, -center, 0, center);
+    spike.addColorStop(0, 'rgba(255,255,255,0)');
+    spike.addColorStop(0.43, 'rgba(230,242,255,0.02)');
+    spike.addColorStop(0.5, 'rgba(255,255,255,0.72)');
+    spike.addColorStop(0.57, 'rgba(230,242,255,0.02)');
+    spike.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = spike;
+    ctx.fillRect(-1.2, -center, 2.4, center * 2);
+  }
+  ctx.restore();
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
 function createNebulaCloudTexture(hexA: string, hexB: string): THREE.CanvasTexture {
-  const size = 256;
+  const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -706,17 +864,48 @@ function createNebulaCloudTexture(hexA: string, hexB: string): THREE.CanvasTextu
   const cB = new THREE.Color(hexB);
   const c = new THREE.Color();
 
-  for (let i = 0; i < 24; i++) {
-    const cx = 64 + rand() * 128;
-    const cy = 64 + rand() * 128;
-    const r = 34 + rand() * 72;
+  // Broad molecular clouds first, then smaller overlapping knots and stretched dust filaments.
+  for (let i = 0; i < 46; i++) {
+    const cx = 54 + rand() * (size - 108);
+    const cy = 54 + rand() * (size - 108);
+    const rx = 18 + rand() * 116;
+    const ry = 12 + rand() * 72;
+    const alpha = 0.035 + rand() * 0.105;
     c.copy(cA).lerp(cB, rand());
-    const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
-    grad.addColorStop(0, `rgba(${Math.round(c.r * 255)},${Math.round(c.g * 255)},${Math.round(c.b * 255)},0.22)`);
+    const rgb = `${Math.round(c.r * 255)},${Math.round(c.g * 255)},${Math.round(c.b * 255)}`;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate((rand() - 0.5) * 2.8);
+    ctx.scale(1, ry / rx);
+    const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+    grad.addColorStop(0, `rgba(${rgb},${alpha.toFixed(3)})`);
+    grad.addColorStop(0.46, `rgba(${rgb},${(alpha * 0.42).toFixed(3)})`);
     grad.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, size, size);
+    ctx.beginPath();
+    ctx.arc(0, 0, rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
+  // Fine dark lanes carve structure into the gas instead of leaving a collection of circular blobs.
+  ctx.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 18; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const length = 48 + rand() * 210;
+    const width = 2 + rand() * 11;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate((rand() - 0.5) * 2.4);
+    const fade = ctx.createLinearGradient(-length * 0.5, 0, length * 0.5, 0);
+    fade.addColorStop(0, 'rgba(0,0,0,0)');
+    fade.addColorStop(0.5, `rgba(0,0,0,${(0.12 + rand() * 0.28).toFixed(2)})`);
+    fade.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = fade;
+    ctx.fillRect(-length * 0.5, -width * 0.5, length, width);
+    ctx.restore();
+  }
+  ctx.globalCompositeOperation = 'source-over';
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -732,21 +921,22 @@ function createSpiralGalaxyPoints(
 ): THREE.Points {
   const positions = new Float32Array(starCount * 3);
   const colors = new Float32Array(starCount * 3);
+  const rand = seededRand(Math.floor(radius * 0.37) ^ (starCount * 7919) ^ (arms * 104729));
   const innerCol = new THREE.Color(innerHex);
   const outerCol = new THREE.Color(outerHex);
   const tmp = new THREE.Color();
 
   for (let i = 0; i < starCount; i++) {
-    const r = Math.pow(Math.random(), 1.45) * radius;
+    const r = Math.pow(rand(), 1.45) * radius;
     const armIdx = i % arms;
     const branchAngle = (armIdx / arms) * Math.PI * 2;
     const spin = r * 0.00055 * (16000 / Math.max(4000, radius));
-    const scatter = (Math.random() - 0.5) * radius * 0.16 * (0.25 + r / radius);
-    const scatterY = (Math.random() - 0.5) * radius * 0.08 * (1 - (r / radius) * 0.5);
+    const scatter = (rand() - 0.5) * radius * 0.16 * (0.25 + r / radius);
+    const scatterY = (rand() - 0.5) * radius * 0.08 * (1 - (r / radius) * 0.5);
 
     positions[i * 3] = Math.cos(branchAngle + spin) * r + scatter;
     positions[i * 3 + 1] = scatterY;
-    positions[i * 3 + 2] = Math.sin(branchAngle + spin) * r + (Math.random() - 0.5) * radius * 0.14;
+    positions[i * 3 + 2] = Math.sin(branchAngle + spin) * r + (rand() - 0.5) * radius * 0.14;
 
     tmp.copy(innerCol).lerp(outerCol, r / radius);
     colors[i * 3] = tmp.r;
@@ -1088,7 +1278,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
   const accretionDiskMats: THREE.ShaderMaterial[] = [];
 
   // 1. Camera-Following 3D Deep-Space Starfield Shell (4,400 multi-spectral stars)
-  const starCount = 4400;
+  const starCount = 14000;
   const starRand = seededRand(4400);
   const starPos = new Float32Array(starCount * 3);
   const starCol = new Float32Array(starCount * 3);
@@ -1111,7 +1301,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
   starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
   starGeo.setAttribute('color', new THREE.BufferAttribute(starCol, 3));
   const starMat = new THREE.PointsMaterial({
-    size: 520,
+    size: 260,
     map: spriteTex,
     vertexColors: true,
     transparent: true,
@@ -1130,6 +1320,10 @@ export function createCosmicSystem(): CosmicSystemHandle {
     { pos: [-34000, 52000, 26000], scale: 58000, tex: nebulaTexB },
     { pos: [14000, 96000, 38000], scale: 68000, tex: nebulaTexC },
     { pos: [-26000, 145000, -24000], scale: 72000, tex: nebulaTexA },
+    { pos: [-52000, 28500, -18000], scale: 36000, tex: nebulaTexC },
+    { pos: [54000, 72000, 42000], scale: 44000, tex: nebulaTexB },
+    { pos: [-18000, 116000, 52000], scale: 56000, tex: nebulaTexA },
+    { pos: [42000, 154000, -46000], scale: 62000, tex: nebulaTexC },
   ];
   for (const nd of nebDefs) {
     const spr = new THREE.Sprite(
@@ -1150,26 +1344,62 @@ export function createCosmicSystem(): CosmicSystemHandle {
   // 2. High-Detail Receding Earth Globe (Cloud Layer + Fresnel Blue Limb Scattering + Orbiting Moon + Centrifuge Station!)
   const earthTex = createPlanetTexture('earth');
   const earthCloudTex = createCloudLayerTexture(77, '#ffffff');
-  disposableTextures.push(earthTex, earthCloudTex);
+  const earthHighCloudTex = createCloudLayerTexture(143, '#dbeafe');
+  const earthCityLightsTex = createEarthCityLightsTexture(20261210);
+  disposableTextures.push(earthTex, earthCloudTex, earthHighCloudTex, earthCityLightsTex);
   const earthGlobe = new THREE.Group();
   const earthSphere = new THREE.Mesh(
-    new THREE.SphereGeometry(2800, 44, 32),
+    new THREE.SphereGeometry(2800, 64, 48),
     new THREE.MeshStandardMaterial({ map: earthTex, roughness: 0.58, metalness: 0.14 })
   );
   const earthClouds = new THREE.Mesh(
-    new THREE.SphereGeometry(2842, 36, 26),
+    new THREE.SphereGeometry(2842, 56, 40),
     new THREE.MeshStandardMaterial({ map: earthCloudTex, transparent: true, opacity: 0.84, depthWrite: false, roughness: 0.9 })
   );
+  const earthHighClouds = new THREE.Mesh(
+    new THREE.SphereGeometry(2870, 48, 32),
+    new THREE.MeshStandardMaterial({ map: earthHighCloudTex, transparent: true, opacity: 0.34, depthWrite: false, roughness: 1 })
+  );
+  const earthCityLightsMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uCityLights: { value: earthCityLightsTex },
+      uSunDirection: { value: new THREE.Vector3(0.82, 0.24, 0.52).normalize() },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vLocalNormal;
+      void main() {
+        vUv = uv;
+        vLocalNormal = normalize(normal);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uCityLights;
+      uniform vec3 uSunDirection;
+      varying vec2 vUv;
+      varying vec3 vLocalNormal;
+      void main() {
+        float daylight = dot(normalize(vLocalNormal), normalize(uSunDirection));
+        float nightMask = 1.0 - smoothstep(-0.10, 0.16, daylight);
+        vec4 lights = texture2D(uCityLights, vUv);
+        float glow = lights.a * nightMask;
+        gl_FragColor = vec4(lights.rgb * 1.35, glow);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.FrontSide,
+  });
+  const earthCityLights = new THREE.Mesh(new THREE.SphereGeometry(2804, 64, 48), earthCityLightsMat);
   const earthAtmo = new THREE.Mesh(
-    new THREE.SphereGeometry(2980, 36, 24),
+    new THREE.SphereGeometry(2980, 48, 32),
     createAtmosphereShaderMaterial('#38bdf8', 3.4, 1.05)
   );
-  const earthMoon = new THREE.Mesh(
-    new THREE.SphereGeometry(480, 22, 16),
-    new THREE.MeshStandardMaterial({ map: moonTex, roughness: 0.9 })
-  );
-  earthMoon.position.set(4900, 1200, -3200);
-  earthGlobe.add(earthSphere, earthClouds, earthAtmo, earthMoon);
+  // The landable Moon is rendered once as an independent body below; do not duplicate it
+  // as a second child sphere on this camera-following Earth globe.
+  earthGlobe.add(earthSphere, earthClouds, earthHighClouds, earthCityLights, earthAtmo);
   earthGlobe.position.set(0, -1650, 0);
   earthGlobe.visible = false;
   group.add(earthGlobe);
@@ -1193,6 +1423,17 @@ export function createCosmicSystem(): CosmicSystemHandle {
   const navLight = new THREE.Mesh(new THREE.SphereGeometry(4.5, 8, 6), new THREE.MeshBasicMaterial({ color: '#38bdf8' }));
   navLight.position.set(0, 56, 0);
   station.add(truss, hab, centrifugeRing, navLight);
+  const scienceModule = new THREE.Mesh(new THREE.CylinderGeometry(11, 11, 52, 16), stMetal);
+  scienceModule.rotation.z = Math.PI / 2;
+  scienceModule.position.set(-38, 22, 0);
+  const dockingNode = new THREE.Mesh(new THREE.SphereGeometry(13, 16, 10), stMetal);
+  dockingNode.position.set(151, 0, 0);
+  const antennaMast = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.8, 30, 8), stMetal);
+  antennaMast.position.set(-137, 22, 0);
+  const antennaDish = new THREE.Mesh(new THREE.SphereGeometry(13, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.52), stMetal);
+  antennaDish.rotation.x = Math.PI / 2;
+  antennaDish.position.set(-137, 39, 0);
+  station.add(scienceModule, dockingNode, antennaMast, antennaDish);
   for (const sx of [-105, -62, 62, 105]) {
     const wing = new THREE.Mesh(new THREE.BoxGeometry(30, 125, 2), solarMat);
     wing.position.x = sx;
@@ -1201,21 +1442,25 @@ export function createCosmicSystem(): CosmicSystemHandle {
   station.position.set(620, 3800, -480);
   group.add(station);
 
-  // Glowing Sol with Fresnel Solar Corona
+  // Textured Sol with visible granulation and subtle sunspot breakup, not a featureless yellow sphere.
+  const sunTex = createSunSurfaceTexture();
+  disposableTextures.push(sunTex);
   const sunMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(2400, 32, 24),
-    new THREE.MeshBasicMaterial({ color: '#fff8dc' })
+    new THREE.SphereGeometry(2400, 64, 48),
+    new THREE.MeshBasicMaterial({ map: sunTex, color: '#fff8dc', toneMapped: false })
   );
   const sunCorona = new THREE.Mesh(
-    new THREE.SphereGeometry(3500, 26, 18),
+    new THREE.SphereGeometry(3500, 42, 30),
     createAtmosphereShaderMaterial('#f59e0b', 1.8, 1.25)
   );
   sunMesh.add(sunCorona);
-  sunMesh.position.set(-16000, 21000, -24000);
-  group.add(sunMesh);
+  const sunGroup = new THREE.Group();
+  sunGroup.position.set(0, 3000, 14000);
+  sunGroup.add(sunMesh);
+  group.add(sunGroup);
 
   // 2B. GPU-Instanced Spinning Solar System Asteroid Belt (180 perturbed rocky asteroids — 1 draw call!)
-  const ASTEROID_COUNT = 180;
+  const ASTEROID_COUNT = 320;
   const astGeo = perturbGeometryWatertight(new THREE.DodecahedronGeometry(95, 1), {
     amplitudeX: 28,
     amplitudeY: 22,
@@ -1228,19 +1473,22 @@ export function createCosmicSystem(): CosmicSystemHandle {
   const astRand = seededRand(8821);
   for (let i = 0; i < ASTEROID_COUNT; i++) {
     const ang = (i / ASTEROID_COUNT) * Math.PI * 2 + astRand() * 0.25;
-    const rad = 7400 + astRand() * 4800;
+    const rad = 20500 + astRand() * 3800;
     astDummy.position.set(
       Math.cos(ang) * rad,
-      19500 + (astRand() - 0.5) * 3200,
-      Math.sin(ang) * rad
+      3000 + (astRand() - 0.5) * 620,
+      14000 + Math.sin(ang) * rad
     );
     astDummy.rotation.set(astRand() * 6, astRand() * 6, astRand() * 6);
     const s = 0.45 + astRand() * 1.95;
     astDummy.scale.set(s * (0.8 + astRand() * 0.5), s * (0.7 + astRand() * 0.4), s);
     astDummy.updateMatrix();
     asteroidBelt.setMatrixAt(i, astDummy.matrix);
+    const rockTint = new THREE.Color().setHSL(0.075 + astRand() * 0.055, 0.10 + astRand() * 0.14, 0.34 + astRand() * 0.22);
+    asteroidBelt.setColorAt(i, rockTint);
   }
   asteroidBelt.instanceMatrix.needsUpdate = true;
+  if (asteroidBelt.instanceColor) asteroidBelt.instanceColor.needsUpdate = true;
   asteroidBelt.frustumCulled = false;
   group.add(asteroidBelt);
 
@@ -1256,10 +1504,17 @@ export function createCosmicSystem(): CosmicSystemHandle {
     clouds?: boolean;
     hasMoon?: boolean;
   }> = [
-    { id: 'mars', name: 'Mars', subtitle: 'Red Valles Canyon & Outpost', pos: [3200, 12800, -3400], radius: 1350, accent: '#f97316', hasMoon: true },
-    { id: 'europa', name: 'Europa', subtitle: 'Cryo-Ocean Ice Spire Moon', pos: [-4600, 18200, 2800], radius: 1120, accent: '#38bdf8' },
-    { id: 'titan', name: 'Saturn & Titan', subtitle: 'Golden Ringed Giant & Methane Dunes', pos: [6200, 25500, 5200], radius: 2150, accent: '#fbbf24', rings: true, hasMoon: true },
-    { id: 'kepler', name: 'Kepler-442b', subtitle: 'Emerald Exoplanet Biosphere', pos: [-5800, 33500, -5400], radius: 1580, accent: '#34d399', clouds: true, hasMoon: true },
+    { id: 'mercury', name: 'Mercury', subtitle: 'Cratered iron-rich inner planet', pos: [3900, 2850, 14500], radius: 520, accent: '#aaa49b' },
+    { id: 'venus', name: 'Venus', subtitle: 'Cloud-covered volcanic world', pos: [2500, 3150, 21000], radius: 1080, accent: '#e4c18d', clouds: true },
+    { id: 'mars', name: 'Mars', subtitle: 'Red Valles Canyon & Outpost', pos: [-14500, 3000, 26300], radius: 760, accent: '#f97316' },
+    { id: 'jupiter', name: 'Jupiter', subtitle: 'Great Red Spot & turbulent cloud bands', pos: [-24000, 3000, 0], radius: 2350, accent: '#d8ad83', clouds: true },
+    { id: 'saturn', name: 'Saturn', subtitle: 'Rings, Cassini Division & shepherd moons', pos: [0, 3000, -26000], radius: 2050, accent: '#e3c48e', rings: true, clouds: true },
+    { id: 'uranus', name: 'Uranus', subtitle: 'Pale cyan ice giant', pos: [45900, 2850, -12500], radius: 1450, accent: '#8bd6d9', clouds: true },
+    { id: 'neptune', name: 'Neptune', subtitle: 'Deep blue ice giant', pos: [52000, 3150, 66000], radius: 1500, accent: '#477bdc', clouds: true },
+    { id: 'pluto', name: 'Pluto', subtitle: 'Nitrogen ice plains & rugged highlands', pos: [-40000, 2900, 83000], radius: 430, accent: '#b9a18d' },
+    { id: 'europa', name: 'Europa', subtitle: 'Jupiter moon · fractured ice crust', pos: [-21800, 3900, 2500], radius: 430, accent: '#93d5f5' },
+    { id: 'titan', name: 'Titan', subtitle: 'Saturn moon · methane lakes & dunes', pos: [3200, 3900, -26000], radius: 520, accent: '#df9d48' },
+    { id: 'kepler', name: 'Kepler-442b', subtitle: 'Emerald exoplanet biosphere', pos: [120000, 3000, 30000], radius: 1580, accent: '#34d399', clouds: true },
   ];
 
   const planets: SpacePlanetInfo[] = planetSpecs.map((spec, idx) => {
@@ -1269,17 +1524,18 @@ export function createCosmicSystem(): CosmicSystemHandle {
     pg.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
 
     const body = new THREE.Mesh(
-      new THREE.SphereGeometry(spec.radius, 48, 34),
+      new THREE.SphereGeometry(spec.radius, 72, 48),
       new THREE.MeshStandardMaterial({
         map: tex,
         bumpMap: tex,
         bumpScale: spec.radius * 0.024,
         roughness: spec.id === 'europa' ? 0.32 : 0.78,
-        metalness: 0.06,
+        metalness: spec.id === 'jupiter' || spec.id === 'saturn' ? 0.02 : 0.06,
+        color: new THREE.Color(spec.accent).lerp(new THREE.Color('#ffffff'), 0.38),
       })
     );
     const halo = new THREE.Mesh(
-      new THREE.SphereGeometry(spec.radius * 1.055, 34, 24),
+      new THREE.SphereGeometry(spec.radius * 1.055, 56, 40),
       createAtmosphereShaderMaterial(spec.accent, 3.6, 0.48)
     );
     pg.add(body, halo);
@@ -1288,7 +1544,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
       const cTex = createCloudLayerTexture(303 + idx * 17, '#e0f7fa');
       disposableTextures.push(cTex);
       const cl = new THREE.Mesh(
-        new THREE.SphereGeometry(spec.radius * 1.018, 30, 22),
+        new THREE.SphereGeometry(spec.radius * 1.018, 48, 32),
         new THREE.MeshStandardMaterial({ map: cTex, transparent: true, opacity: 0.78, depthWrite: false, roughness: 0.9 })
       );
       pg.add(cl);
@@ -1298,7 +1554,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
     if (spec.rings) {
       const ringTex = createPlanetaryRingTexture('#e6c589', 777);
       disposableTextures.push(ringTex);
-      const ringGeo = new THREE.RingGeometry(spec.radius * 1.3, spec.radius * 2.32, 72);
+      const ringGeo = new THREE.RingGeometry(spec.radius * 1.3, spec.radius * 2.32, 128);
       const posAttr = ringGeo.attributes.position as THREE.BufferAttribute;
       const uvAttr = ringGeo.attributes.uv as THREE.BufferAttribute;
       for (let k = 0; k < posAttr.count; k++) {
@@ -1318,15 +1574,6 @@ export function createCosmicSystem(): CosmicSystemHandle {
       pg.add(new THREE.Mesh(ringGeo, ringMat));
     }
 
-    if (spec.hasMoon) {
-      const moon = new THREE.Mesh(
-        new THREE.SphereGeometry(spec.radius * 0.21, 18, 14),
-        new THREE.MeshStandardMaterial({ map: moonTex, roughness: 0.88 })
-      );
-      moon.position.set(spec.radius * 2.45, spec.radius * 0.28, 0);
-      pg.add(moon);
-    }
-
     group.add(pg);
     return {
       id: spec.id,
@@ -1339,18 +1586,68 @@ export function createCosmicSystem(): CosmicSystemHandle {
     };
   });
 
-  // 4. Local Enterable Spiral Galaxies with Supermassive Black Hole Accretion Disks! (Y: 54,000 .. 135,000)
+  // Moons are independent landable bodies, not decorative child meshes.
+  const moonSpecs: Array<{ id: FixedPlanetId; name: string; pos: [number, number, number]; radius: number; tint: string }> = [
+    { id: 'moon', name: 'Earth’s Moon', pos: [0, 3200, -6500], radius: 480, tint: '#b7b4ae' },
+    { id: 'phobos', name: 'Phobos', pos: [-13900, 3650, 25400], radius: 170, tint: '#9a8878' },
+    { id: 'deimos', name: 'Deimos', pos: [-13000, 3400, 28000], radius: 120, tint: '#a18f80' },
+    { id: 'io', name: 'Io', pos: [-27500, 3900, 0], radius: 510, tint: '#d9b94e' },
+    { id: 'ganymede', name: 'Ganymede', pos: [-22000, 3500, -4000], radius: 650, tint: '#a89a87' },
+    { id: 'callisto', name: 'Callisto', pos: [-20000, 4300, 4000], radius: 590, tint: '#85786c' },
+    { id: 'enceladus', name: 'Enceladus', pos: [-3700, 3600, -24400], radius: 260, tint: '#d9e8ef' },
+    { id: 'triton', name: 'Triton', pos: [54000, 3700, 68000], radius: 380, tint: '#c5b6a8' },
+    { id: 'charon', name: 'Charon', pos: [-38600, 3400, 84000], radius: 260, tint: '#a89b90' },
+  ];
+  for (const moonSpec of moonSpecs) {
+    const moonGroup = new THREE.Group();
+    moonGroup.position.set(...moonSpec.pos);
+    const moonSurfaceTex = createPlanetTexture(moonSpec.id);
+    disposableTextures.push(moonSurfaceTex);
+    const moonBody = new THREE.Mesh(
+      new THREE.SphereGeometry(moonSpec.radius, 40, 28),
+      new THREE.MeshStandardMaterial({
+        map: moonSurfaceTex,
+        bumpMap: moonSurfaceTex,
+        bumpScale: moonSpec.radius * 0.035,
+        color: moonSpec.tint,
+        roughness: 0.94,
+        metalness: 0.01,
+      })
+    );
+    moonGroup.add(moonBody);
+    group.add(moonGroup);
+    planets.push({
+      id: moonSpec.id,
+      name: moonSpec.name,
+      subtitle: 'Landable natural satellite',
+      position: moonGroup.position.clone(),
+      radius: moonSpec.radius,
+      accentColor: moonSpec.tint,
+      mesh: moonGroup,
+    });
+  }
+  planets.push({
+    id: 'sun',
+    name: 'Sun',
+    subtitle: 'Photosphere · simulated landing zone',
+    position: sunGroup.position.clone(),
+    radius: 2400,
+    accentColor: '#ff9a3c',
+    mesh: sunGroup,
+  });
+
+  // 4. Local Enterable Spiral Galaxies with Supermassive Black Hole Accretion Disks! (all-axis space)
   const galaxiesGroup = new THREE.Group();
   const galaxyDefs = [
-    { id: 'andromeda', name: 'Andromeda Prime Galaxy', seed: 101, pos: [0, 66000, -4000] as [number, number, number], rad: 22000, arms: 4, inner: '#fff3c4', outer: '#60a5fa', tilt: [0.38, 0.2, 0.1] },
-    { id: 'triangulum', name: 'Triangulum Vela Galaxy', seed: 202, pos: [26000, 88000, 14000] as [number, number, number], rad: 26000, arms: 5, inner: '#fde68a', outer: '#c084fc', tilt: [-0.48, 0.4, 0.25] },
-    { id: 'sombrero', name: 'Sombrero Lyra Galaxy', seed: 303, pos: [-28000, 108000, -18000] as [number, number, number], rad: 24000, arms: 3, inner: '#fed7aa', outer: '#34d399', tilt: [0.55, -0.3, -0.2] },
-    { id: 'whirlpool', name: 'Whirlpool Cygnus Galaxy', seed: 404, pos: [8000, 128000, -24000] as [number, number, number], rad: 28000, arms: 4, inner: '#fef08a', outer: '#f472b6', tilt: [0.22, 0.1, 0.45] },
+    { id: 'andromeda', name: 'Andromeda Prime Galaxy', seed: 101, pos: [0, 3600, -108000] as [number, number, number], rad: 22000, arms: 4, inner: '#fff3c4', outer: '#60a5fa', tilt: [0.38, 0.2, 0.1] },
+    { id: 'triangulum', name: 'Triangulum Vela Galaxy', seed: 202, pos: [112000, 5200, 12000] as [number, number, number], rad: 26000, arms: 5, inner: '#fde68a', outer: '#c084fc', tilt: [-0.48, 0.4, 0.25] },
+    { id: 'sombrero', name: 'Sombrero Lyra Galaxy', seed: 303, pos: [-104000, 4200, -42000] as [number, number, number], rad: 24000, arms: 3, inner: '#fed7aa', outer: '#34d399', tilt: [0.55, -0.3, -0.2] },
+    { id: 'whirlpool', name: 'Whirlpool Cygnus Galaxy', seed: 404, pos: [42000, 4700, 110000] as [number, number, number], rad: 28000, arms: 4, inner: '#fef08a', outer: '#f472b6', tilt: [0.22, 0.1, 0.45] },
   ];
   const galaxyMeshes: THREE.Points[] = [];
   const localGalaxyAnchors: GalaxyAnchor[] = [];
   for (const gd of galaxyDefs) {
-    const pts = createSpiralGalaxyPoints(2400, gd.rad, gd.arms, gd.inner, gd.outer, spriteTex);
+    const pts = createSpiralGalaxyPoints(6400, gd.rad, gd.arms, gd.inner, gd.outer, spriteTex);
     pts.position.set(gd.pos[0], gd.pos[1], gd.pos[2]);
     pts.rotation.set(gd.tilt[0], gd.tilt[1], gd.tilt[2]);
     pts.frustumCulled = false;
@@ -1382,11 +1679,11 @@ export function createCosmicSystem(): CosmicSystemHandle {
   // 5. Prime Multiverse Web (Y: 165,000 .. 255,000)
   const multiverseGroup = new THREE.Group();
   const universeDefs = [
-    { index: 1, name: 'Universe Prime (Alpha)', pos: [0, 185000, 0], radius: 16500, tint: '#38bdf8' },
-    { index: 2, name: 'Amber Solaris Universe', pos: [38000, 205000, -22000], radius: 18000, tint: '#f59e0b' },
-    { index: 3, name: 'Emerald Genesis Universe', pos: [-42000, 212000, 18000], radius: 17500, tint: '#10b981' },
-    { index: 4, name: 'Violet Quantum Universe', pos: [14000, 232000, 42000], radius: 19000, tint: '#a855f7' },
-    { index: 5, name: 'Crimson Hypernova Universe', pos: [-26000, 245000, -38000], radius: 17000, tint: '#f43f5e' },
+    { index: 1, name: 'Universe Prime (Alpha)', pos: [0, 4200, -190000], radius: 16500, tint: '#38bdf8' },
+    { index: 2, name: 'Amber Solaris Universe', pos: [188000, 5200, -22000], radius: 18000, tint: '#f59e0b' },
+    { index: 3, name: 'Emerald Genesis Universe', pos: [-180000, 3900, 68000], radius: 17500, tint: '#10b981' },
+    { index: 4, name: 'Violet Quantum Universe', pos: [38000, 4700, 205000], radius: 19000, tint: '#a855f7' },
+    { index: 5, name: 'Crimson Hypernova Universe', pos: [-156000, 5200, -162000], radius: 17000, tint: '#f43f5e' },
   ];
 
   const universes: UniverseBubbleInfo[] = universeDefs.map((ud) => {
@@ -1517,7 +1814,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
 
   const repositionHyperCosmos = (camPos: THREE.Vector3) => {
     const sx0 = Math.round(camPos.x / SECTOR_SIZE);
-    const sy0 = Math.max(2, Math.round(camPos.y / SECTOR_SIZE));
+    const sy0 = Math.round(camPos.y / SECTOR_SIZE);
     const sz0 = Math.round(camPos.z / SECTOR_SIZE);
     const key = `${sx0},${sy0},${sz0}`;
     if (key === lastHyperSectorKey) return;
@@ -1531,7 +1828,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
           if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) > 2) continue;
 
           const sx = sx0 + dx;
-          const sy = Math.max(2, sy0 + dy);
+          const sy = sy0 + dy;
           const sz = sz0 + dz;
 
           const rx = (hash3(sx, sy, sz) - 0.5) * SECTOR_SIZE * 0.72;
@@ -1563,9 +1860,14 @@ export function createCosmicSystem(): CosmicSystemHandle {
   const update = (
     elapsed: number,
     cameraPos: THREE.Vector3,
-    landedPlanet: PlanetId
+    landedPlanet: PlanetId,
+    playerScale?: number
   ) => {
     const y = Math.max(0, cameraPos.y);
+    const spaceDistance = cameraPos.length();
+    const scale = Math.max(1, playerScale ?? 1);
+    // Atmospheric fade is altitude-based; cosmic navigation uses full XYZ distance.
+    // Once in orbit, sideways travel reaches the same hierarchy as vertical travel.
     // Smooth logarithmic altitude curve from 0m ground -> 50,000m+ space (zero hard skybox swaps!)
     const logAlt = Math.log10(1 + y / 180) / Math.log10(1 + 50000 / 180);
     const spaceFactor =
@@ -1573,18 +1875,34 @@ export function createCosmicSystem(): CosmicSystemHandle {
         ? THREE.MathUtils.clamp(Math.pow(THREE.MathUtils.clamp(logAlt, 0, 1), 1.35), 0, 1)
         : THREE.MathUtils.clamp(Math.pow(THREE.MathUtils.clamp(logAlt, 0, 1), 1.45), 0, 1);
 
-    group.visible = y > 650 || landedPlanet !== 'earth';
+    group.visible = y > 650 || landedPlanet !== 'earth' || scale >= 4;
     starField.position.copy(cameraPos);
-    starMat.opacity = THREE.MathUtils.smoothstep(y, 650, 3800) * 0.94;
+    nebulaGroup.rotation.y = elapsed * 0.00018;
+    nebulaGroup.rotation.x = Math.sin(elapsed * 0.00007) * 0.012;
+    starMat.opacity = Math.max(THREE.MathUtils.smoothstep(y, 650, 3800), THREE.MathUtils.smoothstep(scale, 3, 8)) * 0.94;
 
-    const showOrbitalSpace = y > 2400 || landedPlanet !== 'earth';
-    const showGalaxies = y > 14000;
-    const showMultiverse = y > 55000;
+    // Match the atmosphere's solar-disk fade and the flight engine's space transition.
+    const showOrbitalSpace = y > 1800 || landedPlanet !== 'earth';
+    const showGalaxies = scale >= 4;
+    const showMultiverse = scale >= 12;
 
     earthGlobe.visible = landedPlanet === 'earth' && y > 2200 && y < 120000;
     earthGlobe.position.x = cameraPos.x * 0.85;
     earthGlobe.position.z = cameraPos.z * 0.85;
     earthSphere.rotation.y = elapsed * 0.015;
+    earthCityLights.rotation.y = earthSphere.rotation.y;
+    earthHighClouds.rotation.y = elapsed * 0.0105;
+    earthHighClouds.rotation.x = Math.sin(elapsed * 0.0017) * 0.012;
+    // Slight seasonal circulation modulation keeps the two cloud decks from behaving
+    // like rigid concentric shells while preserving their independent rotation.
+    const earthSeason = getSeasonalState(elapsed, 0.35);
+    earthClouds.rotation.z = Math.sin(earthSeason.phase * Math.PI * 2) * 0.008;
+    earthHighClouds.rotation.z = -Math.sin(earthSeason.phase * Math.PI * 2) * 0.005;
+    (earthCityLightsMat.uniforms.uSunDirection.value as THREE.Vector3).set(
+      Math.cos(-elapsed * 0.015) * 0.82,
+      0.24,
+      Math.sin(-elapsed * 0.015) * 0.52
+    ).normalize();
     station.visible = showOrbitalSpace;
     centrifugeRing.rotation.x = elapsed * 0.35;
     station.rotation.y = elapsed * 0.032;
@@ -1601,12 +1919,22 @@ export function createCosmicSystem(): CosmicSystemHandle {
     }
 
     let nearPlanet: SpacePlanetInfo | null = null;
+    let bestPlanetMetric = Infinity;
     for (const p of planets) {
-      p.mesh.visible = showOrbitalSpace;
+      // The landed body's orbital mesh must not remain floating in the sky above its own surface.
+      // In orbit, show the physical Sun and suppress the sky shader's sun disk.
+      // On a planetary surface, use the atmospheric sun disk instead; never render both.
+      p.mesh.visible =
+        showOrbitalSpace &&
+        landedPlanet !== p.id &&
+        !(p.id === 'sun' && landedPlanet !== 'earth');
       p.mesh.rotation.y = elapsed * 0.026;
-      if (showOrbitalSpace) {
-        const distSq = cameraPos.distanceToSquared(p.position);
-        if (distSq < (p.radius * 2.35) ** 2) {
+      if (showOrbitalSpace && p.mesh.visible) {
+        const normalizedDistanceSq = cameraPos.distanceToSquared(p.position) / Math.max(1, p.radius * p.radius);
+        // Prefer the body the player is actually closest to, not whichever overlapping
+        // parent/moon happened to be last in the array.
+        if (normalizedDistanceSq < 2.35 * 2.35 && normalizedDistanceSq < bestPlanetMetric) {
+          bestPlanetMetric = normalizedDistanceSq;
           nearPlanet = p;
         }
       }
@@ -1628,7 +1956,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
       }
     }
 
-    const inHyper = y >= 220000;
+    const inHyper = scale >= 24;
     hyperGroup.visible = inHyper;
     if (inHyper) {
       repositionHyperCosmos(cameraPos);
@@ -1640,7 +1968,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
     let closestGalaxy: GalaxyAnchor | null = null;
     let bestGalaxyDist = Infinity;
 
-    if (y > 38000) {
+    if (scale >= 4 || enteredUniverse !== null) {
       for (const ga of localGalaxyAnchors) {
         const dSq = cameraPos.distanceToSquared(ga.position);
         if (dSq < (ga.radius * 1.35) ** 2 && dSq < bestGalaxyDist) {
@@ -1696,6 +2024,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
     }
 
     let nearProceduralPlanet: ProceduralSpacePlanetInfo | null = null;
+    let bestProceduralPlanetMetric = Infinity;
     if (activeSystem) {
       for (const cs of activeSystem.cloudSpheres) {
         cs.rotation.y = elapsed * 0.025;
@@ -1708,19 +2037,20 @@ export function createCosmicSystem(): CosmicSystemHandle {
         pp.mesh.rotation.y = elapsed * 0.036;
         pp.position.set(activeSystem.center.x + lx, activeSystem.center.y, activeSystem.center.z + lz);
 
-        const dSq = cameraPos.distanceToSquared(pp.position);
-        if (dSq < (pp.radius * 2.55) ** 2) {
+        const normalizedDistanceSq = cameraPos.distanceToSquared(pp.position) / Math.max(1, pp.radius * pp.radius);
+        if (normalizedDistanceSq < 2.55 * 2.55 && normalizedDistanceSq < bestProceduralPlanetMetric) {
+          bestProceduralPlanetMetric = normalizedDistanceSq;
           nearProceduralPlanet = pp;
         }
       }
     }
 
-    const cosmicLayer = Math.max(1, Math.floor(y / SECTOR_SIZE));
+    const cosmicLayer = Math.max(1, Math.floor(Math.max(spaceDistance, scale * 12000) / SECTOR_SIZE));
     let realm: CosmicRealm = 'city';
-    if (y >= 265000) realm = 'hypercosmos';
-    else if (y >= 152000) realm = 'multiverse';
-    else if (y >= 46000) realm = 'galaxies';
-    else if (y >= 8800) realm = 'planets';
+    if (inHyper) realm = 'hypercosmos';
+    else if (showMultiverse) realm = 'multiverse';
+    else if (showGalaxies) realm = 'galaxies';
+    else if (showOrbitalSpace) realm = 'planets';
     else if (y >= 1800) realm = 'orbit';
 
     return {
@@ -1763,14 +2093,70 @@ export function createCosmicSystem(): CosmicSystemHandle {
  * Generates an INFINITE rolling chunk-streamed walkable & flyable planetary surface when you land on
  * Mars, Europa, Saturn's Moon Titan, or Kepler-442b — ZERO concrete grid seams, sculpted formations!
  */
+function addPlanetTerrainEdgeSkirts(geo: THREE.BufferGeometry, halfSize: number, depth: number): void {
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+  const uv = geo.getAttribute('uv') as THREE.BufferAttribute;
+  const colors = geo.getAttribute('color') as THREE.BufferAttribute | undefined;
+  if (!geo.index || !pos || !uv) return;
+  const positions = Array.from(pos.array as ArrayLike<number>);
+  const uvs = Array.from(uv.array as ArrayLike<number>);
+  const colorData = colors ? Array.from(colors.array as ArrayLike<number>) : null;
+  const indices = Array.from(geo.index.array as ArrayLike<number>);
+  const skirtIndices: number[] = [];
+  const edges: Array<{ axis: 'x' | 'z'; value: number; reverse: boolean }> = [
+    { axis: 'z', value: -halfSize, reverse: false },
+    { axis: 'z', value: halfSize, reverse: true },
+    { axis: 'x', value: -halfSize, reverse: true },
+    { axis: 'x', value: halfSize, reverse: false },
+  ];
+  for (const edge of edges) {
+    const points: Array<{ index: number; along: number }> = [];
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), z = pos.getZ(i);
+      if (Math.abs((edge.axis === 'x' ? x : z) - edge.value) < 0.01) {
+        points.push({ index: i, along: edge.axis === 'x' ? z : x });
+      }
+    }
+    points.sort((a, b) => edge.reverse ? b.along - a.along : a.along - b.along);
+    const topIndices: number[] = [];
+    const bottomIndices: number[] = [];
+    for (const point of points) {
+      const i = point.index;
+      const top = positions.length / 3;
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+      positions.push(x, y, z, x, y - depth, z);
+      const u = uv.getX(i), v = uv.getY(i);
+      uvs.push(u, v, u, v + depth * 0.016);
+      if (colorData && colors) {
+        const shade = 0.7;
+        colorData.push(colors.getX(i), colors.getY(i), colors.getZ(i), colors.getX(i) * shade, colors.getY(i) * shade, colors.getZ(i) * shade);
+      }
+      topIndices.push(top);
+      bottomIndices.push(top + 1);
+    }
+    for (let i = 0; i < topIndices.length - 1; i++) {
+      const a = topIndices[i], b = topIndices[i + 1], c = bottomIndices[i], d = bottomIndices[i + 1];
+      skirtIndices.push(a, b, c, b, d, c);
+    }
+  }
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  if (colorData) geo.setAttribute('color', new THREE.Float32BufferAttribute(colorData, 3));
+  geo.setIndex([...indices, ...skirtIndices]);
+  geo.computeVertexNormals();
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+}
+
 export function createPlanetarySurface(
   planetId: FixedPlanetId,
   textures: ProceduralTextureBundle
 ): PlanetarySurfaceHandle {
   const group = new THREE.Group();
   group.name = `PlanetSurface_${planetId}`;
+  const solarSurfaceTexture = planetId === 'sun' ? createSunSurfaceTexture() : null;
 
-  const configs: Record<
+  const configs: Partial<Record<
     FixedPlanetId,
     {
       name: string;
@@ -1785,7 +2171,7 @@ export function createPlanetarySurface(
       tex: THREE.Texture;
       ridgeScale: number;
     }
-  > = {
+  >> = {
     mars: {
       name: 'Mars · Jezero Outpost',
       seed: 401,
@@ -1840,13 +2226,62 @@ export function createPlanetarySurface(
     },
   };
 
-  const cfg = configs[planetId];
+  const surfacePalette: Partial<Record<FixedPlanetId, { name: string; seed: number; ground: string; secondary: string; accent: string; sky: string; horizon: string; fog: string; sun: string }>> = {
+    sun: { name: 'Sun · Photosphere', seed: 901, ground: '#e85a24', secondary: '#8e281b', accent: '#ffb347', sky: '#39120b', horizon: '#d94b22', fog: '#a6381c', sun: '#fff0c2' },
+    mercury: { name: 'Mercury · Caloris Basin', seed: 911, ground: '#8c8984', secondary: '#4e4b48', accent: '#c1bbb2', sky: '#080a10', horizon: '#282a30', fog: '#202127', sun: '#fff2d6' },
+    venus: { name: 'Venus · Volcanic Highlands', seed: 921, ground: '#b98b58', secondary: '#765039', accent: '#e0b777', sky: '#6c3f20', horizon: '#d9a66f', fog: '#bd8856', sun: '#ffe5b8' },
+    jupiter: { name: 'Jupiter · Upper Cloud Deck', seed: 931, ground: '#b78d6b', secondary: '#765344', accent: '#e6c7a1', sky: '#49352e', horizon: '#b88c70', fog: '#98745e', sun: '#ffe8c8' },
+    saturn: { name: 'Saturn · Upper Cloud Deck', seed: 941, ground: '#c5a878', secondary: '#806a4c', accent: '#e8d2a7', sky: '#55432d', horizon: '#d1b17b', fog: '#a88c60', sun: '#fff0cf' },
+    uranus: { name: 'Uranus · Methane Haze', seed: 951, ground: '#70b7ba', secondary: '#386e79', accent: '#a8e1dc', sky: '#173d4b', horizon: '#6ab4bb', fog: '#4e969f', sun: '#e1fbff' },
+    neptune: { name: 'Neptune · Storm Belt', seed: 961, ground: '#315cae', secondary: '#182e69', accent: '#6e9de8', sky: '#08142f', horizon: '#315cae', fog: '#254b9c', sun: '#d9e8ff' },
+    pluto: { name: 'Pluto · Sputnik Planitia', seed: 971, ground: '#b6a391', secondary: '#74665e', accent: '#e1d2c2', sky: '#111522', horizon: '#716d77', fog: '#57545f', sun: '#f6e7d4' },
+    moon: { name: 'Earth’s Moon · Lunar Highlands', seed: 981, ground: '#a6a39e', secondary: '#55535a', accent: '#d2d0ca', sky: '#030407', horizon: '#1b1c21', fog: '#111216', sun: '#f5f0df' },
+    phobos: { name: 'Phobos · Stickney Crater', seed: 991, ground: '#8b7667', secondary: '#4d4039', accent: '#b99a83', sky: '#08080a', horizon: '#26201e', fog: '#1c1715', sun: '#f4dfc8' },
+    deimos: { name: 'Deimos · Dusty Regolith', seed: 1001, ground: '#9b8879', secondary: '#594b43', accent: '#c2aa95', sky: '#08080a', horizon: '#28211d', fog: '#1d1916', sun: '#f4dfc8' },
+    io: { name: 'Io · Sulfur Plains', seed: 1011, ground: '#c4a63d', secondary: '#77572b', accent: '#ead66a', sky: '#281d12', horizon: '#a27a32', fog: '#785a2a', sun: '#fff0c4' },
+    ganymede: { name: 'Ganymede · Grooved Ice', seed: 1021, ground: '#9a9284', secondary: '#5c6570', accent: '#d0c8b6', sky: '#070b13', horizon: '#28313d', fog: '#1c2633', sun: '#e7efff' },
+    callisto: { name: 'Callisto · Ancient Crater Fields', seed: 1031, ground: '#81776d', secondary: '#49433f', accent: '#b3a495', sky: '#07080d', horizon: '#28252a', fog: '#1c1a20', sun: '#e7e0d4' },
+    enceladus: { name: 'Enceladus · Ice Geyser Plains', seed: 1041, ground: '#c9d8df', secondary: '#7895a7', accent: '#f1f7fa', sky: '#071525', horizon: '#2e536d', fog: '#1f4058', sun: '#e8f7ff' },
+    triton: { name: 'Triton · Nitrogen Ice', seed: 1051, ground: '#b6a49c', secondary: '#726c78', accent: '#e1d3c9', sky: '#080d1c', horizon: '#3a4159', fog: '#292f47', sun: '#f3e8df' },
+    charon: { name: 'Charon · Mordor Macula', seed: 1061, ground: '#9c8c82', secondary: '#5d504b', accent: '#c6b7a9', sky: '#090a12', horizon: '#34303a', fog: '#211f28', sun: '#f1e5d9' },
+  };
+  const fallback = configs.mars!;
+  const palette = surfacePalette[planetId];
+  const cfg = configs[planetId] ?? (palette ? {
+    ...fallback,
+    name: palette.name,
+    seed: palette.seed,
+    groundColor: palette.ground,
+    secondaryColor: palette.secondary,
+    accentColor: palette.accent,
+    skyZenith: palette.sky,
+    skyHorizon: palette.horizon,
+    fogColor: palette.fog,
+    sunColor: palette.sun,
+    tex: solarSurfaceTexture ?? textures.planetRegolith,
+    ridgeScale: planetId === 'sun' ? 8 : 24,
+  } : fallback);
   const sampleHeight = (x: number, z: number): number => {
     const flatCenter = THREE.MathUtils.smoothstep(Math.hypot(x, z), 78, 240);
+    if (planetId === 'sun') {
+      // A gently undulating plasma photosphere: granulation cells and flowing convection,
+      // with no terrestrial craters, cliffs, or loose-rock terrain.
+      const granules = planetFbm(x * 0.022, z * 0.022, cfg.seed + 701, 3);
+      const flow = planetFbm(x * 0.006, z * 0.006, cfg.seed + 733, 2);
+      return ((granules - 0.5) * 4.8 + Math.sin(x * 0.018 + flow * 4.2) * 1.1) * flatCenter;
+    }
     const cont = planetFbm(x * 0.00055, z * 0.00055, cfg.seed, 3);
     const ridgeN = 1.0 - Math.abs(planetFbm(x * 0.0014 + 4.1, z * 0.0014 - 3.2, cfg.seed + 71, 3) * 2 - 1);
     const detail = planetFbm(x * 0.0055, z * 0.0055, cfg.seed + 131, 2) * 10;
+    const microRelief = planetFbm(x * 0.019, z * 0.019, cfg.seed + 307, 2) * 2.4;
     const mountains = Math.pow(ridgeN, 2.2) * cfg.ridgeScale * THREE.MathUtils.smoothstep(cont, 0.36, 0.78);
+    const titanWarp = planetFbm(z * 0.00072, x * 0.00042, cfg.seed + 401, 2);
+    const titanDunes = Math.sin((x + (titanWarp - 0.5) * 220) * 0.0032) * 6.8;
+    const iceWarp = planetFbm(x * 0.00082, z * 0.00082, cfg.seed + 503, 2);
+    const iceCrackA = Math.exp(-Math.abs(Math.sin((x + (iceWarp - 0.5) * 160) * 0.00175)) * 48);
+    const iceCrackB = Math.exp(-Math.abs(Math.sin((z - (iceWarp - 0.5) * 130) * 0.00195 + 0.7)) * 48);
+    const iceFissures = -Math.max(iceCrackA, iceCrackB) * 3.8;
+    const planetaryRelief = planetId === 'titan' ? titanDunes : planetId === 'europa' ? iceFissures : 0;
     const cellX = Math.round(x / 680);
     const cellZ = Math.round(z / 680);
     const ch = planetHash2(cellX, cellZ, cfg.seed + 211);
@@ -1863,7 +2298,7 @@ export function createPlanetarySurface(
         crater = rim + bowl;
       }
     }
-    return ((cont - 0.38) * 44 + mountains + detail + crater) * flatCenter;
+    return ((cont - 0.38) * 44 + mountains + detail + microRelief + crater + planetaryRelief) * flatCenter;
   };
 
   const CHUNK_SIZE = 380;
@@ -1873,8 +2308,10 @@ export function createPlanetarySurface(
   const surfaceMat = new THREE.MeshStandardMaterial({
     map: cfg.tex,
     vertexColors: true,
-    roughness: planetId === 'europa' ? 0.28 : 0.88,
+    roughness: planetId === 'europa' ? 0.28 : planetId === 'sun' ? 0.62 : 0.88,
     metalness: planetId === 'europa' ? 0.26 : 0.05,
+    emissive: planetId === 'sun' ? '#ff5a1f' : '#000000',
+    emissiveIntensity: planetId === 'sun' ? 0.72 : 0,
   });
 
   // Sculpted multi-part geology & alien flora (ZERO plain single cones or spheres!)
@@ -1898,22 +2335,25 @@ export function createPlanetarySurface(
   const cSec = new THREE.Color(cfg.secondaryColor);
   const cAcc = new THREE.Color(cfg.accentColor);
   const tmpC = new THREE.Color();
+  const _tmpPlanetCrack = new THREE.Color();
   const dummy = new THREE.Object3D();
 
   interface PlanetChunk {
     cx: number;
     cz: number;
     group: THREE.Group;
-    geo: THREE.PlaneGeometry;
+    geo: THREE.BufferGeometry;
+    detailScale: number;
   }
   const chunks = new Map<string, PlanetChunk>();
 
-  const buildChunk = (cx: number, cz: number): PlanetChunk => {
+  const buildChunk = (cx: number, cz: number, detailScale: number): PlanetChunk => {
     const cg = new THREE.Group();
     const wx0 = cx * CHUNK_SIZE;
     const wz0 = cz * CHUNK_SIZE;
 
-    const geo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, 24, 24);
+    const segments = detailScale >= 0.9 ? 36 : detailScale >= 0.65 ? 24 : 16;
+    const geo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, segments, segments);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position as THREE.BufferAttribute;
     const uv = geo.attributes.uv as THREE.BufferAttribute;
@@ -1928,19 +2368,31 @@ export function createPlanetarySurface(
       const hT = THREE.MathUtils.clamp((y + 12) / 68, 0, 1);
       tmpC.copy(cPrim).lerp(cSec, hT);
       if (y > 38) tmpC.lerp(cAcc, THREE.MathUtils.clamp((y - 38) / 42, 0, 0.45));
+      if (planetId === 'europa') {
+        const crack = Math.max(
+          Math.exp(-Math.abs(Math.sin((gx + planetFbm(gx * 0.00082, gz * 0.00082, cfg.seed + 503, 2) * 160) * 0.00175)) * 48),
+          Math.exp(-Math.abs(Math.sin((gz + planetFbm(gx * 0.00082, gz * 0.00082, cfg.seed + 503, 2) * 130) * 0.00195 + 0.7)) * 48)
+        );
+        tmpC.lerp(_tmpPlanetCrack.set('#527f9c'), crack * 0.72);
+      } else if (planetId === 'titan') {
+        const duneBand = Math.sin((gx + planetFbm(gz * 0.00072, gx * 0.00042, cfg.seed + 401, 2) * 220) * 0.0032);
+        tmpC.lerp(_tmpPlanetCrack.set('#e4b56d'), Math.max(0, duneBand) * 0.22);
+      }
+      const grain = planetFbm(gx * 0.012, gz * 0.012, cfg.seed + 401, 2);
+      tmpC.offsetHSL((grain - 0.5) * 0.025, 0, (grain - 0.5) * 0.10);
       cols[i * 3] = tmpC.r;
       cols[i * 3 + 1] = tmpC.g;
       cols[i * 3 + 2] = tmpC.b;
     }
     geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-    geo.computeVertexNormals();
+    addPlanetTerrainEdgeSkirts(geo, CHUNK_SIZE * 0.5, 28);
     const mesh = new THREE.Mesh(geo, surfaceMat);
     mesh.position.set(wx0, 0, wz0);
     mesh.receiveShadow = true;
     cg.add(mesh);
 
     const cRand = seededRand((Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663) ^ cfg.seed) >>> 0);
-    const pCount = 16;
+    const pCount = planetId === 'sun' ? 0 : detailScale >= 0.9 ? 24 : detailScale >= 0.65 ? 15 : 8;
     const inst = new THREE.InstancedMesh(propGeo, propMat, pCount);
     let placed = 0;
     for (let i = 0; i < pCount; i++) {
@@ -1948,7 +2400,7 @@ export function createPlanetarySurface(
       const pz = wz0 + (cRand() - 0.5) * (CHUNK_SIZE - 26);
       if (Math.hypot(px, pz) < 82) continue;
       const py = sampleHeight(px, pz);
-      const s = 0.6 + cRand() * 1.35;
+      const s = 0.48 + cRand() * 1.55;
       dummy.position.set(px, py - 0.6, pz);
       dummy.rotation.set((cRand() - 0.5) * 0.16, cRand() * Math.PI * 2, (cRand() - 0.5) * 0.16);
       dummy.scale.set(s, s * (0.85 + cRand() * 0.55), s);
@@ -1965,7 +2417,7 @@ export function createPlanetarySurface(
     cg.add(inst);
 
     group.add(cg);
-    return { cx, cz, group: cg, geo };
+    return { cx, cz, group: cg, geo, detailScale };
   };
 
   let lastCx = Number.NaN;
@@ -1977,7 +2429,13 @@ export function createPlanetarySurface(
     lastCx = pcx;
     lastCz = pcz;
     for (const [k, ch] of chunks.entries()) {
-      if (Math.abs(ch.cx - pcx) > EVICT_RADIUS || Math.abs(ch.cz - pcz) > EVICT_RADIUS) {
+      const dx = ch.cx - pcx;
+      const dz = ch.cz - pcz;
+      const distSq = dx * dx + dz * dz;
+      const desiredScale = distSq <= 2 ? 1 : distSq <= 8 ? 0.7 : 0.4;
+      const outside = Math.abs(dx) > EVICT_RADIUS || Math.abs(dz) > EVICT_RADIUS;
+      const wrongLod = Math.abs(ch.detailScale - desiredScale) > 0.1;
+      if (outside || wrongLod) {
         group.remove(ch.group);
         ch.geo.dispose();
         chunks.delete(k);
@@ -1988,7 +2446,11 @@ export function createPlanetarySurface(
         const cx = pcx + ox;
         const cz = pcz + oz;
         const k = `${cx},${cz}`;
-        if (!chunks.has(k)) chunks.set(k, buildChunk(cx, cz));
+        if (!chunks.has(k)) {
+          const distSq = ox * ox + oz * oz;
+          const detailScale = distSq <= 2 ? 1 : distSq <= 8 ? 0.7 : 0.4;
+          chunks.set(k, buildChunk(cx, cz, detailScale));
+        }
       }
     }
   };
@@ -2026,9 +2488,18 @@ export function createPlanetarySurface(
   const radar = new THREE.Mesh(new THREE.ConeGeometry(4, 2.5, 16, 1, true), metalMat);
   radar.position.set(22, 14, -55);
   radar.rotation.x = Math.PI * 0.35;
+  if (planetId === 'sun') {
+    // A photosphere is not a place for a glass habitat and metal landing pad.
+    pad.visible = false;
+    dome.visible = false;
+    coreLight.visible = false;
+    airlock.visible = false;
+    radar.visible = false;
+  }
   group.add(pad, dome, coreLight, airlock, radar);
 
   const createdTextures: THREE.Texture[] = [];
+  if (solarSurfaceTexture) createdTextures.push(solarSurfaceTexture);
   let skySaturn: THREE.Group | null = null;
   if (planetId === 'titan') {
     const saturnTex = createPlanetTexture('titan');
@@ -2052,6 +2523,8 @@ export function createPlanetarySurface(
     skySaturn.position.set(-900, 950, -1800);
     group.add(skySaturn);
   }
+
+  applyCosmicSurfaceNormals(group);
 
   return {
     planetId,
@@ -2577,6 +3050,8 @@ export function createProceduralPlanetarySurface(
     skyRing.position.set(0, -150, 0);
     group.add(skyRing);
   }
+
+  applyCosmicSurfaceNormals(group);
 
   return {
     planetId: 'procedural',

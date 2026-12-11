@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getSeasonalState } from './worldSystems';
 import type { DestinationConfig, DestinationId } from '../types';
 import type { InfiniteBiomeKind } from './infiniteWorld';
 import { perturbGeometryWatertight, safeMergeGeometries } from './organicGeometry';
@@ -521,6 +522,11 @@ interface LandAnimalAgent {
   walkPhase: number;
   grazeTimer: number;
   fleeTimer: number;
+  restTimer: number;
+  restDuration: number;
+  drinkTimer: number;
+  drinkDuration: number;
+  huntTimer: number;
   scale: number;
   coatTint: THREE.Color;
   legTint: THREE.Color;
@@ -567,8 +573,19 @@ function buildBirdGeometries(): {
   tailFan.rotateX(-Math.PI / 2);
   tailFan.scale(1.1, 0.14, 1.0);
   tailFan.translate(0, 0.02, -0.82);
-  const body = safeMergeGeometries([chest, head, beak, tailFan]);
-  [chest, head, beak, tailFan].forEach((p) => p.dispose());
+
+  // Layered individual tail feathers replace the single plain cone silhouette.
+  const bodyParts: THREE.BufferGeometry[] = [chest, head, beak, tailFan];
+  for (let featherIndex = 0; featherIndex < 7; featherIndex++) {
+    const spread = (featherIndex - 3) / 3;
+    const feather = new THREE.ConeGeometry(0.075, 0.58 - Math.abs(spread) * 0.10, 7, 1);
+    feather.rotateX(-Math.PI / 2);
+    feather.rotateY(spread * 0.24);
+    feather.translate(spread * 0.17, 0.015 + (1 - Math.abs(spread)) * 0.025, -0.93);
+    bodyParts.push(feather);
+  }
+  const body = safeMergeGeometries(bodyParts);
+  bodyParts.forEach((p) => p.dispose());
 
   const makeWing = (sign: number) => {
     const inner = new THREE.SphereGeometry(0.5, 14, 10);
@@ -583,8 +600,29 @@ function buildBirdGeometries(): {
     tip.scale(1, 0.2, 0.85);
     tip.rotateY(sign * 0.28);
     tip.translate(sign * 1.78, 0.04, -0.15);
-    const merged = safeMergeGeometries([inner, mid, tip]);
-    [inner, mid, tip].forEach((p) => p.dispose());
+
+    const wingParts: THREE.BufferGeometry[] = [inner, mid, tip];
+    // Seven tapered flight feathers give the trailing edge a layered, aerodynamic outline.
+    for (let featherIndex = 0; featherIndex < 7; featherIndex++) {
+      const t = featherIndex / 6;
+      const x = sign * (0.68 + t * 1.03);
+      const feather = new THREE.ConeGeometry(0.075 + t * 0.012, 0.56 - t * 0.10, 7, 1);
+      feather.rotateX(-Math.PI / 2);
+      feather.rotateY(sign * (0.10 + t * 0.15));
+      feather.translate(x, 0.025, -0.25 - t * 0.05);
+      wingParts.push(feather);
+    }
+    // Short overlapping covert feathers soften the joint between the wing and shoulder.
+    for (let covert = 0; covert < 4; covert++) {
+      const feather = new THREE.SphereGeometry(0.14, 9, 6);
+      feather.scale(0.72, 0.28, 1.35);
+      feather.rotateY(sign * 0.16);
+      feather.translate(sign * (0.60 + covert * 0.18), 0.055, 0.02 - covert * 0.035);
+      wingParts.push(feather);
+    }
+
+    const merged = safeMergeGeometries(wingParts);
+    wingParts.forEach((p) => p.dispose());
     return merged;
   };
 
@@ -1316,6 +1354,49 @@ function buildLandSpeciesBodyGeometry(kind: LandSpecies): THREE.BufferGeometry {
     parts.push(chest, shoulder, haunch, neck, skull, muzzle, earL, earR, tail);
   }
 
+  // Small, correctly placed eye geometry is shared by the existing species bodies.
+  // The coordinates follow the +Z-facing head convention used by the animal rigs.
+  const eyeAnchors: Partial<Record<LandSpecies, [number, number, number, number]>> = {
+    deer: [0.17, 1.92, 1.06, 0.052],
+    camel: [0.15, 2.43, 1.58, 0.05],
+    giraffe: [0.12, 4.54, 1.52, 0.052],
+    bear: [0.24, 1.42, 1.47, 0.06],
+    elephant: [0.34, 2.46, 1.94, 0.065],
+    lion: [0.14, 1.29, 1.36, 0.052],
+    zebra: [0.13, 2.11, 1.43, 0.048],
+    horse: [0.13, 2.11, 1.43, 0.048],
+    rhino: [0.21, 1.57, 1.91, 0.052],
+    wolf: [0.12, 1.08, 1.00, 0.045],
+    fox: [0.12, 1.08, 1.00, 0.045],
+    lynx: [0.13, 1.16, 1.05, 0.045],
+    cow: [0.14, 1.42, 1.42, 0.05],
+    gorilla: [0.20, 1.68, 0.82, 0.055],
+    crocodile: [0.28, 0.46, 1.62, 0.048],
+    penguin: [0.105, 1.20, 0.20, 0.038],
+    flamingo: [0.075, 2.03, 0.46, 0.032],
+    kangaroo: [0.10, 1.84, 0.72, 0.04],
+    panda: [0.20, 1.27, 1.32, 0.052],
+    moose: [0.17, 1.95, 1.06, 0.052],
+    bison: [0.16, 1.62, 1.30, 0.052],
+    rabbit: [0.10, 0.82, 0.55, 0.034],
+    otter: [0.09, 0.62, 0.78, 0.034],
+    squirrel: [0.075, 0.78, 0.42, 0.028],
+    boar: [0.12, 1.08, 0.98, 0.042],
+    raccoon: [0.12, 0.98, 0.88, 0.04],
+    'bighorn-sheep': [0.14, 1.54, 1.20, 0.045],
+    meerkat: [0.07, 1.08, 0.42, 0.032],
+  };
+  const eye = eyeAnchors[kind];
+  if (eye) {
+    const [eyeX, eyeY, eyeZ, eyeRadius] = eye;
+    for (const side of [-1, 1]) {
+      const eyeGeo = new THREE.SphereGeometry(eyeRadius, 10, 8);
+      eyeGeo.scale(1.0, 0.82, 0.62);
+      eyeGeo.translate(side * eyeX, eyeY, eyeZ);
+      parts.push(eyeGeo);
+    }
+  }
+
   const merged = safeMergeGeometries(parts);
   parts.forEach((p) => p.dispose());
   const organic = perturbGeometryWatertight(merged, {
@@ -1327,6 +1408,15 @@ function buildLandSpeciesBodyGeometry(kind: LandSpecies): THREE.BufferGeometry {
 
   // Paint distinctive per-vertex coat markings (Zebra/Tiger stripes, Panda patches, Giraffe reticulations, Penguin tuxedo, Flamingo beak, Fox tail tip)
   return paintVertexPattern(organic, (x, y, z) => {
+    const eye = eyeAnchors[kind];
+    if (eye) {
+      const [eyeX, eyeY, eyeZ, eyeRadius] = eye;
+      const eyeDistance = Math.min(
+        Math.hypot(x - eyeX, y - eyeY, z - eyeZ),
+        Math.hypot(x + eyeX, y - eyeY, z - eyeZ)
+      );
+      if (eyeDistance < eyeRadius * 1.18) return [0.035, 0.028, 0.022];
+    }
     if (kind === 'zebra') {
       const stripe = Math.sin(z * 16.5 + y * 5.0) > 0.05;
       return stripe ? [0.96, 0.96, 0.96] : [0.14, 0.14, 0.16];
@@ -1375,6 +1465,57 @@ function buildLandSpeciesBodyGeometry(kind: LandSpecies): THREE.BufferGeometry {
     if (kind === 'gorilla') {
       // Silverback saddle highlight!
       return y > 1.0 && z < 0.15 && Math.abs(x) < 0.45 ? [0.74, 0.76, 0.8] : [0.22, 0.22, 0.24];
+    }
+    if (kind === 'deer') {
+      if (z < -1.05 && y > 0.48 && y < 1.35) return [0.96, 0.94, 0.88];
+      if (y < 0.58) return [0.72, 0.68, 0.62];
+    }
+    if (kind === 'camel') {
+      if (y > 1.78 && z > -0.48 && z < 0.42) return [0.82, 0.69, 0.52];
+      if (z > 1.48 && y > 2.18) return [0.68, 0.54, 0.42];
+    }
+    if (kind === 'wolf' || kind === 'lynx') {
+      if (z > 0.72 && y > 0.78 && y < 1.18) return [0.76, 0.71, 0.64];
+      if (y > 0.9 && z < 0.2) return [0.66, 0.67, 0.69];
+      if (y < 0.36) return [0.72, 0.69, 0.64];
+    }
+    if (kind === 'raccoon') {
+      const mask = z > 0.68 && y > 0.78 && y < 1.16 && Math.abs(x) > 0.055 && Math.abs(x) < 0.22;
+      if (mask) return [0.24, 0.23, 0.22];
+      if (z < -0.95 && z > -1.72) {
+        const rings = Math.sin((z + 1.0) * 22);
+        return rings > 0.08 ? [0.20, 0.20, 0.21] : [0.82, 0.81, 0.78];
+      }
+      if (z > 0.82 && Math.abs(x) < 0.12 && y < 0.92) return [0.86, 0.81, 0.72];
+    }
+    if (kind === 'squirrel') {
+      if (z < -0.72 && y > 0.35) {
+        const tailBand = Math.sin((z + 0.72) * 11 + y * 1.8);
+        return tailBand > 0.35 ? [0.56, 0.43, 0.31] : [0.96, 0.88, 0.74];
+      }
+      if (z > 0.36 && y < 0.42) return [0.93, 0.86, 0.74];
+    }
+    if (kind === 'boar') {
+      if (y > 1.32 && z < 0.45) return [0.40, 0.35, 0.31];
+      if (z > 1.12 && y < 0.95) return [0.76, 0.70, 0.61];
+    }
+    if (kind === 'bison') {
+      if (z > 0.35 && y > 1.15) return [0.48, 0.37, 0.28];
+      if (y < 0.48) return [0.70, 0.64, 0.57];
+    }
+    if (kind === 'bighorn-sheep') {
+      if (y > 1.65 && z > 0.82) return [0.86, 0.82, 0.74];
+      if (y < 0.42) return [0.68, 0.64, 0.59];
+    }
+    if (kind === 'meerkat') {
+      if (z > 0.30 && y > 0.76 && y < 1.22 && Math.abs(x) > 0.035 && Math.abs(x) < 0.13) {
+        return [0.28, 0.25, 0.22];
+      }
+      if (y < 0.34) return [0.82, 0.74, 0.62];
+    }
+    if (kind === 'seal' || kind === 'otter') {
+      if (y < 0.30) return [0.92, 0.93, 0.94];
+      if (Math.sin(x * 15.0 + z * 11.0) * Math.cos(y * 13.0) > 0.88) return [0.42, 0.46, 0.50];
     }
     // Natural countershading (slightly lighter underbelly, deeper back)
     const shade = THREE.MathUtils.clamp(0.84 + y * 0.06, 0.78, 1.04);
@@ -1658,6 +1799,9 @@ export class WildlifeManager implements WildlifeSystemHandle {
   private birdBodies: THREE.InstancedMesh;
   private birdWingsL: THREE.InstancedMesh;
   private birdWingsR: THREE.InstancedMesh;
+  private birdEyeGeo: THREE.BufferGeometry;
+  private birdEyeMat: THREE.MeshBasicMaterial;
+  private birdEyes: THREE.InstancedMesh;
   private birds: BirdAgent[] = [];
 
   private sharkGeo: THREE.BufferGeometry;
@@ -1701,6 +1845,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
   private legMat: THREE.MeshStandardMaterial;
   private legInst: THREE.InstancedMesh;
   private landAnimals: LandAnimalAgent[] = [];
+  private predatorScanTimer = 0;
 
   // Reusable zero-GC math helpers
   private readonly _dummy = new THREE.Object3D();
@@ -1749,7 +1894,21 @@ export class WildlifeManager implements WildlifeSystemHandle {
     this.birdBodies = new THREE.InstancedMesh(this.birdGeos.body, this.birdMat, this.BIRD_COUNT);
     this.birdWingsL = new THREE.InstancedMesh(this.birdGeos.leftWing, this.birdMat, this.BIRD_COUNT);
     this.birdWingsR = new THREE.InstancedMesh(this.birdGeos.rightWing, this.birdMat, this.BIRD_COUNT);
-    [this.birdBodies, this.birdWingsL, this.birdWingsR].forEach((im) => {
+
+    const eyeParts: THREE.BufferGeometry[] = [];
+    for (const side of [-1, 1]) {
+      const eye = new THREE.SphereGeometry(0.046, 8, 6);
+      eye.scale(1.0, 0.9, 0.7);
+      eye.translate(side * 0.135, 0.125, 0.725);
+      eyeParts.push(eye);
+    }
+    this.birdEyeGeo = safeMergeGeometries(eyeParts);
+    eyeParts.forEach((part) => part.dispose());
+    this.birdEyeMat = new THREE.MeshBasicMaterial({ color: '#171717' });
+    this.birdEyes = new THREE.InstancedMesh(this.birdEyeGeo, this.birdEyeMat, this.BIRD_COUNT);
+    this.birdEyes.frustumCulled = false;
+
+    [this.birdBodies, this.birdWingsL, this.birdWingsR, this.birdEyes].forEach((im) => {
       im.frustumCulled = false;
       this.group.add(im);
     });
@@ -2031,6 +2190,11 @@ export class WildlifeManager implements WildlifeSystemHandle {
         walkPhase: i * 0.83,
         grazeTimer: 1.2 + (i % 7) * 0.65,
         fleeTimer: 0,
+        restTimer: 18 + (i % 13) * 3.2,
+        restDuration: 0,
+        drinkTimer: 28 + (i % 17) * 2.7,
+        drinkDuration: 0,
+        huntTimer: 0,
         scale: 0.84 + (i % 6) * 0.065,
         coatTint: new THREE.Color('#9c6b43'),
         legTint: new THREE.Color('#704c2f'),
@@ -2241,6 +2405,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
         this.birdBodies.setMatrixAt(i, this._dummy.matrix);
         this.birdWingsL.setMatrixAt(i, this._dummy.matrix);
         this.birdWingsR.setMatrixAt(i, this._dummy.matrix);
+        this.birdEyes.setMatrixAt(i, this._dummy.matrix);
         continue;
       }
 
@@ -2269,6 +2434,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
       this._dummy.scale.setScalar(s);
       this._dummy.updateMatrix();
       this.birdBodies.setMatrixAt(i, this._dummy.matrix);
+      this.birdEyes.setMatrixAt(i, this._dummy.matrix);
 
       this._wingDummy.position.set(bx, by, bz);
       this._wingDummy.rotation.set(0, -heading + Math.PI * 0.5, b.bank * Math.sign(b.angularSpeed) + flapAngle);
@@ -2282,6 +2448,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
       birdActive++;
     }
     this.birdBodies.instanceMatrix.needsUpdate = true;
+    this.birdEyes.instanceMatrix.needsUpdate = true;
     this.birdWingsL.instanceMatrix.needsUpdate = true;
     this.birdWingsR.instanceMatrix.needsUpdate = true;
     if (birdColorsDirty) {
@@ -2507,6 +2674,72 @@ export class WildlifeManager implements WildlifeSystemHandle {
     if (showLand) {
       let legIdx = 0;
 
+      // A low-frequency local predator/prey pass creates believable threat responses
+      // without an all-to-all scan on every headset frame.
+      this.predatorScanTimer -= dt;
+      if (this.predatorScanTimer <= 0) {
+        this.predatorScanTimer = 0.85;
+        const cellSize = 42;
+        const preyBuckets = new Map<string, LandAnimalAgent[]>();
+        const isPreySpecies = (species: LandSpecies) =>
+          species === 'deer' || species === 'zebra' || species === 'rabbit' ||
+          species === 'bison' || species === 'boar' || species === 'moose' ||
+          species === 'bighorn-sheep' || species === 'cow' || species === 'horse';
+
+        for (let q = 0; q < this.LAND_COUNT; q++) {
+          const prey = this.landAnimals[q];
+          if (!prey.active || !isPreySpecies(prey.species)) continue;
+          const cellX = Math.floor(prey.x / cellSize);
+          const cellZ = Math.floor(prey.z / cellSize);
+          const key = `${cellX},${cellZ}`;
+          const bucket = preyBuckets.get(key);
+          if (bucket) bucket.push(prey);
+          else preyBuckets.set(key, [prey]);
+        }
+
+        // Search only adjacent spatial cells and select the closest valid target.
+        // This removes dependence on agent array order and scales with local density.
+        for (let p = 0; p < this.LAND_COUNT; p++) {
+          const predator = this.landAnimals[p];
+          if (!predator.active || (
+            predator.species !== 'wolf' && predator.species !== 'lion' &&
+            predator.species !== 'tiger' && predator.species !== 'lynx' &&
+            predator.species !== 'bear'
+          )) continue;
+
+          const cellX = Math.floor(predator.x / cellSize);
+          const cellZ = Math.floor(predator.z / cellSize);
+          let nearest: LandAnimalAgent | null = null;
+          let nearestDistSq = 54 * 54;
+          let nearestDx = 0;
+          let nearestDz = 0;
+
+          for (let ox = -1; ox <= 1; ox++) {
+            for (let oz = -1; oz <= 1; oz++) {
+              const bucket = preyBuckets.get(`${cellX + ox},${cellZ + oz}`);
+              if (!bucket) continue;
+              for (const prey of bucket) {
+                const dx = prey.x - predator.x;
+                const dz = prey.z - predator.z;
+                const distSq = dx * dx + dz * dz;
+                if (distSq < nearestDistSq) {
+                  nearest = prey;
+                  nearestDistSq = distSq;
+                  nearestDx = dx;
+                  nearestDz = dz;
+                }
+              }
+            }
+          }
+
+          if (!nearest) continue;
+          nearest.fleeTimer = Math.max(nearest.fleeTimer, 2.8);
+          nearest.targetHeading = Math.atan2(-nearestDx, -nearestDz);
+          predator.huntTimer = Math.max(predator.huntTimer, 2.1);
+          predator.targetHeading = Math.atan2(nearestDx, nearestDz);
+        }
+      }
+
       for (let i = 0; i < this.LAND_COUNT; i++) {
         const a = this.landAnimals[i];
 
@@ -2533,6 +2766,11 @@ export class WildlifeManager implements WildlifeSystemHandle {
               a.homeZ = cz;
               a.heading = (ang + Math.PI * 0.65) % (Math.PI * 2);
               a.targetHeading = a.heading;
+              a.restTimer = 16 + ((i * 7 + attempt * 3) % 14) * 2.4;
+              a.restDuration = 0;
+              a.drinkTimer = 24 + ((i * 11 + attempt * 5) % 16) * 2.8;
+              a.drinkDuration = 0;
+              a.huntTimer = 0;
               a.active = true;
               a.coatTint.set(resolveCoatColor(candidateSpecies, candidateBiome, i));
               a.legTint.copy(a.coatTint).multiplyScalar(candidateSpecies === 'zebra' ? 0.55 : 0.76);
@@ -2544,6 +2782,17 @@ export class WildlifeManager implements WildlifeSystemHandle {
         if (!a.active) continue;
 
         const rule = WILDLIFE_HABITAT_RULES[a.species];
+        // Seasonal range drift for naturally migratory grazers. The waypoint remains
+        // bounded by the existing habitat test, so migration never overrides biome limits.
+        if (a.species === 'zebra' || a.species === 'moose' || a.species === 'bighorn-sheep') {
+          const season = getSeasonalState(elapsed, a.z * 0.00008);
+          const migrationAngle = season.season === 'spring' ? 0.35 : season.season === 'summer' ? 1.15 : season.season === 'autumn' ? 2.6 : 3.45;
+          const migrationRadius = a.species === 'moose' ? 24 : 38;
+          const waypointX = a.homeX + Math.cos(migrationAngle) * migrationRadius;
+          const waypointZ = a.homeZ + Math.sin(migrationAngle) * migrationRadius;
+          const migrationHeading = Math.atan2(waypointX - a.x, waypointZ - a.z);
+          a.targetHeading += wrapAngleDiff(migrationHeading, a.targetHeading) * 0.035;
+        }
         a.grazeTimer -= dt;
         if (a.grazeTimer <= 0) {
           a.grazeTimer = 2.4 + ((i * 1.7) % 5.4);
@@ -2561,7 +2810,32 @@ export class WildlifeManager implements WildlifeSystemHandle {
         }
         a.fleeTimer = Math.max(0, a.fleeTimer - dt);
         const fleeing = a.fleeTimer > 0;
-        const grazing = a.grazeTimer < 1.35 && !fleeing;
+        a.huntTimer = Math.max(0, a.huntTimer - dt);
+        const stalking = a.huntTimer > 0 && (a.species === 'wolf' || a.species === 'lion' || a.species === 'tiger' || a.species === 'lynx' || a.species === 'bear');
+        a.restTimer -= dt;
+        if (a.restTimer <= 0 && !fleeing && a.restDuration <= 0) {
+          a.restDuration = 2.8 + (i % 5) * 1.15;
+          a.restTimer = 25 + (i % 9) * 3.4;
+        }
+        a.drinkTimer -= dt;
+        if (a.drinkTimer <= 0 && !fleeing && a.drinkDuration <= 0) {
+          const waterNearby =
+            ctx.sampleBiomeAt(a.x + 22, a.z) === 'ocean' ||
+            ctx.sampleBiomeAt(a.x - 22, a.z) === 'ocean' ||
+            ctx.sampleBiomeAt(a.x, a.z + 22) === 'ocean' ||
+            ctx.sampleBiomeAt(a.x, a.z - 22) === 'ocean' ||
+            ctx.sampleBiomeAt(a.x + 18, a.z + 18) === 'wetlands' ||
+            ctx.sampleBiomeAt(a.x - 18, a.z - 18) === 'mangrove' ||
+            ctx.sampleBiomeAt(a.x + 18, a.z - 18) === 'fjord';
+          if (waterNearby) a.drinkDuration = 2.2 + (i % 4) * 0.45;
+          a.drinkTimer = 34 + (i % 11) * 3.1;
+        }
+        a.restDuration = Math.max(0, a.restDuration - dt);
+        a.drinkDuration = Math.max(0, a.drinkDuration - dt);
+        const resting = a.restDuration > 0 && !fleeing;
+        const drinking = a.drinkDuration > 0 && !fleeing;
+        const grazing = a.grazeTimer < 1.35 && !fleeing && !resting && !drinking;
+        const stationary = (grazing || resting || drinking) && !stalking;
 
         // Small local herds form naturally for herd animals. The fixed six-agent
         // neighbourhood avoids an all-to-all scan over the full wildlife population.
@@ -2588,12 +2862,44 @@ export class WildlifeManager implements WildlifeSystemHandle {
             herdCount++;
           }
           if (herdCount > 0) {
-            const herdHeading = Math.atan2(herdX / herdCount - a.x, herdZ / herdCount - a.z);
-            a.targetHeading += wrapAngleDiff(herdHeading, a.targetHeading) * 0.18;
+            const centerDx = herdX / herdCount - a.x;
+            const centerDz = herdZ / herdCount - a.z;
+            const cohesionHeading = Math.atan2(centerDx, centerDz);
+            // Separation prevents herd agents from collapsing into one point while
+            // cohesion and shared heading keep the group moving as a loose formation.
+            let separationX = 0;
+            let separationZ = 0;
+            let alignmentX = 0;
+            let alignmentZ = 0;
+            let separationCount = 0;
+            for (let h = herdStart; h < Math.min(this.LAND_COUNT, herdStart + 6); h++) {
+              if (h === i) continue;
+              const peer = this.landAnimals[h];
+              if (!peer.active || peer.species !== a.species) continue;
+              const dx = a.x - peer.x;
+              const dz = a.z - peer.z;
+              const dSq = dx * dx + dz * dz;
+              if (dSq < 13 * 13 && dSq > 0.01) {
+                const invDist = 1 / Math.sqrt(dSq);
+                separationX += dx * invDist;
+                separationZ += dz * invDist;
+                separationCount++;
+              }
+              alignmentX += Math.sin(peer.heading);
+              alignmentZ += Math.cos(peer.heading);
+            }
+            let herdXHeading = Math.sin(cohesionHeading) * 0.58 + alignmentX / herdCount * 0.42;
+            let herdZHeading = Math.cos(cohesionHeading) * 0.58 + alignmentZ / herdCount * 0.42;
+            if (separationCount > 0) {
+              herdXHeading += separationX / separationCount * 1.15;
+              herdZHeading += separationZ / separationCount * 1.15;
+            }
+            const flockHeading = Math.atan2(herdXHeading, herdZHeading);
+            a.targetHeading += wrapAngleDiff(flockHeading, a.targetHeading) * 0.22;
           }
         }
 
-        if (!grazing) {
+        if (!stationary) {
           const homeDx = a.x - a.homeX;
           const homeDz = a.z - a.homeZ;
           const distFromHomeSq = homeDx * homeDx + homeDz * homeDz;
@@ -2611,7 +2917,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
           a.heading += turnDelta * Math.min(1, dt * (fleeing ? 4.2 : 2.4));
 
           const baseSpeedMult = a.species === 'penguin' || a.species === 'crocodile' ? 0.45 : a.species === 'elephant' ? 0.7 : 1.0;
-          const speedMult = fleeing ? Math.max(1.35, baseSpeedMult * 1.8) : baseSpeedMult;
+          const speedMult = fleeing ? Math.max(1.35, baseSpeedMult * 1.8) : stalking ? baseSpeedMult * 1.22 : baseSpeedMult;
           const nx = a.x + Math.sin(a.heading) * a.speed * speedMult * dt;
           const nz = a.z + Math.cos(a.heading) * a.speed * speedMult * dt;
           if (this.isPointInsideHabitat(a.species, nx, nz, ctx, true)) {
@@ -2635,8 +2941,8 @@ export class WildlifeManager implements WildlifeSystemHandle {
 
         const gy = ctx.getGroundHeightAt(a.x, a.z);
         a.lastY = gy;
-        const bob = grazing ? -0.02 : Math.abs(Math.sin(a.walkPhase)) * 0.055;
-        const waddle = a.species === 'penguin' && !grazing ? Math.sin(a.walkPhase * 1.4) * 0.16 : 0;
+        const bob = resting || drinking ? -0.075 : grazing ? -0.02 : Math.abs(Math.sin(a.walkPhase)) * 0.055;
+        const waddle = a.species === 'penguin' && !stationary ? Math.sin(a.walkPhase * 1.4) * 0.16 : 0;
 
         this._dummy.position.set(a.x, gy + bob * a.scale, a.z);
         this._dummy.rotation.set(0, a.heading, waddle, 'YXZ');
@@ -2661,10 +2967,18 @@ export class WildlifeManager implements WildlifeSystemHandle {
             const lx = li === 0 || li === 2 ? -rig.legXOff : rig.legXOff;
             const lz = li < 2 ? rig.frontZOff : rig.rearZOff;
             const ph = li === 0 || li === 3 ? 0 : Math.PI;
-            const swing = grazing ? 0 : Math.sin(a.walkPhase + ph) * 0.36;
+            const gaitPhase = a.walkPhase + ph;
+            const swing = stationary ? 0 : Math.sin(gaitPhase) * 0.36;
+            const lift = stationary ? 0 : Math.max(0, Math.cos(gaitPhase)) * 0.18 * a.scale;
             const wx = a.x + (lx * cosH + lz * sinH) * a.scale;
             const wz = a.z + (-lx * sinH + lz * cosH) * a.scale;
-            this._legDummy.position.set(wx, gy + (rig.hipY + bob) * a.scale, wz);
+            const footY = ctx.getGroundHeightAt(wx, wz);
+            const hipY = gy + (rig.hipY + bob) * a.scale;
+            const legHalfHeight = rig.legScaleY * a.scale * 0.5;
+            // Keep the lower end of each articulated leg on the sampled terrain.
+            // The body still follows the centre sample, while each foot independently
+            // tracks slopes and small height changes across the animal's stance width.
+            this._legDummy.position.set(wx, Math.max(footY + legHalfHeight, hipY - rig.legScaleY * a.scale) + lift, wz);
             this._legDummy.rotation.set(swing, a.heading, 0, 'YXZ');
             this._legDummy.scale.set(
               rig.legThickness * a.scale,
@@ -2907,6 +3221,8 @@ export class WildlifeManager implements WildlifeSystemHandle {
     this.birdGeos.body.dispose();
     this.birdGeos.leftWing.dispose();
     this.birdGeos.rightWing.dispose();
+    this.birdEyeGeo.dispose();
+    this.birdEyeMat.dispose();
     this.birdMat.dispose();
     this.sharkGeo.dispose();
     this.orcaGeo.dispose();
