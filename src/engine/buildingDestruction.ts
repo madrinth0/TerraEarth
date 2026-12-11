@@ -164,7 +164,7 @@ export class BuildingDestructionSystem {
     });
     this.disposables.push(intactGeo, intactMat);
     this.intactInst = new THREE.InstancedMesh(intactGeo, intactMat, MAX_INTACT_CELLS);
-    this.intactInst.frustumCulled = false;
+    this.intactInst.frustumCulled = true;
     this.intactInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.intactInst.count = 0;
     this.group.add(this.intactInst);
@@ -189,7 +189,7 @@ export class BuildingDestructionSystem {
       });
       this.disposables.push(geo, mat);
       const inst = new THREE.InstancedMesh(geo, mat, MAX_DAMAGED_CELLS_PER_VARIANT);
-      inst.frustumCulled = false;
+      inst.frustumCulled = true;
       inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       inst.count = 0;
       this.damagedInst.push(inst);
@@ -204,7 +204,7 @@ export class BuildingDestructionSystem {
     });
     this.disposables.push(rebarGeo, rebarMat);
     this.rebarInst = new THREE.InstancedMesh(rebarGeo, rebarMat, MAX_REBAR_INSTANCES);
-    this.rebarInst.frustumCulled = false;
+    this.rebarInst.frustumCulled = true;
     this.rebarInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.rebarInst.count = 0;
     this.group.add(this.rebarInst);
@@ -1118,16 +1118,19 @@ export class BuildingDestructionSystem {
     this.intactInst.count = intactIdx;
     this.intactInst.instanceMatrix.needsUpdate = true;
     if (this.intactInst.instanceColor) this.intactInst.instanceColor.needsUpdate = true;
+    this.intactInst.computeBoundingSphere();
 
     for (let variant = 0; variant < this.damagedInst.length; variant++) {
       const inst = this.damagedInst[variant];
       inst.count = damagedVariantCounts[variant];
       inst.instanceMatrix.needsUpdate = true;
       if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      inst.computeBoundingSphere();
     }
 
     this.rebarInst.count = rebarIdx;
     this.rebarInst.instanceMatrix.needsUpdate = true;
+    this.rebarInst.computeBoundingSphere();
   }
 
   public getDamagedBuildingCount(): number {
