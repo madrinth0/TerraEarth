@@ -2636,8 +2636,7 @@ export class TerraFlightEngine {
     // secretly multiplying speed until every close approach becomes a fly-by.
     const baseSpeed = isWalking
       ? 5.4 * Math.sqrt(Math.max(0.2, this.vrConfig.playerScale))
-      : getSpaceTravelSpeed(this.vrConfig.speedMultiplier, this.wheelBoost, 1) /
-        Math.max(0.25, this.vrConfig.speedMultiplier * this.wheelBoost);
+      : getSpaceTravelSpeed(this.vrConfig.speedMultiplier, this.wheelBoost, 1);
 
     let bodyApproachFactor = 1;
     if (!isWalking && this.landedPlanet === 'earth') {
