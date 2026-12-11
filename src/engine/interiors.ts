@@ -736,6 +736,11 @@ type SpecializedVenueTheme =
   | 'convenience'
   | 'hardware'
   | 'auto-showroom'
+  | 'hospital'
+  | 'school'
+  | 'hotel'
+  | 'bank'
+  | 'office'
   | 'desert-hut'
   | null;
 
@@ -774,6 +779,11 @@ function detectSpecializedVenueTheme(label?: string): SpecializedVenueTheme {
   if (l.includes('department store') || l.includes('department-store') || l.includes('target') || l.includes('walmart') || l.includes('retail warehouse')) return 'department-store';
   if (l.includes('hardware') || l.includes('home depot') || l.includes('b&q') || l.includes('builders merchant')) return 'hardware';
   if (l.includes('car dealer') || l.includes('dealership') || l.includes('auto showroom')) return 'auto-showroom';
+  if (l.includes('hospital') || l.includes('medical centre') || l.includes('medical center') || l.includes('clinic')) return 'hospital';
+  if (l.includes('school') || l.includes('university') || l.includes('college') || l.includes('academy')) return 'school';
+  if (l.includes('hotel') || l.includes('resort') || l.includes('inn')) return 'hotel';
+  if (l.includes('bank') || l.includes('credit union')) return 'bank';
+  if (l.includes('office') || l.includes('headquarters') || l.includes('hq') || l.includes('business centre') || l.includes('business center')) return 'office';
   return null;
 }
 
@@ -816,7 +826,12 @@ function buildProceduralUniqueInterior(
     venueTheme === 'department-store' ||
     venueTheme === 'convenience' ||
     venueTheme === 'hardware' ||
-    venueTheme === 'auto-showroom';
+    venueTheme === 'auto-showroom' ||
+    venueTheme === 'hospital' ||
+    venueTheme === 'school' ||
+    venueTheme === 'hotel' ||
+    venueTheme === 'bank' ||
+    venueTheme === 'office';
   const isMonumentLandmark =
     type === 'pyramid' || type === 'temple' || type === 'observatory' || type === 'museum' || type === 'library';
   // Activate full geographic procedural style generator for ALL non-chain, non-monument buildings (and any desert-hut portal)!
@@ -839,17 +854,22 @@ function buildProceduralUniqueInterior(
     venueTheme === 'cinema' ||
     venueTheme === 'department-store' ||
     venueTheme === 'hardware' ||
-    venueTheme === 'auto-showroom';
+    venueTheme === 'auto-showroom' ||
+    venueTheme === 'hospital' ||
+    venueTheme === 'school' ||
+    venueTheme === 'hotel' ||
+    venueTheme === 'office';
 
   const floorCount = useGeoProceduralStyle
     ? blueprint.floorCount
     : venueTheme === 'cinema' || venueTheme === 'petrol' || venueTheme === 'apple-store' ||
       venueTheme === 'electronics' || venueTheme === 'apparel' || venueTheme === 'bookstore' ||
       venueTheme === 'pharmacy' || venueTheme === 'convenience' || venueTheme === 'hardware' ||
-      venueTheme === 'auto-showroom'
+      venueTheme === 'auto-showroom' || venueTheme === 'bank'
       ? 1
       : type === 'office' || venueTheme === 'mall' || venueTheme === 'department-store' ||
-        venueTheme === 'ikea' || (type === 'penthouse' && rand() > 0.5)
+        venueTheme === 'ikea' || venueTheme === 'hospital' || venueTheme === 'school' ||
+        venueTheme === 'hotel' || venueTheme === 'office' || (type === 'penthouse' && rand() > 0.5)
         ? 3
         : 2;
 
@@ -862,7 +882,9 @@ function buildProceduralUniqueInterior(
     garage: [76, 58], petrol: [38, 30], electronics: [78, 54],
     apparel: [58, 42], bookstore: [42, 32], pharmacy: [34, 26],
     'department-store': [108, 78], convenience: [28, 22],
-    hardware: [96, 72], 'auto-showroom': [92, 64], 'desert-hut': [18, 14],
+    hardware: [96, 72], 'auto-showroom': [92, 64],
+    hospital: [118, 86], school: [96, 72], hotel: [104, 82],
+    bank: [46, 34], office: [124, 88], 'desert-hut': [18, 14],
   };
   const W = venueTheme
     ? venueFootprint[venueTheme][0]
@@ -1002,6 +1024,11 @@ function buildProceduralUniqueInterior(
     wallMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#d6dce1', roughness: 0.62, metalness: 0.18 });
     accentWallMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#475569', roughness: 0.7 });
     accentHex = '#f59e0b';
+  } else if (venueTheme === 'hospital' || venueTheme === 'school' || venueTheme === 'hotel' || venueTheme === 'bank' || venueTheme === 'office') {
+    floorMat = new THREE.MeshStandardMaterial({ map: textures.tileFloor, color: venueTheme === 'hospital' ? '#e5eeeb' : '#d9dfe5', roughness: 0.36 });
+    wallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: venueTheme === 'hotel' ? '#e6d8c7' : '#edf0f2', roughness: 0.78 });
+    accentWallMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: venueTheme === 'hotel' ? '#72533c' : '#607b89', roughness: 0.62 });
+    accentHex = venueTheme === 'hospital' ? '#14b8a6' : venueTheme === 'school' ? '#eab308' : '#60a5fa';
   } else if (type === 'shop' || venueTheme === 'petrol') {
     floorMat = new THREE.MeshStandardMaterial({ map: textures.tileFloor, color: '#dce1e5', roughness: 0.38 });
     wallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#e8e9e7', roughness: 0.76 });
@@ -1751,6 +1778,101 @@ function buildProceduralUniqueInterior(
     allFans.push(...cooler.fans);
   }
   // ==================== PROCEDURAL ARCHETYPE INTERIORS (FULLY VARIED PER SEED!) ====================
+  else if (
+    venueTheme === 'hospital' || venueTheme === 'school' || venueTheme === 'hotel' ||
+    venueTheme === 'bank' || venueTheme === 'office'
+  ) {
+    // Large public and workplace interiors are built around their actual use.
+    const isHospital = venueTheme === 'hospital';
+    const isSchool = venueTheme === 'school';
+    const isHotel = venueTheme === 'hotel';
+    const isBank = venueTheme === 'bank';
+    const baseMat = new THREE.MeshStandardMaterial({ color: isHotel ? '#9a795c' : '#c4cbd1', roughness: 0.72 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: '#34414d', roughness: 0.68 });
+    const glass = new THREE.MeshPhysicalMaterial({ color: '#b7d8e6', roughness: 0.12, transparent: true, opacity: 0.38, transmission: 0.35 });
+    const counter = new THREE.Mesh(new THREE.BoxGeometry(Math.min(W * 0.32, 24), 1.12, 2.0), baseMat);
+    counter.position.set(mainCenterX, 0.56, D * 0.36);
+    group.add(counter);
+    if (isHospital) {
+      const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.16, 4.1), darkMat);
+      const mattress = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.34, 3.8), new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.92 }));
+      for (let i = 0; i < 10; i++) {
+        const x = -W * 0.32 + (i % 5) * W * 0.16;
+        const z = -D * 0.25 + Math.floor(i / 5) * D * 0.42;
+        const bed = new THREE.Group();
+        const frame = bedFrame.clone();
+        const pad = mattress.clone();
+        frame.position.y = 0.62;
+        pad.position.y = 0.88;
+        const headboard = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.9, 0.12), baseMat);
+        headboard.position.set(0, 1.15, -1.95);
+        bed.add(frame, pad, headboard);
+        bed.position.set(x, 0, z);
+        group.add(bed);
+        const divider = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.3, 4.8), glass);
+        divider.position.set(x + 1.55, 1.15, z);
+        group.add(divider);
+      }
+      spawnNpc(mainCenterX, 0, D * 0.30, Math.PI, false, 'talk', '#0f766e');
+    } else if (isSchool) {
+      const board = new THREE.Mesh(new THREE.BoxGeometry(W * 0.46, 2.4, 0.16), darkMat);
+      board.position.set(mainCenterX, 2.2, -D * 0.42);
+      group.add(board);
+      for (let row = 0; row < 5; row++) {
+        for (let col = 0; col < 7; col++) {
+          const x = mainCenterX - W * 0.30 + col * (W * 0.60 / 6);
+          const z = -D * 0.20 + row * 5.8;
+          const desk = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.12, 1.2), baseMat);
+          desk.position.set(x, 0.82, z);
+          const chair = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.9, 0.8), darkMat);
+          chair.position.set(x, 0.48, z + 1.1);
+          group.add(desk, chair);
+        }
+      }
+      spawnNpc(mainCenterX, 0, -D * 0.34, 0, false, 'talk', '#2563eb');
+    } else if (isHotel) {
+      const reception = new THREE.Mesh(new THREE.BoxGeometry(W * 0.26, 1.25, 2.2), darkMat);
+      reception.position.set(mainCenterX, 0.62, -D * 0.28);
+      group.add(reception);
+      for (let i = 0; i < 6; i++) {
+        const sofa = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.72, 1.2), baseMat);
+        sofa.position.set(-W * 0.28 + (i % 3) * W * 0.28, 0.38, D * 0.12 + Math.floor(i / 3) * 5);
+        group.add(sofa);
+      }
+      for (let i = 0; i < 8; i++) {
+        const door = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.4, 0.12), darkMat);
+        door.position.set(-W * 0.42 + i * W * 0.12, 1.2, -D * 0.44);
+        group.add(door);
+      }
+      spawnNpc(mainCenterX, 0, -D * 0.22, Math.PI, false, 'talk', '#7c2d12');
+    } else if (isBank) {
+      for (let i = 0; i < 5; i++) {
+        const teller = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.2, 1.8), baseMat);
+        teller.position.set(mainCenterX - 8.5 + i * 4.25, 0.6, -D * 0.24);
+        const screen = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.55, 0.08), darkMat);
+        screen.position.set(teller.position.x, 1.45, -D * 0.24 - 0.3);
+        group.add(teller, screen);
+      }
+      for (let i = 0; i < 4; i++) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.0, 8), baseMat);
+        post.position.set(mainCenterX - 4.5 + i * 3.0, 0.5, D * 0.10);
+        group.add(post);
+      }
+    } else {
+      for (let row = 0; row < 5; row++) {
+        for (let col = 0; col < 9; col++) {
+          const x = mainCenterX - W * 0.34 + col * (W * 0.68 / 8);
+          const z = -D * 0.22 + row * 8.0;
+          const desk = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.12, 1.8), baseMat);
+          desk.position.set(x, 0.82, z);
+          const monitor = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.62, 0.08), glass);
+          monitor.position.set(x, 1.18, z - 0.42);
+          group.add(desk, monitor);
+        }
+      }
+      spawnNpc(mainCenterX, 0, D * 0.30, Math.PI, false, 'talk', '#475569');
+    }
+  }
   else if (
     venueTheme === 'electronics' || venueTheme === 'apparel' || venueTheme === 'bookstore' ||
     venueTheme === 'pharmacy' || venueTheme === 'department-store' ||
