@@ -225,7 +225,6 @@ export class BuildingDestructionSystem {
         n === 'TerraWildlifeManagementSystem' ||
         n === 'DynamicWorldEvents' ||
         n === 'SkylineRingsGroup' ||
-        n === 'WalkableInteriorRoot' ||
         cur.userData?.nonDestructibleBuilding === true
       ) {
         return true;
