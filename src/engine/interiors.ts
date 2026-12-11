@@ -316,6 +316,7 @@ function createAnimatedPerson(opts: {
   pantsColor: string;
   skinColor: string;
   hairColor: string;
+  hairStyle: 'short' | 'long' | 'curly' | 'bun';
   seated: boolean;
 }): { group: THREE.Group; head: THREE.Object3D; leftArm: THREE.Object3D; rightArm: THREE.Object3D } {
   const g = new THREE.Group();
@@ -351,6 +352,30 @@ function createAnimatedPerson(opts: {
     hairMat
   );
   hair.position.set(0, 0.025, -0.01);
+  head.add(hair);
+  if (opts.hairStyle === 'long') {
+    const backHair = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), hairMat);
+    backHair.scale.set(1.0, 1.35, 0.82);
+    backHair.position.set(0, -0.075, -0.075);
+    head.add(backHair);
+    for (const side of [-1, 1]) {
+      const lock = new THREE.Mesh(new THREE.SphereGeometry(0.052, 8, 6), hairMat);
+      lock.scale.set(0.78, 2.2, 0.92);
+      lock.position.set(side * 0.12, -0.10, -0.005);
+      head.add(lock);
+    }
+  } else if (opts.hairStyle === 'curly') {
+    for (let curl = 0; curl < 7; curl++) {
+      const angle = (curl / 7) * Math.PI * 2;
+      const lobe = new THREE.Mesh(new THREE.SphereGeometry(0.058, 8, 6), hairMat);
+      lobe.position.set(Math.cos(angle) * 0.105, 0.085 + (curl % 2) * 0.025, Math.sin(angle) * 0.09 - 0.005);
+      head.add(lobe);
+    }
+  } else if (opts.hairStyle === 'bun') {
+    const bun = new THREE.Mesh(new THREE.SphereGeometry(0.072, 10, 8), hairMat);
+    bun.position.set(0, 0.045, -0.15);
+    head.add(bun);
+  }
   const nose = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.05, 6), skinMat);
   nose.rotation.x = Math.PI / 2;
   nose.position.set(0, -0.01, 0.14);
@@ -1186,6 +1211,7 @@ function buildProceduralUniqueInterior(
       pantsColor: '#1e293b',
       skinColor: skinTones[Math.floor(rand() * skinTones.length)],
       hairColor: hairTones[Math.floor(rand() * hairTones.length)],
+      hairStyle: (['short', 'long', 'curly', 'bun'] as const)[Math.floor(rand() * 4)],
       seated,
     });
     p.group.position.set(x, y, z);
