@@ -237,10 +237,14 @@ export function applyModelSurfaceRelief(root: THREE.Object3D, seed: number): voi
       refined.dispose();
       return;
     }
-    const relief = Math.min(0.045, Math.max(0.0015, span * 0.0018));
+    // Relief scales with the asset rather than applying the same nearly invisible
+    // displacement to every mesh. Small props retain fine edge wear; large masonry
+    // and rock masses receive readable broad-form variation.
+    const isLargeMass = span > 18;
+    const relief = Math.min(isLargeMass ? 0.16 : 0.085, Math.max(0.0025, span * (isLargeMass ? 0.0028 : 0.00235)));
     perturbGeometryWatertight(refined, {
       amplitudeX: relief,
-      amplitudeY: relief * 0.62,
+      amplitudeY: relief * 0.72,
       amplitudeZ: relief,
       seed: seed + index * 37,
       keepBottomFlat: true,

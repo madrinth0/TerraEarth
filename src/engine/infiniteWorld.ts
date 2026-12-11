@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { composeWatershedNetwork } from './worldSystems';
 import { DESTINATIONS } from '../data/destinations';
 import type { DestinationId } from '../types';
 import { computeStructuralEnvelope } from './architecture';
@@ -408,13 +409,11 @@ function sampleDrainageField(worldX: number, worldZ: number, moisture: number): 
   // a second, finer field cuts feeder channels into the same drainage corridors.
   const basin = valueNoise2D(worldX * 0.00031 + 71.3, worldZ * 0.00031 - 29.1);
   const tributary = valueNoise2D(worldX * 0.00083 - 16.8, worldZ * 0.00083 + 53.2);
+  const feeder = valueNoise2D(worldX * 0.00171 + 24.6, worldZ * 0.00171 - 61.8);
   const mainChannel = Math.min(Math.abs(basin - 0.37), Math.abs(basin - 0.55), Math.abs(basin - 0.71));
-  const channelWidth = 0.012 + moisture * 0.018;
-  const river = 1 - THREE.MathUtils.smoothstep(mainChannel, channelWidth, channelWidth + 0.028);
-  const tributaryChannel = 1 - THREE.MathUtils.smoothstep(Math.abs(tributary - 0.5), 0.018, 0.065);
-  const network = Math.max(river, tributaryChannel * river * 0.42);
-  const floodplain = 1 - THREE.MathUtils.smoothstep(mainChannel, channelWidth + 0.02, channelWidth + 0.12);
-  return { network, floodplain };
+  const tributaryDistance = Math.min(Math.abs(tributary - 0.29), Math.abs(tributary - 0.52), Math.abs(tributary - 0.75));
+  const feederDistance = Math.abs(feeder - 0.5);
+  return composeWatershedNetwork(mainChannel, tributaryDistance, feederDistance, moisture);
 }
 
 function sampleDrainageIncision(worldX: number, worldZ: number, moisture: number): number {

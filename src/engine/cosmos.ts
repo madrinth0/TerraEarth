@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getSeasonalState } from './worldSystems';
 import type {
   CosmicRealm,
   PlanetId,
@@ -1820,6 +1821,11 @@ export function createCosmicSystem(): CosmicSystemHandle {
     earthCityLights.rotation.y = earthSphere.rotation.y;
     earthHighClouds.rotation.y = elapsed * 0.0105;
     earthHighClouds.rotation.x = Math.sin(elapsed * 0.0017) * 0.012;
+    // Slight seasonal circulation modulation keeps the two cloud decks from behaving
+    // like rigid concentric shells while preserving their independent rotation.
+    const earthSeason = getSeasonalState(elapsed, 0.35);
+    earthClouds.rotation.z = Math.sin(earthSeason.phase * Math.PI * 2) * 0.008;
+    earthHighClouds.rotation.z = -Math.sin(earthSeason.phase * Math.PI * 2) * 0.005;
     (earthCityLightsMat.uniforms.uSunDirection.value as THREE.Vector3).set(
       Math.cos(-elapsed * 0.015) * 0.82,
       0.24,

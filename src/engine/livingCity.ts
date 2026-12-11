@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getCitySchedule } from './worldSystems';
 import type { CrowdMoodCounts, DestinationId } from '../types';
 import { type BridgeElevationProfile, evaluateBridgeElevation } from './architecture';
 import { safeMergeGeometries } from './organicGeometry';
@@ -1364,6 +1365,7 @@ export function createLivingCity(
   ) => {
     const safeDt = Math.min(dt, 0.05);
     frameCounter++;
+    const citySchedule = getCitySchedule(elapsed);
     const signalPhase = elapsed % 24;
     const zAxisSignal: 'green' | 'amber' | 'red' =
       signalPhase < 9 ? 'green' : signalPhase < 11 ? 'amber' : 'red';
@@ -1874,7 +1876,10 @@ export function createLivingCity(
             Math.sin(elapsed * (p.streetActivity === 'photo' ? 0.22 : 0.42) + p.landmarkLookPhase) > (p.streetActivity === 'photo' ? 0.45 : 0.84);
           const pauseWave = p.mood === 'interacting' ? Math.sin(elapsed * 0.55 + p.phase) : 1;
           if (!pausedForInteraction && !landmarkPause && pauseWave > -0.15) {
-            p.pos += p.speed * p.dir * safeDt;
+            const schedulePace = p.archetype === 'business'
+              ? 0.88 + citySchedule.commute * 0.24
+              : 0.78 + citySchedule.leisure * 0.22 + citySchedule.nightlife * 0.08;
+            p.pos += p.speed * schedulePace * p.dir * safeDt;
             if (p.dir === 1 && p.pos > p.maxBound) p.dir = -1;
             if (p.dir === -1 && p.pos < p.minBound) p.dir = 1;
           }

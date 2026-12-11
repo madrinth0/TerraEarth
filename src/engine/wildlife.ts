@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getSeasonalState } from './worldSystems';
 import type { DestinationConfig, DestinationId } from '../types';
 import type { InfiniteBiomeKind } from './infiniteWorld';
 import { perturbGeometryWatertight, safeMergeGeometries } from './organicGeometry';
@@ -2626,6 +2627,17 @@ export class WildlifeManager implements WildlifeSystemHandle {
         if (!a.active) continue;
 
         const rule = WILDLIFE_HABITAT_RULES[a.species];
+        // Seasonal range drift for naturally migratory grazers. The waypoint remains
+        // bounded by the existing habitat test, so migration never overrides biome limits.
+        if (a.species === 'zebra' || a.species === 'moose' || a.species === 'bighorn-sheep') {
+          const season = getSeasonalState(elapsed, a.z * 0.00008);
+          const migrationAngle = season.season === 'spring' ? 0.35 : season.season === 'summer' ? 1.15 : season.season === 'autumn' ? 2.6 : 3.45;
+          const migrationRadius = a.species === 'moose' ? 24 : 38;
+          const waypointX = a.homeX + Math.cos(migrationAngle) * migrationRadius;
+          const waypointZ = a.homeZ + Math.sin(migrationAngle) * migrationRadius;
+          const migrationHeading = Math.atan2(waypointX - a.x, waypointZ - a.z);
+          a.targetHeading += wrapAngleDiff(migrationHeading, a.targetHeading) * 0.035;
+        }
         a.grazeTimer -= dt;
         if (a.grazeTimer <= 0) {
           a.grazeTimer = 2.4 + ((i * 1.7) % 5.4);
