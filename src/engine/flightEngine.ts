@@ -1233,6 +1233,7 @@ export class TerraFlightEngine {
       skyHorizon: surface.skyHorizon,
       fogColor: surface.fogColor,
       sunColor: surface.sunColor,
+      hideSunDisk: surface.planetId === 'sun',
     });
 
     this.manualOverride = true;
@@ -2587,7 +2588,20 @@ export class TerraFlightEngine {
         ? THREE.MathUtils.clamp(780 + altitude * 0.055, 850, 1850)
         : THREE.MathUtils.clamp(32 + altitude * 0.56, 26, 680);
 
-    const effectiveSpeed = baseSpeed * this.vrConfig.speedMultiplier * this.wheelBoost;
+    let bodyApproachFactor = 1;
+    if (!isWalking && this.landedPlanet === 'earth') {
+      let nearestBodyRatio = Infinity;
+      for (const body of this.cosmos.planets) {
+        const ratio = this.flightRig.position.distanceTo(body.position) / Math.max(1, body.radius);
+        nearestBodyRatio = Math.min(nearestBodyRatio, ratio);
+      }
+      if (nearestBodyRatio < 4.8) {
+        const approachEase = THREE.MathUtils.smoothstep(nearestBodyRatio, 1.45, 4.8);
+        bodyApproachFactor = THREE.MathUtils.lerp(0.055, 1, approachEase);
+      }
+    }
+    const effectiveSpeed =
+      baseSpeed * this.vrConfig.speedMultiplier * this.wheelBoost * bodyApproachFactor;
 
     if (this.xrSession) {
       this.updateWebXrControls(dt, effectiveSpeed, isWalking, menuPointing);

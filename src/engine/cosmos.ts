@@ -1397,12 +1397,9 @@ export function createCosmicSystem(): CosmicSystemHandle {
     new THREE.SphereGeometry(2980, 48, 32),
     createAtmosphereShaderMaterial('#38bdf8', 3.4, 1.05)
   );
-  const earthMoon = new THREE.Mesh(
-    new THREE.SphereGeometry(480, 32, 24),
-    new THREE.MeshStandardMaterial({ map: moonTex, roughness: 0.9 })
-  );
-  earthMoon.position.set(4900, 1200, -3200);
-  earthGlobe.add(earthSphere, earthClouds, earthHighClouds, earthCityLights, earthAtmo, earthMoon);
+  // The landable Moon is rendered once as an independent body below; do not duplicate it
+  // as a second child sphere on this camera-following Earth globe.
+  earthGlobe.add(earthSphere, earthClouds, earthHighClouds, earthCityLights, earthAtmo);
   earthGlobe.position.set(0, -1650, 0);
   earthGlobe.visible = false;
   group.add(earthGlobe);
@@ -1604,9 +1601,18 @@ export function createCosmicSystem(): CosmicSystemHandle {
   for (const moonSpec of moonSpecs) {
     const moonGroup = new THREE.Group();
     moonGroup.position.set(...moonSpec.pos);
+    const moonSurfaceTex = createPlanetTexture(moonSpec.id);
+    disposableTextures.push(moonSurfaceTex);
     const moonBody = new THREE.Mesh(
-      new THREE.SphereGeometry(moonSpec.radius, 32, 24),
-      new THREE.MeshStandardMaterial({ map: moonTex, color: moonSpec.tint, roughness: 0.94, metalness: 0.01 })
+      new THREE.SphereGeometry(moonSpec.radius, 40, 28),
+      new THREE.MeshStandardMaterial({
+        map: moonSurfaceTex,
+        bumpMap: moonSurfaceTex,
+        bumpScale: moonSpec.radius * 0.035,
+        color: moonSpec.tint,
+        roughness: 0.94,
+        metalness: 0.01,
+      })
     );
     moonGroup.add(moonBody);
     group.add(moonGroup);
@@ -1912,12 +1918,17 @@ export function createCosmicSystem(): CosmicSystemHandle {
     }
 
     let nearPlanet: SpacePlanetInfo | null = null;
+    let bestPlanetMetric = Infinity;
     for (const p of planets) {
-      p.mesh.visible = showOrbitalSpace;
+      // The landed body's orbital mesh must not remain floating in the sky above its own surface.
+      p.mesh.visible = showOrbitalSpace && landedPlanet !== p.id;
       p.mesh.rotation.y = elapsed * 0.026;
-      if (showOrbitalSpace) {
-        const distSq = cameraPos.distanceToSquared(p.position);
-        if (distSq < (p.radius * 2.35) ** 2) {
+      if (showOrbitalSpace && p.mesh.visible) {
+        const normalizedDistanceSq = cameraPos.distanceToSquared(p.position) / Math.max(1, p.radius * p.radius);
+        // Prefer the body the player is actually closest to, not whichever overlapping
+        // parent/moon happened to be last in the array.
+        if (normalizedDistanceSq < 2.35 * 2.35 && normalizedDistanceSq < bestPlanetMetric) {
+          bestPlanetMetric = normalizedDistanceSq;
           nearPlanet = p;
         }
       }
@@ -2007,6 +2018,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
     }
 
     let nearProceduralPlanet: ProceduralSpacePlanetInfo | null = null;
+    let bestProceduralPlanetMetric = Infinity;
     if (activeSystem) {
       for (const cs of activeSystem.cloudSpheres) {
         cs.rotation.y = elapsed * 0.025;
@@ -2019,8 +2031,9 @@ export function createCosmicSystem(): CosmicSystemHandle {
         pp.mesh.rotation.y = elapsed * 0.036;
         pp.position.set(activeSystem.center.x + lx, activeSystem.center.y, activeSystem.center.z + lz);
 
-        const dSq = cameraPos.distanceToSquared(pp.position);
-        if (dSq < (pp.radius * 2.55) ** 2) {
+        const normalizedDistanceSq = cameraPos.distanceToSquared(pp.position) / Math.max(1, pp.radius * pp.radius);
+        if (normalizedDistanceSq < 2.55 * 2.55 && normalizedDistanceSq < bestProceduralPlanetMetric) {
+          bestProceduralPlanetMetric = normalizedDistanceSq;
           nearProceduralPlanet = pp;
         }
       }
@@ -2135,6 +2148,7 @@ export function createPlanetarySurface(
 ): PlanetarySurfaceHandle {
   const group = new THREE.Group();
   group.name = `PlanetSurface_${planetId}`;
+  const solarSurfaceTexture = planetId === 'sun' ? createSunSurfaceTexture() : null;
 
   const configs: Partial<Record<
     FixedPlanetId,
@@ -2238,11 +2252,18 @@ export function createPlanetarySurface(
     skyHorizon: palette.horizon,
     fogColor: palette.fog,
     sunColor: palette.sun,
-    tex: planetId === 'sun' ? textures.sand : textures.planetRegolith,
+    tex: solarSurfaceTexture ?? textures.planetRegolith,
     ridgeScale: planetId === 'sun' ? 8 : 24,
   } : fallback);
   const sampleHeight = (x: number, z: number): number => {
     const flatCenter = THREE.MathUtils.smoothstep(Math.hypot(x, z), 78, 240);
+    if (planetId === 'sun') {
+      // A gently undulating plasma photosphere: granulation cells and flowing convection,
+      // with no terrestrial craters, cliffs, or loose-rock terrain.
+      const granules = planetFbm(x * 0.022, z * 0.022, cfg.seed + 701, 3);
+      const flow = planetFbm(x * 0.006, z * 0.006, cfg.seed + 733, 2);
+      return ((granules - 0.5) * 4.8 + Math.sin(x * 0.018 + flow * 4.2) * 1.1) * flatCenter;
+    }
     const cont = planetFbm(x * 0.00055, z * 0.00055, cfg.seed, 3);
     const ridgeN = 1.0 - Math.abs(planetFbm(x * 0.0014 + 4.1, z * 0.0014 - 3.2, cfg.seed + 71, 3) * 2 - 1);
     const detail = planetFbm(x * 0.0055, z * 0.0055, cfg.seed + 131, 2) * 10;
@@ -2281,10 +2302,10 @@ export function createPlanetarySurface(
   const surfaceMat = new THREE.MeshStandardMaterial({
     map: cfg.tex,
     vertexColors: true,
-    roughness: planetId === 'europa' ? 0.28 : planetId === 'sun' ? 0.46 : 0.88,
+    roughness: planetId === 'europa' ? 0.28 : planetId === 'sun' ? 0.62 : 0.88,
     metalness: planetId === 'europa' ? 0.26 : 0.05,
-    emissive: planetId === 'sun' ? '#7c210c' : '#000000',
-    emissiveIntensity: planetId === 'sun' ? 0.22 : 0,
+    emissive: planetId === 'sun' ? '#ff5a1f' : '#000000',
+    emissiveIntensity: planetId === 'sun' ? 0.72 : 0,
   });
 
   // Sculpted multi-part geology & alien flora (ZERO plain single cones or spheres!)
@@ -2365,7 +2386,7 @@ export function createPlanetarySurface(
     cg.add(mesh);
 
     const cRand = seededRand((Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663) ^ cfg.seed) >>> 0);
-    const pCount = detailScale >= 0.9 ? 24 : detailScale >= 0.65 ? 15 : 8;
+    const pCount = planetId === 'sun' ? 0 : detailScale >= 0.9 ? 24 : detailScale >= 0.65 ? 15 : 8;
     const inst = new THREE.InstancedMesh(propGeo, propMat, pCount);
     let placed = 0;
     for (let i = 0; i < pCount; i++) {
@@ -2464,6 +2485,7 @@ export function createPlanetarySurface(
   group.add(pad, dome, coreLight, airlock, radar);
 
   const createdTextures: THREE.Texture[] = [];
+  if (solarSurfaceTexture) createdTextures.push(solarSurfaceTexture);
   let skySaturn: THREE.Group | null = null;
   if (planetId === 'titan') {
     const saturnTex = createPlanetTexture('titan');

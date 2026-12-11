@@ -704,7 +704,14 @@ export function createInfiniteWorld(
     sandstoneBldg: makeUrban('#d4be98', 0.18, textures.sandstone),
     stuccoBldg: makeUrban('#dfd8ce', 0.16, textures.stuccoWall),
     barnWood: new THREE.MeshStandardMaterial({ map: textures.brick, normalMap: textures.brickNormal, normalScale: new THREE.Vector2(0.28, 0.28), color: '#9c362c', roughness: 0.86 }),
-    roofMetal: new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#64748b', roughness: 0.42, metalness: 0.68 }),
+    roofMetal: new THREE.MeshStandardMaterial({
+      map: textures.corrugatedMetal,
+      normalMap: textures.corrugatedMetalNormal,
+      normalScale: new THREE.Vector2(0.32, 0.32),
+      color: '#64748b',
+      roughness: 0.42,
+      metalness: 0.68,
+    }),
     hay: new THREE.MeshStandardMaterial({ map: textures.hay, roughness: 0.94 }),
     trunk: new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.42, 0.42), color: '#7a5944', roughness: 0.96 }),
     foliage: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#4c8e45', roughness: 0.94 }),
@@ -767,7 +774,14 @@ export function createInfiniteWorld(
     }),
     { puddleBias: 0.25 }
   );
-  const guardrailMat = new THREE.MeshStandardMaterial({ map: textures.metal, color: '#b4bcc8', roughness: 0.55, metalness: 0.52 });
+  const guardrailMat = new THREE.MeshStandardMaterial({
+    map: textures.metal,
+    normalMap: textures.metalNormal,
+    normalScale: new THREE.Vector2(0.2, 0.2),
+    color: '#b4bcc8',
+    roughness: 0.55,
+    metalness: 0.52,
+  });
   const beachSandMat = new THREE.MeshStandardMaterial({ map: textures.sand, normalMap: textures.sandNormal, normalScale: new THREE.Vector2(0.2, 0.2), color: '#ecd5a4', roughness: 0.92 });
   const beachUmbMat = new THREE.MeshStandardMaterial({ color: '#0ea5e9', roughness: 0.72 });
 
