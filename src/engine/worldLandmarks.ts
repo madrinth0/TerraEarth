@@ -1193,6 +1193,45 @@ export function createGreatWallTerrainAndLandmarks(textures: ProceduralTextureBu
       doorway.position.set(0, 2.8, 8.62);
       tower.add(doorway);
 
+      // Corner buttresses, framed arrow slits and a short processional stair give
+      // the watchtower a constructed stone silhouette rather than a bare box.
+      const towerDetailParts: THREE.BufferGeometry[] = [];
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const pier = new THREE.BoxGeometry(0.62, 19.5, 0.62);
+          pier.translate(sx * 7.85, 9.8, sz * 7.85);
+          towerDetailParts.push(pier);
+        }
+      }
+      for (const side of [-1, 1]) {
+        const jamb = new THREE.BoxGeometry(0.16, 5.0, 0.34);
+        jamb.translate(side * 0.52, 10.5, 8.72);
+        towerDetailParts.push(jamb);
+      }
+      const slitHead = new THREE.BoxGeometry(1.18, 0.16, 0.38);
+      slitHead.translate(0, 13.0, 8.72);
+      const slitSill = new THREE.BoxGeometry(1.18, 0.16, 0.42);
+      slitSill.translate(0, 8.0, 8.74);
+      towerDetailParts.push(slitHead, slitSill);
+      for (let step = 0; step < 4; step++) {
+        const stair = new THREE.BoxGeometry(4.8, 0.32, 0.82);
+        stair.translate(0, 0.16 + step * 0.32, 11.1 - step * 0.76);
+        towerDetailParts.push(stair);
+      }
+      const doorJambL = new THREE.BoxGeometry(0.22, 5.9, 0.42);
+      doorJambL.translate(-1.72, 2.85, 8.76);
+      const doorJambR = new THREE.BoxGeometry(0.22, 5.9, 0.42);
+      doorJambR.translate(1.72, 2.85, 8.76);
+      const doorLintel = new THREE.BoxGeometry(3.7, 0.28, 0.46);
+      doorLintel.translate(0, 5.72, 8.76);
+      towerDetailParts.push(doorJambL, doorJambR, doorLintel);
+      const towerDetailGeo = safeMergeGeometries(towerDetailParts);
+      towerDetailParts.forEach((part) => part.dispose());
+      const towerDetails = new THREE.Mesh(towerDetailGeo, wallMat);
+      towerDetails.castShadow = true;
+      towerDetails.receiveShadow = true;
+      tower.add(towerDetails);
+
       const upperDrum = new THREE.Mesh(new THREE.CylinderGeometry(7.7, 9.6, 1.25, 16), roofMat);
       upperDrum.position.y = 22.3;
       const upperPagoda = new THREE.Mesh(new THREE.ConeGeometry(9.6, 4.8, 16), roofMat);
