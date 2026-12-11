@@ -1321,6 +1321,8 @@ export function createLivingCity(
     group.add(
       torsoInst,
       headInst,
+      eyeInst,
+      faceDetailInst,
       hairInst,
       hatInst,
       armLInst,
