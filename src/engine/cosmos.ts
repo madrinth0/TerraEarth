@@ -1881,7 +1881,8 @@ export function createCosmicSystem(): CosmicSystemHandle {
     nebulaGroup.rotation.x = Math.sin(elapsed * 0.00007) * 0.012;
     starMat.opacity = Math.max(THREE.MathUtils.smoothstep(y, 650, 3800), THREE.MathUtils.smoothstep(scale, 3, 8)) * 0.94;
 
-    const showOrbitalSpace = y > 2400 || landedPlanet !== 'earth';
+    // Match the atmosphere's solar-disk fade and the flight engine's space transition.
+    const showOrbitalSpace = y > 1800 || landedPlanet !== 'earth';
     const showGalaxies = scale >= 4;
     const showMultiverse = scale >= 12;
 
