@@ -26,6 +26,7 @@ import {
 } from './urbanShader';
 import type { GrabbableEntityKind, GrabbableEntitySpec } from './godModeEffects';
 import { createWorldDetailKit, type FacadeBuildingSpec } from './worldDetail';
+import { createTerrainCrater, getTerrainDamageOffset } from './terrainDamage';
 
 export type InfiniteBiomeKind =
   | 'suburbs'
@@ -81,6 +82,7 @@ export interface InfiniteWorldHandle {
     activeHubOrigin: [number, number] | null
   ) => void;
   getGroundHeightAt: (worldX: number, worldZ: number) => number;
+  damageTerrainAt: (worldX: number, worldZ: number, radius: number, depth: number, seed?: number) => void;
   getActivePortals: () => ProceduralChunkPortal[];
   hijackNearestWorldProp: (
     worldOrigin: THREE.Vector3,
@@ -527,7 +529,7 @@ export function sampleInfiniteGroundHeight(worldX: number, worldZ: number): numb
     }
   }
 
-  return h;
+  return h + getTerrainDamageOffset(worldX, worldZ);
 }
 
 interface ChunkGrabbableItem {
@@ -578,6 +580,12 @@ export function createInfiniteWorld(
   group.name = 'InfiniteProceduralWorld';
   // The active prebuilt city controls a density fade in the streamed fringe, so the two city systems overlap visually rather than ending at a hard radius.
   let activeHubBlendOrigin: [number, number] | null = null;
+
+  const damageTerrainAt = (worldX: number, worldZ: number, radius: number, depth: number, seed = Math.floor(Math.abs(worldX * 31 + worldZ * 17))) => {
+    const baseY = sampleInfiniteGroundHeight(worldX, worldZ) - getTerrainDamageOffset(worldX, worldZ);
+    const crater = createTerrainCrater(worldX, worldZ, baseY + 0.12, radius, depth, seed);
+    group.add(crater);
+  };
 
   const archetypes = createImperfectBuildingArchetypes();
   const organicTrees = createOrganicTreeGeometries();
@@ -3863,6 +3871,7 @@ export function createInfiniteWorld(
     update,
     updateTraffic,
     getGroundHeightAt: sampleInfiniteGroundHeight,
+    damageTerrainAt,
     getActivePortals,
     hijackNearestWorldProp,
     restoreAllHijackedProps,
