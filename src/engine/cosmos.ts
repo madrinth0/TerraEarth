@@ -1882,8 +1882,8 @@ export function createCosmicSystem(): CosmicSystemHandle {
     starMat.opacity = Math.max(THREE.MathUtils.smoothstep(y, 650, 3800), THREE.MathUtils.smoothstep(scale, 3, 8)) * 0.94;
 
     const showOrbitalSpace = y > 2400 || landedPlanet !== 'earth';
-    const showGalaxies = spaceDistance > 82000 || scale >= 4;
-    const showMultiverse = spaceDistance > 165000 || scale >= 12;
+    const showGalaxies = scale >= 4;
+    const showMultiverse = scale >= 12;
 
     earthGlobe.visible = landedPlanet === 'earth' && y > 2200 && y < 120000;
     earthGlobe.position.x = cameraPos.x * 0.85;
@@ -1955,7 +1955,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
       }
     }
 
-    const inHyper = spaceDistance >= 270000 || scale >= 24;
+    const inHyper = scale >= 24;
     hyperGroup.visible = inHyper;
     if (inHyper) {
       repositionHyperCosmos(cameraPos);
@@ -1967,7 +1967,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
     let closestGalaxy: GalaxyAnchor | null = null;
     let bestGalaxyDist = Infinity;
 
-    if (spaceDistance > 36000 || scale >= 4) {
+    if (scale >= 4 || enteredUniverse !== null) {
       for (const ga of localGalaxyAnchors) {
         const dSq = cameraPos.distanceToSquared(ga.position);
         if (dSq < (ga.radius * 1.35) ** 2 && dSq < bestGalaxyDist) {
