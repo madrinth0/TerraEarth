@@ -625,6 +625,11 @@ function buildPedestrianGeometries() {
   upperArmL.translate(0, -0.145, 0);
   const foreArmL = new THREE.CylinderGeometry(0.047, 0.037, 0.25, 8);
   foreArmL.translate(0, -0.395, 0.016);
+  const shoulderCapL = new THREE.SphereGeometry(0.061, 8, 6);
+  shoulderCapL.scale(1, 1.0, 0.86);
+  shoulderCapL.translate(0, -0.012, 0);
+  const elbowJointL = new THREE.SphereGeometry(0.047, 8, 6);
+  elbowJointL.translate(0, -0.285, 0.012);
   const cuffL = new THREE.CylinderGeometry(0.044, 0.044, 0.045, 8);
   cuffL.translate(0, -0.455, 0.02);
   const watchBand = new THREE.CylinderGeometry(0.041, 0.041, 0.034, 8);
@@ -632,7 +637,7 @@ function buildPedestrianGeometries() {
   const watchDial = new THREE.CylinderGeometry(0.026, 0.026, 0.018, 8);
   watchDial.rotateZ(Math.PI / 2);
   watchDial.translate(-0.038, -0.495, 0.024);
-  const armLParts = [upperArmL, foreArmL, cuffL, watchBand, watchDial];
+  const armLParts = [upperArmL, foreArmL, shoulderCapL, elbowJointL, cuffL, watchBand, watchDial];
   const armL = safeMergeGeometries(armLParts);
   armLParts.forEach((p) => p.dispose());
 
@@ -660,9 +665,14 @@ function buildPedestrianGeometries() {
   upperArmR.translate(0, -0.145, 0);
   const foreArmR = new THREE.CylinderGeometry(0.047, 0.037, 0.25, 8);
   foreArmR.translate(0, -0.395, 0.016);
+  const shoulderCapR = new THREE.SphereGeometry(0.061, 8, 6);
+  shoulderCapR.scale(1, 1.0, 0.86);
+  shoulderCapR.translate(0, -0.012, 0);
+  const elbowJointR = new THREE.SphereGeometry(0.047, 8, 6);
+  elbowJointR.translate(0, -0.285, 0.012);
   const cuffR = new THREE.CylinderGeometry(0.044, 0.044, 0.045, 8);
   cuffR.translate(0, -0.455, 0.02);
-  const armRParts = [upperArmR, foreArmR, cuffR];
+  const armRParts = [upperArmR, foreArmR, shoulderCapR, elbowJointR, cuffR];
   const armR = safeMergeGeometries(armRParts);
   armRParts.forEach((p) => p.dispose());
   const handRParts: THREE.BufferGeometry[] = [];
@@ -688,9 +698,13 @@ function buildPedestrianGeometries() {
   thigh.translate(0, -0.17, 0);
   const shin = new THREE.CylinderGeometry(0.061, 0.048, 0.32, 8);
   shin.translate(0, -0.49, 0);
+  const kneeJoint = new THREE.SphereGeometry(0.064, 8, 6);
+  kneeJoint.translate(0, -0.335, 0.006);
   const pantHem = new THREE.CylinderGeometry(0.054, 0.055, 0.045, 8);
   pantHem.translate(0, -0.625, 0);
-  const legParts = [thigh, shin, pantHem];
+  const ankleFold = new THREE.CylinderGeometry(0.052, 0.052, 0.055, 8);
+  ankleFold.translate(0, -0.635, 0);
+  const legParts = [thigh, shin, kneeJoint, pantHem, ankleFold];
   const leg = safeMergeGeometries(legParts);
   legParts.forEach((p) => p.dispose());
 
