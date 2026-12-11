@@ -1798,7 +1798,7 @@ export class GodModePhysicsSystem {
       if (b.y < minY) {
         const impactSpd = Math.hypot(b.vx, b.vy, b.vz);
         if (
-          (b.kind === 'boulder' || b.kind === 'asteroid') &&
+          (b.kind === 'boulder' || b.kind === 'asteroid' || b.kind === 'planet') &&
           impactSpd > 17 &&
           b.carveProbeTimer <= 0 &&
           bridge.damageTerrainAt
@@ -1812,8 +1812,12 @@ export class GodModePhysicsSystem {
             Math.floor(b.x * 19 + b.z * 23 + b.age * 31)
           );
           b.carveProbeTimer = 0.85;
-          this.effects.spawnExplosion(b.x, gy + 0.1, b.z, Math.min(2.8, craterRadius / 24), gy);
+          this.effects.spawnExplosion(b.x, gy + 0.1, b.z, Math.min(3.8, craterRadius / 24), gy);
           this.effects.spawnShockwave(b.x, gy + 0.15, b.z, craterRadius * 1.6, '#d9a77b');
+          if (b.kind === 'planet') {
+            this.releaseBodySlot(i);
+            continue;
+          }
         }
         b.y = minY;
         if (Math.abs(b.vy) > 3.2) {
