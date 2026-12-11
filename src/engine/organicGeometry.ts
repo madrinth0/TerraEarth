@@ -830,6 +830,29 @@ export function createOrganicTreeGeometries(): {
     const limb = new THREE.TubeGeometry(curve, 8, i < 2 ? 0.16 : 0.13, 10, false);
     trunkParts.push(limb);
   }
+  // Broad surface roots radiate from the trunk and taper into the forest floor.
+  // Each root follows a shallow curved path instead of ending as a blunt cylinder.
+  for (let rootIndex = 0; rootIndex < 7; rootIndex++) {
+    const angle = (rootIndex / 7) * Math.PI * 2 + 0.17;
+    const dx = Math.cos(angle);
+    const dz = Math.sin(angle);
+    const rootCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(dx * 0.16, 0.42, dz * 0.16),
+      new THREE.Vector3(dx * 0.58, 0.25, dz * 0.58),
+      new THREE.Vector3(dx * 1.22, 0.08, dz * 1.22),
+      new THREE.Vector3(dx * 1.72, -0.02, dz * 1.72),
+    ]);
+    const root = new THREE.TubeGeometry(rootCurve, 9, 0.19, 7, false);
+    const rootPos = root.getAttribute('position') as THREE.BufferAttribute;
+    for (let vertex = 0; vertex < rootPos.count; vertex++) {
+      const t = vertex / Math.max(1, rootPos.count - 1);
+      const taper = 1 - Math.pow(t, 1.35) * 0.82;
+      rootPos.setXYZ(vertex, rootPos.getX(vertex) * taper, rootPos.getY(vertex), rootPos.getZ(vertex) * taper);
+    }
+    root.computeVertexNormals();
+    trunkParts.push(root);
+  }
+
   const trunk = safeMergeGeometries(trunkParts);
   trunkParts.forEach((p) => p.dispose());
 
