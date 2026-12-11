@@ -846,7 +846,10 @@ function buildProceduralUniqueInterior(
     leftArm: THREE.Object3D;
     rightArm: THREE.Object3D;
     phase: number;
-    role: 'wave' | 'talk' | 'read' | 'type' | 'workout' | 'eat' | 'serve' | 'cook' | 'customer-route';
+    role: 'wave' | 'talk' | 'read' | 'type' | 'workout' | 'eat' | 'serve' | 'cook' | 'customer-route' | 'venue-visitor';
+    route?: Array<{ x: number; y: number; z: number; task: 'browse' | 'checkout' | 'service' | 'refuel' | 'exercise' | 'eat' }>;
+    routeIndex: number;
+    taskTimer: number;
   }> = [];
   const flickeringLights: Array<{ light: THREE.PointLight; baseIntensity: number; phase: number }> = [];
   const rotatingMeshes: Array<{ obj: THREE.Object3D; speed: number }> = [];
@@ -1272,8 +1275,9 @@ function buildProceduralUniqueInterior(
     z: number,
     rotY: number,
     seated: boolean,
-    role: 'wave' | 'talk' | 'read' | 'type' | 'workout' | 'eat' | 'serve' | 'cook' | 'customer-route',
-    shirtOverride?: string
+    role: 'wave' | 'talk' | 'read' | 'type' | 'workout' | 'eat' | 'serve' | 'cook' | 'customer-route' | 'venue-visitor',
+    shirtOverride?: string,
+    route?: Array<{ x: number; y: number; z: number; task: 'browse' | 'checkout' | 'service' | 'refuel' | 'exercise' | 'eat' }>
   ) => {
     const p = createAnimatedPerson({
       shirtColor: shirtOverride || shirtTones[Math.floor(rand() * shirtTones.length)],
@@ -1286,7 +1290,7 @@ function buildProceduralUniqueInterior(
     p.group.position.set(x, y, z);
     p.group.rotation.y = rotY;
     group.add(p.group);
-    animatedPeople.push({ group: p.group, head: p.head, leftArm: p.leftArm, rightArm: p.rightArm, phase: rand() * 6, role });
+    animatedPeople.push({ group: p.group, head: p.head, leftArm: p.leftArm, rightArm: p.rightArm, phase: rand() * 6, role, route, routeIndex: 0, taskTimer: 1.4 });
   };
 
   // Header Signboard (skipped in vernacular huts so they have zero modern digital billboards!)
@@ -1440,6 +1444,11 @@ function buildProceduralUniqueInterior(
     }
     spawnNpc(mainCenterX - 2.8, 0, -0.5, 0.6, false, 'talk');
     spawnNpc(mainCenterX + 1.8, 0, -2.5, -0.8, false, 'wave');
+    spawnNpc(mainCenterX - 4.5, 0, D / 2 - 2.8, Math.PI, false, 'venue-visitor', '#2563eb', [
+      { x: mainCenterX - 5.4, y: 0, z: -1.8, task: 'browse' },
+      { x: mainCenterX - 0.6, y: 0, z: -1.8, task: 'browse' },
+      { x: mainCenterX + 4.2, y: 0, z: 4.6, task: 'checkout' },
+    ]);
     // Floor 2 Stockroom & Staff Breakroom
     const cooler = createWaterCoolingUnit(textures);
     cooler.group.position.set(mainCenterX - 5.5, f2Y, -4.5);
@@ -1481,6 +1490,11 @@ function buildProceduralUniqueInterior(
       group.add(bench, bar, plateL, plateR);
     }
     spawnNpc(mainCenterX, 0, 2.8, Math.PI, false, 'workout', '#f43f5e');
+    spawnNpc(mainCenterX - 6.0, 0, -1.9, Math.PI, false, 'venue-visitor', '#0ea5e9', [
+      { x: mainCenterX - 6.0, y: 0, z: -3.4, task: 'exercise' },
+      { x: mainCenterX - 0.4, y: 0, z: -3.4, task: 'exercise' },
+      { x: mainCenterX + 4.0, y: 0, z: 2.2, task: 'exercise' },
+    ]);
     // Floor 2 Yoga Mats & Hydro-Cooling Juice Bar
     const matCols = ['#ec4899', '#8b5cf6', '#10b981', '#38bdf8'];
     for (let m = 0; m < 4; m++) {
@@ -1848,8 +1862,11 @@ function buildProceduralUniqueInterior(
         group.add(spot);
       }
     }
-    spawnNpc(mainCenterX - 4.6, 0, 5.4, Math.PI, false, 'customer-route');
-    spawnNpc(mainCenterX + 4.6, 0, 5.4, Math.PI, false, 'customer-route');
+    const appleVisitorRoute = tablePositions.map(([tx, tz]) => ({
+      x: tx, y: 0, z: tz + 1.62, task: 'browse' as const,
+    })).concat([{ x: barX - 2.8, y: 0, z: barZ + 1.55, task: 'service' as const }]);
+    spawnNpc(mainCenterX - 4.6, 0, D / 2 - 2.8, Math.PI, false, 'venue-visitor', '#2563eb', appleVisitorRoute);
+    spawnNpc(mainCenterX + 4.6, 0, D / 2 - 2.8, Math.PI, false, 'venue-visitor', '#0f766e', [...appleVisitorRoute].reverse());
   }
   else if (type === 'shop' || type === 'cafe' || venueTheme === 'coffee-chain' || venueTheme === 'petrol') {
     const counterX = mainCenterX + (rand() - 0.5) * 2.2;
@@ -1881,6 +1898,18 @@ function buildProceduralUniqueInterior(
     group.add(counterBody, counterTop, ...counterEquipment);
 
     spawnNpc(counterX, 0, -D * 0.28 - 1.2, 0, false, 'wave', venueTheme === 'coffee-chain' ? '#047857' : '#15803d');
+    const storeVisitorRoute = type === 'cafe' || venueTheme === 'coffee-chain'
+      ? [
+          { x: counterX - 1.6, y: 0, z: -D * 0.25 + 1.0, task: 'browse' as const },
+          { x: counterX + 1.6, y: 0, z: -D * 0.28 + 1.0, task: 'service' as const },
+          { x: mainCenterX - 3.2, y: 0, z: 2.6, task: 'eat' as const },
+        ]
+      : [
+          { x: mainCenterX - 3.6, y: 0, z: 1.4, task: 'browse' as const },
+          { x: mainCenterX + 1.6, y: 0, z: 1.4, task: 'browse' as const },
+          { x: counterX + 2.25, y: 0, z: -D * 0.28 + 1.15, task: 'checkout' as const },
+        ];
+    spawnNpc(mainCenterX - 4.2, 0, D / 2 - 2.8, Math.PI, false, 'venue-visitor', '#2563eb', storeVisitorRoute);
 
     if (type === 'shop' || venueTheme === 'petrol') {
       const shelfMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.45, metalness: 0.65 });
@@ -2592,6 +2621,47 @@ function buildProceduralUniqueInterior(
 
   const update = (elapsed: number) => {
     for (const p of animatedPeople) {
+      if (p.role === 'venue-visitor' && p.route && p.route.length > 0) {
+        const target = p.route[p.routeIndex % p.route.length];
+        const dx = target.x - p.group.position.x;
+        const dz = target.z - p.group.position.z;
+        const distance = Math.hypot(dx, dz);
+        if (distance > 0.72) {
+          const step = Math.min(distance, 1.18 * Math.min(0.05, Math.max(0, elapsed - ((p as typeof p & { lastTaskTime?: number }).lastTaskTime ?? elapsed - 0.016))));
+          p.group.position.x += (dx / Math.max(0.001, distance)) * step;
+          p.group.position.z += (dz / Math.max(0.001, distance)) * step;
+          p.group.position.y = Math.abs(Math.sin(elapsed * 5.2 + p.phase)) * 0.035;
+          p.group.rotation.y = Math.atan2(dx, dz);
+          p.leftArm.rotation.x = -Math.sin(elapsed * 5.2 + p.phase) * 0.24;
+          p.rightArm.rotation.x = Math.sin(elapsed * 5.2 + p.phase) * 0.24;
+          p.head.rotation.x = 0;
+        } else {
+          p.group.position.y = 0;
+          p.group.rotation.y = Math.atan2(dx, dz);
+          p.taskTimer -= 0.016;
+          const motion = Math.sin(elapsed * (target.task === 'exercise' ? 4.8 : 2.6) + p.phase);
+          p.head.rotation.x = target.task === 'browse' || target.task === 'checkout' ? 0.24 : 0.08;
+          if (target.task === 'browse' || target.task === 'service' || target.task === 'checkout' || target.task === 'refuel') {
+            p.rightArm.rotation.x = -1.0 + motion * 0.12;
+            p.rightArm.rotation.z = -0.16 + Math.sin(elapsed * 1.7 + p.phase) * 0.07;
+            p.leftArm.rotation.x = -0.72 + Math.cos(elapsed * 1.4 + p.phase) * 0.08;
+          } else if (target.task === 'exercise') {
+            p.leftArm.rotation.x = -1.1 + motion * 0.58;
+            p.rightArm.rotation.x = -1.1 - motion * 0.58;
+            p.group.position.y = Math.abs(motion) * 0.045;
+          } else {
+            const bite = Math.max(0, motion);
+            p.rightArm.rotation.x = -0.48 - bite * 0.62;
+            p.leftArm.rotation.x = -0.28 + Math.sin(elapsed * 0.7 + p.phase) * 0.08;
+          }
+          if (p.taskTimer <= 0) {
+            p.routeIndex = (p.routeIndex + 1) % p.route.length;
+            p.taskTimer = 2.2 + ((p.phase * 17) % 2.4);
+          }
+        }
+        (p as typeof p & { lastTaskTime?: number }).lastTaskTime = elapsed;
+        continue;
+      }
       if (p.role === 'customer-route') {
         const t = (elapsed * 0.045 + p.phase * 0.037) % 1;
         const route = [
