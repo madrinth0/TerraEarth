@@ -315,6 +315,8 @@ export function createRealWorldVenue(
     starbucks: 1.8, 'shopping-centre': 3.2, gym: 2.0,
     'parking-garage': 2.0, 'petrol-station': 2.0, cinema: 2.5,
     hospital: 2.6, mcdonalds: 1.9,
+    'food-truck-meetup': 1.0, 'farmers-market': 1.3,
+    'skatepark-meetup': 1.2, 'street-concert': 1.2, 'transit-hub': 1.8,
   };
   const venueScale = venueScaleByKind[placement.kind] ?? 1.8;
 
