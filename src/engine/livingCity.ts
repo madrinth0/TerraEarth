@@ -87,11 +87,12 @@ export interface LivingCityExtras {
   obstacles?: ObstacleRect[];
   parkingSpots?: ParkingSpotSpec[];
   beachZones?: Array<{ x: number; z: number; w: number; d: number }>;
+  buildingEntrances?: Array<{ x: number; z: number; y?: number; label?: string; kind?: string }>;
 }
 
 type PedMood = 'calm' | 'chatting' | 'nervous' | 'angry' | 'interacting';
 type PedArchetype = 'business' | 'leisure';
-type PedMode = 'walk' | 'stationary' | 'angry-bump' | 'walking-to-car' | 'in-car';
+type PedMode = 'walk' | 'stationary' | 'angry-bump' | 'walking-to-car' | 'walking-to-building' | 'inside-building' | 'in-car';
 type StreetActivity = 'phone' | 'photo' | 'coffee' | 'map' | 'pointing' | 'stretch' | 'window-shopping' | 'calling' | 'bag-carry' | 'none';
 type VehicleState = 'driving' | 'turning-in' | 'parked' | 'pulling-out';
 
@@ -164,6 +165,8 @@ interface PedestrianAgent extends CrowdAgentView {
   bumpCooldown: number;
   bumpPartnerIdx: number;
   targetCarIdx: number;
+  buildingTargetIdx: number;
+  buildingCooldown: number;
   isBeachgoer?: boolean;
   crowdState?: CrowdSocialState;
   crowdGroupId?: number;
@@ -760,6 +763,7 @@ export function createLivingCity(
   const obstacles: ObstacleRect[] = [...(extras.obstacles ?? [])];
   const parkingSpots: ParkingSpotSpec[] = extras.parkingSpots ?? [];
   const beachZones = extras.beachZones ?? [];
+  const buildingEntrances = extras.buildingEntrances ?? [];
 
   const emptyMoods: CrowdMoodCounts = {
     calm: 0,
@@ -1128,6 +1132,8 @@ export function createLivingCity(
       bumpCooldown: 2 + rand() * 6,
       bumpPartnerIdx: -1,
       targetCarIdx: -1,
+      buildingTargetIdx: -1,
+      buildingCooldown: 18 + rand() * 42,
       streetActivity: (['phone','photo','coffee','map','pointing','stretch','window-shopping','calling','bag-carry','none'] as StreetActivity[])[Math.floor(rand() * 10)],
     });
   }
@@ -1201,6 +1207,8 @@ export function createLivingCity(
         bumpCooldown: 99,
         bumpPartnerIdx: -1,
         targetCarIdx: -1,
+        buildingTargetIdx: -1,
+        buildingCooldown: 18 + rand() * 42,
         isBeachgoer: onBeach,
       });
     }
@@ -2195,7 +2203,63 @@ export function createLivingCity(
             steerAroundObstacles(p, safeDt);
           }
         }
+      } else if (p.mode === 'walking-to-building') {
+        const entrance = p.buildingTargetIdx >= 0 ? buildingEntrances[p.buildingTargetIdx] : null;
+        if (!entrance) {
+          p.mode = 'walk';
+          p.buildingTargetIdx = -1;
+        } else {
+          const dx = entrance.x - p.x;
+          const dz = entrance.z - p.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 1.8) {
+            p.mode = 'inside-building';
+            p.bumpTimer = 9 + (p.phase % 1) * 18;
+            p.x = entrance.x;
+            p.z = entrance.z;
+            p.y = entrance.y ?? p.y;
+          } else {
+            const step = Math.min(dist, 2.15 * safeDt);
+            p.x += (dx / Math.max(0.001, dist)) * step;
+            p.z += (dz / Math.max(0.001, dist)) * step;
+            p.yaw = Math.atan2(dx, dz);
+            steerAroundObstacles(p, safeDt);
+          }
+        }
+      } else if (p.mode === 'inside-building') {
+        p.bumpTimer -= safeDt;
+        if (p.bumpTimer <= 0) {
+          const entrance = p.buildingTargetIdx >= 0 ? buildingEntrances[p.buildingTargetIdx] : null;
+          if (entrance) {
+            p.x = entrance.x + Math.sin(p.phase) * 3.8;
+            p.z = entrance.z + Math.cos(p.phase) * 3.8;
+            p.y = (entrance.y ?? p.y) + 0.14;
+            p.yaw = Math.atan2(-Math.sin(p.phase), -Math.cos(p.phase));
+            p.pos = p.axis === 'x' ? p.x : p.z;
+            p.sidewalkCoord = p.axis === 'x' ? p.z : p.x;
+          }
+          p.mode = 'walk';
+          p.buildingTargetIdx = -1;
+        }
       } else if (p.mode === 'walk') {
+        p.buildingCooldown = Math.max(0, p.buildingCooldown - safeDt);
+        if (!crowdDriven && buildingEntrances.length > 0 && p.buildingCooldown <= 0 && p.archetype === 'business' && p.targetCarIdx === -1 && p.mood !== 'angry') {
+          let target = -1;
+          let bestDistanceSq = 34 * 34;
+          for (let entranceIdx = 0; entranceIdx < buildingEntrances.length; entranceIdx++) {
+            const entrance = buildingEntrances[entranceIdx];
+            const dx = entrance.x - p.x;
+            const dz = entrance.z - p.z;
+            const dSq = dx * dx + dz * dz;
+            if (dSq < bestDistanceSq) { bestDistanceSq = dSq; target = entranceIdx; }
+          }
+          if (target !== -1 && Math.sin(elapsed * 0.12 + p.phase) > 0.94) {
+            p.mode = 'walking-to-building';
+            p.buildingTargetIdx = target;
+            p.buildingCooldown = 70 + (p.phase % 1) * 55;
+            continue;
+          }
+        }
         if (!crowdDriven) {
           let pausedForInteraction = false;
           if (playerNearGround && playerLocalPos) {
@@ -2427,11 +2491,11 @@ export function createLivingCity(
             stride = elapsed * p.speed * 4.5 + p.phase;
           }
         }
-      } else if (p.mode === 'walking-to-car') {
+      } else if (p.mode === 'walking-to-car' || p.mode === 'walking-to-building') {
         stride = elapsed * 2.25 * 4.6 + p.phase;
       }
 
-      const s = p.scale;
+      const s = p.mode === 'inside-building' ? 0 : p.scale;
       let headYawOff = 0;
       let headPitch = 0;
 
@@ -2461,7 +2525,7 @@ export function createLivingCity(
         headPitch = -0.34;
       }
 
-      const isWalking = (p.mode === 'walk' || p.mode === 'walking-to-car') && stride !== 0;
+      const isWalking = (p.mode === 'walk' || p.mode === 'walking-to-car' || p.mode === 'walking-to-building') && stride !== 0;
       const legSwing = isWalking ? Math.sin(stride) * (p.mood === 'angry' ? 0.58 : 0.44) : 0;
       const bob = isWalking ? Math.abs(Math.sin(stride)) * 0.055 * s : 0;
 
