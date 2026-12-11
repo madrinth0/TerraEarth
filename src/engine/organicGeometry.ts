@@ -1685,10 +1685,10 @@ export function createParkBenchGeo(): THREE.BufferGeometry {
   for (let i = 0; i < 5; i++) {
     const slat = new THREE.BoxGeometry(2.08, 0.065, 0.105, 5, 1, 2);
     slat.translate(0, 0.48, -0.22 + i * 0.105);
-    parts.push(perturbGeometryWatertight(slat, {
+    const shapedSlat = perturbGeometryWatertight(slat, {
       amplitudeX: 0.006, amplitudeY: 0.004, amplitudeZ: 0.006, seed: 1211 + i * 7,
-    }));
-    slat.dispose();
+    });
+    parts.push(shapedSlat);
   }
 
   // Three reclined back boards with separate visible gaps.
@@ -1696,10 +1696,10 @@ export function createParkBenchGeo(): THREE.BufferGeometry {
     const back = new THREE.BoxGeometry(2.08, 0.135, 0.065, 4, 1, 1);
     back.rotateX(-0.16);
     back.translate(0, 0.69 + i * 0.185, -0.34 - i * 0.045);
-    parts.push(perturbGeometryWatertight(back, {
+    const shapedBack = perturbGeometryWatertight(back, {
       amplitudeX: 0.005, amplitudeY: 0.004, amplitudeZ: 0.005, seed: 1277 + i * 11,
-    }));
-    back.dispose();
+    });
+    parts.push(shapedBack);
   }
 
   // Tubular cast-iron side frames have a curved rear support and a softened armrest.
