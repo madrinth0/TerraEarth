@@ -850,6 +850,7 @@ function buildProceduralUniqueInterior(
     route?: Array<{ x: number; y: number; z: number; task: 'browse' | 'checkout' | 'service' | 'refuel' | 'exercise' | 'eat' }>;
     routeIndex: number;
     taskTimer: number;
+    lastTaskTime?: number;
   }> = [];
   const flickeringLights: Array<{ light: THREE.PointLight; baseIntensity: number; phase: number }> = [];
   const rotatingMeshes: Array<{ obj: THREE.Object3D; speed: number }> = [];
@@ -2623,11 +2624,12 @@ function buildProceduralUniqueInterior(
     for (const p of animatedPeople) {
       if (p.role === 'venue-visitor' && p.route && p.route.length > 0) {
         const target = p.route[p.routeIndex % p.route.length];
+        const taskDt = Math.min(0.05, Math.max(0, elapsed - (p.lastTaskTime ?? elapsed - 0.016)));
         const dx = target.x - p.group.position.x;
         const dz = target.z - p.group.position.z;
         const distance = Math.hypot(dx, dz);
         if (distance > 0.72) {
-          const step = Math.min(distance, 1.18 * Math.min(0.05, Math.max(0, elapsed - ((p as typeof p & { lastTaskTime?: number }).lastTaskTime ?? elapsed - 0.016))));
+          const step = Math.min(distance, 1.18 * taskDt);
           p.group.position.x += (dx / Math.max(0.001, distance)) * step;
           p.group.position.z += (dz / Math.max(0.001, distance)) * step;
           p.group.position.y = Math.abs(Math.sin(elapsed * 5.2 + p.phase)) * 0.035;
@@ -2638,7 +2640,7 @@ function buildProceduralUniqueInterior(
         } else {
           p.group.position.y = 0;
           p.group.rotation.y = Math.atan2(dx, dz);
-          p.taskTimer -= 0.016;
+          p.taskTimer -= taskDt;
           const motion = Math.sin(elapsed * (target.task === 'exercise' ? 4.8 : 2.6) + p.phase);
           p.head.rotation.x = target.task === 'browse' || target.task === 'checkout' ? 0.24 : 0.08;
           if (target.task === 'browse' || target.task === 'service' || target.task === 'checkout' || target.task === 'refuel') {
@@ -2659,7 +2661,7 @@ function buildProceduralUniqueInterior(
             p.taskTimer = 2.2 + ((p.phase * 17) % 2.4);
           }
         }
-        (p as typeof p & { lastTaskTime?: number }).lastTaskTime = elapsed;
+        p.lastTaskTime = elapsed;
         continue;
       }
       if (p.role === 'customer-route') {
