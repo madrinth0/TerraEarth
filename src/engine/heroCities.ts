@@ -2525,6 +2525,7 @@ function populateExpandedUrbanDistrict(
   const mullionGeo = new THREE.BoxGeometry(0.045, 1.82, 0.19);
   const floorBandGeo = new THREE.BoxGeometry(1, 1, 1);
   const cornerPierGeo = new THREE.BoxGeometry(1, 1, 1);
+  const entranceDoorGeo = new THREE.BoxGeometry(1, 1, 1);
   const balconyParts: THREE.BufferGeometry[] = [];
   const balconySlab = new THREE.BoxGeometry(1.9, 0.12, 0.78);
   balconySlab.translate(0, -0.82, 0.18);
@@ -2560,6 +2561,11 @@ function populateExpandedUrbanDistrict(
   const floorBandInst = new THREE.InstancedMesh(floorBandGeo, floorBandMat, maxFacadeWindows);
   const cornerPierMat = new THREE.MeshStandardMaterial({ color: '#9299a0', roughness: 0.62, metalness: 0.24, map: textures.concrete, normalMap: textures.concreteNormal });
   const cornerPierInst = new THREE.InstancedMesh(cornerPierGeo, cornerPierMat, maxFacadeWindows);
+  const entranceDoorMat = new THREE.MeshPhysicalMaterial({
+    color: '#243746', roughness: 0.18, metalness: 0.28,
+    clearcoat: 1, clearcoatRoughness: 0.12,
+  });
+  const entranceDoorInst = new THREE.InstancedMesh(entranceDoorGeo, entranceDoorMat, maxFacadeWindows);
   const balconyMat = new THREE.MeshStandardMaterial({ color: '#87939d', roughness: 0.48, metalness: 0.66 });
   const balconyInst = new THREE.InstancedMesh(balconyGeo, balconyMat, 1800);
   windowInst.name = 'RevampedFacadeGlazing';
@@ -2567,23 +2573,46 @@ function populateExpandedUrbanDistrict(
   mullionInst.name = 'FacadeVerticalMullions';
   floorBandInst.name = 'FacadeHorizontalFloorCourses';
   cornerPierInst.name = 'FacadeCornerPilasters';
+  entranceDoorInst.name = 'BuildingStreetEntranceDoors';
   balconyInst.name = 'ResidentialProjectingBalconies';
   windowInst.castShadow = false; windowInst.receiveShadow = true;
   frameInst.castShadow = true; frameInst.receiveShadow = true;
   mullionInst.castShadow = true; mullionInst.receiveShadow = true;
   floorBandInst.castShadow = true; floorBandInst.receiveShadow = true;
   cornerPierInst.castShadow = true; cornerPierInst.receiveShadow = true;
+  entranceDoorInst.castShadow = false; entranceDoorInst.receiveShadow = true;
   balconyInst.castShadow = true; balconyInst.receiveShadow = true;
   const facadeDummy = new THREE.Object3D();
   const balconyDummy = new THREE.Object3D();
   let balconyCount = 0;
   let floorBandCount = 0;
   let cornerPierCount = 0;
+  let entranceDoorCount = 0;
   const facadeColor = new THREE.Color();
   let facadeCount = 0;
   for (const spec of facadeSpecs) {
     const cos = Math.cos(spec.rotation), sin = Math.sin(spec.rotation);
     const floors = Math.max(1, Math.floor((spec.height - 1.5) / spec.floorStep));
+    if (spec.kind !== 'warehouse' && entranceDoorCount < maxFacadeWindows) {
+      const frontOffset = spec.depth * 0.5 + 0.17;
+      facadeDummy.position.set(
+        spec.x + frontOffset * sin,
+        spec.y + (spec.kind === 'tower' ? 1.72 : 1.30),
+        spec.z + frontOffset * cos
+      );
+      facadeDummy.rotation.set(0, spec.rotation, 0);
+      facadeDummy.scale.set(
+        spec.kind === 'tower' ? 2.0 : 0.92,
+        spec.kind === 'tower' ? 3.35 : 2.45,
+        0.14
+      );
+      facadeDummy.updateMatrix();
+      entranceDoorInst.setMatrixAt(entranceDoorCount, facadeDummy.matrix);
+      entranceDoorInst.setColorAt(entranceDoorCount, spec.kind === 'tower'
+        ? new THREE.Color('#172d40')
+        : new THREE.Color('#493a32'));
+      entranceDoorCount++;
+    }
     if (spec.kind !== 'warehouse' && cornerPierCount + 4 <= maxFacadeWindows) {
       for (const sx of [-1, 1]) {
         for (const sz of [-1, 1]) {
@@ -2681,6 +2710,7 @@ function populateExpandedUrbanDistrict(
   mullionInst.count = facadeCount;
   floorBandInst.count = floorBandCount;
   cornerPierInst.count = cornerPierCount;
+  entranceDoorInst.count = entranceDoorCount;
   balconyInst.count = balconyCount;
   windowInst.instanceMatrix.needsUpdate = true;
   frameInst.instanceMatrix.needsUpdate = true;
@@ -2689,6 +2719,8 @@ function populateExpandedUrbanDistrict(
   if (floorBandInst.instanceColor) floorBandInst.instanceColor.needsUpdate = true;
   cornerPierInst.instanceMatrix.needsUpdate = true;
   if (cornerPierInst.instanceColor) cornerPierInst.instanceColor.needsUpdate = true;
+  entranceDoorInst.instanceMatrix.needsUpdate = true;
+  if (entranceDoorInst.instanceColor) entranceDoorInst.instanceColor.needsUpdate = true;
   balconyInst.instanceMatrix.needsUpdate = true;
   if (windowInst.instanceColor) windowInst.instanceColor.needsUpdate = true;
   windowInst.computeBoundingSphere();
@@ -2696,10 +2728,12 @@ function populateExpandedUrbanDistrict(
   mullionInst.computeBoundingSphere();
   floorBandInst.computeBoundingSphere();
   cornerPierInst.computeBoundingSphere();
+  entranceDoorInst.computeBoundingSphere();
   balconyInst.computeBoundingSphere();
   if (facadeCount > 0) parent.add(frameInst, mullionInst, windowInst);
   if (floorBandCount > 0) parent.add(floorBandInst);
   if (cornerPierCount > 0) parent.add(cornerPierInst);
+  if (entranceDoorCount > 0) parent.add(entranceDoorInst);
   if (balconyCount > 0) parent.add(balconyInst);
 
     podiumInst.count = tPlaced;
