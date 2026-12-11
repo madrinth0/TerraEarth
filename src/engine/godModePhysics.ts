@@ -200,6 +200,7 @@ export class GodModePhysicsSystem {
   private boatHullInst: THREE.InstancedMesh;
   private boatCabinInst: THREE.InstancedMesh;
   private boulderInst: THREE.InstancedMesh;
+  private planetInst: THREE.InstancedMesh;
   private chunkBodyVariants: THREE.InstancedMesh[] = [];
   private chunkRebarInst: THREE.InstancedMesh;
   private propInst: THREE.InstancedMesh;
@@ -422,6 +423,17 @@ export class GodModePhysicsSystem {
       }),
       BODY_POOL_MAX
     );
+    this.planetInst = makeInst(
+      new THREE.SphereGeometry(1, 40, 28),
+      new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        map: textures.mountainRock,
+        roughness: 0.96,
+        metalness: 0.015,
+      }),
+      BODY_POOL_MAX
+    );
+    this.planetInst.name = 'ThrownPlanetBodies';
 
     // Six independently fractured rubble silhouettes and surface finishes.
     // A body keeps its variant for its entire lifetime, avoiding the identical-clone look
@@ -826,6 +838,7 @@ export class GodModePhysicsSystem {
     this.boatHullInst.setMatrixAt(idx, this._zeroMatrix);
     this.boatCabinInst.setMatrixAt(idx, this._zeroMatrix);
     this.boulderInst.setMatrixAt(idx, this._zeroMatrix);
+    this.planetInst.setMatrixAt(idx, this._zeroMatrix);
     for (const variant of this.chunkBodyVariants) variant.setMatrixAt(idx, this._zeroMatrix);
     this.chunkRebarInst.setMatrixAt(idx, this._zeroMatrix);
     this.propInst.setMatrixAt(idx, this._zeroMatrix);
@@ -870,8 +883,10 @@ export class GodModePhysicsSystem {
     b.baseSx = spec.scaleX;
     b.baseSy = spec.scaleY;
     b.baseSz = spec.scaleZ;
-    b.radius = Math.max(0.55, Math.max(spec.scaleX, spec.scaleY, spec.scaleZ) * 0.45);
-    b.halfHeight = Math.max(0.4, spec.scaleY * 0.5);
+    b.radius = spec.kind === 'planet'
+      ? Math.max(spec.scaleX, spec.scaleY, spec.scaleZ)
+      : Math.max(0.55, Math.max(spec.scaleX, spec.scaleY, spec.scaleZ) * 0.45);
+    b.halfHeight = spec.kind === 'planet' ? spec.scaleY : Math.max(0.4, spec.scaleY * 0.5);
     b.mass = Math.max(0.35, spec.mass);
     b.crumpled = false;
     b.exploded = false;
@@ -923,6 +938,9 @@ export class GodModePhysicsSystem {
     } else if (spec.kind === 'boulder') {
       this.boulderInst.setColorAt(idx, b.color);
       if (this.boulderInst.instanceColor) this.boulderInst.instanceColor.needsUpdate = true;
+    } else if (spec.kind === 'planet') {
+      this.planetInst.setColorAt(idx, b.color);
+      if (this.planetInst.instanceColor) this.planetInst.instanceColor.needsUpdate = true;
     } else if (spec.kind === 'building-chunk') {
       const variant = this.chunkBodyVariants[idx % this.chunkBodyVariants.length];
       variant.setColorAt(idx, b.color);
@@ -1733,7 +1751,7 @@ export class GodModePhysicsSystem {
       if (b.heldByHand !== -1 || b.sleeping) continue;
 
       // Gravity
-      b.vy -= 21.5 * dt;
+      if (b.kind !== 'planet') b.vy -= 21.5 * dt;
 
       // Air drag
       const drag = Math.pow(0.992, dt * 60);
@@ -2018,6 +2036,7 @@ export class GodModePhysicsSystem {
     let anyBlimp = false;
     let anyBoat = false;
     let anyBoulder = false;
+    let anyPlanet = false;
     let anyChunk = false;
     let anyProp = false;
     let anyRag = false;
@@ -2169,6 +2188,13 @@ export class GodModePhysicsSystem {
         this._dummy.scale.set(b.sx, b.sy, b.sz);
         this._dummy.updateMatrix();
         this.boulderInst.setMatrixAt(i, this._dummy.matrix);
+      } else if (b.kind === 'planet') {
+        anyPlanet = true;
+        this._dummy.position.set(b.x, b.y, b.z);
+        this._dummy.rotation.set(b.rx, b.ry, b.rz, 'YXZ');
+        this._dummy.scale.set(b.sx, b.sy, b.sz);
+        this._dummy.updateMatrix();
+        this.planetInst.setMatrixAt(i, this._dummy.matrix);
       } else if (b.kind === 'building-chunk' || b.kind === 'rubble-chunk') {
         anyChunk = true;
         this._dummy.position.set(b.x, b.y, b.z);
@@ -2207,6 +2233,7 @@ export class GodModePhysicsSystem {
       this.boatCabinInst.instanceMatrix.needsUpdate = true;
     }
     if (anyBoulder) this.boulderInst.instanceMatrix.needsUpdate = true;
+    if (anyPlanet) this.planetInst.instanceMatrix.needsUpdate = true;
     if (anyChunk) {
       for (const variant of this.chunkBodyVariants) variant.instanceMatrix.needsUpdate = true;
       this.chunkRebarInst.instanceMatrix.needsUpdate = true;
@@ -2341,6 +2368,7 @@ export class GodModePhysicsSystem {
     this.boatHullInst.instanceMatrix.needsUpdate = true;
     this.boatCabinInst.instanceMatrix.needsUpdate = true;
     this.boulderInst.instanceMatrix.needsUpdate = true;
+    this.planetInst.instanceMatrix.needsUpdate = true;
     for (const variant of this.chunkBodyVariants) variant.instanceMatrix.needsUpdate = true;
     this.chunkRebarInst.instanceMatrix.needsUpdate = true;
     this.propInst.instanceMatrix.needsUpdate = true;
