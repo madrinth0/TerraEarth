@@ -893,7 +893,7 @@ export function createInfiniteWorld(
       const hAheadRaw = sampleInfiniteGroundHeight(axCheck, azCheck);
       const slopeRatio = Math.abs(hAheadRaw - hCenterRaw) / Math.max(6, Math.abs(aheadAlong - worldAlong));
 
-      if (isDeepOcean || isCanyonCliff || slopeRatio > 0.64) {
+      if (isDeepOcean || isCanyonCliff || slopeRatio > (localBiome === 'mountains' || localBiome === 'alpine-meadow' || localBiome === 'fjord' ? 0.42 : 0.34)) {
         validRunVerts = 0;
         continue;
       }
