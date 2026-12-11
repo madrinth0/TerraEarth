@@ -39,6 +39,7 @@ import {
   createParkBenchGeo,
   createSlattedCrateGeo,
   perturbGeometryWatertight,
+  safeMergeGeometries,
 } from './organicGeometry';
 import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
 import {
