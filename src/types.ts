@@ -250,7 +250,7 @@ export interface VrPerformanceConfig {
   timeSliceEnabled: boolean;
   cloudLowCost: boolean;
   buildingLodEnabled: boolean;
-  qualityPreset: 'auto' | 'performance' | 'quality';
+  qualityPreset: 'auto' | 'low' | 'medium' | 'high';
 }
 
 export interface NearPortalInfo {
