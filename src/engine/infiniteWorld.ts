@@ -832,6 +832,7 @@ export function createInfiniteWorld(
     const skirtW = isUrban ? halfW + 0.72 : halfW + 2.4;
     const postPositions: Array<{ x: number; y: number; z: number }> = [];
     const pierPositions: Array<{ x: number; yTop: number; z: number }> = [];
+    const laneDashSpecs: Array<{ x: number; y: number; z: number; yaw: number }> = [];
     let validRunVerts = 0;
     let prevDeckY = 0;
 
@@ -936,6 +937,17 @@ export function createInfiniteWorld(
       }
       validRunVerts++;
 
+      // Dashed centre markings follow the same curved centreline and deck elevation
+      // as the road mesh, so markings remain aligned across streamed chunk boundaries.
+      if (s % 4 === 1 && width >= 7.5) {
+        laneDashSpecs.push({
+          x: cxWorld,
+          y: hDeckCenter + 0.105,
+          z: czWorld,
+          yaw: Math.atan2(tx, tz),
+        });
+      }
+
       if ((isMountainPath || isBridgeSpan) && s % 2 === 0) {
         postPositions.push(
           { x: lx - perpX * 0.45, y: yL, z: lz - perpZ * 0.45 },
@@ -958,6 +970,22 @@ export function createInfiniteWorld(
       const mesh = new THREE.Mesh(geo, isMountainPath ? mountainRoadMat : wildHighwayMat);
       mesh.receiveShadow = true;
       cg.add(mesh);
+
+      if (laneDashSpecs.length > 0) {
+        const dashGeo = new THREE.BoxGeometry(0.22, 0.035, 2.6);
+        disposableGeos.push(dashGeo);
+        const dashes = new THREE.InstancedMesh(dashGeo, sharedMats.crosswalk, laneDashSpecs.length);
+        laneDashSpecs.forEach((mark, index) => {
+          dummy.position.set(mark.x, mark.y, mark.z);
+          dummy.rotation.set(0, mark.yaw, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          dashes.setMatrixAt(index, dummy.matrix);
+        });
+        dashes.instanceMatrix.needsUpdate = true;
+        dashes.computeBoundingSphere();
+        cg.add(dashes);
+      }
 
       const sGeo = new THREE.BufferGeometry();
       sGeo.setAttribute('position', new THREE.Float32BufferAttribute(skirtPos, 3));
