@@ -1338,7 +1338,7 @@ export function createOrganicTreeGeometries(): {
 
     // Five cupped petals radiate around each flower centre. Keeping the
     // corolla separate gives the blossom a layered, readable profile.
-    for ( (let petalIndex = 0; petalIndex < 5; petalIndex++) {
+    for (let petalIndex = 0; petalIndex < 5; petalIndex++) {
       const angle = (petalIndex / 5) * Math.PI * 2 + 0.18;
       const petal = new THREE.SphereGeometry(1, 7, 5);
       petal.scale(br * 0.24, br * 0.66, br * 0.15);
