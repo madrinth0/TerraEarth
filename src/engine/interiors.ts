@@ -1792,7 +1792,7 @@ function buildProceduralUniqueInterior(
         for (let item = 0; item < 18; item++) {
           const col = item % 6;
           const rowInShelf = Math.floor(item / 6);
-          dummy.position.set(x + (col - 2.5) * 0.58, 0.8 + rowInShelf * 0.66, z + (rowInShelf % 2 ? 0.5 : -0.5));
+          dummy.position.set(x + (rowInShelf % 2 ? 0.5 : -0.5), 0.8 + rowInShelf * 0.66, z + (col - 2.5) * 0.58);
           dummy.scale.setScalar(0.82 + (item % 4) * 0.08);
           dummy.updateMatrix();
           products.setMatrixAt(productIndex, dummy.matrix);
