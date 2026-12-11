@@ -684,37 +684,86 @@ export class BuildingDestructionSystem {
       if (iy + 1 < ny) tryPush(cur + layerStride);
     }
 
-    // 3. Any unvisited surviving cell is structurally floating -> collapse it into falling chunks!
+    // 3. Unsupported cells fall as connected 2x2x2 structural clusters.
+    // Grouping preserves large slabs and wall sections instead of spawning one body
+    // per voxel (or silently deleting every unsupported cell after the first few).
+    type FallingCluster = {
+      key: number;
+      count: number;
+      minX: number; maxX: number;
+      minY: number; maxY: number;
+      minZ: number; maxZ: number;
+    };
+    const clusters = new Map<number, FallingCluster>();
+    const clusterStrideX = Math.ceil(nx / 2);
+    const clusterStrideZ = Math.ceil(nz / 2);
     let collapsed = 0;
     for (let iy = 0; iy < ny; iy++) {
       for (let iz = 0; iz < nz; iz++) {
         for (let ix = 0; ix < nx; ix++) {
           const idx = (iy * nz + iz) * nx + ix;
-          if (cells[idx] !== 0 && this._bfsVisited[idx] === 0) {
-            cells[idx] = 0;
-            vb.aliveCells--;
-            collapsed++;
-            if (chunksOut.length < maxNewChunks) {
-              const c = this.cellWorldCenter(vb, ix, iy, iz, this._center);
-              chunksOut.push({
-                kind: 'building-chunk',
-                label: `${vb.label} Chunk`,
-                x: c.x,
-                y: c.y,
-                z: c.z,
-                yaw: 0,
-                scaleX: Math.min(8.5, vb.cellW * 0.92),
-                scaleY: Math.min(8.5, vb.cellH * 0.92),
-                scaleZ: Math.min(8.5, vb.cellD * 0.92),
-                colorHex: vb.colorHex,
-                accentHex: '#475569',
-                mass: Math.max(2.5, Math.min(12, vb.cellW * vb.cellH * vb.cellD * 0.03)),
-                organic: false,
-                subKind: 'collapsed-chunk',
-              });
-            }
+          if (cells[idx] === 0 || this._bfsVisited[idx] !== 0) continue;
+          cells[idx] = 0;
+          vb.aliveCells--;
+          collapsed++;
+
+          const cx = Math.floor(ix / 2);
+          const cy = Math.floor(iy / 2);
+          const cz = Math.floor(iz / 2);
+          const key = (cy * clusterStrideZ + cz) * clusterStrideX + cx;
+          let cluster = clusters.get(key);
+          if (!cluster) {
+            cluster = {
+              key, count: 0,
+              minX: ix, maxX: ix,
+              minY: iy, maxY: iy,
+              minZ: iz, maxZ: iz,
+            };
+            clusters.set(key, cluster);
           }
+          cluster.count++;
+          cluster.minX = Math.min(cluster.minX, ix);
+          cluster.maxX = Math.max(cluster.maxX, ix);
+          cluster.minY = Math.min(cluster.minY, iy);
+          cluster.maxY = Math.max(cluster.maxY, iy);
+          cluster.minZ = Math.min(cluster.minZ, iz);
+          cluster.maxZ = Math.max(cluster.maxZ, iz);
         }
+      }
+    }
+
+    // Prioritise the largest coherent pieces. Smaller fragments are represented
+    // by the dust/rubble pass and can be fractured further when a slab hits ground.
+    if (chunksOut.length < maxNewChunks && clusters.size > 0) {
+      const falling = Array.from(clusters.values()).sort((a, b) => b.count - a.count || a.key - b.key);
+      for (let i = 0; i < falling.length && chunksOut.length < maxNewChunks; i++) {
+        const c = falling[i];
+        const minX = vb.minX + c.minX * vb.cellW;
+        const maxX = vb.minX + (c.maxX + 1) * vb.cellW;
+        const minY = vb.minY + c.minY * vb.cellH;
+        const maxY = vb.minY + (c.maxY + 1) * vb.cellH;
+        const minZ = vb.minZ + c.minZ * vb.cellD;
+        const maxZ = vb.minZ + (c.maxZ + 1) * vb.cellD;
+        const variation = Math.sin((vb.id * 73.1 + c.key * 19.7) * 0.071);
+        const sx = Math.max(1.4, maxX - minX);
+        const sy = Math.max(1.4, maxY - minY);
+        const sz = Math.max(1.4, maxZ - minZ);
+        chunksOut.push({
+          kind: 'building-chunk',
+          label: `${vb.label} Structural Section`,
+          x: (minX + maxX) * 0.5,
+          y: (minY + maxY) * 0.5,
+          z: (minZ + maxZ) * 0.5,
+          yaw: variation * 0.16,
+          scaleX: Math.min(18, sx * (0.92 + Math.abs(variation) * 0.035)),
+          scaleY: Math.min(18, sy * 0.94),
+          scaleZ: Math.min(18, sz * (0.92 + Math.abs(variation) * 0.035)),
+          colorHex: vb.colorHex,
+          accentHex: '#475569',
+          mass: Math.max(2.5, Math.min(180, vb.cellW * vb.cellH * vb.cellD * c.count * 0.018)),
+          organic: false,
+          subKind: 'collapsed-structural-cluster',
+        });
       }
     }
 
