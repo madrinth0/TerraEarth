@@ -6,7 +6,7 @@ import {
   resolveProceduralInteriorBlueprint,
   type GeographicInteriorContext,
 } from './proceduralInteriorGen';
-import type { ProceduralTextureBundle } from './proceduralTextures';
+import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
 
 export interface InteriorSceneHandle {
   type: InteriorArchetype;
@@ -1645,14 +1645,14 @@ function buildProceduralUniqueInterior(
     group.add(featureWall);
     for (let row = 0; row < 3; row++) {
       const shelf = new THREE.Mesh(new THREE.BoxGeometry(W - 3.6, 0.07, 0.55), aluminum);
-      shelf.position.set(mainCenterX, 1.45 + row * 1.22, -D * 0.5 + 0.05);
+      shelf.position.set(mainCenterX, 1.45 + row * 1.22, -D * 0.5 + 0.58);
       group.add(shelf);
       for (let col = 0; col < 7; col++) {
         const px = mainCenterX - (W - 5.2) * 0.5 + col * ((W - 5.2) / 6);
         const display = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.56, 0.055), screen);
-        display.position.set(px, 1.78 + row * 1.22, -D * 0.5 + 0.33);
+        display.position.set(px, 1.78 + row * 1.22, -D * 0.5 + 0.64);
         const halo = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.60, 0.025), screenGlow);
-        halo.position.set(px, 1.78 + row * 1.22, -D * 0.32);
+        halo.position.set(px, 1.78 + row * 1.22, -D * 0.5 + 0.60);
         group.add(display, halo);
       }
     }
