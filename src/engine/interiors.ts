@@ -884,7 +884,8 @@ function buildProceduralUniqueInterior(
     venueTheme === 'hospital' ||
     venueTheme === 'school' ||
     venueTheme === 'hotel' ||
-    venueTheme === 'office';
+    venueTheme === 'office' ||
+    venueTheme === 'airport';
 
   const floorCount = useGeoProceduralStyle
     ? blueprint.floorCount
