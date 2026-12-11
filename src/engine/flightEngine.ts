@@ -167,7 +167,7 @@ const PROFILE_SETTINGS: Record<
   { foveation: number; pixelRatioCap: number; cloudCount: number }
 > = {
   // Keep the standalone headset's render target conservative; foveation is already enabled at runtime.
-  'quest3-90hz': { foveation: 1.0, pixelRatioCap: 1.0, cloudCount: 48 },
+  'quest3-90hz': { foveation: 0.72, pixelRatioCap: 1.0, cloudCount: 48 },
   balanced: { foveation: 0.55, pixelRatioCap: 1.35, cloudCount: 80 },
   ultra: { foveation: 0.2, pixelRatioCap: 1.65, cloudCount: 120 },
 };
@@ -195,6 +195,8 @@ export class TerraFlightEngine {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
+  private comfortVignetteMesh: THREE.Mesh;
+  private comfortVignetteMaterial: THREE.ShaderMaterial;
   private flightRig: THREE.Group;
   private atmosphere: AtmosphereSystem;
   private urbanUniforms: UrbanShaderUniforms;
@@ -439,6 +441,38 @@ export class TerraFlightEngine {
     this.flightRig = new THREE.Group();
     this.flightRig.name = 'FlightRig';
     this.flightRig.add(this.camera);
+    this.comfortVignetteMaterial = new THREE.ShaderMaterial({
+      uniforms: { uOpacity: { value: 0 } },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec2 vUv;
+        uniform float uOpacity;
+        void main() {
+          vec2 p = (vUv - 0.5) * 2.0;
+          float edge = smoothstep(0.48, 1.16, length(p));
+          gl_FragColor = vec4(0.0, 0.0, 0.0, edge * uOpacity);
+        }
+      `,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    this.comfortVignetteMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.48, 0.98),
+      this.comfortVignetteMaterial
+    );
+    this.comfortVignetteMesh.name = 'VRMotionComfortVignette';
+    this.comfortVignetteMesh.position.set(0, 0, -0.72);
+    this.comfortVignetteMesh.renderOrder = 1000;
+    this.comfortVignetteMesh.frustumCulled = false;
+    this.camera.add(this.comfortVignetteMesh);
     this.scene.add(this.flightRig);
 
     this.renderer = new THREE.WebGLRenderer({
@@ -3754,9 +3788,12 @@ export class TerraFlightEngine {
     if (this.adaptiveQualityAccumulator >= 1.5) {
       this.adaptiveQualityAccumulator = 0;
       const profile = PROFILE_SETTINGS[this.vrConfig.profile];
-      const minRatio = this.xrSession ? 0.75 : 0.7;
+      const isVrFrame = Boolean(this.xrSession);
+      const lowFrameRate = isVrFrame ? this.currentFps < 72 : this.currentFps < 27;
+      const recoveryFrameRate = isVrFrame ? this.currentFps > 84 : this.currentFps > 48;
+      const minRatio = isVrFrame ? 0.75 : 0.7;
       const currentRatio = this.renderer.getPixelRatio();
-      if (this.currentFps < 27) {
+      if (lowFrameRate) {
         if (currentRatio > minRatio + 0.02) {
           this.renderer.setPixelRatio(Math.max(minRatio, currentRatio * 0.84));
           this.updateResolutionUniform();
@@ -3766,9 +3803,9 @@ export class TerraFlightEngine {
           this.adaptiveShadowsDisabled = true;
         }
         if (this.xrSession && typeof this.renderer.xr.setFoveation === 'function') {
-          this.renderer.xr.setFoveation(1.0);
+          this.renderer.xr.setFoveation(this.currentFps < 60 ? 1.0 : 0.9);
         }
-      } else if (this.currentFps > 48) {
+      } else if (recoveryFrameRate) {
         if (currentRatio < profile.pixelRatioCap - 0.02 && !this.xrSession) {
           this.renderer.setPixelRatio(Math.min(profile.pixelRatioCap, currentRatio + 0.08));
           this.updateResolutionUniform();
@@ -3777,8 +3814,16 @@ export class TerraFlightEngine {
           this.renderer.shadowMap.enabled = true;
           this.adaptiveShadowsDisabled = false;
         }
+        if (this.xrSession && typeof this.renderer.xr.setFoveation === 'function') {
+          this.renderer.xr.setFoveation(profile.foveation);
+        }
       }
     }
+
+    this.comfortVignetteMaterial.uniforms.uOpacity.value =
+      this.xrSession && this.vrConfig.comfortVignette
+        ? THREE.MathUtils.clamp((this.velocity.length() - 1.4) / 30, 0, 0.34)
+        : 0;
 
     this.telemetryAccum += dt;
     if (this.telemetryAccum >= 0.14) {
