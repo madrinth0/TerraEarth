@@ -1754,6 +1754,24 @@ export class GodModePhysicsSystem {
       const minY = gy + b.halfHeight;
       if (b.y < minY) {
         const impactSpd = Math.hypot(b.vx, b.vy, b.vz);
+        if (
+          (b.kind === 'boulder' || b.kind === 'asteroid') &&
+          impactSpd > 17 &&
+          b.carveProbeTimer <= 0 &&
+          bridge.damageTerrainAt
+        ) {
+          const craterRadius = THREE.MathUtils.clamp(b.radius * 1.35 + impactSpd * 0.22, 6, 72);
+          bridge.damageTerrainAt(
+            b.x,
+            b.z,
+            craterRadius,
+            THREE.MathUtils.clamp(craterRadius * 0.16, 1.4, 12),
+            Math.floor(b.x * 19 + b.z * 23 + b.age * 31)
+          );
+          b.carveProbeTimer = 0.85;
+          this.effects.spawnExplosion(b.x, gy + 0.1, b.z, Math.min(2.8, craterRadius / 24), gy);
+          this.effects.spawnShockwave(b.x, gy + 0.15, b.z, craterRadius * 1.6, '#d9a77b');
+        }
         b.y = minY;
         if (Math.abs(b.vy) > 3.2) {
           b.vy = -b.vy * (b.organic ? 0.22 : 0.34);
