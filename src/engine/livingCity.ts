@@ -2249,13 +2249,18 @@ export function createLivingCity(
               ? 'coffee'
               : label.includes('shop') || label.includes('store') || label.includes('market') || label.includes('retail')
                 ? 'bag-carry'
-                : label.includes('museum') || label.includes('gallery') || label.includes('park')
+                : label.includes('museum') || label.includes('gallery') || label.includes('park') ||
+                label.includes('observatory') || label.includes('castle') || label.includes('temple') ||
+                label.includes('pyramid') || label.includes('cinema') || label.includes('arcade') ||
+                label.includes('landmark') || label.includes('tower')
                   ? 'photo'
-                  : label.includes('office') || label.includes('bank') || label.includes('petrol') || label.includes('fuel')
-                    ? 'phone'
-                    : label.includes('gym') || label.includes('fitness')
-                      ? 'stretch'
-                      : 'none');
+                  : label.includes('airport') || label.includes('station') || label.includes('terminal')
+                    ? 'map'
+                    : label.includes('office') || label.includes('bank') || label.includes('petrol') || label.includes('fuel')
+                      ? 'phone'
+                      : label.includes('gym') || label.includes('fitness')
+                        ? 'stretch'
+                        : 'none');
           p.mood = 'interacting';
           p.bumpCooldown = Math.max(p.bumpCooldown, 2.5);
           p.mode = 'leaving-building';
