@@ -334,23 +334,58 @@ function createAnimatedPerson(opts: {
   shL.position.set(-0.23, baseY + 0.52, 0);
   const shR = new THREE.Mesh(new THREE.SphereGeometry(0.095, 8, 6), shirtMat);
   shR.position.set(0.23, baseY + 0.52, 0);
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.068, 0.12, 8), skinMat);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.068, 0.12, 10), skinMat);
   neck.position.set(0, baseY + 0.62, 0);
-  g.add(torso, shL, shR, neck);
+  const collarMat = new THREE.MeshStandardMaterial({ color: opts.shirtColor, roughness: 0.74 });
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.018, 6, 12), collarMat);
+  collar.rotation.x = Math.PI / 2;
+  collar.position.set(0, baseY + 0.57, 0.005);
+  g.add(torso, shL, shR, neck, collar);
 
   const head = new THREE.Group();
   head.position.set(0, baseY + 0.74, 0);
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.145, 10, 8), skinMat);
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.145, 16, 12), skinMat);
   skull.scale.set(0.92, 1.06, 0.98);
   const hair = new THREE.Mesh(
-    new THREE.SphereGeometry(0.154, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.58),
+    new THREE.SphereGeometry(0.158, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58),
     hairMat
   );
-  hair.position.set(0, 0.02, -0.01);
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.05, 5), skinMat);
+  hair.position.set(0, 0.025, -0.01);
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.05, 6), skinMat);
   nose.rotation.x = Math.PI / 2;
   nose.position.set(0, -0.01, 0.14);
-  head.add(skull, hair, nose);
+
+  // Readable facial landmarks at normal conversation distance: ears, eyes, brows and mouth.
+  const eyeWhite = new THREE.MeshStandardMaterial({ color: '#f7f4ed', roughness: 0.58 });
+  const irisMat = new THREE.MeshStandardMaterial({ color: '#49382b', roughness: 0.48 });
+  const browMat = new THREE.MeshStandardMaterial({ color: opts.hairColor, roughness: 0.82 });
+  for (const side of [-1, 1]) {
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), skinMat);
+    ear.position.set(side * 0.137, 0.005, -0.006);
+    ear.scale.set(0.72, 1.15, 0.62);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), eyeWhite);
+    eye.position.set(side * 0.052, 0.025, 0.124);
+    eye.scale.set(1.0, 0.76, 0.48);
+    const iris = new THREE.Mesh(new THREE.SphereGeometry(0.010, 7, 5), irisMat);
+    iris.position.set(side * 0.052, 0.024, 0.136);
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.012, 0.018), browMat);
+    brow.position.set(side * 0.052, 0.061, 0.12);
+    brow.rotation.z = side * -0.08;
+    head.add(ear, eye, iris, brow);
+  }
+  const mouthCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.032, -0.064, 0.126),
+    new THREE.Vector3(0, -0.071, 0.137),
+    new THREE.Vector3(0.032, -0.064, 0.126),
+  ]);
+  const mouth = new THREE.Mesh(new THREE.TubeGeometry(mouthCurve, 5, 0.006, 4, false), browMat);
+  const sideburns: THREE.Mesh[] = [];
+  for (const side of [-1, 1]) {
+    const sideburn = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.105, 0.09), hairMat);
+    sideburn.position.set(side * 0.125, -0.035, -0.015);
+    sideburns.push(sideburn);
+  }
+  head.add(skull, hair, nose, mouth, ...sideburns);
   g.add(head);
 
   const makeArm = (x: number) => {
@@ -578,6 +613,7 @@ function addCeilingPendant(
 
 type SpecializedVenueTheme =
   | 'ikea'
+  | 'apple-store'
   | 'supermarket'
   | 'coffee-chain'
   | 'diner'
@@ -607,6 +643,7 @@ function detectSpecializedVenueTheme(label?: string): SpecializedVenueTheme {
     return 'desert-hut';
   }
   if (l.includes('ikea')) return 'ikea';
+  if (l.includes('apple') && (l.includes('store') || l.includes('genius'))) return 'apple-store';
   if (l.includes('tesco') || l.includes('costco') || l.includes('wholesale') || l.includes('superstore')) return 'supermarket';
   if (l.includes('starbucks') || l.includes('roastery')) return 'coffee-chain';
   if (l.includes('mcdonald') || l.includes('burger king') || l.includes('wendy') || l.includes('kfc') || l.includes('taco bell') || l.includes('five guys') || l.includes('fast food') || l.includes('drive thru')) return 'fast-food';
@@ -641,6 +678,7 @@ function buildProceduralUniqueInterior(
   const blueprint = resolveProceduralInteriorBlueprint(type, seed, geoContext, customLabel);
   const isNamedBrandChain =
     venueTheme === 'ikea' ||
+    venueTheme === 'apple-store' ||
     venueTheme === 'supermarket' ||
     venueTheme === 'coffee-chain' ||
     venueTheme === 'diner' ||
@@ -668,12 +706,13 @@ function buildProceduralUniqueInterior(
     type === 'office' ||
     venueTheme === 'mall' ||
     venueTheme === 'ikea' ||
+    venueTheme === 'apple-store' ||
     venueTheme === 'supermarket' ||
     venueTheme === 'cinema';
 
   const floorCount = useGeoProceduralStyle
     ? blueprint.floorCount
-    : venueTheme === 'cinema' || venueTheme === 'petrol'
+    : venueTheme === 'cinema' || venueTheme === 'petrol' || venueTheme === 'apple-store'
       ? 1
       : type === 'office' || venueTheme === 'mall' || (type === 'penthouse' && rand() > 0.5)
         ? 3
@@ -1097,8 +1136,10 @@ function buildProceduralUniqueInterior(
     const subTitle =
       venueTheme === 'ikea'
         ? 'SHOWROOM VIGNETTES · MARKET HALL · SWEDISH BISTRO'
-        : venueTheme === 'supermarket'
-          ? 'FRESH PRODUCE · WAREHOUSE AISLES · EXPRESS CHECKOUT'
+        : venueTheme === 'apple-store'
+          ? 'FLAGSHIP TECHNOLOGY SHOWROOM · GENIUS BAR · PRODUCT TABLES'
+          : venueTheme === 'supermarket'
+            ? 'FRESH PRODUCE · WAREHOUSE AISLES · EXPRESS CHECKOUT'
           : venueTheme === 'coffee-chain'
             ? 'ESPRESSO ROASTERY · PASTRY BAR · UPPER LOUNGE'
             : venueTheme === 'diner'
@@ -1461,6 +1502,177 @@ function buildProceduralUniqueInterior(
     allFans.push(...cooler.fans);
   }
   // ==================== PROCEDURAL ARCHETYPE INTERIORS (FULLY VARIED PER SEED!) ====================
+  else if (venueTheme === 'apple-store') {
+    // Flagship technology showroom: no domestic sofas, kitchen counters or grocery shelving.
+    const aluminum = new THREE.MeshStandardMaterial({
+      color: '#c8cdd2', roughness: 0.27, metalness: 0.82,
+      map: textures.metal, normalMap: getProceduralNormalMap(textures.metal),
+    });
+    const paleOak = new THREE.MeshStandardMaterial({
+      color: '#d7bd98', roughness: 0.58, map: textures.woodFloor,
+      normalMap: getProceduralNormalMap(textures.woodFloor),
+    });
+    const screen = new THREE.MeshPhysicalMaterial({
+      color: '#101820', roughness: 0.12, metalness: 0.34,
+      clearcoat: 1, clearcoatRoughness: 0.08,
+    });
+    const screenGlow = new THREE.MeshStandardMaterial({
+      color: '#b7d9ef', emissive: '#6ab8ed', emissiveIntensity: 0.28,
+      roughness: 0.28, metalness: 0.12,
+    });
+    const ceramic = new THREE.MeshStandardMaterial({ color: '#f4f5f6', roughness: 0.32, metalness: 0.12 });
+    const graphite = new THREE.MeshStandardMaterial({ color: '#303943', roughness: 0.3, metalness: 0.7 });
+
+    // Continuous pale stone floor with a subtle inlaid product-gallery grid.
+    const inlayMat = new THREE.MeshStandardMaterial({ color: '#c9cdd0', roughness: 0.42, metalness: 0.18 });
+    for (let x = -1; x <= 1; x++) {
+      const seam = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.008, D - 3), inlayMat);
+      seam.position.set(mainCenterX + x * 5.2, 0.018, 0);
+      group.add(seam);
+    }
+
+    // Four low, uninterrupted oak product tables with thin metal underframes.
+    const tablePositions = [
+      [mainCenterX - 5.4, -2.6], [mainCenterX + 5.4, -2.6],
+      [mainCenterX - 5.4, 3.4], [mainCenterX + 5.4, 3.4],
+    ] as const;
+    const makeDevice = (
+      x: number, z: number, kind: 'phone' | 'tablet' | 'laptop' | 'watch', variant: number
+    ) => {
+      const device = new THREE.Group();
+      const bodyW = kind === 'phone' ? 0.34 : kind === 'tablet' ? 0.72 : kind === 'laptop' ? 1.18 : 0.34;
+      const bodyD = kind === 'phone' ? 0.68 : kind === 'tablet' ? 0.92 : kind === 'laptop' ? 0.78 : 0.34;
+      const bodyH = kind === 'watch' ? 0.11 : 0.055;
+      const casing = new THREE.Mesh(new THREE.BoxGeometry(bodyW, bodyH, bodyD), variant % 2 ? aluminum : graphite);
+      casing.position.y = 0.045;
+      device.add(casing);
+
+      if (kind === 'phone' || kind === 'tablet') {
+        const glass = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.9, 0.018, bodyD * 0.91), screen);
+        glass.position.y = 0.082;
+        device.add(glass);
+        const homeBar = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.24, 0.006, 0.018), ceramic);
+        homeBar.position.set(0, 0.093, bodyD * 0.39);
+        device.add(homeBar);
+      } else if (kind === 'laptop') {
+        const hinge = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.92, 0.035, 0.035), graphite);
+        hinge.position.set(0, 0.12, -bodyD * 0.42);
+        const display = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.94, 0.58, 0.045), aluminum);
+        display.position.set(0, 0.39, -bodyD * 0.44);
+        display.rotation.x = -0.12;
+        const displayGlass = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.85, 0.49, 0.012), screen);
+        displayGlass.position.set(0, 0.39, -bodyD * 0.405);
+        displayGlass.rotation.x = -0.12;
+        device.add(hinge, display, displayGlass);
+      } else {
+        const watchFace = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.035, 0.25), screen);
+        watchFace.position.y = 0.12;
+        device.add(watchFace);
+        for (const side of [-1, 1]) {
+          const strap = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.025, 0.18), graphite);
+          strap.position.set(0, 0.09, side * 0.20);
+          device.add(strap);
+        }
+      }
+      device.position.set(x, 0.72, z);
+      device.rotation.y = variant * 0.11;
+      group.add(device);
+    };
+
+    for (let i = 0; i < tablePositions.length; i++) {
+      const [tx, tz] = tablePositions[i];
+      const top = new THREE.Mesh(new THREE.BoxGeometry(4.5, 0.16, 2.35), paleOak);
+      top.position.set(tx, 0.68, tz);
+      top.castShadow = true;
+      top.receiveShadow = true;
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(4.25, 0.08, 2.1), aluminum);
+      frame.position.set(tx, 0.53, tz);
+      group.add(top, frame);
+      for (const sx of [-1.95, 1.95]) {
+        for (const sz of [-0.88, 0.88]) {
+          const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.54, 8), aluminum);
+          leg.position.set(tx + sx, 0.27, tz + sz);
+          group.add(leg);
+        }
+      }
+      if (i % 2 === 0) {
+        makeDevice(tx - 1.0, tz - 0.12, 'phone', i);
+        makeDevice(tx, tz - 0.12, 'phone', i + 1);
+        makeDevice(tx + 1.0, tz - 0.12, 'phone', i + 2);
+        makeDevice(tx, tz + 0.62, 'watch', i);
+      } else {
+        makeDevice(tx - 0.92, tz, 'tablet', i);
+        makeDevice(tx + 0.92, tz, 'laptop', i);
+      }
+      // Minimal product cards and charging pucks make the tables read as live demos.
+      const card = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.025, 0.22), ceramic);
+      card.position.set(tx, 0.79, tz + 0.91);
+      group.add(card);
+    }
+
+    // Long rear Genius Bar with work bays, stools, service displays and staff.
+    const barX = mainCenterX;
+    const barZ = -D * 0.5 + 2.8;
+    const barBody = new THREE.Mesh(new THREE.BoxGeometry(Math.min(13.5, W * 0.62), 1.05, 1.25), ceramic);
+    barBody.position.set(barX, 0.55, barZ);
+    const barTop = new THREE.Mesh(new THREE.BoxGeometry(Math.min(13.8, W * 0.63), 0.10, 1.4), paleOak);
+    barTop.position.set(barX, 1.12, barZ);
+    group.add(barBody, barTop);
+    for (let i = 0; i < 5; i++) {
+      const bx = barX - 5.1 + i * 2.55;
+      const monitor = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.52, 0.06), screen);
+      monitor.position.set(bx, 1.48, barZ - 0.12);
+      const monitorStand = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.22, 8), aluminum);
+      monitorStand.position.set(bx, 1.18, barZ - 0.12);
+      group.add(monitor, monitorStand);
+    }
+    for (let i = 0; i < 4; i++) {
+      const stool = new THREE.Group();
+      const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.10, 12), graphite);
+      seat.position.y = 0.72;
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, 0.68, 10), aluminum);
+      stem.position.y = 0.36;
+      stool.add(seat, stem);
+      stool.position.set(barX - 4.2 + i * 2.8, 0, barZ + 1.35);
+      group.add(stool);
+    }
+    spawnNpc(barX - 2.8, 0, barZ - 0.62, 0, false, 'talk', '#334155');
+    spawnNpc(barX + 2.8, 0, barZ - 0.62, 0, false, 'talk', '#475569');
+
+    // Full-height rear feature wall with illuminated horizontal product niches.
+    const featureWall = new THREE.Mesh(new THREE.BoxGeometry(W - 2.4, FH - 0.5, 0.38), ceramic);
+    featureWall.position.set(mainCenterX, FH * 0.5, -D * 0.5 + 0.35);
+    group.add(featureWall);
+    for (let row = 0; row < 3; row++) {
+      const shelf = new THREE.Mesh(new THREE.BoxGeometry(W - 3.6, 0.07, 0.55), aluminum);
+      shelf.position.set(mainCenterX, 1.45 + row * 1.22, -D * 0.5 + 0.05);
+      group.add(shelf);
+      for (let col = 0; col < 7; col++) {
+        const px = mainCenterX - (W - 5.2) * 0.5 + col * ((W - 5.2) / 6);
+        const display = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.56, 0.055), screen);
+        display.position.set(px, 1.78 + row * 1.22, -D * 0.5 + 0.33);
+        const halo = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.60, 0.025), screenGlow);
+        halo.position.set(px, 1.78 + row * 1.22, -D * 0.32);
+        group.add(display, halo);
+      }
+    }
+
+    // Clean ceiling light tracks and focused spots aimed at the products.
+    const trackMat = new THREE.MeshStandardMaterial({ color: '#8b949d', roughness: 0.35, metalness: 0.76 });
+    const spotMat = new THREE.MeshStandardMaterial({ color: '#fff8e8', emissive: '#fff1d6', emissiveIntensity: 0.75 });
+    for (const x of [-W * 0.28, 0, W * 0.28]) {
+      const track = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.08, D - 3.0), trackMat);
+      track.position.set(mainCenterX + x, FH - 0.24, 0);
+      group.add(track);
+      for (const z of [-4.2, 0.2, 4.6]) {
+        const spot = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.16, 0.18, 10), spotMat);
+        spot.position.set(mainCenterX + x, FH - 0.42, z);
+        group.add(spot);
+      }
+    }
+    spawnNpc(mainCenterX - 4.6, 0, 5.4, Math.PI, false, 'customer-route');
+    spawnNpc(mainCenterX + 4.6, 0, 5.4, Math.PI, false, 'customer-route');
+  }
   else if (type === 'shop' || type === 'cafe' || venueTheme === 'coffee-chain' || venueTheme === 'petrol') {
     const counterX = mainCenterX + (rand() - 0.5) * 2.2;
     const counterBody = new THREE.Mesh(new THREE.BoxGeometry(6.2, 1.05, 1.18), darkWoodMat);

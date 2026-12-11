@@ -443,6 +443,38 @@ export function createImperfectBuildingArchetypes(): ImperfectBuildingArchetypes
   dormerRoof.rotateY(Math.PI * 0.25);
   dormerRoof.translate(0.18, 0.98, 0.26);
 
+  // Recessed window openings with projecting stone sills and lintels on the street face.
+  const townhouseWindowParts: THREE.BufferGeometry[] = [];
+  for (const wx of [-0.30, 0.30]) {
+    for (const wy of [0.27, 0.56]) {
+      const recess = new THREE.BoxGeometry(0.22, 0.19, 0.035);
+      recess.translate(wx, wy, 0.452);
+      const sill = new THREE.BoxGeometry(0.28, 0.035, 0.075);
+      sill.translate(wx, wy - 0.12, 0.465);
+      const lintel = new THREE.BoxGeometry(0.28, 0.035, 0.075);
+      lintel.translate(wx, wy + 0.12, 0.465);
+      const mullion = new THREE.BoxGeometry(0.018, 0.19, 0.045);
+      mullion.translate(wx, wy, 0.468);
+      const transom = new THREE.BoxGeometry(0.22, 0.016, 0.045);
+      transom.translate(wx, wy + 0.005, 0.468);
+      townhouseWindowParts.push(recess, sill, lintel, mullion, transom);
+    }
+  }
+  const entryDoor = new THREE.BoxGeometry(0.18, 0.34, 0.045);
+  entryDoor.translate(0.18, 0.19, 0.466);
+  const doorPanel = new THREE.BoxGeometry(0.12, 0.12, 0.02);
+  doorPanel.translate(0.18, 0.25, 0.495);
+  const doorKnob = new THREE.SphereGeometry(0.018, 6, 5);
+  doorKnob.translate(0.24, 0.18, 0.50);
+  townhouseWindowParts.push(entryDoor, doorPanel, doorKnob);
+
+  // Paired cornice bands and roof edge fascia add a layered silhouette when viewed from above.
+  const fasciaFront = new THREE.BoxGeometry(1.04, 0.035, 0.055);
+  fasciaFront.translate(0, 0.765, 0.49);
+  const fasciaBack = new THREE.BoxGeometry(1.04, 0.035, 0.055);
+  fasciaBack.translate(0, 0.765, -0.49);
+  townhouseWindowParts.push(fasciaFront, fasciaBack);
+
   const chimney = new THREE.BoxGeometry(0.14, 0.32, 0.14);
   chimney.translate(-0.26, 0.94, -0.14);
   const chimneyCap = new THREE.BoxGeometry(0.18, 0.035, 0.18);
@@ -471,6 +503,7 @@ export function createImperfectBuildingArchetypes(): ImperfectBuildingArchetypes
     chimneyPot,
     frontStoop,
     porchCanopy,
+    ...townhouseWindowParts,
   ];
   for (const px of [0.06, 0.30]) {
     const col = new THREE.CylinderGeometry(0.022, 0.026, 0.26, 10);
