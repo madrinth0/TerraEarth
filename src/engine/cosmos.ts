@@ -1905,22 +1905,56 @@ export function createCosmicSystem(): CosmicSystemHandle {
 
     const mark = new THREE.Group();
     mark.name = 'PlanetImpactCrater';
-    mark.position.copy(normal).multiplyScalar(bestRadius - craterRadius * 0.105);
+    mark.position.copy(normal).multiplyScalar(bestRadius);
     mark.quaternion.setFromUnitVectors(_planetSurfaceAxis, normal);
 
-    const disk = new THREE.Mesh(
-      new THREE.CircleGeometry(craterRadius * 0.82, 28),
+    // A curved bowl patch keeps small meteor craters visible between the sphere's
+    // base-mesh vertices. It follows the planet's curvature and has a real depressed
+    // floor plus a raised rim, rather than a flat black circle painted on the surface.
+    const craterRings = 9;
+    const craterSegments = 48;
+    const craterPositions = new Float32Array((craterRings + 1) * craterSegments * 3);
+    const craterIndices: number[] = [];
+    for (let ringIndex = 0; ringIndex <= craterRings; ringIndex++) {
+      const t = ringIndex / craterRings;
+      const ringRadius = craterRadius * t;
+      const bowlProfile = Math.pow(Math.max(0, 1 - (t / 0.82) ** 2), 1.35);
+      const rimProfile = Math.exp(-((t - 0.94) ** 2) / 0.018);
+      const sphericalSag = -(ringRadius * ringRadius) / Math.max(1, 2 * bestRadius);
+      const localDepth = sphericalSag - craterDepth * bowlProfile + craterDepth * 0.22 * rimProfile + 0.025;
+      for (let segment = 0; segment < craterSegments; segment++) {
+        const angle = (segment / craterSegments) * Math.PI * 2;
+        const index = (ringIndex * craterSegments + segment) * 3;
+        craterPositions[index] = Math.cos(angle) * ringRadius;
+        craterPositions[index + 1] = Math.sin(angle) * ringRadius;
+        craterPositions[index + 2] = localDepth;
+      }
+    }
+    for (let ringIndex = 0; ringIndex < craterRings; ringIndex++) {
+      for (let segment = 0; segment < craterSegments; segment++) {
+        const a = ringIndex * craterSegments + segment;
+        const b = ringIndex * craterSegments + (segment + 1) % craterSegments;
+        const c = (ringIndex + 1) * craterSegments + segment;
+        const d = (ringIndex + 1) * craterSegments + (segment + 1) % craterSegments;
+        craterIndices.push(a, c, b, b, c, d);
+      }
+    }
+    const craterGeometry = new THREE.BufferGeometry();
+    craterGeometry.setAttribute('position', new THREE.BufferAttribute(craterPositions, 3));
+    craterGeometry.setIndex(craterIndices);
+    craterGeometry.computeVertexNormals();
+    craterGeometry.computeBoundingSphere();
+    const craterBowl = new THREE.Mesh(
+      craterGeometry,
       new THREE.MeshStandardMaterial({
-        color: '#292b2d',
-        roughness: 1,
+        color: '#4c4238',
+        roughness: 0.99,
         metalness: 0,
         side: THREE.DoubleSide,
-        polygonOffset: true,
-        polygonOffsetFactor: -2,
       })
     );
-    disk.position.z = -craterRadius * 0.018;
-    mark.add(disk);
+    craterBowl.renderOrder = 2;
+    mark.add(craterBowl);
 
     const rim = new THREE.Mesh(
       new THREE.TorusGeometry(craterRadius * 0.88, Math.max(0.35, craterRadius * 0.095), 7, 32),
