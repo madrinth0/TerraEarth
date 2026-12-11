@@ -4029,6 +4029,15 @@ export function buildHeroCity(
     obstacles: cityObstacles,
     parkingSpots: cityParkingSpots,
     beachZones: cityBeachZones,
+    buildingEntrances: portals
+      .filter((portal) => ['shop', 'cafe', 'office', 'house', 'chalet', 'garage', 'restaurant'].includes(portal.id))
+      .map((portal) => ({
+        x: portal.position.x,
+        y: portal.position.y,
+        z: portal.position.z,
+        label: portal.label,
+        kind: portal.id,
+      })),
   });
   if (destinationId === 'giza') {
     livingCity.group.position.y = getGizaDesertHeightAt(245, 0);
