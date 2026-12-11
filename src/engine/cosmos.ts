@@ -1814,37 +1814,46 @@ export function createCosmicSystem(): CosmicSystemHandle {
 
   let lastHyperSectorKey = '';
 
+  const _planetImpactPoint = new THREE.Vector3();
+  const _planetImpactCenter = new THREE.Vector3();
+  const _planetLocalHit = new THREE.Vector3();
+  const _planetSurfaceAxis = new THREE.Vector3(0, 0, 1);
+
   const damagePlanetAt = (x: number, y: number, z: number, impactRadius: number, seed = Math.floor(Math.abs(x * 13 + y * 7 + z * 3))): boolean => {
-    const impactPoint = new THREE.Vector3(x, y, z);
-    const candidates: Array<{ mesh: THREE.Group; radius: number }> = planets.map((planet) => ({
-      mesh: planet.mesh,
-      radius: planet.radius,
-    }));
+    _planetImpactPoint.set(x, y, z);
+    let bestMesh: THREE.Group | null = null;
+    let bestRadius = 0;
+    let bestDistance = Infinity;
+    const testPlanet = (mesh: THREE.Group, radius: number): void => {
+      mesh.updateWorldMatrix(true, false);
+      mesh.getWorldPosition(_planetImpactCenter);
+      const distance = _planetImpactCenter.distanceTo(_planetImpactPoint);
+      if (distance <= radius + Math.max(1, impactRadius) && distance < bestDistance) {
+        bestMesh = mesh;
+        bestRadius = radius;
+        bestDistance = distance;
+      }
+    };
+
+    // Avoid per-body/per-step candidate arrays and vector allocations. God Mode can
+    // query this many times per second while debris is active near a planet.
+    for (let i = 0; i < planets.length; i++) testPlanet(planets[i].mesh, planets[i].radius);
     if (activeSystem) {
-      for (const planet of activeSystem.planets) {
-        candidates.push({ mesh: planet.mesh, radius: planet.radius });
+      for (let i = 0; i < activeSystem.planets.length; i++) {
+        const planet = activeSystem.planets[i];
+        testPlanet(planet.mesh, planet.radius);
       }
     }
+    if (!bestMesh) return false;
 
-    let best: { mesh: THREE.Group; radius: number; distance: number } | null = null;
-    for (const candidate of candidates) {
-      candidate.mesh.updateWorldMatrix(true, false);
-      const center = new THREE.Vector3();
-      candidate.mesh.getWorldPosition(center);
-      const distance = center.distanceTo(impactPoint);
-      if (distance <= candidate.radius + Math.max(1, impactRadius) && (!best || distance < best.distance)) {
-        best = { ...candidate, distance };
-      }
-    }
-    if (!best) return false;
-
-    const localPoint = best.mesh.worldToLocal(impactPoint.clone());
-    const normal = localPoint.normalize();
-    const craterRadius = THREE.MathUtils.clamp(impactRadius * 1.85, 2.2, best.radius * 0.075);
+    _planetLocalHit.copy(_planetImpactPoint);
+    bestMesh.worldToLocal(_planetLocalHit);
+    const normal = _planetLocalHit.normalize();
+    const craterRadius = THREE.MathUtils.clamp(impactRadius * 1.85, 2.2, bestRadius * 0.075);
     const mark = new THREE.Group();
     mark.name = 'PlanetImpactCrater';
-    mark.position.copy(normal).multiplyScalar(best.radius * 1.0015);
-    mark.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+    mark.position.copy(normal).multiplyScalar(bestRadius * 1.0015);
+    mark.quaternion.setFromUnitVectors(_planetSurfaceAxis, normal);
 
     const disk = new THREE.Mesh(
       new THREE.CircleGeometry(craterRadius * 0.82, 28),
@@ -1882,10 +1891,10 @@ export function createCosmicSystem(): CosmicSystemHandle {
     ejecta.position.z = 0.025;
     mark.add(ejecta);
 
-    const marks = (best.mesh.userData.planetImpactMarks as THREE.Group[] | undefined) ?? [];
+    const marks = (bestMesh.userData.planetImpactMarks as THREE.Group[] | undefined) ?? [];
     marks.push(mark);
-    best.mesh.userData.planetImpactMarks = marks;
-    best.mesh.add(mark);
+    bestMesh.userData.planetImpactMarks = marks;
+    bestMesh.add(mark);
     if (marks.length > 32) {
       const oldest = marks.shift();
       if (oldest) {
