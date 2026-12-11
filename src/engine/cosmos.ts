@@ -51,7 +51,7 @@ export interface UniverseBubbleInfo {
   position: THREE.Vector3;
   radius: number;
   tintHex: string;
-  mesh: THREE.Mesh;
+  mesh: THREE.Object3D;
 }
 
 export interface CosmicSystemHandle {
@@ -680,6 +680,12 @@ function createPlanetTexture(kind: string): THREE.CanvasTexture {
   const seed = kind.length * 1013 + kind.charCodeAt(0) * 37;
   const cTmp = new THREE.Color();
   const cScratch = new THREE.Color();
+  const gasPlanetPalettes: Record<string, [string, string, string]> = {
+    jupiter: ['#d6b08a', '#936d56', '#f1d6b4'],
+    saturn: ['#d8c092', '#9c825b', '#f4e3bb'],
+    uranus: ['#9bd5d3', '#5d9eaa', '#c6eeee'],
+    neptune: ['#3769c5', '#193c91', '#79a9ed'],
+  };
 
   for (let y = 0; y < h; y++) {
     const v = y / h;
@@ -736,13 +742,7 @@ function createPlanetTexture(kind: string): THREE.CanvasTexture {
         cTmp.set('#b9824c').lerp(cScratch.set('#e5bd7e'), n1 * 0.52).lerp(cScratch.set('#654b3b'), volcanic * 0.24);
       } else if (kind === 'jupiter' || kind === 'saturn' || kind === 'uranus' || kind === 'neptune') {
         const bands = Math.sin(v * Math.PI * (kind === 'jupiter' ? 19 : 13) + n1 * 5.2 + n2 * 2.0) * 0.5 + 0.5;
-        const palettes: Record<string, [string, string, string]> = {
-          jupiter: ['#d6b08a', '#936d56', '#f1d6b4'],
-          saturn: ['#d8c092', '#9c825b', '#f4e3bb'],
-          uranus: ['#9bd5d3', '#5d9eaa', '#c6eeee'],
-          neptune: ['#3769c5', '#193c91', '#79a9ed'],
-        };
-        const palette = palettes[kind];
+        const palette = gasPlanetPalettes[kind];
         cTmp.set(palette[0]).lerp(cScratch.set(palette[1]), bands * 0.62).lerp(cScratch.set(palette[2]), ridge * 0.2);
         if (kind === 'jupiter' && Math.hypot((u - 0.64) * 3.1, (v - 0.64) * 6.2) < 0.34) cTmp.lerp(cScratch.set('#d66e45'), 0.68);
       } else if (kind === 'io') {
@@ -1476,11 +1476,11 @@ export function createCosmicSystem(): CosmicSystemHandle {
   const astRand = seededRand(8821);
   for (let i = 0; i < ASTEROID_COUNT; i++) {
     const ang = (i / ASTEROID_COUNT) * Math.PI * 2 + astRand() * 0.25;
-    const rad = 7400 + astRand() * 4800;
+    const rad = 20500 + astRand() * 3800;
     astDummy.position.set(
       Math.cos(ang) * rad,
-      19500 + (astRand() - 0.5) * 3200,
-      Math.sin(ang) * rad
+      3000 + (astRand() - 0.5) * 620,
+      14000 + Math.sin(ang) * rad
     );
     astDummy.rotation.set(astRand() * 6, astRand() * 6, astRand() * 6);
     const s = 0.45 + astRand() * 1.95;
@@ -1869,11 +1869,11 @@ export function createCosmicSystem(): CosmicSystemHandle {
         ? THREE.MathUtils.clamp(Math.pow(THREE.MathUtils.clamp(logAlt, 0, 1), 1.35), 0, 1)
         : THREE.MathUtils.clamp(Math.pow(THREE.MathUtils.clamp(logAlt, 0, 1), 1.45), 0, 1);
 
-    group.visible = y > 650 || landedPlanet !== 'earth';
+    group.visible = y > 650 || landedPlanet !== 'earth' || scale >= 4;
     starField.position.copy(cameraPos);
     nebulaGroup.rotation.y = elapsed * 0.00018;
     nebulaGroup.rotation.x = Math.sin(elapsed * 0.00007) * 0.012;
-    starMat.opacity = THREE.MathUtils.smoothstep(y, 650, 3800) * 0.94;
+    starMat.opacity = Math.max(THREE.MathUtils.smoothstep(y, 650, 3800), THREE.MathUtils.smoothstep(scale, 3, 8)) * 0.94;
 
     const showOrbitalSpace = y > 2400 || landedPlanet !== 'earth';
     const showGalaxies = spaceDistance > 82000 || scale >= 4;
