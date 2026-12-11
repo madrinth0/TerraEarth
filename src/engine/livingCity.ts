@@ -461,6 +461,33 @@ function buildPedestrianGeometries() {
   const head = safeMergeGeometries(headParts);
   headParts.forEach((p) => p.dispose());
 
+  // Distinct instanced eye whites, irises, brows and mouths keep faces readable
+  // without baking dark markings into the variable skin-tone material.
+  const eyeParts: THREE.BufferGeometry[] = [];
+  const faceDetailParts: THREE.BufferGeometry[] = [];
+  for (const side of [-1, 1]) {
+    const sclera = new THREE.SphereGeometry(0.018, 8, 6);
+    sclera.scale(1.15, 0.72, 0.52);
+    sclera.translate(side * 0.047, 0.018, 0.112);
+    eyeParts.push(sclera);
+    const iris = new THREE.SphereGeometry(0.009, 7, 5);
+    iris.translate(side * 0.047, 0.017, 0.124);
+    faceDetailParts.push(iris);
+    const brow = new THREE.BoxGeometry(0.052, 0.009, 0.014);
+    brow.translate(side * 0.048, 0.052, 0.108);
+    faceDetailParts.push(brow);
+  }
+  const mouthCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.026, -0.062, 0.114),
+    new THREE.Vector3(0, -0.068, 0.123),
+    new THREE.Vector3(0.026, -0.062, 0.114),
+  ]);
+  faceDetailParts.push(new THREE.TubeGeometry(mouthCurve, 5, 0.0045, 4, false));
+  const eyes = safeMergeGeometries(eyeParts);
+  const faceDetails = safeMergeGeometries(faceDetailParts);
+  eyeParts.forEach((part) => part.dispose());
+  faceDetailParts.forEach((part) => part.dispose());
+
   // Multi-layered sculpted 3D hair (crown volume, textured side locks, back flow, swept fringe bangs)
   const hairCrown = new THREE.SphereGeometry(0.138, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.64);
   hairCrown.scale(0.97, 1.06, 1.04);
@@ -564,7 +591,7 @@ function buildPedestrianGeometries() {
   const hat = safeMergeGeometries(hatParts);
   hatParts.forEach((p) => p.dispose());
 
-  return { torso, head, hair, armL, armR, leg, shoe, hat };
+  return { torso, head, eyes, faceDetails, hair, armL, armR, leg, shoe, hat };
 }
 
 /**
@@ -1122,6 +1149,12 @@ export function createLivingCity(
   const headMat = new THREE.MeshStandardMaterial({ roughness: 0.68, metalness: 0.02 });
   const headInst = new THREE.InstancedMesh(pedGeos.head, headMat, Math.max(1, pedN));
   headInst.frustumCulled = false;
+  const eyeMat = new THREE.MeshStandardMaterial({ color: '#f5f2e9', roughness: 0.58 });
+  const eyeInst = new THREE.InstancedMesh(pedGeos.eyes, eyeMat, Math.max(1, pedN));
+  eyeInst.frustumCulled = false;
+  const faceDetailMat = new THREE.MeshStandardMaterial({ color: '#382b25', roughness: 0.72 });
+  const faceDetailInst = new THREE.InstancedMesh(pedGeos.faceDetails, faceDetailMat, Math.max(1, pedN));
+  faceDetailInst.frustumCulled = false;
 
   const hairMat = new THREE.MeshStandardMaterial({ roughness: 0.72, metalness: 0.08, vertexColors: true });
   const hairInst = new THREE.InstancedMesh(pedGeos.hair, hairMat, Math.max(1, pedN));
@@ -1231,6 +1264,8 @@ export function createLivingCity(
     shoeLInst,
     shoeRInst,
     headInst,
+    eyeInst,
+    faceDetailInst,
     hairInst,
     hatInst,
     moodInst,
@@ -2113,6 +2148,8 @@ export function createLivingCity(
       if (p.mode === 'in-car' || p.hijacked) {
         torsoInst.setMatrixAt(i, zeroMat);
         headInst.setMatrixAt(i, zeroMat);
+        eyeInst.setMatrixAt(i, zeroMat);
+        faceDetailInst.setMatrixAt(i, zeroMat);
         hairInst.setMatrixAt(i, zeroMat);
         hatInst.setMatrixAt(i, zeroMat);
         armLInst.setMatrixAt(i, zeroMat);
@@ -2318,6 +2355,8 @@ export function createLivingCity(
       dummy.scale.setScalar(s);
       dummy.updateMatrix();
       headInst.setMatrixAt(i, dummy.matrix);
+      eyeInst.setMatrixAt(i, dummy.matrix);
+      faceDetailInst.setMatrixAt(i, dummy.matrix);
       // Vary hair volume slightly per pedestrian (short crop vs medium wave vs fuller crown)
       const hairStyleMod = i % 3 === 0 ? 1.08 : i % 3 === 1 ? 0.96 : 1.02;
       dummy.scale.set(s * hairStyleMod, s * (i % 4 === 0 ? 1.12 : 1.0), s * hairStyleMod);
@@ -2398,6 +2437,8 @@ export function createLivingCity(
     if (pedN > 0) {
       torsoInst.instanceMatrix.needsUpdate = true;
       headInst.instanceMatrix.needsUpdate = true;
+      eyeInst.instanceMatrix.needsUpdate = true;
+      faceDetailInst.instanceMatrix.needsUpdate = true;
       hairInst.instanceMatrix.needsUpdate = true;
       hatInst.instanceMatrix.needsUpdate = true;
       armLInst.instanceMatrix.needsUpdate = true;
@@ -2486,6 +2527,8 @@ export function createLivingCity(
     rimMat.dispose();
     pedGeos.torso.dispose();
     pedGeos.head.dispose();
+    pedGeos.eyes.dispose();
+    pedGeos.faceDetails.dispose();
     pedGeos.hair.dispose();
     pedGeos.hat.dispose();
     pedGeos.armL.dispose();
@@ -2494,6 +2537,8 @@ export function createLivingCity(
     pedGeos.shoe.dispose();
     torsoMat.dispose();
     headMat.dispose();
+    eyeMat.dispose();
+    faceDetailMat.dispose();
     hairMat.dispose();
     hatMat.dispose();
     armMat.dispose();
@@ -2595,6 +2640,8 @@ export function createLivingCity(
     p.hijacked = true;
     torsoInst.setMatrixAt(bestIdx, zeroMat);
     headInst.setMatrixAt(bestIdx, zeroMat);
+    eyeInst.setMatrixAt(bestIdx, zeroMat);
+    faceDetailInst.setMatrixAt(bestIdx, zeroMat);
     hairInst.setMatrixAt(bestIdx, zeroMat);
     hatInst.setMatrixAt(bestIdx, zeroMat);
     armLInst.setMatrixAt(bestIdx, zeroMat);
