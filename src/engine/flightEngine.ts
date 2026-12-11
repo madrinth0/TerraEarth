@@ -3613,14 +3613,6 @@ export class TerraFlightEngine {
 
           // Smooth atmospheric approach & seamless landing on EITHER Solar System OR SpaceEngine Procedural Galaxy Planets!
           if (this.planetLandCooldown <= 0 && !this.planetTransition) {
-            const approachBody = cosmicState.nearProceduralPlanet ?? cosmicState.nearPlanet;
-            if (approachBody) {
-              const approachDistance = this._worldPos.distanceTo(approachBody.position);
-              const approachRadius = approachBody.radius;
-              const slowFactor = THREE.MathUtils.smoothstep(approachDistance, approachRadius * 1.55, approachRadius * 4.8);
-              const damping = THREE.MathUtils.lerp(0.16, 1.0, slowFactor);
-              this.velocity.multiplyScalar(Math.pow(damping, dt * 2.8));
-            }
             if (cosmicState.nearProceduralPlanet) {
               const pp = cosmicState.nearProceduralPlanet;
               const dToPlanet = this._worldPos.distanceTo(pp.position);
