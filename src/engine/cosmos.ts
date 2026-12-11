@@ -1824,24 +1824,30 @@ export function createCosmicSystem(): CosmicSystemHandle {
     let bestMesh: THREE.Group | null = null;
     let bestRadius = 0;
     let bestDistance = Infinity;
-    const testPlanet = (mesh: THREE.Group, radius: number): void => {
-      mesh.updateWorldMatrix(true, false);
-      mesh.getWorldPosition(_planetImpactCenter);
-      const distance = _planetImpactCenter.distanceTo(_planetImpactPoint);
-      if (distance <= radius + Math.max(1, impactRadius) && distance < bestDistance) {
-        bestMesh = mesh;
-        bestRadius = radius;
-        bestDistance = distance;
-      }
-    };
-
     // Avoid per-body/per-step candidate arrays and vector allocations. God Mode can
     // query this many times per second while debris is active near a planet.
-    for (let i = 0; i < planets.length; i++) testPlanet(planets[i].mesh, planets[i].radius);
+    for (let i = 0; i < planets.length; i++) {
+      const planet = planets[i];
+      planet.mesh.updateWorldMatrix(true, false);
+      planet.mesh.getWorldPosition(_planetImpactCenter);
+      const distance = _planetImpactCenter.distanceTo(_planetImpactPoint);
+      if (distance <= planet.radius + Math.max(1, impactRadius) && distance < bestDistance) {
+        bestMesh = planet.mesh;
+        bestRadius = planet.radius;
+        bestDistance = distance;
+      }
+    }
     if (activeSystem) {
       for (let i = 0; i < activeSystem.planets.length; i++) {
         const planet = activeSystem.planets[i];
-        testPlanet(planet.mesh, planet.radius);
+        planet.mesh.updateWorldMatrix(true, false);
+        planet.mesh.getWorldPosition(_planetImpactCenter);
+        const distance = _planetImpactCenter.distanceTo(_planetImpactPoint);
+        if (distance <= planet.radius + Math.max(1, impactRadius) && distance < bestDistance) {
+          bestMesh = planet.mesh;
+          bestRadius = planet.radius;
+          bestDistance = distance;
+        }
       }
     }
     if (!bestMesh) return false;
