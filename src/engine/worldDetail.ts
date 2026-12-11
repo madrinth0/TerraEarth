@@ -19,6 +19,8 @@ export function createWorldDetailKit() {
   const frameGeo = new THREE.ExtrudeGeometry(frameShape, { depth: 0.19, bevelEnabled: false, curveSegments: 1 });
   frameGeo.translate(0, 0, -0.095);
   const sillGeo = new THREE.BoxGeometry(1.62, 0.12, 0.28);
+  const corniceGeo = new THREE.BoxGeometry(1, 1, 1);
+  const pilasterGeo = new THREE.BoxGeometry(1, 1, 1);
   const glassMat = new THREE.MeshStandardMaterial({
     color: '#7895a8', roughness: 0.26, metalness: 0.28,
     emissive: '#172b3a', emissiveIntensity: 0.16,
@@ -59,10 +61,8 @@ export function createWorldDetailKit() {
     const glazing = new THREE.InstancedMesh(windowGeo, glassMat, maxWindows);
     const frames = new THREE.InstancedMesh(frameGeo, frameMat, maxWindows);
     const sills = new THREE.InstancedMesh(sillGeo, sillMat, maxWindows);
-    const corniceGeo = new THREE.BoxGeometry(1, 1, 1);
     const corniceMat = new THREE.MeshStandardMaterial({ color: '#b9ad9a', roughness: 0.78 });
     const cornices = new THREE.InstancedMesh(corniceGeo, corniceMat, buildings.length * 4);
-    const pilasterGeo = new THREE.BoxGeometry(1, 1, 1);
     const pilasterMat = new THREE.MeshStandardMaterial({ color: '#b9ad9a', roughness: 0.86 });
     const pilasters = new THREE.InstancedMesh(pilasterGeo, pilasterMat, buildings.length * 4);
     glazing.name = 'Architectural glazing';
