@@ -35,6 +35,7 @@ import {
   createFireHydrantGeo,
   createImperfectBuildingArchetypes,
   createOrganicTreeGeometries,
+  applyModelSurfaceRelief,
   createParkBenchGeo,
   createSlattedCrateGeo,
   perturbGeometryWatertight,
@@ -2708,11 +2709,17 @@ export function buildHeroCity(
   if (destinationId === 'new-york') {
     const empire = createEmpireStateBuilding(uniforms, textures);
     const owtc = createOneWTC(uniforms, textures);
+    // Give the hero skyline's large exposed surfaces actual deterministic relief,
+    // rather than leaving every tower as a perfectly clean extrusion.
+    applyModelSurfaceRelief(empire, 3101);
+    applyModelSurfaceRelief(owtc, 3107);
     // Positioned cleanly inside the West Midtown block (-262, 165) — 90m clear of Central Park West (x=-172)!
     owtc.position.set(-262, 0, 165);
     const chrysler = createChryslerBuilding(uniforms, textures);
+    applyModelSurfaceRelief(chrysler, 3113);
     chrysler.position.set(150, 0, -130);
     const liberty = createStatueOfLiberty(textures);
+    applyModelSurfaceRelief(liberty, 3119);
     liberty.position.set(-345, -2, 415);
     liberty.rotation.y = 0.65;
 
