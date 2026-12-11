@@ -47,6 +47,7 @@ import {
   applyWeatherSurfaceShader,
   type UrbanShaderUniforms,
 } from './urbanShader';
+import { createThemePark, type ThemeParkInstance } from './themePark';
 import {
   createAthensLandmarks,
   createDubaiLandmarks,
@@ -2859,6 +2860,7 @@ export function buildHeroCity(
   const cityAdTextures: THREE.Texture[] = [];
 
   let londonEyeWheel: THREE.Group | null = null;
+  let themeParkInstance: ThemeParkInstance | null = null;
   let livingCity: LivingCityHandle | null = null;
   let finalRoads: RoadLaneSpec[] = [];
   let activeParks: ParkZoneRect[] = [];
@@ -2907,7 +2909,26 @@ export function buildHeroCity(
     clearCenters.push({ x: opts.x, z: opts.z, r: Math.max(opts.length, opts.depth) * 0.45 });
   };
 
-  if (destinationId === 'new-york') {
+  if (destinationId === 'disneyland') {
+    // Disneyland is a dedicated resort layout, not a randomly generated city monument.
+    themeParkInstance = createThemePark({
+      isDisneyland: true,
+      centerX: 0,
+      centerZ: 0,
+      textures,
+      uniforms,
+    });
+    group.add(themeParkInstance.group);
+    portals.push(...themeParkInstance.portals);
+    cityObstacles.push(...themeParkInstance.obstacles);
+    activeParks = [{ x: 0, z: 0, w: 260, d: 270 }];
+    finalRoads = [
+      { axis: 'x', center: 168, min: -520, max: 520 },
+      { axis: 'x', center: -178, min: -520, max: 520 },
+      { axis: 'z', center: 168, min: -520, max: 520 },
+      { axis: 'z', center: -178, min: -520, max: 520 },
+    ];
+  } else if (destinationId === 'new-york') {
     const empire = createEmpireStateBuilding(uniforms, textures);
     const owtc = createOneWTC(uniforms, textures);
     // Give the hero skyline's large exposed surfaces actual deterministic relief,
@@ -4077,11 +4098,13 @@ export function buildHeroCity(
     if (londonEyeWheel) {
       londonEyeWheel.rotation.z = elapsed * 0.08;
     }
+    themeParkInstance?.update(elapsed, dt);
     livingCity?.update(elapsed, dt, playerLocalPos, crowdDriven);
   };
 
   const dispose = () => {
     livingCity?.dispose();
+    themeParkInstance?.dispose();
     group.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (mesh.isMesh) {
