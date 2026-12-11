@@ -999,8 +999,12 @@ export function createOrganicTreeGeometries(): {
           Math.sin(sprayAngle) * 0.84
         ).normalize();
         const foliage = new THREE.ConeGeometry(0.075 + (needle === 0 ? 0.018 : 0), 0.48, 5, 1);
-        foliage.quaternion.setFromUnitVectors(pineUp, direction);
-        foliage.position.copy(origin).addScaledVector(direction, 0.20);
+        foliage.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(pineUp, direction));
+        foliage.translate(
+          origin.x + direction.x * 0.20,
+          origin.y + direction.y * 0.20,
+          origin.z + direction.z * 0.20
+        );
         foliage.rotateY((branch * 0.71 + tierIndex) * 0.17);
         pineDetailParts.push(foliage);
       }
@@ -1069,8 +1073,12 @@ export function createOrganicTreeGeometries(): {
           .add(new THREE.Vector3(0, -0.18 - t * 0.10, 0))
           .normalize();
         const leaflet = new THREE.ConeGeometry(0.062 + t * 0.012, 0.62 - t * 0.12, 5, 1);
-        leaflet.quaternion.setFromUnitVectors(leafletUp, direction);
-        leaflet.position.copy(point).addScaledVector(direction, 0.27);
+        leaflet.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(leafletUp, direction));
+        leaflet.translate(
+          point.x + direction.x * 0.27,
+          point.y + direction.y * 0.27,
+          point.z + direction.z * 0.27
+        );
         frondParts.push(leaflet);
       }
     }
