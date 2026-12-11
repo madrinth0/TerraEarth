@@ -2135,6 +2135,22 @@ export class TerraFlightEngine {
     this.updateResolutionUniform();
   };
 
+  private spawnGodModeEntity(kind: 'pedestrian' | 'tree' | 'car' | 'boulder' | 'aircraft'): void {
+    if (this.gameMode !== 'god-mode') return;
+    this.camera.getWorldDirection(this._forward);
+    const x = this.flightRig.position.x + this._forward.x * 24;
+    const z = this.flightRig.position.z + this._forward.z * 24;
+    const ground = this.getOutdoorGroundHeight(x, z);
+    const specs: Record<typeof kind, GrabbableEntitySpec> = {
+      pedestrian: { kind: 'pedestrian', label: 'Spawned Human', x, y: ground + 1.05, z, yaw: this.yaw, scaleX: 0.38, scaleY: 1.75, scaleZ: 0.38, colorHex: '#527c9b', accentHex: '#d7b49a', skinHex: '#d7b49a', pantsHex: '#263b52', hairHex: '#493a32', mass: 72, organic: true },
+      tree: { kind: 'tree', label: 'Spawned Tree', x, y: ground + 3.8, z, yaw: this.yaw, scaleX: 1.6, scaleY: 7.6, scaleZ: 1.6, colorHex: '#477b43', accentHex: '#6b5038', mass: 220, organic: true },
+      car: { kind: 'car', label: 'Spawned Car', x, y: ground + 0.8, z, yaw: this.yaw, scaleX: 2.1, scaleY: 1.55, scaleZ: 4.4, colorHex: '#477da8', accentHex: '#d8e2ea', mass: 1380, organic: false },
+      boulder: { kind: 'boulder', label: 'Spawned Meteorite', x, y: ground + 2.1, z, yaw: this.yaw, scaleX: 4.2, scaleY: 3.7, scaleZ: 4.0, colorHex: '#625b55', accentHex: '#b16a45', mass: 920, organic: true },
+      aircraft: { kind: 'aircraft', label: 'Spawned Aircraft', subKind: 'plane', x, y: ground + 5.2, z, yaw: this.yaw, scaleX: 1, scaleY: 1, scaleZ: 1, colorHex: '#d9e2eb', accentHex: '#64748b', mass: 4200, organic: false },
+    };
+    this.godPhysics.spawnBodyFromSpec(specs[kind]);
+  }
+
   private handleKeyDown = (e: KeyboardEvent): void => {
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
@@ -2164,6 +2180,11 @@ export class TerraFlightEngine {
         this.rebuildWorld();
         return;
       }
+      if (code === 'F1') { this.spawnGodModeEntity('pedestrian'); return; }
+      if (code === 'F2') { this.spawnGodModeEntity('tree'); return; }
+      if (code === 'F3') { this.spawnGodModeEntity('car'); return; }
+      if (code === 'F4') { this.spawnGodModeEntity('boulder'); return; }
+      if (code === 'F5') { this.spawnGodModeEntity('aircraft'); return; }
       if (code === 'KeyT') {
         const nextScale = this.godConfig.timeScale < 0.7 ? 1.0 : 0.25;
         const nextGod: GodModeConfig = { ...this.godConfig, timeScale: nextScale };
