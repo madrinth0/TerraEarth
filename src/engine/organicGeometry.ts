@@ -1614,23 +1614,20 @@ export function createParkBenchGeo(): THREE.BufferGeometry {
     back.translate(0, 0.72 + i * 0.18, -0.27 - i * 0.03);
     parts.push(back);
   }
-  // Three additional seat slats and a lower stretcher make the bench read as a built object.
-  for (let i = 0; i < 3; i++) {
-    const slat = new THREE.BoxGeometry(2.1, 0.045, 0.12);
-    slat.translate(0, 0.46, -0.16 + i * 0.17);
-    parts.push(slat);
-  }
+  // Lower stretcher and cast-iron side frames & legs.
   const stretcher = new THREE.BoxGeometry(1.72, 0.055, 0.07);
   stretcher.translate(0, 0.22, -0.03);
   parts.push(stretcher);
-  // Cast-iron side frames & legs
+  for (const sx of [-0.88, 0.88]) {
     const legF = new THREE.BoxGeometry(0.07, 0.46, 0.07);
     legF.translate(sx, 0.23, 0.18);
     const legB = new THREE.BoxGeometry(0.07, 0.92, 0.07);
     legB.translate(sx, 0.46, -0.24);
     const arm = new THREE.BoxGeometry(0.07, 0.05, 0.48);
     arm.translate(sx, 0.64, -0.02);
-    parts.push(legF, legB, arm);
+    const foot = new THREE.BoxGeometry(0.13, 0.045, 0.22);
+    foot.translate(sx, 0.035, 0.05);
+    parts.push(legF, legB, arm, foot);
   }
   const merged = safeMergeGeometries(parts);
   parts.forEach((p) => p.dispose());
