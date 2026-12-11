@@ -1434,6 +1434,57 @@ function buildLandSpeciesBodyGeometry(kind: LandSpecies): THREE.BufferGeometry {
       // Silverback saddle highlight!
       return y > 1.0 && z < 0.15 && Math.abs(x) < 0.45 ? [0.74, 0.76, 0.8] : [0.22, 0.22, 0.24];
     }
+    if (kind === 'deer') {
+      if (z < -1.05 && y > 0.48 && y < 1.35) return [0.96, 0.94, 0.88];
+      if (y < 0.58) return [0.72, 0.68, 0.62];
+    }
+    if (kind === 'camel') {
+      if (y > 1.78 && z > -0.48 && z < 0.42) return [0.82, 0.69, 0.52];
+      if (z > 1.48 && y > 2.18) return [0.68, 0.54, 0.42];
+    }
+    if (kind === 'wolf' || kind === 'lynx') {
+      if (z > 0.72 && y > 0.78 && y < 1.18) return [0.76, 0.71, 0.64];
+      if (y > 0.9 && z < 0.2) return [0.66, 0.67, 0.69];
+      if (y < 0.36) return [0.72, 0.69, 0.64];
+    }
+    if (kind === 'raccoon') {
+      const mask = z > 0.68 && y > 0.78 && y < 1.16 && Math.abs(x) > 0.055 && Math.abs(x) < 0.22;
+      if (mask) return [0.24, 0.23, 0.22];
+      if (z < -0.95 && z > -1.72) {
+        const rings = Math.sin((z + 1.0) * 22);
+        return rings > 0.08 ? [0.20, 0.20, 0.21] : [0.82, 0.81, 0.78];
+      }
+      if (z > 0.82 && Math.abs(x) < 0.12 && y < 0.92) return [0.86, 0.81, 0.72];
+    }
+    if (kind === 'squirrel') {
+      if (z < -0.72 && y > 0.35) {
+        const tailBand = Math.sin((z + 0.72) * 11 + y * 1.8);
+        return tailBand > 0.35 ? [0.56, 0.43, 0.31] : [0.96, 0.88, 0.74];
+      }
+      if (z > 0.36 && y < 0.42) return [0.93, 0.86, 0.74];
+    }
+    if (kind === 'boar') {
+      if (y > 1.32 && z < 0.45) return [0.40, 0.35, 0.31];
+      if (z > 1.12 && y < 0.95) return [0.76, 0.70, 0.61];
+    }
+    if (kind === 'bison') {
+      if (z > 0.35 && y > 1.15) return [0.48, 0.37, 0.28];
+      if (y < 0.48) return [0.70, 0.64, 0.57];
+    }
+    if (kind === 'bighorn-sheep') {
+      if (y > 1.65 && z > 0.82) return [0.86, 0.82, 0.74];
+      if (y < 0.42) return [0.68, 0.64, 0.59];
+    }
+    if (kind === 'meerkat') {
+      if (z > 0.30 && y > 0.76 && y < 1.22 && Math.abs(x) > 0.035 && Math.abs(x) < 0.13) {
+        return [0.28, 0.25, 0.22];
+      }
+      if (y < 0.34) return [0.82, 0.74, 0.62];
+    }
+    if (kind === 'seal' || kind === 'otter') {
+      if (y < 0.30) return [0.92, 0.93, 0.94];
+      if (Math.sin(x * 15.0 + z * 11.0) * Math.cos(y * 13.0) > 0.88) return [0.42, 0.46, 0.50];
+    }
     // Natural countershading (slightly lighter underbelly, deeper back)
     const shade = THREE.MathUtils.clamp(0.84 + y * 0.06, 0.78, 1.04);
     return [shade, shade, shade];

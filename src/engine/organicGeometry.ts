@@ -947,13 +947,14 @@ export function createOrganicTreeGeometries(): {
   broadCanopy = detailedCanopy;
 
   // 3. Layered scalloped conifer/pine canopy (5 overlapping high-segment drooping bough skirts instead of 7-sided cones!)
-  const pineTiers = [
+  const pineTierSpecs = [
     { r: 3.55, h: 3.4, y: 4.1, lobes: 7, seed: 941 },
     { r: 3.05, h: 3.2, y: 5.8, lobes: 7, seed: 947 },
     { r: 2.45, h: 3.0, y: 7.4, lobes: 6, seed: 953 },
     { r: 1.82, h: 2.7, y: 8.9, lobes: 6, seed: 959 },
     { r: 1.15, h: 2.4, y: 10.3, lobes: 5, seed: 965 },
-  ].map((t) => {
+  ];
+  const pineTiers = pineTierSpecs.map((t) => {
     const g = new THREE.ConeGeometry(t.r, t.h, 18, 4);
     const pos = g.getAttribute('position') as THREE.BufferAttribute;
     for (let i = 0; i < pos.count; i++) {
@@ -975,8 +976,38 @@ export function createOrganicTreeGeometries(): {
       seed: t.seed,
     });
   });
-  const pineCanopy = safeMergeGeometries(pineTiers);
-  pineTiers.forEach((p) => p.dispose());
+
+  // Individual tapered needle sprays break up the tiered silhouette at close range.
+  // Everything is merged into the existing canopy, keeping the same instanced draw-call count.
+  const pineDetailParts: THREE.BufferGeometry[] = [...pineTiers];
+  const pineUp = new THREE.Vector3(0, 1, 0);
+  for (let tierIndex = 0; tierIndex < pineTierSpecs.length; tierIndex++) {
+    const tier = pineTierSpecs[tierIndex];
+    const ringRadius = tier.r * 0.59;
+    for (let branch = 0; branch < 9; branch++) {
+      const angle = (branch / 9) * Math.PI * 2 + tierIndex * 0.27;
+      const origin = new THREE.Vector3(
+        Math.cos(angle) * ringRadius * (0.94 + 0.06 * Math.sin(branch * 2.31 + tier.seed)),
+        tier.y - tier.h * 0.16 + 0.06 * Math.sin(branch * 1.7),
+        Math.sin(angle) * ringRadius * (0.94 + 0.06 * Math.sin(branch * 2.31 + tier.seed))
+      );
+      for (let needle = -1; needle <= 1; needle++) {
+        const sprayAngle = angle + needle * 0.13;
+        const direction = new THREE.Vector3(
+          Math.cos(sprayAngle) * 0.84,
+          -0.45 - Math.abs(needle) * 0.06,
+          Math.sin(sprayAngle) * 0.84
+        ).normalize();
+        const foliage = new THREE.ConeGeometry(0.075 + (needle === 0 ? 0.018 : 0), 0.48, 5, 1);
+        foliage.quaternion.setFromUnitVectors(pineUp, direction);
+        foliage.position.copy(origin).addScaledVector(direction, 0.20);
+        foliage.rotateY((branch * 0.71 + tierIndex) * 0.17);
+        pineDetailParts.push(foliage);
+      }
+    }
+  }
+  const pineCanopy = safeMergeGeometries(pineDetailParts);
+  pineDetailParts.forEach((p) => p.dispose());
 
   // 4. Multi-pad flat-topped African Savanna Acacia umbrella canopy (subdivision=2 smooth foliage pads)
   const acaciaSpecs: Array<[number, number, number, number, number, number, number]> = [
@@ -1009,6 +1040,7 @@ export function createOrganicTreeGeometries(): {
   const palmTrunk = new THREE.TubeGeometry(pCurve, 14, 0.34, 10, false);
 
   const frondParts: THREE.BufferGeometry[] = [];
+  const leafletUp = new THREE.Vector3(0, 1, 0);
   for (let i = 0; i < 10; i++) {
     const a = (i / 10) * Math.PI * 2 + 0.18;
     const reach = i % 2 === 0 ? 4.4 : 3.8;
@@ -1023,6 +1055,25 @@ export function createOrganicTreeGeometries(): {
     frond.scale(1, 0.55, 1);
     frond.translate(0, 11.2 * 0.45, 0);
     frondParts.push(frond);
+
+    // Paired pinnae along each rachis create the characteristic feathered palm outline.
+    const side = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a));
+    const radial = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
+    for (let leafletIndex = 1; leafletIndex <= 5; leafletIndex++) {
+      const t = leafletIndex / 6;
+      const point = fCurve.getPoint(t);
+      point.y = point.y * 0.55 + 11.2 * 0.45;
+      for (const sign of [-1, 1]) {
+        const direction = side.clone().multiplyScalar(sign * 0.82)
+          .addScaledVector(radial, 0.34)
+          .add(new THREE.Vector3(0, -0.18 - t * 0.10, 0))
+          .normalize();
+        const leaflet = new THREE.ConeGeometry(0.062 + t * 0.012, 0.62 - t * 0.12, 5, 1);
+        leaflet.quaternion.setFromUnitVectors(leafletUp, direction);
+        leaflet.position.copy(point).addScaledVector(direction, 0.27);
+        frondParts.push(leaflet);
+      }
+    }
   }
   const palmFronds = safeMergeGeometries(frondParts);
   frondParts.forEach((f) => f.dispose());
@@ -1513,10 +1564,38 @@ export function createDetailedDumpsterGeo(): THREE.BufferGeometry {
   const body = new THREE.BoxGeometry(2.35, 1.38, 1.56);
   body.translate(0, 0.84, 0);
   parts.push(body);
-  // Sloped upper rim collar
+  // Sloped upper rim collar and two overlapping, slightly crowned steel lid panels.
   const rim = new THREE.BoxGeometry(2.48, 0.12, 1.66);
   rim.translate(0, 1.56, 0);
   parts.push(rim);
+  for (const sx of [-0.62, 0.62]) {
+    const lid = new THREE.BoxGeometry(1.22, 0.105, 1.68, 3, 1, 2);
+    lid.rotateZ(sx < 0 ? -0.018 : 0.018);
+    lid.translate(sx, 1.68, 0);
+    parts.push(lid);
+    const handle = new THREE.BoxGeometry(0.24, 0.055, 0.095);
+    handle.translate(sx, 1.77, 0.58);
+    parts.push(handle);
+  }
+  const hingeBarrel = new THREE.CylinderGeometry(0.055, 0.055, 2.28, 10);
+  hingeBarrel.rotateZ(Math.PI / 2);
+  hingeBarrel.translate(0, 1.67, -0.74);
+  parts.push(hingeBarrel);
+  for (const hx of [-0.72, 0, 0.72]) {
+    const hinge = new THREE.CylinderGeometry(0.075, 0.075, 0.18, 10);
+    hinge.rotateZ(Math.PI / 2);
+    hinge.translate(hx, 1.67, -0.74);
+    parts.push(hinge);
+  }
+  // Front locking tabs and recessed lifting pockets.
+  for (const sx of [-0.74, 0.74]) {
+    const latch = new THREE.BoxGeometry(0.12, 0.22, 0.07);
+    latch.translate(sx, 1.55, 0.82);
+    parts.push(latch);
+    const tab = new THREE.BoxGeometry(0.085, 0.055, 0.12);
+    tab.translate(sx, 1.43, 0.86);
+    parts.push(tab);
+  }
   // Corrugated vertical steel stiffener ribs along front & back
   for (const rz of [-0.8, 0.8]) {
     for (const rx of [-0.85, -0.28, 0.28, 0.85]) {
@@ -1601,34 +1680,72 @@ export function createSlattedCrateGeo(): THREE.BufferGeometry {
  */
 export function createParkBenchGeo(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  // 3 seat slats
+
+  // Five spaced seat boards replace the old three-piece slab-like seat.
+  for (let i = 0; i < 5; i++) {
+    const slat = new THREE.BoxGeometry(2.08, 0.065, 0.105, 5, 1, 2);
+    slat.translate(0, 0.48, -0.22 + i * 0.105);
+    parts.push(perturbGeometryWatertight(slat, {
+      amplitudeX: 0.006, amplitudeY: 0.004, amplitudeZ: 0.006, seed: 1211 + i * 7,
+    }));
+    slat.dispose();
+  }
+
+  // Three reclined back boards with separate visible gaps.
   for (let i = 0; i < 3; i++) {
-    const slat = new THREE.BoxGeometry(2.1, 0.055, 0.14);
-    slat.translate(0, 0.46, -0.16 + i * 0.17);
-    parts.push(slat);
+    const back = new THREE.BoxGeometry(2.08, 0.135, 0.065, 4, 1, 1);
+    back.rotateX(-0.16);
+    back.translate(0, 0.69 + i * 0.185, -0.34 - i * 0.045);
+    parts.push(perturbGeometryWatertight(back, {
+      amplitudeX: 0.005, amplitudeY: 0.004, amplitudeZ: 0.005, seed: 1277 + i * 11,
+    }));
+    back.dispose();
   }
-  // 2 backrest slats angled gently backward
-  for (let i = 0; i < 2; i++) {
-    const back = new THREE.BoxGeometry(2.1, 0.14, 0.055);
-    back.rotateX(-0.18);
-    back.translate(0, 0.72 + i * 0.18, -0.27 - i * 0.03);
-    parts.push(back);
-  }
-  // Lower stretcher and cast-iron side frames & legs.
-  const stretcher = new THREE.BoxGeometry(1.72, 0.055, 0.07);
-  stretcher.translate(0, 0.22, -0.03);
-  parts.push(stretcher);
+
+  // Tubular cast-iron side frames have a curved rear support and a softened armrest.
   for (const sx of [-0.88, 0.88]) {
-    const legF = new THREE.BoxGeometry(0.07, 0.46, 0.07);
-    legF.translate(sx, 0.23, 0.18);
-    const legB = new THREE.BoxGeometry(0.07, 0.92, 0.07);
-    legB.translate(sx, 0.46, -0.24);
-    const arm = new THREE.BoxGeometry(0.07, 0.05, 0.48);
-    arm.translate(sx, 0.64, -0.02);
-    const foot = new THREE.BoxGeometry(0.13, 0.045, 0.22);
-    foot.translate(sx, 0.035, 0.05);
-    parts.push(legF, legB, arm, foot);
+    const sideFrame = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(sx, 0.08, 0.20),
+      new THREE.Vector3(sx, 0.44, 0.20),
+      new THREE.Vector3(sx, 0.52, -0.04),
+      new THREE.Vector3(sx, 0.84, -0.30),
+      new THREE.Vector3(sx, 1.02, -0.43),
+    ]);
+    parts.push(new THREE.TubeGeometry(sideFrame, 16, 0.045, 8, false));
+    const frontFoot = new THREE.CylinderGeometry(0.055, 0.07, 0.44, 8);
+    frontFoot.translate(sx, 0.24, 0.19);
+    parts.push(frontFoot);
+    const armPad = new THREE.CapsuleGeometry(0.045, 0.32, 4, 8);
+    armPad.rotateZ(Math.PI / 2);
+    armPad.translate(sx, 0.68, -0.04);
+    parts.push(armPad);
   }
+
+  const seatRail = new THREE.BoxGeometry(1.72, 0.075, 0.13);
+  seatRail.translate(0, 0.34, 0.0);
+  const rearRail = new THREE.BoxGeometry(1.72, 0.07, 0.09);
+  rearRail.translate(0, 0.55, -0.28);
+  parts.push(seatRail, rearRail);
+
+  // Small fasteners read as repeated fixings when viewed from walking height.
+  for (let i = 0; i < 5; i++) {
+    const z = -0.22 + i * 0.105;
+    for (const x of [-0.78, 0.78]) {
+      const bolt = new THREE.CylinderGeometry(0.018, 0.018, 0.012, 8);
+      bolt.translate(x, 0.52, z);
+      parts.push(bolt);
+    }
+  }
+  for (let i = 0; i < 3; i++) {
+    const y = 0.69 + i * 0.185;
+    for (const x of [-0.78, 0.78]) {
+      const bolt = new THREE.CylinderGeometry(0.018, 0.018, 0.012, 8);
+      bolt.rotateX(Math.PI / 2);
+      bolt.translate(x, y, -0.30 - i * 0.045);
+      parts.push(bolt);
+    }
+  }
+
   const merged = safeMergeGeometries(parts);
   parts.forEach((p) => p.dispose());
   return merged;

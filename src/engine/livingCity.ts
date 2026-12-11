@@ -1065,11 +1065,35 @@ export function createLivingCity(
   const taillightInst = new THREE.InstancedMesh(taillightGeo, taillightMat, Math.max(1, carN));
   taillightInst.frustumCulled = false;
 
-  const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.28, 12);
+  const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.28, 16, 2);
   wheelGeo.rotateZ(Math.PI / 2);
-  const wheelMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.82, metalness: 0.22 });
+  const wheelMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.86, metalness: 0.08 });
   const wheelInst = new THREE.InstancedMesh(wheelGeo, wheelMat, Math.max(1, carN * 4));
   wheelInst.frustumCulled = false;
+
+  // Separate alloy faces make each wheel read as a tyre, rim and hub instead of a black cylinder.
+  const rimParts: THREE.BufferGeometry[] = [];
+  const rimRing = new THREE.TorusGeometry(0.225, 0.026, 7, 16);
+  rimRing.rotateY(Math.PI / 2);
+  const rimHub = new THREE.CylinderGeometry(0.115, 0.115, 0.052, 12);
+  rimHub.rotateZ(Math.PI / 2);
+  rimParts.push(rimRing, rimHub);
+  for (let spokeIndex = 0; spokeIndex < 5; spokeIndex++) {
+    const spoke = new THREE.BoxGeometry(0.052, 0.30, 0.052);
+    spoke.translate(0, 0.135, 0);
+    spoke.rotateX((spokeIndex / 5) * Math.PI * 2);
+    spoke.rotateY(Math.PI / 2);
+    rimParts.push(spoke);
+  }
+  const rimGeo = safeMergeGeometries(rimParts);
+  rimParts.forEach((part) => part.dispose());
+  const rimMat = new THREE.MeshStandardMaterial({
+    color: '#aeb8c5',
+    roughness: 0.34,
+    metalness: 0.82,
+  });
+  const rimInst = new THREE.InstancedMesh(rimGeo, rimMat, Math.max(1, carN * 4));
+  rimInst.frustumCulled = false;
 
   const tmpCol = new THREE.Color();
   for (let i = 0; i < carN; i++) {
@@ -1086,7 +1110,7 @@ export function createLivingCity(
   }
   if (chassisInst.instanceColor) chassisInst.instanceColor.needsUpdate = true;
 
-  group.add(chassisInst, cabinInst, headlightInst, taillightInst, wheelInst);
+  group.add(chassisInst, cabinInst, headlightInst, taillightInst, wheelInst, rimInst);
 
   // --- Sculpted Articulated Multi-Part Expressive Citizens (with Watches, Hats, Shoes & 16 Hair Colors!) ---
   const pedN = pedestrians.length;
@@ -1738,7 +1762,10 @@ export function createLivingCity(
         cabinInst.setMatrixAt(i, zeroMat);
         headlightInst.setMatrixAt(i, zeroMat);
         taillightInst.setMatrixAt(i, zeroMat);
-        for (let w = 0; w < 4; w++) wheelInst.setMatrixAt(i * 4 + w, zeroMat);
+        for (let w = 0; w < 4; w++) {
+          wheelInst.setMatrixAt(i * 4 + w, zeroMat);
+          rimInst.setMatrixAt(i * 4 + w, zeroMat);
+        }
         continue;
       }
       const cx = v.worldX;
@@ -1818,7 +1845,18 @@ export function createLivingCity(
           dummy.rotation.set(v.pitch, v.yaw, 0, 'YXZ');
           dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
-          wheelInst.setMatrixAt(wi++, dummy.matrix);
+          wheelInst.setMatrixAt(wi, dummy.matrix);
+
+          // Alloy face is offset onto the outward-facing sidewall of this tyre.
+          const outward = lx < 0 ? -1 : 1;
+          dummy.position.set(
+            wx + rightX * outward * 0.145,
+            wy,
+            wz + rightZ * outward * 0.145
+          );
+          dummy.updateMatrix();
+          rimInst.setMatrixAt(wi, dummy.matrix);
+          wi++;
         }
       }
     }
@@ -1828,6 +1866,7 @@ export function createLivingCity(
       headlightInst.instanceMatrix.needsUpdate = true;
       taillightInst.instanceMatrix.needsUpdate = true;
       wheelInst.instanceMatrix.needsUpdate = true;
+      rimInst.instanceMatrix.needsUpdate = true;
     }
 
     // 2. Environment-Aware Pedestrians: Obstacle Avoidance, Angry Bumping & Boarding Parked Cars
@@ -2443,6 +2482,8 @@ export function createLivingCity(
     taillightMat.dispose();
     wheelGeo.dispose();
     wheelMat.dispose();
+    rimGeo.dispose();
+    rimMat.dispose();
     pedGeos.torso.dispose();
     pedGeos.head.dispose();
     pedGeos.hair.dispose();
