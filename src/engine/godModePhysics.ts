@@ -1173,14 +1173,14 @@ export class GodModePhysicsSystem {
     // If released on desktop or with minimal hand swing + super-throw charge, launch along aim ray!
     const handSpd = Math.hypot(tvx, tvy, tvz);
     if (handIdx === 2 || slot.superCharge > 0.25 || handSpd < 4.5) {
-      const raySpeed = (22 + slot.superCharge * 38) * force;
+      const raySpeed = (b.kind === 'planet' ? 240 + slot.superCharge * 180 : 22 + slot.superCharge * 38) * force;
       tvx = tvx * 0.45 + rayDir.x * raySpeed;
       tvy = tvy * 0.45 + rayDir.y * raySpeed + 4.5;
       tvz = tvz * 0.45 + rayDir.z * raySpeed;
     }
 
     // Clamp max velocity for stable collision tunneling protection
-    const maxV = 135;
+    const maxV = b.kind === 'planet' ? 720 : 135;
     const spd = Math.hypot(tvx, tvy, tvz);
     if (spd > maxV) {
       const k = maxV / spd;
@@ -1754,7 +1754,7 @@ export class GodModePhysicsSystem {
       if (b.kind !== 'planet') b.vy -= 21.5 * dt;
 
       // Air drag
-      const drag = Math.pow(0.992, dt * 60);
+      const drag = b.kind === 'planet' ? 1.0 : Math.pow(0.992, dt * 60);
       b.vx *= drag;
       b.vy *= drag;
       b.vz *= drag;
