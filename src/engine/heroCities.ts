@@ -11,7 +11,7 @@ import {
   createStrutBetween,
   evaluateBridgeElevation,
 } from './architecture';
-import { getGizaDesertHeightAt, getGrandCanyonHeightAt } from './infiniteWorld';
+import { getGizaDesertHeightAt, getGrandCanyonHeightAt, getGreatWallHeightAt } from './infiniteWorld';
 import type { StreetPortal } from './interiors';
 import {
   clipRoadSpecsOutsideParks,
@@ -3498,6 +3498,8 @@ export function buildHeroCity(
     );
   } else if (destinationId === 'grand-canyon') {
     group.add(createGrandCanyonTerrain(uniforms, textures));
+    // Place the visitor portal on the same sampled east-rim surface as the skywalk.
+    portals.push(createLandmarkDoorPortal('observatory', 'Grand Canyon Skywalk Visitor Centre', 382, getGrandCanyonHeightAt(382, 45), 45, 8114, Math.PI / 2));
   } else if (destinationId === 'rio') {
     group.add(createRioLandmarks(textures));
     activeParks = [{ x: -160, z: 100, w: 200, d: 180 }];
@@ -3713,6 +3715,14 @@ export function buildHeroCity(
     );
   } else if (destinationId === 'great-wall') {
     group.add(createGreatWallTerrainAndLandmarks(textures));
+    // The first western beacon tower (i = 3) shares the wall's sampled ridge height
+    // and tangent, so its entrance stays attached to the same winding mountain path.
+    const towerX = -711;
+    const towerZ = Math.sin(towerX * 0.0028) * 185 + Math.cos(towerX * 0.0065) * 65;
+    const nextX = towerX + 23;
+    const nextZ = Math.sin(nextX * 0.0028) * 185 + Math.cos(nextX * 0.0065) * 65;
+    const towerYaw = -Math.atan2(nextZ - towerZ, nextX - towerX);
+    portals.push(createLandmarkDoorPortal('museum', 'Great Wall Beacon Watchtower', towerX, getGreatWallHeightAt(towerX, towerZ), towerZ, 8671, towerYaw));
   } else if (destinationId === 'sydney') {
     group.add(createSydneyLandmarks(textures));
     activeParks = [{ x: 255, z: 345, w: 220, d: 210 }];
