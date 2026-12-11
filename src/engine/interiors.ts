@@ -823,6 +823,11 @@ function buildProceduralUniqueInterior(
     wallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#f1f5f9', roughness: 0.72 });
     accentWallMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#b91c1c', roughness: 0.45 });
     accentHex = '#ef4444';
+  } else if (type === 'shop' || venueTheme === 'petrol') {
+    floorMat = new THREE.MeshStandardMaterial({ map: textures.tileFloor, color: '#dce1e5', roughness: 0.38 });
+    wallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#e8e9e7', roughness: 0.76 });
+    accentWallMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#475569', roughness: 0.62 });
+    accentHex = '#f59e0b';
   } else if (venueTheme === 'coffee-chain') {
     floorMat = new THREE.MeshStandardMaterial({ map: textures.woodFloor, color: '#b8946e', roughness: 0.45 });
     wallMat = new THREE.MeshStandardMaterial({ map: textures.brick, color: '#d4b8a8', roughness: 0.8 });
@@ -1747,11 +1752,28 @@ function buildProceduralUniqueInterior(
     counterBody.position.set(counterX, 0.525, -D * 0.28);
     const counterTop = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.09, 1.32), tileMat);
     counterTop.position.set(counterX, 1.08, -D * 0.28);
-    const espresso = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.64, 0.65), metalMat);
-    espresso.position.set(counterX + 1.6, 1.44, -D * 0.28);
-    const pastryCase = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.6, 0.78), glassMat);
-    pastryCase.position.set(counterX - 1.6, 1.42, -D * 0.25);
-    group.add(counterBody, counterTop, espresso, pastryCase);
+    const counterEquipment: THREE.Object3D[] = [];
+    if (type === 'cafe' || venueTheme === 'coffee-chain') {
+      const espresso = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.64, 0.65), metalMat);
+      espresso.position.set(counterX + 1.6, 1.44, -D * 0.28);
+      const pastryCase = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.6, 0.78), glassMat);
+      pastryCase.position.set(counterX - 1.6, 1.42, -D * 0.25);
+      counterEquipment.push(espresso, pastryCase);
+    } else {
+      // General retail checkout: till, customer-facing display, card reader and receipt printer.
+      const till = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.42, 0.48), metalMat);
+      till.position.set(counterX + 1.55, 1.32, -D * 0.28);
+      const tillScreen = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.30, 0.045), new THREE.MeshStandardMaterial({
+        color: '#102536', emissive: '#1e749e', emissiveIntensity: 0.48, roughness: 0.18,
+      }));
+      tillScreen.position.set(counterX + 1.55, 1.62, -D * 0.49);
+      const cardReader = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, 0.22), matteBlack);
+      cardReader.position.set(counterX + 2.25, 1.24, -D * 0.18);
+      const receiptPrinter = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.18, 0.24), ceramicWhite);
+      receiptPrinter.position.set(counterX + 0.75, 1.22, -D * 0.28);
+      counterEquipment.push(till, tillScreen, cardReader, receiptPrinter);
+    }
+    group.add(counterBody, counterTop, ...counterEquipment);
 
     spawnNpc(counterX, 0, -D * 0.28 - 1.2, 0, false, 'wave', venueTheme === 'coffee-chain' ? '#047857' : '#15803d');
 
@@ -1771,6 +1793,26 @@ function buildProceduralUniqueInterior(
             item.position.set(ax + (slot % 2 === 0 ? 0.34 : -0.34), 0.58 + tier * 0.56, -0.8 + slot * 0.62);
             group.add(item);
           }
+        }
+      }
+      // End-cap promotions and a compact impulse-buy rack make this read as retail, not a lounge.
+      const endCap = new THREE.Mesh(new THREE.BoxGeometry(1.05, 2.1, 0.75), shelfMat);
+      endCap.position.set(mainCenterX + 6.1, 1.05, 3.7);
+      group.add(endCap);
+      for (let tier = 0; tier < 4; tier++) {
+        const product = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.32, 0.48), itemMats[(tier + uniqueSeed) % itemMats.length]);
+        product.position.set(mainCenterX + 6.1, 0.48 + tier * 0.48, 3.7);
+        group.add(product);
+      }
+      // Wall-mounted display shelves carry boxed stock above the checkout queue.
+      for (let shelf = 0; shelf < 3; shelf++) {
+        const wallShelf = new THREE.Mesh(new THREE.BoxGeometry(W * 0.48, 0.12, 0.42), shelfMat);
+        wallShelf.position.set(mainCenterX, 1.1 + shelf * 0.78, -D * 0.43);
+        group.add(wallShelf);
+        for (let item = 0; item < 7; item++) {
+          const stock = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.38, 0.30), itemMats[(item + shelf * 3 + uniqueSeed) % itemMats.length]);
+          stock.position.set(mainCenterX - W * 0.21 + item * (W * 0.42 / 6), 1.34 + shelf * 0.78, -D * 0.43);
+          group.add(stock);
         }
       }
     } else {
