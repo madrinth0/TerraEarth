@@ -1238,6 +1238,30 @@ export function createOrganicTreeGeometries(): {
     ]);
     const frond = new THREE.TubeGeometry(frondCurve, 7, 0.13, 6, false);
     fernParts.push(frond);
+
+    // Alternating pinnae along each rachis give the understory a true fern
+    // silhouette instead of a cluster of smooth green tubes.
+    const side = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a));
+    for (let leafletIndex = 0; leafletIndex < 4; leafletIndex++) {
+      const t = 0.24 + leafletIndex * 0.17;
+      const point = frondCurve.getPoint(t);
+      const tangent = frondCurve.getTangent(t).normalize();
+      for (const sign of [-1, 1]) {
+        const direction = tangent.clone().multiplyScalar(0.48)
+          .addScaledVector(side, sign * 0.82)
+          .add(new THREE.Vector3(0, -0.12, 0))
+          .normalize();
+        const leaflet = new THREE.SphereGeometry(1, 5, 4);
+        leaflet.scale(0.052, 0.19 - t * 0.045, 0.032);
+        leaflet.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(leafUp, direction));
+        leaflet.translate(
+          point.x + direction.x * 0.12,
+          point.y + direction.y * 0.12,
+          point.z + direction.z * 0.12
+        );
+        fernParts.push(leaflet);
+      }
+    }
   }
   const fernShrubCluster = safeMergeGeometries(fernParts);
   fernParts.forEach((f) => f.dispose());
