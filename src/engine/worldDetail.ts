@@ -39,6 +39,8 @@ export function createWorldDetailKit() {
   const pebbleMat = new THREE.MeshStandardMaterial({ color: '#817c70', roughness: 0.97 });
   const flowerGeo = new THREE.SphereGeometry(0.13, 6, 5);
   const flowerMat = new THREE.MeshStandardMaterial({ color: '#e8d9b7', roughness: 0.78 });
+  const leafGeo = new THREE.DodecahedronGeometry(0.24, 0);
+  const leafMat = new THREE.MeshStandardMaterial({ color: '#8b6844', roughness: 0.96 });
   const contactGeo = new THREE.PlaneGeometry(1, 1);
   const contactMat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
@@ -187,12 +189,22 @@ export function createWorldDetailKit() {
     const grassCount = natural ? 48 : 0;
     const pebbleCount = natural ? 32 : 22;
     const flowerCount = natural && !desert ? 16 : 0;
+    const leafCount = /forest|wood|cherry|mediterranean/.test(opts.biome) ? 28 : 0;
     const grass = grassCount ? new THREE.InstancedMesh(bladeGeo, grassMat, grassCount) : null;
     const pebbles = new THREE.InstancedMesh(pebbleGeo, pebbleMat, pebbleCount);
     const flowers = flowerCount ? new THREE.InstancedMesh(flowerGeo, flowerMat, flowerCount) : null;
+    const leafLitter = leafCount ? new THREE.InstancedMesh(leafGeo, leafMat, leafCount) : null;
     const contacts = new THREE.InstancedMesh(contactGeo, contactMat, 24);
-    let g = 0, p = 0, f = 0, c = 0;
-    for (let i = 0; i < 260 && (p < pebbleCount || g < grassCount || f < flowerCount || c < 24); i++) {
+    let g = 0, p = 0, f = 0, l = 0, c = 0;
+    const stonePalette = /volcanic/.test(opts.biome) ? ['#403c39', '#6b625b', '#8a7867']
+      : /desert|canyon|badlands|salt-flat|steppe/.test(opts.biome) ? ['#b99a70', '#92785b', '#d1b78e']
+      : /alpine|tundra|fjord|mountain/.test(opts.biome) ? ['#8b9294', '#b0b5b4', '#666f73']
+      : /wetland|mangrove|rainforest/.test(opts.biome) ? ['#5d6250', '#827b65', '#a09478']
+      : ['#77796f', '#a19b8d', '#5e665f'];
+    const leafPalette = /cherry/.test(opts.biome) ? ['#b76e79', '#d19a9b', '#8e596b']
+      : /mediterranean/.test(opts.biome) ? ['#9b7847', '#b49a67', '#68794f']
+      : ['#92764d', '#6f7543', '#a18b5d'];
+    for (let i = 0; i < 360 && (p < pebbleCount || g < grassCount || f < flowerCount || l < leafCount || c < 24); i++) {
       const x = opts.x + (rand() - 0.5) * opts.size * 0.88;
       const z = opts.z + (rand() - 0.5) * opts.size * 0.88;
       if (opts.isClear && !opts.isClear(x, z)) continue;
@@ -213,7 +225,8 @@ export function createWorldDetailKit() {
         dummy.scale.set(scale, scale, scale);
         dummy.updateMatrix();
         grass.setMatrixAt(g, dummy.matrix);
-        color.set('#ffffff').offsetHSL((rand() - 0.5) * 0.08, 0, (rand() - 0.5) * 0.22);
+        color.set(/tundra|alpine|fjord/.test(opts.biome) ? '#a5a995' : /savanna|steppe/.test(opts.biome) ? '#a99a5d' : /wetland|mangrove/.test(opts.biome) ? '#607b4c' : '#ffffff');
+        color.offsetHSL((rand() - 0.5) * 0.07, (rand() - 0.5) * 0.08, (rand() - 0.5) * 0.18);
         grass.setColorAt(g++, color);
       }
       if (p < pebbleCount && rand() > 0.4) {
@@ -222,7 +235,9 @@ export function createWorldDetailKit() {
         dummy.rotation.set(rand(), rand() * Math.PI, rand());
         dummy.scale.set(scale * (0.8 + rand() * 0.7), scale * 0.55, scale * (0.8 + rand() * 0.7));
         dummy.updateMatrix();
-        pebbles.setMatrixAt(p++, dummy.matrix);
+        pebbles.setMatrixAt(p, dummy.matrix);
+        color.set(stonePalette[Math.floor(rand() * stonePalette.length)]).offsetHSL((rand() - 0.5) * 0.025, 0, (rand() - 0.5) * 0.12);
+        pebbles.setColorAt(p++, color);
       }
       if (flowers && f < flowerCount && rand() > 0.75) {
         dummy.position.set(x, y + 0.62, z);
@@ -230,11 +245,21 @@ export function createWorldDetailKit() {
         dummy.scale.setScalar(0.8 + rand() * 0.9);
         dummy.updateMatrix();
         flowers.setMatrixAt(f, dummy.matrix);
-        color.set(['#e9d5b0', '#d7b6bd', '#e2c66f', '#d5d9e5'][Math.floor(rand() * 4)]);
+        color.set(/savanna|steppe/.test(opts.biome) ? ['#d9b75e', '#e0c78b', '#c98d65'][Math.floor(rand() * 3)] : ['#e9d5b0', '#d7b6bd', '#e2c66f', '#d5d9e5'][Math.floor(rand() * 4)]);
         flowers.setColorAt(f++, color);
       }
+      if (leafLitter && l < leafCount && rand() > 0.42) {
+        const scale = 0.45 + rand() * 0.9;
+        dummy.position.set(x, y + 0.025, z);
+        dummy.rotation.set(-Math.PI / 2 + (rand() - 0.5) * 0.18, 0, rand() * Math.PI * 2);
+        dummy.scale.set(scale * 1.25, scale * 0.62, scale * 0.18);
+        dummy.updateMatrix();
+        leafLitter.setMatrixAt(l, dummy.matrix);
+        color.set(leafPalette[Math.floor(rand() * leafPalette.length)]);
+        leafLitter.setColorAt(l++, color);
+      }
     }
-    for (const [mesh, count] of [[grass, g], [pebbles, p], [flowers, f], [contacts, c]] as const) {
+    for (const [mesh, count] of [[grass, g], [pebbles, p], [flowers, f], [leafLitter, l], [contacts, c]] as const) {
       if (!mesh || !count) continue;
       mesh.count = count;
       mesh.instanceMatrix.needsUpdate = true;
@@ -250,9 +275,9 @@ export function createWorldDetailKit() {
     addFacadeDetails, addGroundDetails,
     dispose() {
       windowGeo.dispose(); frameGeo.dispose(); sillGeo.dispose(); corniceGeo.dispose(); pilasterGeo.dispose();
-      bladeGeo.dispose(); pebbleGeo.dispose(); flowerGeo.dispose(); contactGeo.dispose();
+      bladeGeo.dispose(); pebbleGeo.dispose(); flowerGeo.dispose(); leafGeo.dispose(); contactGeo.dispose();
       glassMat.dispose(); frameMat.dispose(); sillMat.dispose(); corniceMat.dispose(); pilasterMat.dispose();
-      grassMat.dispose(); pebbleMat.dispose(); flowerMat.dispose(); contactMat.dispose();
+      grassMat.dispose(); pebbleMat.dispose(); flowerMat.dispose(); leafMat.dispose(); contactMat.dispose();
     },
   };
 }
