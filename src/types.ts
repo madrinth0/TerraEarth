@@ -58,7 +58,7 @@ export type InteriorArchetype = Exclude<ActiveInterior, 'none'>;
 export type MovementMode = 'fly' | 'walk';
 export type ControlScheme = 'standard' | 'left-handed' | 'stick-only';
 export type FlySteeringMode = 'controller' | 'head';
-export type SandboxSpawnPreset = 'car' | 'helicopter' | 'boulder' | 'crowd' | 'barrel-stack' | 'ufo' | 'planet';
+export type SandboxSpawnPreset = 'human' | 'tree' | 'car' | 'helicopter' | 'meteor' | 'planet';
 export type WorldDisasterKind = 'tornado' | 'meteor-shower' | 'ufo-invasion' | 'earthquake' | 'fireworks';
 export type CosmicRealm =
   | 'city'
