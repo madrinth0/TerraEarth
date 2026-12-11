@@ -4090,7 +4090,6 @@ export function buildHeroCity(
         x: portal.position.x,
         y: portal.position.y,
         z: portal.position.z,
-        yaw: portal.mesh.rotation.y,
         label: portal.label,
         kind: portal.id,
       })),
