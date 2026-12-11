@@ -311,11 +311,11 @@ export function createRealWorldVenue(
   // forecourt and entrance together so the exterior matches its full-size interior.
   const venueScaleByKind: Partial<Record<RealWorldVenueKind, number>> = {
     // Keep exterior shell dimensions aligned with the metre-scale interior footprint.
-    ikea: 2.8, tesco: 2.5, costco: 2.5, walmart: 2.5, target: 2.5,
+    ikea: 2.8, tesco: 3.0, costco: 3.0, walmart: 3.0, target: 3.0,
     'apple-store': 2.4, uniqlo: 2.7, '7-eleven': 1.9,
-    starbucks: 1.8, 'shopping-centre': 3.2, gym: 2.0,
-    'parking-garage': 2.0, 'petrol-station': 2.0, cinema: 2.5,
-    hospital: 2.6, mcdonalds: 1.9,
+    starbucks: 1.8, 'shopping-centre': 4.0, gym: 2.5,
+    'parking-garage': 2.0, 'petrol-station': 2.0, cinema: 3.0,
+    hospital: 4.0, mcdonalds: 1.9,
     'food-truck-meetup': 1.7, 'farmers-market': 2.2,
     'skatepark-meetup': 2.1, 'street-concert': 2.0, 'transit-hub': 2.4,
     'food-truck-meetup': 1.0, 'farmers-market': 1.3,
