@@ -1214,8 +1214,8 @@ export function createGreatWallTerrainAndLandmarks(textures: ProceduralTextureBu
       slitSill.translate(0, 8.0, 8.74);
       towerDetailParts.push(slitHead, slitSill);
       for (let step = 0; step < 4; step++) {
-        const stair = new THREE.BoxGeometry(4.8, 0.32, 0.82);
-        stair.translate(0, 0.16 + step * 0.32, 11.1 - step * 0.76);
+        const stair = new THREE.BoxGeometry(4.8, 0.12, 0.82);
+        stair.translate(0, 0.06 + step * 0.12, 11.1 - step * 0.76);
         towerDetailParts.push(stair);
       }
       const doorJambL = new THREE.BoxGeometry(0.22, 5.9, 0.42);
