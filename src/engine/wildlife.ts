@@ -2707,8 +2707,40 @@ export class WildlifeManager implements WildlifeSystemHandle {
             herdCount++;
           }
           if (herdCount > 0) {
-            const herdHeading = Math.atan2(herdX / herdCount - a.x, herdZ / herdCount - a.z);
-            a.targetHeading += wrapAngleDiff(herdHeading, a.targetHeading) * 0.18;
+            const centerDx = herdX / herdCount - a.x;
+            const centerDz = herdZ / herdCount - a.z;
+            const cohesionHeading = Math.atan2(centerDx, centerDz);
+            // Separation prevents herd agents from collapsing into one point while
+            // cohesion and shared heading keep the group moving as a loose formation.
+            let separationX = 0;
+            let separationZ = 0;
+            let alignmentX = 0;
+            let alignmentZ = 0;
+            let separationCount = 0;
+            for (let h = herdStart; h < Math.min(this.LAND_COUNT, herdStart + 6); h++) {
+              if (h === i) continue;
+              const peer = this.landAnimals[h];
+              if (!peer.active || peer.species !== a.species) continue;
+              const dx = a.x - peer.x;
+              const dz = a.z - peer.z;
+              const dSq = dx * dx + dz * dz;
+              if (dSq < 13 * 13 && dSq > 0.01) {
+                const invDist = 1 / Math.sqrt(dSq);
+                separationX += dx * invDist;
+                separationZ += dz * invDist;
+                separationCount++;
+              }
+              alignmentX += Math.sin(peer.heading);
+              alignmentZ += Math.cos(peer.heading);
+            }
+            let herdXHeading = Math.sin(cohesionHeading) * 0.58 + alignmentX / herdCount * 0.42;
+            let herdZHeading = Math.cos(cohesionHeading) * 0.58 + alignmentZ / herdCount * 0.42;
+            if (separationCount > 0) {
+              herdXHeading += separationX / separationCount * 1.15;
+              herdZHeading += separationZ / separationCount * 1.15;
+            }
+            const flockHeading = Math.atan2(herdXHeading, herdZHeading);
+            a.targetHeading += wrapAngleDiff(flockHeading, a.targetHeading) * 0.22;
           }
         }
 
@@ -2780,10 +2812,18 @@ export class WildlifeManager implements WildlifeSystemHandle {
             const lx = li === 0 || li === 2 ? -rig.legXOff : rig.legXOff;
             const lz = li < 2 ? rig.frontZOff : rig.rearZOff;
             const ph = li === 0 || li === 3 ? 0 : Math.PI;
-            const swing = stationary ? 0 : Math.sin(a.walkPhase + ph) * 0.36;
+            const gaitPhase = a.walkPhase + ph;
+            const swing = stationary ? 0 : Math.sin(gaitPhase) * 0.36;
+            const lift = stationary ? 0 : Math.max(0, Math.cos(gaitPhase)) * 0.18 * a.scale;
             const wx = a.x + (lx * cosH + lz * sinH) * a.scale;
             const wz = a.z + (-lx * sinH + lz * cosH) * a.scale;
-            this._legDummy.position.set(wx, gy + (rig.hipY + bob) * a.scale, wz);
+            const footY = ctx.getGroundHeightAt(wx, wz);
+            const hipY = gy + (rig.hipY + bob) * a.scale;
+            const legHalfHeight = rig.legScaleY * a.scale * 0.5;
+            // Keep the lower end of each articulated leg on the sampled terrain.
+            // The body still follows the centre sample, while each foot independently
+            // tracks slopes and small height changes across the animal's stance width.
+            this._legDummy.position.set(wx, Math.max(footY + legHalfHeight, hipY - rig.legScaleY * a.scale) + lift, wz);
             this._legDummy.rotation.set(swing, a.heading, 0, 'YXZ');
             this._legDummy.scale.set(
               rig.legThickness * a.scale,

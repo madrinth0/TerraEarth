@@ -402,6 +402,7 @@ function sampleTectonicUplift(worldX: number, worldZ: number, continental: numbe
 interface DrainageFieldSample {
   network: number;
   floodplain: number;
+  flow: number;
 }
 
 function sampleDrainageField(worldX: number, worldZ: number, moisture: number): DrainageFieldSample {
@@ -418,7 +419,9 @@ function sampleDrainageField(worldX: number, worldZ: number, moisture: number): 
 
 function sampleDrainageIncision(worldX: number, worldZ: number, moisture: number): number {
   const field = sampleDrainageField(worldX, worldZ, moisture);
-  const incision = (4.5 + moisture * 13.5) * field.network;
+  // Higher-order channels cut deeper than weak feeder channels; floodplains
+  // broaden the valley floor without flattening the surrounding watershed.
+  const incision = (3.2 + moisture * 15.8) * field.flow;
   return incision + field.floodplain * (1.2 + moisture * 2.4);
 }
 

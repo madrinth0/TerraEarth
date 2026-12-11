@@ -1384,7 +1384,11 @@ export function createLivingCity(
       if (v.parkCooldown > 0) v.parkCooldown -= safeDt;
 
       if (v.state === 'driving') {
-        let targetSpeed = v.maxSpeed;
+        // Rush-hour traffic moves more cautiously; late-night streets recover some
+        // speed without bypassing the existing headway, junction or pedestrian checks.
+        const rushHourFactor = 1 - citySchedule.commute * 0.18;
+        const nightFactor = citySchedule.nightlife > 0.55 ? 0.94 : 1;
+        let targetSpeed = v.maxSpeed * rushHourFactor * nightFactor;
         const laneList = laneBuckets.get(v.laneKey);
 
         // A) Safe headway behind other cars in the same lane
