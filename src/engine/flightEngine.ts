@@ -1919,9 +1919,7 @@ export class TerraFlightEngine {
       }
     }
 
-    if (this.xrSession) {
-      this.flightRig.scale.setScalar(this.vrConfig.playerScale);
-    }
+    this.flightRig.scale.setScalar(THREE.MathUtils.clamp(this.vrConfig.playerScale, 0.15, 35));
     this.vrMenu.markDirty();
   }
 
@@ -2158,6 +2156,20 @@ export class TerraFlightEngine {
     const code = e.code;
     this.keys.add(code);
 
+    // Scale is a deliberate navigation control, never a side effect of climbing.
+    // ] doubles scale; [ halves it. This is independent of flight direction and altitude.
+    if (code === 'BracketRight' || code === 'BracketLeft') {
+      e.preventDefault();
+      const factor = code === 'BracketRight' ? 2 : 0.5;
+      const nextConfig = {
+        ...this.vrConfig,
+        playerScale: THREE.MathUtils.clamp(this.vrConfig.playerScale * factor, 0.15, 35),
+      };
+      this.updateVrConfig(nextConfig);
+      this.callbacks.onSyncConfigs?.({ vrConfig: nextConfig });
+      return;
+    }
+
     if (code === 'KeyK' && !e.ctrlKey && !e.metaKey && !e.altKey) {
       this.togglePaused();
       return;
@@ -2185,6 +2197,13 @@ export class TerraFlightEngine {
       if (code === 'F3') { this.spawnGodModeEntity('car'); return; }
       if (code === 'F4') { this.spawnGodModeEntity('boulder'); return; }
       if (code === 'F5') { this.spawnGodModeEntity('aircraft'); return; }
+      if (code === 'F6') {
+        this.camera.getWorldDirection(this._forward);
+        const x = this.flightRig.position.x + this._forward.x * 70;
+        const z = this.flightRig.position.z + this._forward.z * 70;
+        this.godPhysics.spawnMeteorStrike(x, this.getOutdoorGroundHeight(x, z), z);
+        return;
+      }
       if (code === 'KeyT') {
         const nextScale = this.godConfig.timeScale < 0.7 ? 1.0 : 0.25;
         const nextGod: GodModeConfig = { ...this.godConfig, timeScale: nextScale };
