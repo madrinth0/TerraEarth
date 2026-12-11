@@ -820,6 +820,9 @@ function buildProceduralUniqueInterior(
     type === 'office' ? 'office' :
     type === 'airport' ? 'airport' :
     type === 'airplane-cabin' ? 'airplane-cabin' :
+    type === 'school' ? 'school' :
+    type === 'hotel' ? 'hotel' :
+    type === 'bank' ? 'bank' :
     null
   );
 
