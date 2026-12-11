@@ -2212,6 +2212,30 @@ function populateExpandedUrbanDistrict(
   const artDecoMat = makeUrbanMat('#b9ad9b', uniforms, { roughness: 0.88, metalness: 0.04, style: 0.24, map: textures.sandstone, normalMap: textures.sandstoneNormal });
   const villaMat = makeUrbanMat('#c8b99f', uniforms, { roughness: 0.92, metalness: 0.01, style: 0.73, map: textures.stuccoWall, normalMap: textures.concreteNormal });
   const brickMat = makeUrbanMat('#b56e57', uniforms, { roughness: 0.78, metalness: 0.06, style: 0.12, map: textures.brick, normalMap: getProceduralNormalMap(textures.brick) ?? undefined, normalScale: new THREE.Vector2(0.22, 0.22) });
+  const townhouseRoofMat = new THREE.MeshStandardMaterial({
+    color: '#46515d', roughness: 0.86, metalness: 0.04,
+    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone),
+    normalScale: new THREE.Vector2(0.16, 0.16),
+  });
+  const townhouseRoofParts: THREE.BufferGeometry[] = [];
+  const roofSlope = Math.atan2(0.30, 0.54);
+  for (const side of [-1, 1]) {
+    for (let column = 0; column < 8; column++) {
+      const localX = side * (0.075 + column * 0.052);
+      const roofY = 0.74 + (1 - Math.abs(localX) / 0.54) * 0.30 + 0.004;
+      for (let row = 0; row < 5; row++) {
+        const tile = new THREE.BoxGeometry(0.052, 0.006, 0.17);
+        tile.rotateZ(side < 0 ? roofSlope : -roofSlope);
+        tile.translate(localX, roofY, -0.36 + row * 0.18);
+        townhouseRoofParts.push(tile);
+      }
+    }
+  }
+  const roofRidge = new THREE.BoxGeometry(0.055, 0.018, 0.98);
+  roofRidge.translate(0, 1.045, 0);
+  townhouseRoofParts.push(roofRidge);
+  const townhouseRoofGeo = safeMergeGeometries(townhouseRoofParts);
+  townhouseRoofParts.forEach((part) => part.dispose());
   const warehouseMat = makeMetalMat(textures, '#7d8a99', 0.45, 0.62);
   const mechMat = makeMetalMat(textures, '#5c6878', 0.4, 0.72);
 
@@ -2243,6 +2267,7 @@ function populateExpandedUrbanDistrict(
     brickMat,
     brickMax
   );
+  const townhouseRoofInst = new THREE.InstancedMesh(townhouseRoofGeo, townhouseRoofMat, brickMax);
   const warehouseInst = new THREE.InstancedMesh(archetypes.sawtoothWarehouse, warehouseMat, warehouseMax);
   podiumInst.castShadow = true;
   podiumInst.receiveShadow = true;
@@ -2253,6 +2278,8 @@ function populateExpandedUrbanDistrict(
   warehouseInst.receiveShadow = true;
   brickInst.castShadow = true;
   brickInst.receiveShadow = true;
+  townhouseRoofInst.castShadow = true;
+  townhouseRoofInst.receiveShadow = true;
 
   const dummy = new THREE.Object3D();
   const col = new THREE.Color();
@@ -2261,6 +2288,7 @@ function populateExpandedUrbanDistrict(
   let tPlaced = 0;
   let sbPlaced = 0;
   let bPlaced = 0;
+  let townhouseRoofCount = 0;
   let wPlaced = 0;
   let attempts = 0;
   const acceptedBuildingFootprints: Array<{ x: number; z: number; halfW: number; halfD: number }> = [];
@@ -2351,6 +2379,13 @@ function populateExpandedUrbanDistrict(
       dummy.scale.set(bw, bh, bd);
       dummy.updateMatrix();
       brickInst.setMatrixAt(bPlaced, dummy.matrix);
+      if (!config.haussmannMode && townhouseRoofCount < brickMax) {
+        dummy.position.set(x, 1.2, z);
+        dummy.rotation.set(0, rotY, 0);
+        dummy.scale.set(bw, bh, bd);
+        dummy.updateMatrix();
+        townhouseRoofInst.setMatrixAt(townhouseRoofCount++, dummy.matrix);
+      }
       col.set('#b87058').offsetHSL((rand() - 0.5) * 0.05, 0, (rand() - 0.5) * 0.14);
       brickInst.setColorAt(bPlaced, col);
       activeBuildingCollector?.push({ x, z, width: bw, depth: bd, height: bh, rotation: rotY, kind: 'residential' });
@@ -2672,9 +2707,10 @@ function populateExpandedUrbanDistrict(
   setbackInst.count = sbPlaced;
   mechInst.count = tPlaced;
   brickInst.count = bPlaced;
+  townhouseRoofInst.count = townhouseRoofCount;
   warehouseInst.count = wPlaced;
 
-  for (const inst of [podiumInst, ...shaftVariants, setbackInst, mechInst, brickInst, warehouseInst]) {
+  for (const inst of [podiumInst, ...shaftVariants, setbackInst, mechInst, brickInst, townhouseRoofInst, warehouseInst]) {
     inst.instanceMatrix.needsUpdate = true;
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
     inst.computeBoundingSphere();
