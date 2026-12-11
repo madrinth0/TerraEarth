@@ -736,6 +736,8 @@ type SpecializedVenueTheme =
   | 'convenience'
   | 'hardware'
   | 'auto-showroom'
+  | 'transit-hub'
+  | 'market'
   | 'hospital'
   | 'school'
   | 'hotel'
@@ -779,6 +781,8 @@ function detectSpecializedVenueTheme(label?: string): SpecializedVenueTheme {
   if (l.includes('department store') || l.includes('department-store') || l.includes('target') || l.includes('walmart') || l.includes('retail warehouse')) return 'department-store';
   if (l.includes('hardware') || l.includes('home depot') || l.includes('b&q') || l.includes('builders merchant')) return 'hardware';
   if (l.includes('car dealer') || l.includes('dealership') || l.includes('auto showroom')) return 'auto-showroom';
+  if (l.includes('transit hub') || l.includes('train station') || l.includes('metro station') || l.includes('railway station') || l.includes('concourse')) return 'transit-hub';
+  if (l.includes('farmers market') || l.includes('farmer market') || l.includes('bazaar') || l.includes('market hall')) return 'market';
   if (l.includes('hospital') || l.includes('medical centre') || l.includes('medical center') || l.includes('clinic')) return 'hospital';
   if (l.includes('school') || l.includes('university') || l.includes('college') || l.includes('academy')) return 'school';
   if (l.includes('hotel') || l.includes('resort') || l.includes('inn')) return 'hotel';
@@ -827,6 +831,8 @@ function buildProceduralUniqueInterior(
     venueTheme === 'convenience' ||
     venueTheme === 'hardware' ||
     venueTheme === 'auto-showroom' ||
+    venueTheme === 'transit-hub' ||
+    venueTheme === 'market' ||
     venueTheme === 'hospital' ||
     venueTheme === 'school' ||
     venueTheme === 'hotel' ||
@@ -855,6 +861,8 @@ function buildProceduralUniqueInterior(
     venueTheme === 'department-store' ||
     venueTheme === 'hardware' ||
     venueTheme === 'auto-showroom' ||
+    venueTheme === 'transit-hub' ||
+    venueTheme === 'market' ||
     venueTheme === 'hospital' ||
     venueTheme === 'school' ||
     venueTheme === 'hotel' ||
@@ -865,7 +873,7 @@ function buildProceduralUniqueInterior(
     : venueTheme === 'cinema' || venueTheme === 'petrol' || venueTheme === 'apple-store' ||
       venueTheme === 'electronics' || venueTheme === 'apparel' || venueTheme === 'bookstore' ||
       venueTheme === 'pharmacy' || venueTheme === 'convenience' || venueTheme === 'hardware' ||
-      venueTheme === 'auto-showroom' || venueTheme === 'bank'
+      venueTheme === 'auto-showroom' || venueTheme === 'transit-hub' || venueTheme === 'market' || venueTheme === 'bank'
       ? 1
       : type === 'office' || venueTheme === 'mall' || venueTheme === 'department-store' ||
         venueTheme === 'ikea' || venueTheme === 'hospital' || venueTheme === 'school' ||
@@ -883,6 +891,7 @@ function buildProceduralUniqueInterior(
     apparel: [58, 42], bookstore: [42, 32], pharmacy: [34, 26],
     'department-store': [108, 78], convenience: [28, 22],
     hardware: [96, 72], 'auto-showroom': [92, 64],
+    'transit-hub': [116, 72], market: [58, 42],
     hospital: [118, 86], school: [96, 72], hotel: [104, 82],
     bank: [46, 34], office: [124, 88], 'desert-hut': [18, 14],
   };
@@ -1876,7 +1885,8 @@ function buildProceduralUniqueInterior(
   else if (
     venueTheme === 'electronics' || venueTheme === 'apparel' || venueTheme === 'bookstore' ||
     venueTheme === 'pharmacy' || venueTheme === 'department-store' ||
-    venueTheme === 'convenience' || venueTheme === 'hardware' || venueTheme === 'auto-showroom'
+    venueTheme === 'convenience' || venueTheme === 'hardware' || venueTheme === 'auto-showroom' ||
+    venueTheme === 'transit-hub' || venueTheme === 'market'
   ) {
     // Category-correct retail floorplans: long aisles, realistic aisle widths,
     // perimeter shelving, checkout/service counters and product-specific displays.
@@ -1885,6 +1895,8 @@ function buildProceduralUniqueInterior(
     const isAuto = venueTheme === 'auto-showroom';
     const isTech = venueTheme === 'electronics';
     const isHome = venueTheme === 'hardware' || venueTheme === 'department-store';
+    const isTransit = venueTheme === 'transit-hub';
+    const isMarket = venueTheme === 'market';
     const shelfMat = new THREE.MeshStandardMaterial({
       color: isTech ? '#aeb8c2' : isClothing ? '#3b4149' : isBook ? '#76513a' : '#c4c8cc',
       roughness: 0.72, metalness: isTech ? 0.42 : 0.12,
@@ -1892,8 +1904,8 @@ function buildProceduralUniqueInterior(
     const productMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.68 });
     const productColors = ['#d97706', '#2563eb', '#16a34a', '#dc6474', '#d6d3d1', '#7c3aed'];
     const shelfGeo = new THREE.BoxGeometry(0.72, 0.12, 5.2);
-    const rackCount = isAuto ? 0 : Math.max(4, Math.floor(W / (isHome ? 10 : 8)));
-    const aisleCount = isAuto ? 0 : Math.max(3, Math.floor(D / 12));
+    const rackCount = isAuto || isTransit || isMarket ? 0 : Math.max(4, Math.floor(W / (isHome ? 10 : 8)));
+    const aisleCount = isAuto || isTransit || isMarket ? 0 : Math.max(3, Math.floor(D / 12));
     const shelf = new THREE.InstancedMesh(shelfGeo, shelfMat, Math.max(1, rackCount * aisleCount * 5));
     const productGeo = new THREE.BoxGeometry(isBook ? 0.18 : isTech ? 0.42 : 0.5, isBook ? 0.28 : 0.42, isBook ? 0.7 : 0.55);
     const products = new THREE.InstancedMesh(productGeo, productMat, Math.max(1, rackCount * aisleCount * 18));
@@ -1954,6 +1966,49 @@ function buildProceduralUniqueInterior(
         car.add(body, cabin);
         car.position.set(-W * 0.28 + i * W * 0.18, 0, 0);
         group.add(car);
+      }
+    }
+
+    if (isTransit) {
+      // Station concourse: ticketing, fare gates, departure information and seating.
+      const boardMat = new THREE.MeshStandardMaterial({ color: '#0b1d2b', emissive: '#0b3952', emissiveIntensity: 0.7, roughness: 0.3 });
+      const board = new THREE.Mesh(new THREE.BoxGeometry(W * 0.42, 3.2, 0.24), boardMat);
+      board.position.set(mainCenterX, FH * 0.78, -D * 0.43);
+      group.add(board);
+      for (let i = 0; i < 8; i++) {
+        const gate = new THREE.Group();
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.05, 0.28), shelfMat);
+        const wing = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.06, 0.06), new THREE.MeshStandardMaterial({ color: '#38bdf8', transparent: true, opacity: 0.55, roughness: 0.2 }));
+        wing.position.set(0.58, 0.82, 0);
+        gate.add(post, wing);
+        gate.position.set(mainCenterX - 7 + i * 2, 0, -D * 0.12);
+        group.add(gate);
+      }
+      for (let row = 0; row < 3; row++) {
+        const bench = new THREE.Mesh(new THREE.BoxGeometry(W * 0.24, 0.42, 1.0), shelfMat);
+        bench.position.set(mainCenterX - W * 0.27 + row * W * 0.27, 0.34, D * 0.24);
+        group.add(bench);
+      }
+      for (let i = 0; i < 4; i++) {
+        const kiosk = new THREE.Mesh(new THREE.BoxGeometry(1.0, 2.1, 0.8), productMat);
+        kiosk.position.set(mainCenterX - 6 + i * 4, 1.05, D * 0.38);
+        group.add(kiosk);
+      }
+    }
+    if (isMarket) {
+      // Open market hall with vendor counters and produce crates, not supermarket aisles.
+      for (let stall = 0; stall < 8; stall++) {
+        const x = -W * 0.34 + (stall % 4) * W * 0.22;
+        const z = -D * 0.24 + Math.floor(stall / 4) * D * 0.46;
+        const counter = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.0, 3.2), shelfMat);
+        counter.position.set(x, 0.5, z);
+        group.add(counter);
+        for (let crate = 0; crate < 6; crate++) {
+          const produce = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.42, 0.55), productMat);
+          produce.position.set(x - 1.8 + (crate % 3) * 1.8, 1.2, z - 0.65 + Math.floor(crate / 3) * 1.3);
+          produce.material = new THREE.MeshStandardMaterial({ color: productColors[crate % productColors.length], roughness: 0.82 });
+          group.add(produce);
+        }
       }
     }
 
