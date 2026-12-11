@@ -68,7 +68,7 @@ export function createRioLandmarks(textures: ProceduralTextureBundle): THREE.Gro
 
   // Corcovado Peak (jagged weathered granite dome + lush jungle skirt)
   const corcovado = new THREE.Group();
-  const peakGeo = perturbGeometryWatertight(new THREE.ConeGeometry(135, 205, 36, 16), {
+  const peakGeo = perturbGeometryWatertight(new THREE.CylinderGeometry(24, 135, 205, 36, 16), {
     amplitudeX: 16,
     amplitudeY: 12,
     amplitudeZ: 16,
@@ -92,26 +92,26 @@ export function createRioLandmarks(textures: ProceduralTextureBundle): THREE.Gro
   skirt.position.y = 52;
   corcovado.add(peak, skirt);
 
-  // Terraced Stone Viewing Plaza + Staircase + Art Deco Christ the Redeemer Statue atop Corcovado Summit!
-  const terraceBase = new THREE.Mesh(new THREE.CylinderGeometry(24, 30, 12, 20), graniteMat);
-  terraceBase.position.y = 193;
-  const terraceDeck = new THREE.Mesh(new THREE.CylinderGeometry(22.5, 23, 2.2, 20), soapstoneMat);
-  terraceDeck.position.y = 199.5;
-  const railingRing = new THREE.Mesh(new THREE.TorusGeometry(21.6, 0.45, 8, 28), soapstoneMat);
+  // Compact summit plinth and viewing deck. The peak is truncated to a real rock plateau so the monument is structurally grounded, not balanced on a cone tip.
+  const terraceBase = new THREE.Mesh(new THREE.CylinderGeometry(13, 17, 5, 20), graniteMat);
+  terraceBase.position.y = 197.5;
+  const terraceDeck = new THREE.Mesh(new THREE.CylinderGeometry(18.5, 19, 1.8, 20), soapstoneMat);
+  terraceDeck.position.y = 200.9;
+  const railingRing = new THREE.Mesh(new THREE.TorusGeometry(18.0, 0.38, 8, 28), soapstoneMat);
   railingRing.rotation.x = Math.PI / 2;
-  railingRing.position.y = 201.8;
+  railingRing.position.y = 202.1;
 
   // Stepped Art Deco Pedestal Chapel
-  const pedLower = new THREE.Mesh(new THREE.BoxGeometry(14, 7.5, 14), soapstoneMat);
-  pedLower.position.y = 204.2;
-  const pedUpper = new THREE.Mesh(new THREE.BoxGeometry(10.5, 5.5, 10.5), soapstoneMat);
-  pedUpper.position.y = 210.5;
-  const pedCap = new THREE.Mesh(new THREE.BoxGeometry(11.6, 1.2, 11.6), soapstoneMat);
-  pedCap.position.y = 213.6;
+  const pedLower = new THREE.Mesh(new THREE.BoxGeometry(12, 7.5, 12), soapstoneMat);
+  pedLower.position.y = 205.6;
+  const pedUpper = new THREE.Mesh(new THREE.BoxGeometry(9, 5.5, 9), soapstoneMat);
+  pedUpper.position.y = 211.9;
+  const pedCap = new THREE.Mesh(new THREE.BoxGeometry(10, 1.2, 10), soapstoneMat);
+  pedCap.position.y = 215.0;
 
   // Multi-Part Sculpted Art Deco Christ the Redeemer Figure (pleated robe, draped mantle, tapered sleeves & hands, sculpted tilted head!)
   const statue = new THREE.Group();
-  statue.position.y = 214.2;
+  statue.position.y = 215.6;
 
   // Pleated Art Deco fluted robe skirt & torso
   const robeLower = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 5.2, 18, 12), soapstoneMat);
