@@ -200,12 +200,21 @@ export function sampleUrbanRegion(
   const rawIndustrial = 0.04 + smoothstep(0.58, 0.88, industrialSignal) * 0.82;
   const rawCivic = 0.04 + smoothstep(0.62, 0.9, civicSignal) * 0.48;
   const landUseTotal = rawResidential + rawCommercial + rawIndustrial + rawCivic;
-  const built = out.buildingDensity;
+
+  // Green districts are real land-use exclusions, not just extra grass painted
+  // over the same building density. This leaves connected breathing room inside
+  // dense cities and gives park areas a stronger vegetation budget.
+  out.parkDensity = urbanStrength * smoothstep(0.48, 0.84, greenSignal) * 0.72;
+  const parkSuppression = out.parkDensity * 0.78;
+  const built = out.buildingDensity * (1 - parkSuppression);
+  out.buildingDensity = built;
+  out.highRiseDensity *= 1 - out.parkDensity * 0.92;
+  out.populationDensity *= 1 - out.parkDensity * 0.58;
+  out.vegetationDensity = Math.max(out.vegetationDensity, out.parkDensity * 0.94);
   out.residentialDensity = built * rawResidential / landUseTotal;
   out.commercialDensity = built * rawCommercial / landUseTotal;
   out.industrialDensity = built * rawIndustrial / landUseTotal;
   out.civicDensity = built * rawCivic / landUseTotal;
-  out.parkDensity = urbanStrength * smoothstep(0.48, 0.84, greenSignal) * 0.72;
 
   return out;
 }
