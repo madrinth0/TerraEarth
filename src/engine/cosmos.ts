@@ -2918,9 +2918,15 @@ export function createProceduralPlanetarySurface(
     cx: number;
     cz: number;
     group: THREE.Group;
-    geo: THREE.PlaneGeometry;
+    geometries: THREE.BufferGeometry[];
   }
   const chunks = new Map<string, ProcPlanetChunk>();
+  const pendingChunks: Array<{ cx: number; cz: number; key: string; distanceSq: number }> = [];
+
+  const disposeChunk = (chunk: ProcPlanetChunk): void => {
+    group.remove(chunk.group);
+    for (const geometry of chunk.geometries) geometry.dispose();
+  };
 
   const buildChunk = (cx: number, cz: number): ProcPlanetChunk => {
     const cg = new THREE.Group();
@@ -2928,6 +2934,7 @@ export function createProceduralPlanetarySurface(
     const wz0 = cz * CHUNK_SIZE;
 
     const geo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, 28, 28);
+    const ownedGeometries: THREE.BufferGeometry[] = [geo];
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position as THREE.BufferAttribute;
     const uv = geo.attributes.uv as THREE.BufferAttribute;
@@ -3037,10 +3044,13 @@ export function createProceduralPlanetarySurface(
       const ay = sampleHeight(ax, az);
       if (!spec.hasWater || ay > spec.waterLevel + 2.5) {
         const monolithH = 26 + cRand() * 34;
-        const spire = new THREE.Mesh(new THREE.OctahedronGeometry(5.5, 0), alienObsidianMat);
+        const spireGeo = new THREE.OctahedronGeometry(5.5, 0);
+        const ringGeo = new THREE.TorusGeometry(8.2, 0.55, 8, 24);
+        ownedGeometries.push(spireGeo, ringGeo);
+        const spire = new THREE.Mesh(spireGeo, alienObsidianMat);
         spire.scale.set(0.85, monolithH / 10, 0.85);
         spire.position.set(ax, ay + monolithH * 0.45, az);
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(8.2, 0.55, 8, 24), alienGlowMat);
+        const ring = new THREE.Mesh(ringGeo, alienGlowMat);
         ring.rotation.x = Math.PI / 2;
         ring.position.set(ax, ay + monolithH * 0.58, az);
         cg.add(spire, ring);
@@ -3048,7 +3058,7 @@ export function createProceduralPlanetarySurface(
     }
 
     group.add(cg);
-    return { cx, cz, group: cg, geo };
+    return { cx, cz, group: cg, geometries: ownedGeometries };
   };
 
   let lastCx = Number.NaN;
@@ -3059,22 +3069,49 @@ export function createProceduralPlanetarySurface(
     if (pcx === lastCx && pcz === lastCz) return;
     lastCx = pcx;
     lastCz = pcz;
-    for (const [k, ch] of chunks.entries()) {
-      if (Math.abs(ch.cx - pcx) > EVICT_RADIUS || Math.abs(ch.cz - pcz) > EVICT_RADIUS) {
-        group.remove(ch.group);
-        ch.geo.dispose();
-        chunks.delete(k);
+    pendingChunks.length = 0;
+
+    for (const [key, chunk] of chunks.entries()) {
+      if (Math.abs(chunk.cx - pcx) > EVICT_RADIUS || Math.abs(chunk.cz - pcz) > EVICT_RADIUS) {
+        disposeChunk(chunk);
+        chunks.delete(key);
       }
     }
+
     for (let ox = -STREAM_RADIUS; ox <= STREAM_RADIUS; ox++) {
       for (let oz = -STREAM_RADIUS; oz <= STREAM_RADIUS; oz++) {
         const cx = pcx + ox;
         const cz = pcz + oz;
-        const k = `${cx},${cz}`;
-        if (!chunks.has(k)) chunks.set(k, buildChunk(cx, cz));
+        const key = `${cx},${cz}`;
+        if (!chunks.has(key)) {
+          pendingChunks.push({ cx, cz, key, distanceSq: ox * ox + oz * oz });
+        }
+      }
+    }
+    pendingChunks.sort((a, b) => a.distanceSq - b.distanceSq);
+
+    // Keep the player's exact landing chunk immediately available; surrounding
+    // terrain is uploaded incrementally so a planet transition cannot build a
+    // complete 7x7 terrain ring in one VR frame.
+    const centerKey = `${pcx},${pcz}`;
+    if (!chunks.has(centerKey)) {
+      chunks.set(centerKey, buildChunk(pcx, pcz));
+      const centerIndex = pendingChunks.findIndex((chunk) => chunk.key === centerKey);
+      if (centerIndex >= 0) pendingChunks.splice(centerIndex, 1);
+    }
+  };
+
+  const buildPendingChunks = (budget: number): void => {
+    let built = 0;
+    while (built < budget && pendingChunks.length > 0) {
+      const next = pendingChunks.shift()!;
+      if (!chunks.has(next.key)) {
+        chunks.set(next.key, buildChunk(next.cx, next.cz));
+        built++;
       }
     }
   };
+
   syncChunks(0, 0);
 
   // Animated Alien Sea / Lava Plane Shader!
@@ -3293,6 +3330,7 @@ export function createProceduralPlanetarySurface(
         skyStar.position.set(playerPos.x + 1400, 1250, playerPos.z - 1800);
         if (skyRing) skyRing.position.set(playerPos.x, -150, playerPos.z);
       }
+      buildPendingChunks(2);
       for (const u of alienUfos) {
         const ang = elapsed * u.speed + u.phase;
         const ux = 68 + Math.cos(ang) * u.radius;
@@ -3317,10 +3355,8 @@ export function createProceduralPlanetarySurface(
     },
     dispose: () => {
       createdTextures.forEach((t) => t.dispose());
-      for (const ch of chunks.values()) {
-        group.remove(ch.group);
-        ch.geo.dispose();
-      }
+      pendingChunks.length = 0;
+      for (const ch of chunks.values()) disposeChunk(ch);
       chunks.clear();
       propGeoA.dispose();
       propGeoB.dispose();
