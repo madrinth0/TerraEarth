@@ -1675,6 +1675,17 @@ export function createLivingCity(
   let moodColorDirty = false;
   let frameCounter = 0;
   const zeroMat = new THREE.Matrix4().makeScale(0.0001, 0.0001, 0.0001);
+  const vehicleSimulationTime = new Float32Array(carN);
+  const pedestrianSimulationTime = new Float32Array(pedN);
+
+  // Nearby agents retain responsive full-rate behaviour. Distant ambient agents
+  // use bounded accumulated time to reduce AI and collision work without freezing.
+  const ambientUpdateInterval = (distanceSq: number): number => {
+    if (distanceSq < 90 * 90) return 0;
+    if (distanceSq < 190 * 190) return 1 / 30;
+    if (distanceSq < 360 * 360) return 0.1;
+    return 0.2;
+  };
 
   const update = (
     elapsed: number,
@@ -1699,8 +1710,15 @@ export function createLivingCity(
     // 1. Surroundings-Aware, Bridge-Climbing & Parking Vehicle Kinematics
     for (let i = 0; i < carN; i++) {
       const v = vehicles[i];
+      const dx = playerLocalPos ? v.worldX - playerLocalPos.x : 0;
+      const dz = playerLocalPos ? v.worldZ - playerLocalPos.z : 0;
+      const interval = playerLocalPos && !crowdDriven ? ambientUpdateInterval(dx * dx + dz * dz) : 0;
+      vehicleSimulationTime[i] = Math.min(0.2, vehicleSimulationTime[i] + agentDt);
+      if (interval > 0 && vehicleSimulationTime[i] < interval) continue;
+      const agentDt = vehicleSimulationTime[i];
+      vehicleSimulationTime[i] = 0;
       v.braking = false;
-      if (v.parkCooldown > 0) v.parkCooldown -= safeDt;
+      if (v.parkCooldown > 0) v.parkCooldown -= agentDt;
 
       if (v.state === 'driving') {
         // Rush-hour traffic moves more cautiously; late-night streets recover some
@@ -1827,8 +1845,8 @@ export function createLivingCity(
         }
 
         v.braking = targetSpeed < v.currentSpeed - 1.5 || targetSpeed < 0.5;
-        v.currentSpeed = THREE.MathUtils.damp(v.currentSpeed, targetSpeed, 5.5, safeDt);
-        const nextPos = v.pos + v.currentSpeed * v.dir * safeDt;
+        v.currentSpeed = THREE.MathUtils.damp(v.currentSpeed, targetSpeed, 5.5, agentDt);
+        const nextPos = v.pos + v.currentSpeed * v.dir * agentDt;
         if (v.dir === 1 && nextPos > v.maxBound) {
           const wx = v.axis === 'x' ? v.minBound : v.laneCoord;
           const wz = v.axis === 'z' ? v.minBound : v.laneCoord;
@@ -1864,14 +1882,14 @@ export function createLivingCity(
           const elev = evaluateBridgeElevation(v.pos, v.bridgeProfile, v.baseY);
           v.yHeight = elev.y;
           const targetPitch = -Math.atan(elev.slope * v.dir);
-          v.pitch = THREE.MathUtils.damp(v.pitch, targetPitch, 11.0, safeDt);
+          v.pitch = THREE.MathUtils.damp(v.pitch, targetPitch, 11.0, agentDt);
         } else {
           v.yHeight = v.baseY;
           v.pitch = 0;
         }
       } else if (v.state === 'turning-in') {
         const sp = parkingSpots[v.parkSpotIdx];
-        const nextT = v.maneuverT + safeDt / v.maneuverDur;
+        const nextT = v.maneuverT + agentDt / v.maneuverDur;
         const sample = sampleParkingManeuver(v, sp, nextT, false);
         if (nextT > 0.85 || isVehiclePosClear(i, sample.x, sample.y, sample.z, 3.8)) {
           v.maneuverT = nextT;
@@ -1916,7 +1934,7 @@ export function createLivingCity(
       } else if (v.state === 'parked') {
         v.currentSpeed = 0;
         v.pitch = 0;
-        v.parkTimer -= safeDt;
+        v.parkTimer -= agentDt;
 
         // When ready to leave, summon a nearby ground pedestrian to walk over, get into the car, and drive away!
         const sp = parkingSpots[v.parkSpotIdx];
@@ -1974,7 +1992,7 @@ export function createLivingCity(
         }
       } else if (v.state === 'pulling-out') {
         const sp = parkingSpots[v.parkSpotIdx];
-        const nextT = v.maneuverT + safeDt / v.maneuverDur;
+        const nextT = v.maneuverT + agentDt / v.maneuverDur;
         const sample = sampleParkingManeuver(v, sp, nextT, true);
         if (nextT < 0.16 || isVehiclePosClear(i, sample.x, sample.y, sample.z, 3.8)) {
           v.maneuverT = nextT;
@@ -2131,7 +2149,14 @@ export function createLivingCity(
 
     for (let i = 0; i < pedN; i++) {
       const p = pedestrians[i];
-      if (p.bumpCooldown > 0) p.bumpCooldown -= safeDt;
+      const dx = playerLocalPos ? p.x - playerLocalPos.x : 0;
+      const dz = playerLocalPos ? p.z - playerLocalPos.z : 0;
+      const interval = playerLocalPos && !crowdDriven ? ambientUpdateInterval(dx * dx + dz * dz) : 0;
+      pedestrianSimulationTime[i] = Math.min(0.2, pedestrianSimulationTime[i] + agentDt);
+      if (interval > 0 && pedestrianSimulationTime[i] < interval) continue;
+      const agentDt = pedestrianSimulationTime[i];
+      pedestrianSimulationTime[i] = 0;
+      if (p.bumpCooldown > 0) p.bumpCooldown -= agentDt;
 
       if (p.mode === 'in-car') {
         continue;
@@ -2140,12 +2165,12 @@ export function createLivingCity(
       // If the player is actively talking to this NPC, halt smoothly and face the player!
       if (conversingNpcIdx === i) {
         const targetYaw = Math.atan2(conversingPlayerX - p.x, conversingPlayerZ - p.z);
-        p.yaw = lerpAngle(p.yaw, targetYaw, Math.min(1, safeDt * 7.5));
+        p.yaw = lerpAngle(p.yaw, targetYaw, Math.min(1, agentDt * 7.5));
         continue;
       }
 
       if (p.mode === 'angry-bump') {
-        p.bumpTimer -= safeDt;
+        p.bumpTimer -= agentDt;
         if (p.bumpPartnerIdx >= 0 && p.bumpPartnerIdx < pedN) {
           const other = pedestrians[p.bumpPartnerIdx];
           p.yaw = Math.atan2(other.x - p.x, other.z - p.z);
@@ -2196,11 +2221,11 @@ export function createLivingCity(
             }
             continue;
           } else {
-            const step = Math.min(dist, 2.25 * safeDt);
+            const step = Math.min(dist, 2.25 * agentDt);
             p.x += (dx / dist) * step;
             p.z += (dz / dist) * step;
             p.yaw = Math.atan2(dx, dz);
-            steerAroundObstacles(p, safeDt);
+            steerAroundObstacles(p, agentDt);
           }
         }
       } else if (p.mode === 'walking-to-building') {
@@ -2222,15 +2247,15 @@ export function createLivingCity(
             p.y = entrance.y ?? p.y;
             p.yaw = Math.atan2(inwardX, inwardZ);
           } else {
-            const step = Math.min(dist, 2.15 * safeDt);
+            const step = Math.min(dist, 2.15 * agentDt);
             p.x += (dx / Math.max(0.001, dist)) * step;
             p.z += (dz / Math.max(0.001, dist)) * step;
             p.yaw = Math.atan2(dx, dz);
-            steerAroundObstacles(p, safeDt);
+            steerAroundObstacles(p, agentDt);
           }
         }
       } else if (p.mode === 'inside-building') {
-        p.bumpTimer -= safeDt;
+        p.bumpTimer -= agentDt;
         const entrance = p.buildingTargetIdx >= 0 ? buildingEntrances[p.buildingTargetIdx] : null;
         if (entrance) {
           const inwardX = -Math.sin(entrance.yaw ?? 0);
@@ -2286,14 +2311,14 @@ export function createLivingCity(
             p.buildingTargetIdx = -1;
             p.buildingCooldown = 35 + (p.phase % 1) * 30;
           } else {
-            const step = Math.min(dist, 2.15 * safeDt);
+            const step = Math.min(dist, 2.15 * agentDt);
             p.x += (dx / Math.max(0.001, dist)) * step;
             p.z += (dz / Math.max(0.001, dist)) * step;
             p.yaw = Math.atan2(dx, dz);
           }
         }
       } else if (p.mode === 'walk') {
-        p.buildingCooldown = Math.max(0, p.buildingCooldown - safeDt);
+        p.buildingCooldown = Math.max(0, p.buildingCooldown - agentDt);
         if (!crowdDriven && buildingEntrances.length > 0 && p.buildingCooldown <= 0 && p.archetype === 'business' && p.targetCarIdx === -1 && p.mood !== 'angry') {
           let target = -1;
           let bestDistanceSq = 34 * 34;
@@ -2330,12 +2355,12 @@ export function createLivingCity(
             const schedulePace = p.archetype === 'business'
               ? 0.88 + citySchedule.commute * 0.24
               : 0.78 + citySchedule.leisure * 0.22 + citySchedule.nightlife * 0.08;
-            p.pos += p.speed * schedulePace * p.dir * safeDt;
+            p.pos += p.speed * schedulePace * p.dir * agentDt;
             if (p.dir === 1 && p.pos > p.maxBound) p.dir = -1;
             if (p.dir === -1 && p.pos < p.minBound) p.dir = 1;
           }
           const meanderTarget = p.archetype === 'leisure' ? Math.sin(elapsed * 0.6 + p.phase) * 0.45 : 0;
-          p.lateralOffset = THREE.MathUtils.damp(p.lateralOffset, meanderTarget, 1.8, safeDt);
+          p.lateralOffset = THREE.MathUtils.damp(p.lateralOffset, meanderTarget, 1.8, agentDt);
           p.x = p.axis === 'x' ? p.pos : p.sidewalkCoord + p.lateralOffset;
           p.z = p.axis === 'z' ? p.pos : p.sidewalkCoord + p.lateralOffset;
           p.yaw =
@@ -2346,7 +2371,7 @@ export function createLivingCity(
               : p.dir === 1
                 ? Math.PI / 2
                 : -Math.PI / 2;
-          steerAroundObstacles(p, safeDt);
+          steerAroundObstacles(p, agentDt);
         }
       } else {
         p.x = p.fixedX;
