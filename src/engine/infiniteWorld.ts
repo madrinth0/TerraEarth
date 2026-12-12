@@ -1813,7 +1813,10 @@ export function createInfiniteWorld(
         // Distant chunks keep their silhouettes but use fewer instances. When the
         // player approaches, the streamer rebuilds them at full detail on the next
         // chunk-window shift rather than paying close-range costs across the horizon.
-        const treeTarget = Math.max(12, Math.round(baseTreeTarget * detailScale));
+        const vegetationScale = chunkRegion.nearestDestinationId
+          ? Math.max(0.35, chunkRegion.vegetationDensity)
+          : 1;
+        const treeTarget = Math.max(12, Math.round(baseTreeTarget * detailScale * vegetationScale));
 
         // Generate 4–7 dense grove/jungle cluster centers inside the chunk so trees form realistic natural forests!
         const groveCount = biome === 'rainforest' || biome === 'redwood-forest' || biome === 'cloud-forest' || biome === 'mangrove' ? 7 : biome === 'forest' || biome === 'cherry-blossom' || biome === 'wetlands' ? 5 : 4;
@@ -3004,7 +3007,7 @@ export function createInfiniteWorld(
                 benchList.push({ x: lx - 1.6, y: ly + 0.08, z: rz + 4.5, rotY: Math.PI * 0.5 });
               }
               // Curbside parked cars seated cleanly ON the outer road shoulder parallel to the road tangent!
-              if (rand() < (isMega ? 0.58 : 0.38)) {
+              if (rand() < (0.18 + chunkRegion.populationDensity * 0.4)) {
                 const pz = rz + 12;
                 const pCenterX = wx0 + getGlobalCorridorOffset(pz, cx);
                 const pNextX = wx0 + getGlobalCorridorOffset(pz + 5, cx);
@@ -3023,7 +3026,7 @@ export function createInfiniteWorld(
                 }
               }
               // Sidewalk pedestrians strolling cleanly outside the curb
-              const pCountHere = isMega ? 2 : 1;
+              const pCountHere = Math.max(1, Math.round((isMega ? 2 : 1) * (0.55 + chunkRegion.populationDensity * 0.45)));
               for (let k = 0; k < pCountHere; k++) {
                 const ppx = lx + side * (1.6 + rand() * 1.4);
                 const ppz = rz + (rand() - 0.5) * 18;
@@ -3051,7 +3054,7 @@ export function createInfiniteWorld(
             const lzy = Math.max(sampleInfiniteGroundHeight(rx, lz), xDeckY - 0.1);
             if (lzy > 1.4 && (!venueClear || Math.hypot(rx - venueClear.x, lz - venueClear.z) > venueClear.r)) {
               lampList.push({ x: rx, y: lzy + 0.06, z: lz, rotY: side === 1 ? -Math.PI * 0.5 : Math.PI * 0.5 });
-              if (rand() < (isMega ? 0.52 : 0.34)) {
+              if (rand() < (0.16 + chunkRegion.populationDensity * 0.36)) {
                 const px = rx + 12;
                 const pCenterZ = wz0 + getGlobalCorridorOffset(px, cz);
                 const pNextZ = wz0 + getGlobalCorridorOffset(px + 5, cz);
