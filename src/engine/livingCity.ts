@@ -1713,7 +1713,7 @@ export function createLivingCity(
       const dx = playerLocalPos ? v.worldX - playerLocalPos.x : 0;
       const dz = playerLocalPos ? v.worldZ - playerLocalPos.z : 0;
       const interval = playerLocalPos && !crowdDriven ? ambientUpdateInterval(dx * dx + dz * dz) : 0;
-      vehicleSimulationTime[i] = Math.min(0.2, vehicleSimulationTime[i] + agentDt);
+      vehicleSimulationTime[i] = Math.min(0.2, vehicleSimulationTime[i] + safeDt);
       if (interval > 0 && vehicleSimulationTime[i] < interval) continue;
       const agentDt = vehicleSimulationTime[i];
       vehicleSimulationTime[i] = 0;
@@ -2152,7 +2152,7 @@ export function createLivingCity(
       const dx = playerLocalPos ? p.x - playerLocalPos.x : 0;
       const dz = playerLocalPos ? p.z - playerLocalPos.z : 0;
       const interval = playerLocalPos && !crowdDriven ? ambientUpdateInterval(dx * dx + dz * dz) : 0;
-      pedestrianSimulationTime[i] = Math.min(0.2, pedestrianSimulationTime[i] + agentDt);
+      pedestrianSimulationTime[i] = Math.min(0.2, pedestrianSimulationTime[i] + safeDt);
       if (interval > 0 && pedestrianSimulationTime[i] < interval) continue;
       const agentDt = pedestrianSimulationTime[i];
       pedestrianSimulationTime[i] = 0;

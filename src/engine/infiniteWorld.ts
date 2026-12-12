@@ -305,29 +305,33 @@ export function getInfiniteBiomeName(biome: InfiniteBiomeKind): string {
  * Classifies any (worldX, worldZ) across the infinite continuous Earth into 18 rich biomes!
  */
 export function sampleInfiniteBiome(worldX: number, worldZ: number): InfiniteBiomeKind {
-  if (Math.hypot(worldX - CANYON_ORIGIN[0], worldZ - CANYON_ORIGIN[1]) < 2350) return 'canyon';
-  if (Math.hypot(worldX - GIZA_ORIGIN[0], worldZ - GIZA_ORIGIN[1]) < 2150) return 'desert';
+  // Landmark biome edges use a low-frequency warped distance field rather than
+  // perfect circles. The warp is world-anchored, so chunk load order cannot change it.
+  const biomeEdgeWarp = (valueNoise2D(worldX * 0.00115 + 63.7, worldZ * 0.00115 - 28.4) - 0.5) * 260;
+  const organicDistance = (dx: number, dz: number) => Math.hypot(dx, dz) + biomeEdgeWarp;
+  if (organicDistance(worldX - CANYON_ORIGIN[0], worldZ - CANYON_ORIGIN[1]) < 2350) return 'canyon';
+  if (organicDistance(worldX - GIZA_ORIGIN[0], worldZ - GIZA_ORIGIN[1]) < 2150) return 'desert';
 
   const urbanRegion = sampleUrbanRegion(worldX, worldZ, urbanRegionScratch);
-  const dDubai = Math.hypot(worldX - DUBAI_ORIGIN[0], worldZ - DUBAI_ORIGIN[1]);
+  const dDubai = organicDistance(worldX - DUBAI_ORIGIN[0], worldZ - DUBAI_ORIGIN[1]);
   if (dDubai < 2100 && urbanRegion.urbanDensity <= 0.075) return 'desert';
-  const dRio = Math.hypot(worldX - RIO_ORIGIN[0], worldZ - RIO_ORIGIN[1]);
+  const dRio = organicDistance(worldX - RIO_ORIGIN[0], worldZ - RIO_ORIGIN[1]);
   if (dRio < 2200 && urbanRegion.urbanDensity <= 0.075) return 'rainforest';
 
-  const dAlps = Math.hypot(worldX - ALPS_ORIGIN[0], worldZ - ALPS_ORIGIN[1]);
+  const dAlps = organicDistance(worldX - ALPS_ORIGIN[0], worldZ - ALPS_ORIGIN[1]);
   if (dAlps < 1950) return 'mountains';
   if (dAlps < 2550) return 'alpine-meadow';
-  if (Math.hypot(worldX - WALL_ORIGIN[0], worldZ - WALL_ORIGIN[1]) < 2200) return 'mountains';
-  const dReykjavik = Math.hypot(worldX - REYKJAVIK_ORIGIN[0], worldZ - REYKJAVIK_ORIGIN[1]);
+  if (organicDistance(worldX - WALL_ORIGIN[0], worldZ - WALL_ORIGIN[1]) < 2200) return 'mountains';
+  const dReykjavik = organicDistance(worldX - REYKJAVIK_ORIGIN[0], worldZ - REYKJAVIK_ORIGIN[1]);
   if (dReykjavik < 2250 && urbanRegion.urbanDensity <= 0.075) {
     return worldX > REYKJAVIK_ORIGIN[0] ? 'volcanic' : 'tundra';
   }
-  const dTokyo = Math.hypot(worldX - TOKYO_ORIGIN[0], worldZ - TOKYO_ORIGIN[1]);
+  const dTokyo = organicDistance(worldX - TOKYO_ORIGIN[0], worldZ - TOKYO_ORIGIN[1]);
   if (dTokyo >= 1640 && dTokyo < 2450) return 'cherry-blossom';
-  const dSf = Math.hypot(worldX - SF_ORIGIN[0], worldZ - SF_ORIGIN[1]);
+  const dSf = organicDistance(worldX - SF_ORIGIN[0], worldZ - SF_ORIGIN[1]);
   if (dSf >= 1640 && dSf < 2450) return 'redwood-forest';
-  const dRome = Math.hypot(worldX - ROME_ORIGIN[0], worldZ - ROME_ORIGIN[1]);
-  const dAthens = Math.hypot(worldX - ATHENS_ORIGIN[0], worldZ - ATHENS_ORIGIN[1]);
+  const dRome = organicDistance(worldX - ROME_ORIGIN[0], worldZ - ROME_ORIGIN[1]);
+  const dAthens = organicDistance(worldX - ATHENS_ORIGIN[0], worldZ - ATHENS_ORIGIN[1]);
   if ((dRome >= 1640 && dRome < 2450) || (dAthens >= 1640 && dAthens < 2450)) return 'mediterranean';
 
   if (urbanRegion.urbanDensity > 0.35) return 'megacity';
@@ -794,11 +798,17 @@ export function createInfiniteWorld(
   // Smoothly passes through zero at major highway intersections (every 2*CHUNK_SIZE) so N-S & E-W corridors intersect cleanly!
   const getGlobalCorridorOffset = (worldAlong: number, corridorIdx: number): number => {
     const phase = (worldAlong / (CHUNK_SIZE * 2)) * Math.PI;
-    const junctionFade = Math.sin(phase); // 0 at every major highway crossing (multiples of 640m)
-    const sweep =
-      Math.sin(worldAlong * 0.0024 + corridorIdx * 1.37) * 34.0 +
-      Math.sin(worldAlong * 0.0068 - corridorIdx * 2.13) * 14.0;
-    return sweep * junctionFade;
+    const junctionFade = Math.sin(phase); // Preserve exact shared junction coordinates across chunks.
+    const broadSweep =
+      Math.sin(worldAlong * 0.0024 + corridorIdx * 1.37) * 28.0 +
+      Math.sin(worldAlong * 0.0068 - corridorIdx * 2.13) * 11.5;
+    // Non-periodic, world-anchored meander breaks the visible repeating S-curve
+    // pattern while retaining a smooth derivative and deterministic chunk joins.
+    const regionalMeander =
+      (valueNoise2D(worldAlong * 0.00105 + corridorIdx * 0.173, corridorIdx * 0.31 + 41.7) - 0.5) * 34;
+    const localBend =
+      (valueNoise2D(worldAlong * 0.0037 - corridorIdx * 0.29, corridorIdx * 0.67 - 13.2) - 0.5) * 9;
+    return (broadSweep + regionalMeander + localBend) * junctionFade;
   };
 
   // Gentle realistic rolling road bumps & dips along country/mountain corridors; crisp flush grade for urban streets
