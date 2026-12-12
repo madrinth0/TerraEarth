@@ -631,7 +631,16 @@ function buildChoices(state: NpcDialogueRuntimeState): NpcDialogueChoice[] {
       tone: 'friendly',
     });
   }
-  if (!state.askedTopics.has('vibe') && choices.length < 3) {
+  if (!state.askedTopics.has('directions')) {
+    choices.push({ id: 'directions', label: 'Could you point me toward somewhere interesting?', tone: 'curious' });
+  }
+  if (!state.askedTopics.has('photo')) {
+    choices.push({ id: 'photo', label: 'Would you mind helping me frame a photo?', tone: 'friendly' });
+  }
+  if (!state.askedTopics.has('weather')) {
+    choices.push({ id: 'weather', label: 'What’s the weather usually like around here?', tone: 'curious' });
+  }
+  if (!state.askedTopics.has('vibe')) {
     choices.push({ id: 'vibe', label: 'This neighborhood feels awesome today.', tone: 'friendly' });
   }
 
@@ -728,6 +737,19 @@ export function advanceNpcDialogue(
       moodChange = 'calm';
     }
     reply = `Being a ${runtime.persona.occupation.toLowerCase()} keeps every day unpredictable. ${runtime.persona.dailyNote} ${describeWeatherReaction(runtime.context.weatherLabel)}`;
+  } else if (choiceId === 'directions') {
+    runtime.askedTopics.add('directions');
+    runtime.mood = 'chatting';
+    moodChange = 'chatting';
+    reply = `Head toward ${runtime.persona.favoriteSpot}. I’d take the quieter side street if you want a better view without the crowds. You can’t really miss it from this part of ${runtime.context.cityLabel}.`;
+  } else if (choiceId === 'photo') {
+    runtime.askedTopics.add('photo');
+    runtime.mood = 'interacting';
+    moodChange = 'interacting';
+    reply = `Sure! Stand a little to your left so the skyline sits behind you. The light is coming from a good angle right now. There, that should make a nice shot.`;
+  } else if (choiceId === 'weather') {
+    runtime.askedTopics.add('weather');
+    reply = `${describeWeatherReaction(runtime.context.weatherLabel)} ${describeTimeReaction(runtime.context.timeOfDay)} The weather can change quickly, so keep an eye on the sky.`;
   } else if (choiceId === 'vibe') {
     runtime.askedTopics.add('vibe');
     runtime.mood = 'chatting';
