@@ -1119,8 +1119,10 @@ export function createInfiniteWorld(
       for (const endpoint of endpoints) {
         const startX = origin[0] + endpoint.x;
         const startZ = origin[1] + endpoint.z;
-        const startRadius = Math.hypot(startX - origin[0], startZ - origin[1]);
-        if (startRadius < 820 || startRadius > 1420) continue;
+        const startRegion = sampleUrbanRegion(startX, startZ, urbanRegionScratch);
+        // Only join outward-facing district roads. The shared density field replaces
+        // the old fixed-radius endpoint gate and remains consistent with chunk zoning.
+        if (startRegion.roadDensity < 0.42 || startRegion.coreDensity > 0.96) continue;
         const endpointKey = `${Math.round(startX / 5)},${Math.round(startZ / 5)}`;
         if (seenEndpoints.has(endpointKey)) continue;
         seenEndpoints.add(endpointKey);
@@ -1132,8 +1134,10 @@ export function createInfiniteWorld(
         for (let offset = -4; offset <= 4; offset += 2) {
           const xCorridor = baseX + offset;
           const xRoad = xCorridor * CHUNK_SIZE + getGlobalCorridorOffset(startZ, xCorridor);
-          const xTargetRadius = Math.hypot(xRoad - origin[0], startZ - origin[1]);
-          if (xTargetRadius > HERO_CITY_CORE_RADIUS + 55 && xTargetRadius < HERO_CITY_CORE_RADIUS + 1050) {
+          const xRegion = sampleUrbanRegion(xRoad, startZ, urbanRegionScratch);
+          if (xRegion.roadDensity >= 0.42 || xRegion.roadDensity < 0.035) {
+            // This corridor is still inside the city or has already left its regional fringe.
+          } else {
             const dx = xRoad - startX;
             const dz = 0;
             const d2 = dx * dx + dz * dz;
@@ -1145,8 +1149,10 @@ export function createInfiniteWorld(
 
           const zCorridor = baseZ + offset;
           const zRoad = zCorridor * CHUNK_SIZE + getGlobalCorridorOffset(startX, zCorridor);
-          const zTargetRadius = Math.hypot(startX - origin[0], zRoad - origin[1]);
-          if (zTargetRadius > HERO_CITY_CORE_RADIUS + 55 && zTargetRadius < HERO_CITY_CORE_RADIUS + 1050) {
+          const zRegion = sampleUrbanRegion(startX, zRoad, urbanRegionScratch);
+          if (zRegion.roadDensity >= 0.42 || zRegion.roadDensity < 0.035) {
+            // Keep the connector target within the continuous urban-to-rural road belt.
+          } else {
             const dx = 0;
             const dz = zRoad - startZ;
             const d2 = dx * dx + dz * dz;
