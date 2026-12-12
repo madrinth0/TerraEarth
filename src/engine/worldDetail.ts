@@ -175,6 +175,7 @@ export function createWorldDetailKit() {
     x: number; z: number; seed: number; biome: string; size: number;
     sampleHeight: (x: number, z: number) => number;
     isClear?: (x: number, z: number) => boolean;
+    vegetationDensity?: number;
   }): void {
     const natural = /forest|meadow|savanna|rainforest|tundra|mountain|canyon|badlands|mediterranean|cherry|redwood|farmland|suburbs|wetlands|mangrove|steppe|fjord/.test(opts.biome);
     const desert = /desert|volcanic|canyon|badlands|salt-flat|steppe/.test(opts.biome);
@@ -186,10 +187,15 @@ export function createWorldDetailKit() {
       t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
-    const grassCount = natural ? 48 : 0;
-    const pebbleCount = natural ? 32 : 22;
-    const flowerCount = natural && !desert ? 16 : 0;
-    const leafCount = /forest|wood|cherry|mediterranean/.test(opts.biome) ? 28 : 0;
+    const vegetationDensity = THREE.MathUtils.clamp(opts.vegetationDensity ?? 1, 0, 1);
+    const grassCount = natural ? Math.round(48 * vegetationDensity) : 0;
+    const pebbleCount = natural
+      ? Math.round(32 * (0.3 + vegetationDensity * 0.7))
+      : 22;
+    const flowerCount = natural && !desert ? Math.round(16 * vegetationDensity) : 0;
+    const leafCount = /forest|wood|cherry|mediterranean/.test(opts.biome)
+      ? Math.round(28 * vegetationDensity)
+      : 0;
     const grass = grassCount ? new THREE.InstancedMesh(bladeGeo, grassMat, grassCount) : null;
     const pebbles = new THREE.InstancedMesh(pebbleGeo, pebbleMat, pebbleCount);
     const flowers = flowerCount ? new THREE.InstancedMesh(flowerGeo, flowerMat, flowerCount) : null;
