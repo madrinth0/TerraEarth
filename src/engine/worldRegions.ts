@@ -8,6 +8,8 @@ import type { DestinationId } from '../types';
  * callers blend roads, buildings, terrain and vegetation instead of switching entire
  * subsystems at a single radius.
  */
+export const CITY_TEMPLATE_RADIUS = 1200;
+
 export interface UrbanRegionSample {
   nearestDestinationId: DestinationId | null;
   distance: number;
