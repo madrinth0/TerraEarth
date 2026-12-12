@@ -11,7 +11,7 @@ import {
   createStrutBetween,
   evaluateBridgeElevation,
 } from './architecture';
-import { getGizaDesertHeightAt, getGrandCanyonHeightAt, getGreatWallHeightAt, sampleInfiniteGroundHeight } from './infiniteWorld';
+import { getGizaDesertHeightAt, getGrandCanyonHeightAt, getGreatWallHeightAt, HERO_CITY_CORE_RADIUS, INFINITE_WORLD_CHUNK_SIZE, sampleInfiniteGroundHeight } from './infiniteWorld';
 import type { StreetPortal } from './interiors';
 import {
   clipRoadSpecsOutsideParks,
@@ -101,7 +101,85 @@ export interface HeroCityHandle {
 
 let activeBuildingCollector: BuildingFootprintMeta[] | null = null;
 let activeObstacleCollector: ObstacleRect[] | null = null;
+
 let activeUrbanWorldOrigin: [number, number] | null = null;
+
+/**
+ * Builds the exact terrain tiles owned by a hero district. Their boundaries use
+ * the same chunk size and ownership test as the streamed world, and every vertex
+ * samples the shared world heightfield. The outer 100m eases into that heightfield
+ * so the authored city no longer sits on a separate flat square island.
+ */
+function createCityOwnedTerrainGeometry(
+  worldOrigin: [number, number],
+  riverChannel?: { axis: 'x' | 'z'; center: number; halfWidth: number }
+): THREE.BufferGeometry {
+  const size = INFINITE_WORLD_CHUNK_SIZE;
+  const half = size * 0.5;
+  const segments = 14;
+  const patchGeometries: THREE.BufferGeometry[] = [];
+  const minCx = Math.floor((worldOrigin[0] - HERO_CITY_CORE_RADIUS - half) / size);
+  const maxCx = Math.ceil((worldOrigin[0] + HERO_CITY_CORE_RADIUS + half) / size);
+  const minCz = Math.floor((worldOrigin[1] - HERO_CITY_CORE_RADIUS - half) / size);
+  const maxCz = Math.ceil((worldOrigin[1] + HERO_CITY_CORE_RADIUS + half) / size);
+
+  for (let cx = minCx; cx <= maxCx; cx++) {
+    for (let cz = minCz; cz <= maxCz; cz++) {
+      const centerX = (cx + 0.5) * size;
+      const centerZ = (cz + 0.5) * size;
+      const nearestX = Math.max(0, Math.abs(centerX - worldOrigin[0]) - half);
+      const nearestZ = Math.max(0, Math.abs(centerZ - worldOrigin[1]) - half);
+      if (nearestX * nearestX + nearestZ * nearestZ >= HERO_CITY_CORE_RADIUS * HERO_CITY_CORE_RADIUS) continue;
+
+      const positions: number[] = [];
+      const uvs: number[] = [];
+      const indices: number[] = [];
+      for (let z = 0; z <= segments; z++) {
+        for (let x = 0; x <= segments; x++) {
+          const worldX = cx * size + (x / segments) * size;
+          const worldZ = cz * size + (z / segments) * size;
+          const localX = worldX - worldOrigin[0];
+          const localZ = worldZ - worldOrigin[1];
+          const distance = Math.hypot(localX, localZ);
+          const terrainBlend = THREE.MathUtils.smoothstep(distance, HERO_CITY_CORE_RADIUS - 100, HERO_CITY_CORE_RADIUS);
+          const sampledHeight = sampleInfiniteGroundHeight(worldX, worldZ);
+          const y = THREE.MathUtils.lerp(0, sampledHeight, terrainBlend);
+          positions.push(localX, y, localZ);
+          uvs.push(worldX / 24, worldZ / 24);
+        }
+      }
+
+      for (let z = 0; z < segments; z++) {
+        for (let x = 0; x < segments; x++) {
+          const cellX = cx * size + ((x + 0.5) / segments) * size - worldOrigin[0];
+          const cellZ = cz * size + ((z + 0.5) / segments) * size - worldOrigin[1];
+          if (riverChannel) {
+            const crossAxis = riverChannel.axis === 'z' ? cellX : cellZ;
+            if (Math.abs(crossAxis - riverChannel.center) < riverChannel.halfWidth + 4) continue;
+          }
+          const a = z * (segments + 1) + x;
+          const b = a + 1;
+          const c = a + segments + 1;
+          const d = c + 1;
+          indices.push(a, c, b, b, c, d);
+        }
+      }
+
+      if (indices.length === 0) continue;
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geometry.setIndex(indices);
+      patchGeometries.push(geometry);
+    }
+  }
+
+  if (patchGeometries.length === 0) return new THREE.BufferGeometry();
+  const merged = safeMergeGeometries(patchGeometries);
+  merged.computeBoundingBox();
+  merged.computeBoundingSphere();
+  return merged;
+}
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -2245,68 +2323,23 @@ function populateExpandedUrbanDistrict(
   const regionScratch = createUrbanRegionSample();
   const clippedRoads = clipRoadSpecsOutsideParks(config.roads, config.parkZones);
 
-  // Layer 0: Urban base slab top at y = -0.02m (height 7.0, center -3.52) with positive polygonOffset so outer terrain chunks never Z-fight
+  // Layer 0: terrain tiles are generated for exactly the chunk squares owned by
+  // this authored district. They sample the same continuous heightfield as streamed
+  // chunks, so the city is no longer a flat 2.7km square island.
   const landMat = makeUrbanMat('#2b313a', uniforms, { roughness: 0.9, metalness: 0.04, style: 0.0, facadeWindows: false });
   landMat.polygonOffset = true;
   landMat.polygonOffsetFactor = 1;
   landMat.polygonOffsetUnits = 1;
+  if (activeUrbanWorldOrigin) {
+    const groundGeometry = createCityOwnedTerrainGeometry(activeUrbanWorldOrigin, config.riverChannel);
+    const groundMesh = new THREE.Mesh(groundGeometry, landMat);
+    groundMesh.name = 'UnifiedCityTerrainTiles';
+    groundMesh.receiveShadow = true;
+    parent.add(groundMesh);
+  }
 
-  if (config.riverChannel && activeUrbanWorldOrigin) {
-    const ch = config.riverChannel;
-    const foundation = new THREE.Mesh(
-      createCityTerrainFoundation(activeUrbanWorldOrigin, CITY_TEMPLATE_RADIUS, ch),
-      landMat
-    );
-    foundation.receiveShadow = true;
-    parent.add(foundation);
-
-    const waterWidth = Math.max(4, ch.halfWidth * 2 - 4);
-    const waterLength = CITY_TEMPLATE_RADIUS * 2;
-    const waterGeometry = ch.axis === 'z'
-      ? new THREE.PlaneGeometry(waterWidth, waterLength, 32, 64)
-      : new THREE.PlaneGeometry(waterLength, waterWidth, 64, 32);
-    waterGeometry.rotateX(-Math.PI / 2);
-    const waterMaterial = new THREE.MeshPhysicalMaterial({
-      color: '#286b83',
-      roughness: 0.18,
-      metalness: 0.18,
-      clearcoat: 0.92,
-      clearcoatRoughness: 0.12,
-    });
-    const water = new THREE.Mesh(waterGeometry, waterMaterial);
-    water.name = 'SharedWorldCityRiverSurface';
-    water.position.set(ch.axis === 'z' ? ch.center : 0, -1.8, ch.axis === 'z' ? 0 : ch.center);
-    water.receiveShadow = true;
-    parent.add(water);
-    addWaterfrontSeawalls(parent, textures, ch);
-  } else if (config.riverChannel) {
-    const ch = config.riverChannel;
-    const bankSpan = 1650;
-    const crossSpan = 2720;
-    for (const side of [-1, 1]) {
-      const bank = new THREE.Mesh(
-        ch.axis === 'z'
-          ? new THREE.BoxGeometry(bankSpan, 7, crossSpan, 14, 1, 24)
-          : new THREE.BoxGeometry(crossSpan, 7, bankSpan, 24, 1, 14),
-        landMat
-      );
-      if (ch.axis === 'z') {
-        bank.position.set(ch.center + side * (ch.halfWidth + bankSpan * 0.5), -3.52, 0);
-      } else {
-        bank.position.set(0, -3.52, ch.center + side * (bankSpan * 0.5 + ch.halfWidth));
-      }
-      bank.receiveShadow = true;
-      parent.add(bank);
-    }
-    addWaterfrontSeawalls(parent, textures, ch);
-  } else {
-    const foundationGeometry = activeUrbanWorldOrigin
-      ? createCityTerrainFoundation(activeUrbanWorldOrigin, CITY_TEMPLATE_RADIUS)
-      : new THREE.BoxGeometry(2720, 7, 2720, 24, 1, 24);
-    const island = new THREE.Mesh(foundationGeometry, landMat);
-    if (!activeUrbanWorldOrigin) island.position.y = -3.52;
-    island.receiveShadow = true;
-    parent.add(island);
+  if (config.riverChannel) {
+    addWaterfrontSeawalls(parent, textures, config.riverChannel);
   }
 
   // Render Park-Clipped Asphalt Roads with Clean Intersections + Sidewalks + Alleyways + Dirt Marks + Litter
