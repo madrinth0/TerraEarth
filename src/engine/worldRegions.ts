@@ -25,11 +25,8 @@ export interface UrbanRegionSample {
 const NON_URBAN_DESTINATIONS = new Set<DestinationId>([
   'grand-canyon',
   'giza',
-  'dubai',
-  'rio',
   'swiss-alps',
   'great-wall',
-  'reykjavik',
 ]);
 
 const CORE_START = 980;
