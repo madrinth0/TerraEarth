@@ -1105,7 +1105,6 @@ export function createInfiniteWorld(
     if (!origin || roads.length === 0) return;
 
     const seenEndpoints = new Set<string>();
-    const roadWidth = 8.8;
     for (const road of roads) {
       const endpoints: Array<{ x: number; z: number; outX: number; outZ: number }> = road.axis === 'x'
         ? [
@@ -1192,10 +1191,14 @@ export function createInfiniteWorld(
           const tangent = curve.getTangent(i / (points.length - 1)).normalize();
           const perpX = -tangent.z;
           const perpZ = tangent.x;
-          const leftX = point.x + perpX * roadWidth * 0.5;
-          const leftZ = point.z + perpZ * roadWidth * 0.5;
-          const rightX = point.x - perpX * roadWidth * 0.5;
-          const rightZ = point.z - perpZ * roadWidth * 0.5;
+          // Urban connectors gradually narrow into rural roads instead of
+          // keeping an oversized city-street width all the way to the highway.
+          const pointRegion = sampleUrbanRegion(point.x, point.z, urbanRegionScratch);
+          const localRoadWidth = THREE.MathUtils.lerp(5.8, 9.2, pointRegion.roadDensity);
+          const leftX = point.x + perpX * localRoadWidth * 0.5;
+          const leftZ = point.z + perpZ * localRoadWidth * 0.5;
+          const rightX = point.x - perpX * localRoadWidth * 0.5;
+          const rightZ = point.z - perpZ * localRoadWidth * 0.5;
           const leftY = sampleInfiniteGroundHeight(leftX, leftZ) + 0.38;
           const rightY = sampleInfiniteGroundHeight(rightX, rightZ) + 0.38;
           positions.push(leftX, leftY, leftZ, rightX, rightY, rightZ);
