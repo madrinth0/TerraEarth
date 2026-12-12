@@ -1658,16 +1658,16 @@ export class GodModeEffectsSystem {
     }
 
     if (groundY !== undefined) {
-      const decalCount = isMax ? 3 : 1;
+      // Layered, irregular surface splashes make impacts read clearly at a distance
+      // without adding unbounded meshes: every mark reuses the fixed instanced decal pool.
+      const decalCount = isMax ? 5 : 2;
       for (let d = 0; d < decalCount; d++) {
-        const ox = d === 0 ? 0 : (Math.random() - 0.5) * 2.4 * intensity;
-        const oz = d === 0 ? 0 : (Math.random() - 0.5) * 2.4 * intensity;
-        this.stampBloodDecal(
-          x + ox,
-          groundY,
-          z + oz,
-          (1.3 + Math.random() * (isMax ? 2.4 : 1.1)) * Math.min(2.0, intensity) * (isMax ? 1.45 : 0.9)
-        );
+        const spread = (isMax ? 3.8 : 2.1) * Math.min(1.8, intensity);
+        const ox = d === 0 ? 0 : (Math.random() - 0.5) * spread;
+        const oz = d === 0 ? 0 : (Math.random() - 0.5) * spread;
+        const size = (0.85 + Math.random() * (isMax ? 2.0 : 1.0)) *
+          Math.min(1.9, intensity) * (isMax ? 1.2 : 0.82);
+        this.stampBloodDecal(x + ox, groundY, z + oz, size);
       }
     }
   }

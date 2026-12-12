@@ -394,6 +394,10 @@ export class TerraFlightEngine {
   private paused = false;
   private contextLost = false;
   private cameraShake = 0;
+  // Motion history for acceleration-aware VR comfort; kept as reusable vectors to avoid frame allocations.
+  private readonly _comfortPreviousVelocity = new THREE.Vector3();
+  private readonly _comfortPreviousForward = new THREE.Vector3(0, 0, -1);
+  private comfortVignetteOpacity = 0;
   private walkVerticalVel = 0;
   private walkGrounded = true;
   private footstepAccum = 0;
@@ -3813,8 +3817,14 @@ export class TerraFlightEngine {
       this.adaptiveQualityAccumulator = 0;
       const profile = PROFILE_SETTINGS[this.vrConfig.profile];
       const isVrFrame = Boolean(this.xrSession);
-      const lowFrameRate = isVrFrame ? this.currentFps < 72 : this.currentFps < 27;
-      const recoveryFrameRate = isVrFrame ? this.currentFps > 84 : this.currentFps > 48;
+      const frameBudgetMs = isVrFrame ? 1000 / 72 : 1000 / 27;
+      const recoveryBudgetMs = isVrFrame ? 1000 / 84 : 1000 / 48;
+      const lowFrameRate =
+        (isVrFrame ? this.currentFps < 72 : this.currentFps < 27) ||
+        (this.frameTimeP95Ms > 0 && this.frameTimeP95Ms > frameBudgetMs);
+      const recoveryFrameRate =
+        (isVrFrame ? this.currentFps > 84 : this.currentFps > 48) &&
+        (this.frameTimeP95Ms <= 0 || this.frameTimeP95Ms < recoveryBudgetMs);
       const minRatio = isVrFrame ? 0.75 : 0.7;
       const currentRatio = this.renderer.getPixelRatio();
       if (lowFrameRate) {
@@ -3844,10 +3854,43 @@ export class TerraFlightEngine {
       }
     }
 
-    this.comfortVignetteMaterial.uniforms.uOpacity.value =
-      this.xrSession && this.vrConfig.comfortVignette
-        ? THREE.MathUtils.clamp((this.velocity.length() - 1.4) / 30, 0, 0.34)
-        : 0;
+    if (this.xrSession && this.vrConfig.comfortVignette) {
+      const safeDt = Math.max(1 / 120, Math.min(dt, 0.05));
+      const speed = this.velocity.length();
+      const acceleration = this.velocity.distanceTo(this._comfortPreviousVelocity) / safeDt;
+      this.camera.getWorldDirection(this._forward);
+      const turnDelta = 1 - THREE.MathUtils.clamp(
+        this._comfortPreviousForward.dot(this._forward),
+        -1,
+        1
+      );
+      const speedStress = THREE.MathUtils.clamp((speed - 1.4) / 24, 0, 1);
+      const accelerationStress = THREE.MathUtils.clamp((acceleration - 2.0) / 30, 0, 1);
+      const turnStress = THREE.MathUtils.clamp(turnDelta / 0.16, 0, 1);
+      const targetComfort = Math.max(
+        speedStress * 0.34,
+        accelerationStress * 0.25,
+        turnStress * 0.2
+      );
+      this.comfortVignetteOpacity = THREE.MathUtils.damp(
+        this.comfortVignetteOpacity,
+        targetComfort,
+        8.5,
+        safeDt
+      );
+      this._comfortPreviousVelocity.copy(this.velocity);
+      this._comfortPreviousForward.copy(this._forward);
+    } else {
+      this.comfortVignetteOpacity = THREE.MathUtils.damp(
+        this.comfortVignetteOpacity,
+        0,
+        10,
+        Math.max(0, dt)
+      );
+      this._comfortPreviousVelocity.copy(this.velocity);
+      this.camera.getWorldDirection(this._comfortPreviousForward);
+    }
+    this.comfortVignetteMaterial.uniforms.uOpacity.value = this.comfortVignetteOpacity;
 
     this.telemetryAccum += dt;
     if (this.telemetryAccum >= 0.14) {
