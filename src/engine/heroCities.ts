@@ -2204,7 +2204,8 @@ function createCityTerrainFoundation(
     const topB = outerStart + next;
     const bottomA = skirtStart + segment;
     const bottomB = skirtStart + next;
-    indices.push(topA, topB, bottomA, topB, bottomB, bottomA);
+    if (!touchesRiver(topA, topB, bottomA)) indices.push(topA, topB, bottomA);
+    if (!touchesRiver(topB, bottomB, bottomA)) indices.push(topB, bottomB, bottomA);
   }
 
   const geometry = new THREE.BufferGeometry();
