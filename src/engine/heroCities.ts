@@ -62,6 +62,7 @@ import {
 
 import type { GrabbableEntitySpec } from './godModeEffects';
 import { createWorldDetailKit } from './worldDetail';
+import { createUrbanRegionSample, sampleUrbanRegion } from './worldRegions';
 import type {
   BuildingFootprintMeta,
   CrowdAgentView,
@@ -100,6 +101,7 @@ export interface HeroCityHandle {
 
 let activeBuildingCollector: BuildingFootprintMeta[] | null = null;
 let activeObstacleCollector: ObstacleRect[] | null = null;
+let activeUrbanWorldOrigin: [number, number] | null = null;
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -2146,6 +2148,7 @@ function populateExpandedUrbanDistrict(
   }
 ): RoadLaneSpec[] {
   const rand = mulberry32(config.seed);
+  const regionScratch = createUrbanRegionSample();
   const clippedRoads = clipRoadSpecsOutsideParks(config.roads, config.parkZones);
 
   // Layer 0: Urban base slab top at y = -0.02m (height 7.0, center -3.52) with positive polygonOffset so outer terrain chunks never Z-fight
@@ -2303,6 +2306,14 @@ function populateExpandedUrbanDistrict(
     const dist = Math.pow(rand(), 0.78) * Math.min(config.spreadRadius, 1180);
     const x = Math.round((Math.cos(angle) * dist) / 27) * 27 + (rand() - 0.5) * 12;
     const z = Math.round((Math.sin(angle) * dist) / 27) * 27 + (rand() - 0.5) * 12;
+    const region = activeUrbanWorldOrigin
+      ? sampleUrbanRegion(activeUrbanWorldOrigin[0] + x, activeUrbanWorldOrigin[1] + z, regionScratch)
+      : null;
+    const regionalBuildingDensity = region?.buildingDensity ?? 1;
+    // The same world-space density field controls both the authored hub and streamed
+    // chunks, so the district's outer blocks thin and step down into the suburbs.
+    if (region && rand() > regionalBuildingDensity) continue;
+    const regionalHeightScale = 0.52 + regionalBuildingDensity * 0.48;
 
     let blocked = false;
     for (const c of config.clearCenters) {
@@ -2349,14 +2360,14 @@ function populateExpandedUrbanDistrict(
     }
     if (blocked) continue;
 
-    const distRatio = 1.0 - Math.min(1, dist / config.spreadRadius);
+    const distRatio = (1.0 - Math.min(1, dist / config.spreadRadius)) * regionalHeightScale;
     const rotY = Math.floor(rand() * 4) * (Math.PI / 2);
 
     // Outskirts get Industrial Warehouses & Brick Brownstones; Downtown Core gets Engineered Setback Towers
     if (distRatio < 0.34 && wPlaced < warehouseMax && rand() < 0.42) {
       const ww = 22 + rand() * 18;
       const wd = 16 + rand() * 14;
-      const wh = 9 + rand() * 7;
+      const wh = (9 + rand() * 7) * regionalHeightScale;
       if (footprintBlocked(x, z, ww, wd)) continue;
       acceptedBuildingFootprints.push({ x, z, halfW: ww * 0.5, halfD: wd * 0.5 });
       dummy.position.set(x, 0, z);
@@ -2372,7 +2383,7 @@ function populateExpandedUrbanDistrict(
     if (distRatio < 0.65 && bPlaced < brickMax && rand() < 0.36) {
       const bw = 14 + rand() * 12;
       const bd = 14 + rand() * 12;
-      const bh = 14 + rand() * 20;
+      const bh = (14 + rand() * 20) * regionalHeightScale;
       if (footprintBlocked(x, z, bw, bd)) continue;
       acceptedBuildingFootprints.push({ x, z, halfW: bw * 0.5, halfD: bd * 0.5 });
       dummy.position.set(x, 0, z);
@@ -2418,7 +2429,7 @@ function populateExpandedUrbanDistrict(
 
     if (tPlaced >= towerMax) continue;
 
-    const rawH = 22 + Math.pow(rand(), 1.5) * config.maxHeight * (0.28 + 0.86 * distRatio);
+    const rawH = (22 + Math.pow(rand(), 1.5) * config.maxHeight * (0.28 + 0.86 * distRatio)) * regionalHeightScale;
     const env = computeStructuralEnvelope({
       rawWidth: 14 + rand() * 16,
       rawDepth: 14 + rand() * 16,
@@ -2856,6 +2867,9 @@ export function buildHeroCity(
 ): HeroCityHandle {
   const group = new THREE.Group();
   group.name = `HeroCity_${destinationId}`;
+  const destinationOrigin = getDestinationById(destinationId).worldOrigin;
+  const isUrbanHub = !['grand-canyon', 'giza', 'dubai', 'rio', 'swiss-alps', 'great-wall', 'reykjavik'].includes(destinationId);
+  activeUrbanWorldOrigin = isUrbanHub ? [destinationOrigin[0], destinationOrigin[1]] : null;
   const cityDetailKit = createWorldDetailKit();
   const cityAdTextures: THREE.Texture[] = [];
 
@@ -4090,6 +4104,7 @@ export function buildHeroCity(
 
   activeBuildingCollector = null;
   activeObstacleCollector = null;
+  activeUrbanWorldOrigin = null;
 
   livingCity = createLivingCity(destinationId, finalRoads, activeParks, {
     obstacles: cityObstacles,
