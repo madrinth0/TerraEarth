@@ -176,6 +176,7 @@ function createCityOwnedTerrainGeometry(
 
   if (patchGeometries.length === 0) return new THREE.BufferGeometry();
   const merged = safeMergeGeometries(patchGeometries);
+  patchGeometries.forEach((geometry) => geometry.dispose());
   merged.computeBoundingBox();
   merged.computeBoundingSphere();
   return merged;
@@ -2204,99 +2205,6 @@ function buildGizaPlateau(
  * - River Waterfront Seawalls + seamless stitching into Infinite Procedural Chunks outside!
  * - Alleyways, Dirt Marks, Dumpsters, Streetlamps & Urban Litter
  */
-function createCityTerrainFoundation(
-  worldOrigin: [number, number],
-  radius = CITY_TEMPLATE_RADIUS,
-  riverChannel?: { axis: 'x' | 'z'; center: number; halfWidth: number }
-): THREE.BufferGeometry {
-  const rings = 24;
-  const segments = 96;
-  const positions: number[] = [0, sampleInfiniteGroundHeight(worldOrigin[0], worldOrigin[1]) - 0.035, 0];
-  const uvs: number[] = [0.5, 0.5];
-  const indices: number[] = [];
-  const ringStarts = new Array<number>(rings + 1).fill(0);
-
-  for (let ring = 1; ring <= rings; ring++) {
-    const ringRadius = (radius * ring) / rings;
-    ringStarts[ring] = positions.length / 3;
-    for (let segment = 0; segment < segments; segment++) {
-      const angle = (segment / segments) * Math.PI * 2;
-      const x = Math.cos(angle) * ringRadius;
-      const z = Math.sin(angle) * ringRadius;
-      const y = sampleInfiniteGroundHeight(worldOrigin[0] + x, worldOrigin[1] + z) - 0.035;
-      positions.push(x, y, z);
-      uvs.push((x / radius + 1) * 0.5, (z / radius + 1) * 0.5);
-    }
-  }
-
-  // A radial heightfield keeps the authored district on the exact same world-space
-  // elevation function as the streamed terrain instead of sitting on a square slab.
-  const touchesRiver = (a: number, b: number, c: number): boolean => {
-    if (!riverChannel) return false;
-    const axis = riverChannel.axis === 'z' ? 0 : 2;
-    const limit = riverChannel.halfWidth + 2;
-    const va = positions[a * 3 + axis];
-    const vb = positions[b * 3 + axis];
-    const vc = positions[c * 3 + axis];
-    return Math.min(va, vb, vc) < riverChannel.center + limit &&
-      Math.max(va, vb, vc) > riverChannel.center - limit;
-  };
-
-  for (let segment = 0; segment < segments; segment++) {
-    const next = (segment + 1) % segments;
-    const a = 0;
-    const b = ringStarts[1] + next;
-    const c = ringStarts[1] + segment;
-    if (!touchesRiver(a, b, c)) indices.push(a, b, c);
-  }
-  for (let ring = 1; ring < rings; ring++) {
-    const innerStart = ringStarts[ring];
-    const outerStart = ringStarts[ring + 1];
-    for (let segment = 0; segment < segments; segment++) {
-      const next = (segment + 1) % segments;
-      const a = innerStart + segment;
-      const b = innerStart + next;
-      const c = outerStart + segment;
-      const d = outerStart + next;
-      if (!touchesRiver(a, b, c)) indices.push(a, b, c);
-      if (!touchesRiver(b, d, c)) indices.push(b, d, c);
-    }
-  }
-
-  // A short perimeter skirt overlaps the neighbouring streamed terrain's edge skirt
-  // and hides tiny LOD interpolation differences without extending the city footprint.
-  const outerStart = ringStarts[rings];
-  const skirtStart = positions.length / 3;
-  for (let segment = 0; segment < segments; segment++) {
-    const top = outerStart + segment;
-    const offset = top * 3;
-    const x = positions[offset];
-    const y = positions[offset + 1];
-    const z = positions[offset + 2];
-    positions.push(x, y - 22, z);
-    uvs.push((x / radius + 1) * 0.5, (z / radius + 1) * 0.5);
-  }
-  for (let segment = 0; segment < segments; segment++) {
-    const next = (segment + 1) % segments;
-    const topA = outerStart + segment;
-    const topB = outerStart + next;
-    const bottomA = skirtStart + segment;
-    const bottomB = skirtStart + next;
-    if (!touchesRiver(topA, topB, bottomA)) indices.push(topA, topB, bottomA);
-    if (!touchesRiver(topB, bottomB, bottomA)) indices.push(topB, bottomB, bottomA);
-  }
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  geometry.computeBoundingBox();
-  geometry.computeBoundingSphere();
-  geometry.name = 'SharedWorldCityTerrainFoundation';
-  return geometry;
-}
-
 function populateExpandedUrbanDistrict(
   parent: THREE.Group,
   uniforms: UrbanShaderUniforms,
