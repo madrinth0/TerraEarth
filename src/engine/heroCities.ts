@@ -62,7 +62,7 @@ import {
 
 import type { GrabbableEntitySpec } from './godModeEffects';
 import { createWorldDetailKit } from './worldDetail';
-import { createUrbanRegionSample, sampleUrbanRegion } from './worldRegions';
+import { CITY_TEMPLATE_RADIUS, createUrbanRegionSample, sampleUrbanRegion } from './worldRegions';
 import type {
   BuildingFootprintMeta,
   CrowdAgentView,
@@ -2128,7 +2128,8 @@ function buildGizaPlateau(
  */
 function createCityTerrainFoundation(
   worldOrigin: [number, number],
-  radius = 1200
+  radius = CITY_TEMPLATE_RADIUS,
+  riverChannel?: { axis: 'x' | 'z'; center: number; halfWidth: number }
 ): THREE.BufferGeometry {
   const rings = 24;
   const segments = 96;
@@ -2152,9 +2153,23 @@ function createCityTerrainFoundation(
 
   // A radial heightfield keeps the authored district on the exact same world-space
   // elevation function as the streamed terrain instead of sitting on a square slab.
+  const touchesRiver = (a: number, b: number, c: number): boolean => {
+    if (!riverChannel) return false;
+    const axis = riverChannel.axis === 'z' ? 0 : 2;
+    const limit = riverChannel.halfWidth + 2;
+    return (
+      Math.abs(positions[a * 3 + axis] - riverChannel.center) < limit ||
+      Math.abs(positions[b * 3 + axis] - riverChannel.center) < limit ||
+      Math.abs(positions[c * 3 + axis] - riverChannel.center) < limit
+    );
+  };
+
   for (let segment = 0; segment < segments; segment++) {
     const next = (segment + 1) % segments;
-    indices.push(0, ringStarts[1] + next, ringStarts[1] + segment);
+    const a = 0;
+    const b = ringStarts[1] + next;
+    const c = ringStarts[1] + segment;
+    if (!touchesRiver(a, b, c)) indices.push(a, b, c);
   }
   for (let ring = 1; ring < rings; ring++) {
     const innerStart = ringStarts[ring];
@@ -2165,7 +2180,8 @@ function createCityTerrainFoundation(
       const b = innerStart + next;
       const c = outerStart + segment;
       const d = outerStart + next;
-      indices.push(a, b, c, b, d, c);
+      if (!touchesRiver(a, b, c)) indices.push(a, b, c);
+      if (!touchesRiver(b, d, c)) indices.push(b, d, c);
     }
   }
 
@@ -2234,9 +2250,36 @@ function populateExpandedUrbanDistrict(
   landMat.polygonOffsetFactor = 1;
   landMat.polygonOffsetUnits = 1;
 
-  if (config.riverChannel) {
+  if (config.riverChannel && activeUrbanWorldOrigin) {
     const ch = config.riverChannel;
-    // Extend river banks generously to +-1360m so ZERO blue water seam ever appears between hero cities and infinite terrain!
+    const foundation = new THREE.Mesh(
+      createCityTerrainFoundation(activeUrbanWorldOrigin, CITY_TEMPLATE_RADIUS, ch),
+      landMat
+    );
+    foundation.receiveShadow = true;
+    parent.add(foundation);
+
+    const waterWidth = Math.max(4, ch.halfWidth * 2 - 4);
+    const waterLength = CITY_TEMPLATE_RADIUS * 2;
+    const waterGeometry = ch.axis === 'z'
+      ? new THREE.PlaneGeometry(waterWidth, waterLength, 32, 64)
+      : new THREE.PlaneGeometry(waterLength, waterWidth, 64, 32);
+    waterGeometry.rotateX(-Math.PI / 2);
+    const waterMaterial = new THREE.MeshPhysicalMaterial({
+      color: '#286b83',
+      roughness: 0.18,
+      metalness: 0.18,
+      clearcoat: 0.92,
+      clearcoatRoughness: 0.12,
+    });
+    const water = new THREE.Mesh(waterGeometry, waterMaterial);
+    water.name = 'SharedWorldCityRiverSurface';
+    water.position.set(ch.axis === 'z' ? ch.center : 0, -1.8, ch.axis === 'z' ? 0 : ch.center);
+    water.receiveShadow = true;
+    parent.add(water);
+    addWaterfrontSeawalls(parent, textures, ch);
+  } else if (config.riverChannel) {
+    const ch = config.riverChannel;
     const bankSpan = 1650;
     const crossSpan = 2720;
     for (const side of [-1, 1]) {
@@ -2249,7 +2292,7 @@ function populateExpandedUrbanDistrict(
       if (ch.axis === 'z') {
         bank.position.set(ch.center + side * (ch.halfWidth + bankSpan * 0.5), -3.52, 0);
       } else {
-        bank.position.set(0, -3.52, ch.center + side * (ch.halfWidth + bankSpan * 0.5));
+        bank.position.set(0, -3.52, ch.center + side * (bankSpan * 0.5 + ch.halfWidth));
       }
       bank.receiveShadow = true;
       parent.add(bank);
@@ -2257,7 +2300,7 @@ function populateExpandedUrbanDistrict(
     addWaterfrontSeawalls(parent, textures, ch);
   } else {
     const foundationGeometry = activeUrbanWorldOrigin
-      ? createCityTerrainFoundation(activeUrbanWorldOrigin, 1200)
+      ? createCityTerrainFoundation(activeUrbanWorldOrigin, CITY_TEMPLATE_RADIUS)
       : new THREE.BoxGeometry(2720, 7, 2720, 24, 1, 24);
     const island = new THREE.Mesh(foundationGeometry, landMat);
     if (!activeUrbanWorldOrigin) island.position.y = -3.52;
