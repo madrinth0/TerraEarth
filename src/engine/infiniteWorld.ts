@@ -439,9 +439,13 @@ export function sampleInfiniteGroundHeight(worldX: number, worldZ: number): numb
     THREE.MathUtils.smoothstep(urban, 0.52, 0.62) *
     THREE.MathUtils.smoothstep(continental, 0.35, 0.43) *
     (1 - mtnWeight);
-  const urbanFlat = Math.max(
-    climateUrbanFlat,
-    urbanRegion.coreDensity * 0.98 + urbanRegion.suburbDensity * 0.18
+  const urbanFlat = THREE.MathUtils.clamp(
+    Math.max(
+      climateUrbanFlat,
+      urbanRegion.coreDensity * 0.98 + urbanRegion.suburbDensity * 0.18
+    ),
+    0,
+    1
   );
   const tundraDepress =
     THREE.MathUtils.smoothstep(0.32, 0.22, heat) * THREE.MathUtils.smoothstep(0.36, 0.2, roll) * 4.2;
