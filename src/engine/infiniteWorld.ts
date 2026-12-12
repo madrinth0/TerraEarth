@@ -565,8 +565,8 @@ export function createInfiniteWorld(
     group.add(crater);
     const reach = Math.max(1, radius + CHUNK_SIZE * 0.72);
     for (const chunk of chunks.values()) {
-      const centerX = (chunk.cx + 0.5) * CHUNK_SIZE;
-      const centerZ = (chunk.cz + 0.5) * CHUNK_SIZE;
+      const centerX = chunk.cx * CHUNK_SIZE;
+      const centerZ = chunk.cz * CHUNK_SIZE;
       if (Math.abs(centerX - worldX) <= reach && Math.abs(centerZ - worldZ) <= reach) {
         refreshTerrainChunk(chunk);
       }
