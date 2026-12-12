@@ -2157,11 +2157,11 @@ function createCityTerrainFoundation(
     if (!riverChannel) return false;
     const axis = riverChannel.axis === 'z' ? 0 : 2;
     const limit = riverChannel.halfWidth + 2;
-    return (
-      Math.abs(positions[a * 3 + axis] - riverChannel.center) < limit ||
-      Math.abs(positions[b * 3 + axis] - riverChannel.center) < limit ||
-      Math.abs(positions[c * 3 + axis] - riverChannel.center) < limit
-    );
+    const va = positions[a * 3 + axis];
+    const vb = positions[b * 3 + axis];
+    const vc = positions[c * 3 + axis];
+    return Math.min(va, vb, vc) < riverChannel.center + limit &&
+      Math.max(va, vb, vc) > riverChannel.center - limit;
   };
 
   for (let segment = 0; segment < segments; segment++) {
