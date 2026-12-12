@@ -2587,13 +2587,25 @@ export function createLivingCity(
       let torsoLean = 0;
 
       if (isConversing) {
-        // Expressive natural conversation gestures: gentle nodding, eye contact & animated hand motions!
-        headPitch = Math.sin(elapsed * 3.1 + p.phase) * 0.1;
-        headYawOff = Math.sin(elapsed * 1.4 + p.phase) * 0.08;
-        armLPitch = -0.68 + Math.sin(elapsed * 3.6 + p.phase) * 0.24;
-        armRPitch = -0.82 + Math.cos(elapsed * 4.1 + p.phase) * 0.28;
-        armLRoll = 0.14;
-        armRRoll = -0.14;
+        // Conversation cycles between listening, explaining and brief emphasis gestures.
+        // Per-NPC phase offsets prevent a whole crowd from moving in synchronized loops.
+        const talkPhase = elapsed * 1.55 + p.phase;
+        const speaking = Math.sin(talkPhase) > -0.12;
+        const emphasis = Math.max(0, Math.sin(talkPhase * 0.72 + p.phase * 0.4));
+        headPitch = Math.sin(talkPhase * 2.0) * (speaking ? 0.13 : 0.2) - (speaking ? 0.015 : 0.055);
+        headYawOff = Math.sin(talkPhase * 0.82) * 0.12;
+        if (speaking) {
+          armLPitch = -0.62 + Math.sin(talkPhase * 2.1) * 0.2;
+          armRPitch = -0.78 + Math.cos(talkPhase * 2.35) * 0.25 - emphasis * 0.22;
+          armLRoll = 0.12 + emphasis * 0.08;
+          armRRoll = -0.14 - emphasis * 0.12;
+        } else {
+          // Relaxed listener posture with small nods rather than constant hand-waving.
+          armLPitch = -0.3 + Math.sin(talkPhase * 0.55) * 0.06;
+          armRPitch = -0.36 + Math.cos(talkPhase * 0.62) * 0.07;
+          armLRoll = 0.04;
+          armRRoll = -0.04;
+        }
       } else if (p.mode === 'angry-bump') {
         // Heated shoulder-bump argument: lean forward, shake head rapidly, throw both arms in frustration!
         torsoLean = 0.16;
