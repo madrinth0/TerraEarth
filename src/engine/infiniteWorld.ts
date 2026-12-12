@@ -27,7 +27,7 @@ import {
 import type { GrabbableEntityKind, GrabbableEntitySpec } from './godModeEffects';
 import { createWorldDetailKit, type FacadeBuildingSpec } from './worldDetail';
 import { createTerrainCrater, getTerrainDamageOffset } from './terrainDamage';
-import { createUrbanRegionSample, sampleUrbanRegion } from './worldRegions';
+import { CITY_TEMPLATE_RADIUS, createUrbanRegionSample, sampleUrbanRegion } from './worldRegions';
 
 export type InfiniteBiomeKind =
   | 'suburbs'
@@ -97,7 +97,7 @@ export interface InfiniteWorldHandle {
 const CHUNK_SIZE = 320;
 const STREAM_RADIUS = 3; // 7x7 chunks around camera (~2,240m span)
 const EVICT_RADIUS = 4;
-const HERO_CITY_CORE_RADIUS = 1200;
+const HERO_CITY_CORE_RADIUS = CITY_TEMPLATE_RADIUS;
 
 function hash2(ix: number, iz: number): number {
   let h = Math.imul(ix, 374761393) + Math.imul(iz, 668265263);
