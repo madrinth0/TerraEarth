@@ -2868,7 +2868,7 @@ export function buildHeroCity(
   const group = new THREE.Group();
   group.name = `HeroCity_${destinationId}`;
   const destinationOrigin = getDestinationById(destinationId).worldOrigin;
-  const isUrbanHub = !['grand-canyon', 'giza', 'dubai', 'rio', 'swiss-alps', 'great-wall', 'reykjavik'].includes(destinationId);
+  const isUrbanHub = !['grand-canyon', 'giza', 'swiss-alps', 'great-wall'].includes(destinationId);
   activeUrbanWorldOrigin = isUrbanHub ? [destinationOrigin[0], destinationOrigin[1]] : null;
   const cityDetailKit = createWorldDetailKit();
   const cityAdTextures: THREE.Texture[] = [];
