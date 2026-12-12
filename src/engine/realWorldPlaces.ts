@@ -380,8 +380,6 @@ export function createRealWorldVenue(
     starbucks: 1.8, 'shopping-centre': 4.0, gym: 2.5,
     'parking-garage': 2.0, 'petrol-station': 2.0, cinema: 3.0,
     hospital: 4.0, mcdonalds: 1.9,
-    'food-truck-meetup': 1.7, 'farmers-market': 2.2,
-    'skatepark-meetup': 2.1, 'street-concert': 2.0, 'transit-hub': 2.4,
     'food-truck-meetup': 1.0, 'farmers-market': 1.3,
     'skatepark-meetup': 1.2, 'street-concert': 1.2, 'transit-hub': 1.8,
     bakery: 1.9, bookshop: 1.9, florist: 1.8, 'hardware-store': 2.2,
