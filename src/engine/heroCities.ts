@@ -116,70 +116,81 @@ function createCityOwnedTerrainGeometry(
 ): THREE.BufferGeometry {
   const size = INFINITE_WORLD_CHUNK_SIZE;
   const half = size * 0.5;
-  const segments = 14;
-  const patchGeometries: THREE.BufferGeometry[] = [];
+  const segmentsPerChunk = 14;
   const minCx = Math.floor((worldOrigin[0] - HERO_CITY_CORE_RADIUS - half) / size);
   const maxCx = Math.ceil((worldOrigin[0] + HERO_CITY_CORE_RADIUS + half) / size);
   const minCz = Math.floor((worldOrigin[1] - HERO_CITY_CORE_RADIUS - half) / size);
   const maxCz = Math.ceil((worldOrigin[1] + HERO_CITY_CORE_RADIUS + half) / size);
+  const chunkCountX = maxCx - minCx + 1;
+  const chunkCountZ = maxCz - minCz + 1;
+  const ownedChunks = new Uint8Array(chunkCountX * chunkCountZ);
 
+  // Match the streamer's nearest-point test exactly: every chunk touching the
+  // city ownership circle is represented here, and no neighbouring chunk is.
   for (let cx = minCx; cx <= maxCx; cx++) {
     for (let cz = minCz; cz <= maxCz; cz++) {
       const centerX = (cx + 0.5) * size;
       const centerZ = (cz + 0.5) * size;
       const nearestX = Math.max(0, Math.abs(centerX - worldOrigin[0]) - half);
       const nearestZ = Math.max(0, Math.abs(centerZ - worldOrigin[1]) - half);
-      if (nearestX * nearestX + nearestZ * nearestZ >= HERO_CITY_CORE_RADIUS * HERO_CITY_CORE_RADIUS) continue;
-
-      const positions: number[] = [];
-      const uvs: number[] = [];
-      const indices: number[] = [];
-      for (let z = 0; z <= segments; z++) {
-        for (let x = 0; x <= segments; x++) {
-          const worldX = cx * size + (x / segments) * size;
-          const worldZ = cz * size + (z / segments) * size;
-          const localX = worldX - worldOrigin[0];
-          const localZ = worldZ - worldOrigin[1];
-          const distance = Math.hypot(localX, localZ);
-          const terrainBlend = THREE.MathUtils.smoothstep(distance, HERO_CITY_CORE_RADIUS - 100, HERO_CITY_CORE_RADIUS);
-          const sampledHeight = sampleInfiniteGroundHeight(worldX, worldZ);
-          const y = THREE.MathUtils.lerp(0, sampledHeight, terrainBlend);
-          positions.push(localX, y, localZ);
-          uvs.push(worldX / 24, worldZ / 24);
-        }
+      if (nearestX * nearestX + nearestZ * nearestZ < HERO_CITY_CORE_RADIUS * HERO_CITY_CORE_RADIUS) {
+        ownedChunks[(cx - minCx) * chunkCountZ + (cz - minCz)] = 1;
       }
-
-      for (let z = 0; z < segments; z++) {
-        for (let x = 0; x < segments; x++) {
-          const cellX = cx * size + ((x + 0.5) / segments) * size - worldOrigin[0];
-          const cellZ = cz * size + ((z + 0.5) / segments) * size - worldOrigin[1];
-          if (riverChannel) {
-            const crossAxis = riverChannel.axis === 'z' ? cellX : cellZ;
-            if (Math.abs(crossAxis - riverChannel.center) < riverChannel.halfWidth + 4) continue;
-          }
-          const a = z * (segments + 1) + x;
-          const b = a + 1;
-          const c = a + segments + 1;
-          const d = c + 1;
-          indices.push(a, c, b, b, c, d);
-        }
-      }
-
-      if (indices.length === 0) continue;
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-      geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-      geometry.setIndex(indices);
-      patchGeometries.push(geometry);
     }
   }
 
-  if (patchGeometries.length === 0) return new THREE.BufferGeometry();
-  const merged = safeMergeGeometries(patchGeometries);
-  patchGeometries.forEach((geometry) => geometry.dispose());
-  merged.computeBoundingBox();
-  merged.computeBoundingSphere();
-  return merged;
+  const segmentsX = chunkCountX * segmentsPerChunk;
+  const segmentsZ = chunkCountZ * segmentsPerChunk;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  // One continuous indexed grid shares vertices across chunk boundaries. This
+  // avoids per-tile normal seams while retaining the streamer's exact ownership.
+  for (let z = 0; z <= segmentsZ; z++) {
+    for (let x = 0; x <= segmentsX; x++) {
+      const worldX = minCx * size + (x / segmentsPerChunk) * size;
+      const worldZ = minCz * size + (z / segmentsPerChunk) * size;
+      const localX = worldX - worldOrigin[0];
+      const localZ = worldZ - worldOrigin[1];
+      const distance = Math.hypot(localX, localZ);
+      const terrainBlend = THREE.MathUtils.smoothstep(distance, HERO_CITY_CORE_RADIUS - 100, HERO_CITY_CORE_RADIUS);
+      const sampledHeight = sampleInfiniteGroundHeight(worldX, worldZ);
+      positions.push(localX, THREE.MathUtils.lerp(0, sampledHeight, terrainBlend), localZ);
+      uvs.push(worldX / 24, worldZ / 24);
+    }
+  }
+
+  for (let z = 0; z < segmentsZ; z++) {
+    for (let x = 0; x < segmentsX; x++) {
+      const chunkX = Math.floor(x / segmentsPerChunk);
+      const chunkZ = Math.floor(z / segmentsPerChunk);
+      if (!ownedChunks[chunkX * chunkCountZ + chunkZ]) continue;
+
+      if (riverChannel) {
+        const localX = minCx * size + ((x + 0.5) / segmentsPerChunk) * size - worldOrigin[0];
+        const localZ = minCz * size + ((z + 0.5) / segmentsPerChunk) * size - worldOrigin[1];
+        const crossAxis = riverChannel.axis === 'z' ? localX : localZ;
+        if (Math.abs(crossAxis - riverChannel.center) < riverChannel.halfWidth + 4) continue;
+      }
+
+      const a = z * (segmentsX + 1) + x;
+      const b = a + 1;
+      const c = a + segmentsX + 1;
+      const d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  geometry.name = 'UnifiedCityTerrainTiles';
+  return geometry;
 }
 
 function mulberry32(seed: number): () => number {
