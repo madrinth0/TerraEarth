@@ -3387,14 +3387,21 @@ export function createInfiniteWorld(
       }
     }
 
-    // Continuous Miles-Long Global Winding Highway & Mountain Pathway Network across EVERY land biome!
+    // Regional road hierarchy: every second corridor is an arterial, every fourth
+    // is a wider motorway. Widths respond to the same urban-density field used by
+    // city streets, so the network naturally narrows as it leaves built-up regions.
     if (biome !== 'ocean') {
-      const isMtn = biome === 'mountains' || biome === 'canyon';
-      const roadW = isMtn ? 8.8 : 11.4;
+      const isMtn = biome === 'mountains' || biome === 'canyon' || biome === 'fjord';
+      const isMotorwayZ = Math.abs(cx) % 4 === 0;
+      const isMotorwayX = Math.abs(cz) % 4 === 0;
+      const arterialWidth = THREE.MathUtils.lerp(8.2, 11.6, chunkRegion.roadDensity);
+      const motorwayWidth = THREE.MathUtils.lerp(13.2, 16.4, chunkRegion.roadDensity);
       if (Math.abs(cx) % 2 === 0) {
+        const roadW = isMtn ? 8.4 : isMotorwayZ ? motorwayWidth : arterialWidth;
         buildTerrainRoadRibbon(cg, disposableGeos, 'z', wx0, wz0, cx, roadW, isMtn);
       }
       if (Math.abs(cz) % 2 === 0) {
+        const roadW = isMtn ? 8.4 : isMotorwayX ? motorwayWidth : arterialWidth;
         buildTerrainRoadRibbon(cg, disposableGeos, 'x', wx0, wz0, cz, roadW, isMtn);
       }
     }
