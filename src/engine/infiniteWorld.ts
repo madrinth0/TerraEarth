@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { composeWatershedNetwork } from './worldSystems';
+import { composeWatershedNetwork, getWorldSimulationInterval } from './worldSystems';
 import { DESTINATIONS } from '../data/destinations';
 import type { DestinationId } from '../types';
 import { computeStructuralEnvelope } from './architecture';
@@ -1259,6 +1259,7 @@ export function createInfiniteWorld(
     lastY: number;
     lastZ: number;
     lastYaw: number;
+    simulationAccumulator: number;
   }
 
   const WILD_CAR_COUNT = 44;
@@ -1307,6 +1308,7 @@ export function createInfiniteWorld(
       lastY: 0,
       lastZ: 0,
       lastYaw: 0,
+      simulationAccumulator: 0,
     });
     wChassisInst.setColorAt(i, col);
   }
@@ -2575,7 +2577,16 @@ export function createInfiniteWorld(
       const { mesh: terrainMesh, geo: terrainGeo } = buildHeightfieldMesh(wx0, wz0, 14, biome);
       disposableGeos.push(terrainGeo);
       cg.add(terrainMesh);
-      worldDetails.addGroundDetails(cg, { x: wx0, z: wz0, seed: chunkSeedBase + 1409, biome, size: CHUNK_SIZE, vegetationDensity: chunkRegion.vegetationDensity, sampleHeight: sampleInfiniteGroundHeight, isClear: (x, z) => !isNearAnyRoadInChunk(x, z, cx, cz, true, 12) && !isNearGlobalHighway(x, z, 12) });
+      worldDetails.addGroundDetails(cg, {
+        x: wx0,
+        z: wz0,
+        seed: chunkSeedBase + 1409,
+        biome,
+        size: CHUNK_SIZE,
+        vegetationDensity: Math.max(chunkRegion.vegetationDensity, chunkRegion.parkDensity * 0.82),
+        sampleHeight: sampleInfiniteGroundHeight,
+        isClear: (x, z) => !isNearAnyRoadInChunk(x, z, cx, cz, true, 12) && !isNearGlobalHighway(x, z, 12),
+      });
 
       const centerY = sampleInfiniteGroundHeight(wx0, wz0);
 
@@ -2591,7 +2602,12 @@ export function createInfiniteWorld(
 
       // Deterministic recognizable roadside Real-World Venues & Social Meetups in infinite suburbs & megacities!
       let venueClear: { x: number; z: number; r: number } | null = null;
-      if (centerY > 1.2 && hash2(cx * 3 + 11, cz * 5 + 17) > 0.42) {
+      const venueOpportunity = THREE.MathUtils.clamp(
+        0.28 + chunkRegion.commercialDensity * 0.34 + chunkRegion.civicDensity * 0.22,
+        0.28,
+        0.78
+      );
+      if (centerY > 1.2 && hash2(cx * 3 + 11, cz * 5 + 17) > 1 - venueOpportunity) {
         // Test 4 candidate quadrant centers so the venue NEVER overlaps a winding global highway or local chunk street!
         const candidateQuadrants: Array<[number, number]> = [
           [78, -78],
@@ -2607,55 +2623,31 @@ export function createInfiniteWorld(
           const vyA = sampleInfiniteGroundHeight(vx + 18, vz + 18);
           const vyB = sampleInfiniteGroundHeight(vx - 18, vz - 18);
           if (vy > 1.8 && Math.abs(vyA - vy) < 2.2 && Math.abs(vyB - vy) < 2.2) {
-            const venueKinds: RealWorldVenueKind[] = [
-              'starbucks',
-              'mcdonalds',
-              'apple-store',
-              'tesco',
-              'ikea',
-              'costco',
-              'walmart',
-              'target',
-              '7-eleven',
-              'uniqlo',
-              'food-truck-meetup',
-              'farmers-market',
-              'skatepark-meetup',
-              'street-concert',
-              'transit-hub',
-              'gym',
-              'petrol-station',
-              'shopping-centre',
-              'parking-garage',
-              'diner',
-              'cinema',
-              'hospital',
-              'bakery',
-              'bookshop',
-              'florist',
-              'hardware-store',
-              'library',
-              'museum',
-              'hotel',
-              'university',
-              'fire-station',
-              'police-station',
-              'aquarium',
-              'toy-store',
-              'electronics-store',
-              'post-office',
-              'pharmacy',
-              'pet-store',
-              'garden-centre',
-              'restaurant',
-              'sports-centre',
-              'art-gallery',
-              'community-centre',
-              'train-station',
-              'observatory',
-              'theatre',
+            const commercialVenues: RealWorldVenueKind[] = [
+              'starbucks', 'mcdonalds', 'apple-store', 'tesco', 'ikea', 'costco',
+              'walmart', 'target', '7-eleven', 'uniqlo', 'shopping-centre', 'diner',
+              'cinema', 'bakery', 'bookshop', 'florist', 'hardware-store', 'toy-store',
+              'electronics-store', 'pharmacy', 'pet-store', 'restaurant',
             ];
-            const chosen = venueKinds[Math.abs(cx * 7 + cz * 13) % venueKinds.length];
+            const civicVenues: RealWorldVenueKind[] = [
+              'library', 'museum', 'hotel', 'university', 'fire-station', 'police-station',
+              'aquarium', 'post-office', 'sports-centre', 'art-gallery', 'community-centre',
+              'train-station', 'observatory', 'theatre', 'hospital',
+            ];
+            const communityVenues: RealWorldVenueKind[] = [
+              'food-truck-meetup', 'farmers-market', 'skatepark-meetup', 'street-concert',
+              'transit-hub', 'gym', 'garden-centre', 'petrol-station', 'parking-garage',
+            ];
+            const districtRoll = rand();
+            const commercialShare = chunkRegion.commercialDensity / Math.max(0.001, chunkRegion.buildingDensity);
+            const civicShare = chunkRegion.civicDensity / Math.max(0.001, chunkRegion.buildingDensity);
+            const venueKinds =
+              districtRoll < commercialShare
+                ? commercialVenues
+                : districtRoll < commercialShare + civicShare
+                  ? civicVenues
+                  : communityVenues;
+            const chosen = venueKinds[Math.floor(rand() * venueKinds.length)];
             const venue = createRealWorldVenue(
               {
                 kind: chosen,
@@ -2709,11 +2701,16 @@ export function createInfiniteWorld(
         archetypes.sawtoothWarehouse,
       ];
       // Mix tower and neighbourhood silhouettes probabilistically across the fringe instead of switching archetype sets at one distance.
-      const towerStyleBlend = biome === 'megacity' ? chunkRegion.highRiseDensity : 0;
+      const towerStyleBlend = biome === 'megacity'
+        ? Math.max(chunkRegion.highRiseDensity, chunkRegion.commercialDensity * 0.62)
+        : chunkRegion.commercialDensity * 0.18;
       const useTowerStyle = rand() < towerStyleBlend;
+      const useIndustrialStyle = !useTowerStyle && rand() < chunkRegion.industrialDensity * 1.25;
       const shaftGeo = useTowerStyle
         ? towerStyles[styleSeed % towerStyles.length]
-        : neighborhoodStyles[styleSeed % neighborhoodStyles.length];
+        : useIndustrialStyle
+          ? archetypes.sawtoothWarehouse
+          : neighborhoodStyles[styleSeed % neighborhoodStyles.length];
       const podiumInst = new THREE.InstancedMesh(archetypes.weatheredPodium, sharedMats.podium, bldgTarget);
       const shaftInst = new THREE.InstancedMesh(
         shaftGeo,
@@ -3585,20 +3582,22 @@ export function createInfiniteWorld(
       }
 
       const activeRoadLine = c.corridorIdx * CHUNK_SIZE;
-      const rawX = c.axis === 'z' ? activeRoadLine : c.pos;
-      const rawZ = c.axis === 'z' ? c.pos : activeRoadLine;
-      const biome = sampleInfiniteBiome(rawX, rawZ);
+      const latCenter = getGlobalCorridorOffset(c.pos, c.corridorIdx);
+      const wx = c.axis === 'z' ? activeRoadLine + latCenter + laneOff : c.pos;
+      const wz = c.axis === 'z' ? c.pos : activeRoadLine + latCenter + laneOff;
+      const simulationInterval = getWorldSimulationInterval(Math.hypot(wx - worldX, wz - worldZ));
+      c.simulationAccumulator = Math.min(0.25, c.simulationAccumulator + safeDt);
+      if (simulationInterval > 0 && c.simulationAccumulator < simulationInterval) continue;
+      const carDt = c.simulationAccumulator;
+      c.simulationAccumulator = 0;
 
-      // Hide inside flat Hero City core (Hero City runs its own dense urban traffic!)
-      const trafficRegion = sampleUrbanRegion(rawX, rawZ, urbanRegionScratch);
+      const biome = sampleInfiniteBiome(wx, wz);
+      // Hide inside the active authored city core, where its own traffic simulation runs.
+      const trafficRegion = sampleUrbanRegion(wx, wz, urbanRegionScratch);
       const inHeroFlatCore =
         !isNaturalHub &&
         activeHubOrigin !== null &&
         trafficRegion.coreDensity > 0.96;
-
-      const latCenter = getGlobalCorridorOffset(c.pos, c.corridorIdx);
-      const wx = c.axis === 'z' ? activeRoadLine + latCenter + laneOff : c.pos;
-      const wz = c.axis === 'z' ? c.pos : activeRoadLine + latCenter + laneOff;
       const hNowRaw = sampleInfiniteGroundHeight(wx, wz);
 
       if (c.hijacked || inHeroFlatCore || biome === 'ocean' || hNowRaw < 0.35) {
@@ -3642,8 +3641,8 @@ export function createInfiniteWorld(
         }
       }
 
-      c.speed = THREE.MathUtils.damp(c.speed, targetSpeed, 4.5, safeDt);
-      c.pos += c.speed * c.dir * safeDt;
+      c.speed = THREE.MathUtils.damp(c.speed, targetSpeed, 4.5, carDt);
+      c.pos += c.speed * c.dir * carDt;
 
       // Sample exact road curve & deck elevation (front/rear axles) so tires ride cleanly ON TOP of asphalt!
       const step = 2.4;
