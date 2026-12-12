@@ -3472,7 +3472,7 @@ export function createInfiniteWorld(
       roadConnectorHubKey = hubKey;
     }
 
-    const isInsideFlatUrbanHub = (cx: number, cz: number): boolean => {
+    const isChunkOwnedByHeroCity = (cx: number, cz: number): boolean => {
       if (!activeHubOrigin || isNaturalTerrainHub) return false;
       const chunkCenterX = cx * CHUNK_SIZE;
       const chunkCenterZ = cz * CHUNK_SIZE;
@@ -3501,7 +3501,7 @@ export function createInfiniteWorld(
         const distSq = dx * dx + dz * dz;
         const desiredDetailScale = distSq <= 2 ? 1 : distSq <= 8 ? 0.78 : 0.56;
         const needsDetailUpgrade = ch.detailScale + 0.01 < desiredDetailScale;
-        const coveredByHero = isInsideFlatUrbanHub(ch.cx, ch.cz);
+        const coveredByHero = isChunkOwnedByHeroCity(ch.cx, ch.cz);
 
         if (dx > EVICT_RADIUS || dz > EVICT_RADIUS || coveredByHero || needsDetailUpgrade) {
           disposeChunk(ch);
@@ -3517,7 +3517,7 @@ export function createInfiniteWorld(
           const cz = pcz + oz;
           const key = `${cx},${cz}`;
           if (chunks.has(key)) continue;
-          if (isInsideFlatUrbanHub(cx, cz)) continue;
+          if (isChunkOwnedByHeroCity(cx, cz)) continue;
           const distSq = ox * ox + oz * oz;
           if ((!initialSpawnBuilt || teleported) && ox === 0 && oz === 0) {
             // Build only the player's current chunk synchronously. Building the full 3x3
@@ -3538,7 +3538,7 @@ export function createInfiniteWorld(
     // Quest 3 90Hz time-sliced streaming: build at most 1 queued outer chunk per frame!
     if (pendingChunks.length > 0) {
       const next = pendingChunks.shift()!;
-      if (!chunks.has(next.key) && !isInsideFlatUrbanHub(next.cx, next.cz)) {
+      if (!chunks.has(next.key) && !isChunkOwnedByHeroCity(next.cx, next.cz)) {
         chunks.set(next.key, buildChunk(next.cx, next.cz, next.detailScale));
         portalsDirty = true;
       }
