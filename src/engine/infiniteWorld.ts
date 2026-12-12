@@ -94,10 +94,11 @@ export interface InfiniteWorldHandle {
   dispose: () => void;
 }
 
-const CHUNK_SIZE = 320;
+export const INFINITE_WORLD_CHUNK_SIZE = 320;
+const CHUNK_SIZE = INFINITE_WORLD_CHUNK_SIZE;
 const STREAM_RADIUS = 3; // 7x7 chunks around camera (~2,240m span)
 const EVICT_RADIUS = 4;
-const HERO_CITY_CORE_RADIUS = CITY_TEMPLATE_RADIUS;
+export const HERO_CITY_CORE_RADIUS = CITY_TEMPLATE_RADIUS;
 
 function hash2(ix: number, iz: number): number {
   let h = Math.imul(ix, 374761393) + Math.imul(iz, 668265263);
