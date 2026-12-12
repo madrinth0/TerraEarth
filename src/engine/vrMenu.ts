@@ -1157,12 +1157,15 @@ export class VrInteractiveMenu {
         );
       });
 
-      // Row 2: Turn Mode, Invert Pitch, Comfort Vignette, Audio
+      // Row 2: Independent comfort controls plus a one-tap full-experience preset.
+      const fullExperience = !snap.vrConfig.comfortVignette && !snap.vrConfig.snapTurn;
+      const row2X = [24, 222, 420, 618, 816];
+      const row2W = 184;
       this.drawButton(
         'set_snap',
-        24,
+        row2X[0],
         contentY + 86,
-        235,
+        row2W,
         44,
         snap.vrConfig.snapTurn ? 'Turn: 30° Snap' : 'Turn: Smooth',
         snap.vrConfig.snapTurn,
@@ -1171,9 +1174,9 @@ export class VrInteractiveMenu {
       );
       this.drawButton(
         'set_invert',
-        271,
+        row2X[1],
         contentY + 86,
-        235,
+        row2W,
         44,
         `Invert Pitch: ${snap.vrConfig.invertPitch ? 'ON' : 'OFF'}`,
         snap.vrConfig.invertPitch,
@@ -1182,25 +1185,40 @@ export class VrInteractiveMenu {
       );
       this.drawButton(
         'set_vignette',
-        518,
+        row2X[2],
         contentY + 86,
-        235,
+        row2W,
         44,
-        `Vignette: ${snap.vrConfig.comfortVignette ? 'ON' : 'OFF'}`,
+        `Comfort Vignette: ${snap.vrConfig.comfortVignette ? 'ON' : 'OFF'}`,
         snap.vrConfig.comfortVignette,
         '#10b981',
         () => cb.onChangeVrConfig({ ...snap.vrConfig, comfortVignette: !snap.vrConfig.comfortVignette })
       );
       this.drawButton(
         'set_audio',
-        765,
+        row2X[3],
         contentY + 86,
-        235,
+        row2W,
         44,
         `Audio: ${snap.vrConfig.audioEnabled ? 'ON' : 'OFF'}`,
         snap.vrConfig.audioEnabled,
         '#38bdf8',
         () => cb.onChangeVrConfig({ ...snap.vrConfig, audioEnabled: !snap.vrConfig.audioEnabled })
+      );
+      this.drawButton(
+        'set_full_experience',
+        row2X[4],
+        contentY + 86,
+        row2W,
+        44,
+        `Full Experience: ${fullExperience ? 'ON' : 'OFF'}`,
+        fullExperience,
+        '#f97316',
+        () => cb.onChangeVrConfig({
+          ...snap.vrConfig,
+          comfortVignette: fullExperience,
+          snapTurn: fullExperience,
+        })
       );
 
       // Row 3: Sliders — Turn Speed & People Density
