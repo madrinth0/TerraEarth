@@ -29,7 +29,71 @@ export type RealWorldVenueKind =
   | 'farmers-market'
   | 'skatepark-meetup'
   | 'street-concert'
-  | 'transit-hub';
+  | 'transit-hub'
+  | 'bakery'
+  | 'bookshop'
+  | 'florist'
+  | 'hardware-store'
+  | 'library'
+  | 'museum'
+  | 'hotel'
+  | 'university'
+  | 'fire-station'
+  | 'police-station'
+  | 'aquarium'
+  | 'toy-store'
+  | 'electronics-store'
+  | 'post-office'
+  | 'pharmacy'
+  | 'pet-store'
+  | 'garden-centre'
+  | 'restaurant'
+  | 'sports-centre'
+  | 'art-gallery'
+  | 'community-centre'
+  | 'train-station'
+  | 'observatory'
+  | 'theatre';
+
+
+type CommunityVenueProfile = {
+  title: string;
+  subtitle: string;
+  interior: InteriorArchetype;
+  wall: string;
+  accent: string;
+  glass: string;
+  height: number;
+  width: number;
+  depth: number;
+};
+
+const COMMUNITY_VENUE_PROFILES: Partial<Record<RealWorldVenueKind, CommunityVenueProfile>> = {
+  bakery: { title: 'CORNER BAKERY', subtitle: 'FRESH BREAD • PASTRIES', interior: 'cafe', wall: '#d8b58b', accent: '#a64b32', glass: '#f7d9a7', height: 7, width: 15, depth: 11 },
+  bookshop: { title: 'THE READING ROOM', subtitle: 'BOOKS • MAPS • PRINT', interior: 'library', wall: '#8b6b50', accent: '#c49a62', glass: '#d8c4a1', height: 8, width: 16, depth: 12 },
+  florist: { title: 'PETAL & STEM', subtitle: 'FLOWERS • PLANTS • GIFTS', interior: 'shop', wall: '#d6c9c2', accent: '#b85c86', glass: '#e9c9d8', height: 7, width: 14, depth: 11 },
+  'hardware-store': { title: 'HARDWARE & TOOL CO.', subtitle: 'TOOLS • TIMBER • SUPPLIES', interior: 'shop', wall: '#9aa3a8', accent: '#e09b35', glass: '#c7d6dc', height: 8, width: 20, depth: 14 },
+  library: { title: 'PUBLIC LIBRARY', subtitle: 'READ • LEARN • DISCOVER', interior: 'library', wall: '#c7c3b8', accent: '#3d6b78', glass: '#a9d0d6', height: 12, width: 22, depth: 16 },
+  museum: { title: 'CITY MUSEUM', subtitle: 'HISTORY • ART • SCIENCE', interior: 'museum', wall: '#c9c1b2', accent: '#a77a45', glass: '#d6e0df', height: 13, width: 24, depth: 17 },
+  hotel: { title: 'GRAND HOTEL', subtitle: 'LOBBY • ROOMS • ROOFTOP', interior: 'hotel', wall: '#b9b0a5', accent: '#b58a4b', glass: '#9fc3d4', height: 22, width: 20, depth: 15 },
+  university: { title: 'CITY UNIVERSITY', subtitle: 'CAMPUS • STUDENT CENTRE', interior: 'school', wall: '#b7b1a4', accent: '#526c83', glass: '#a9c9d8', height: 15, width: 26, depth: 18 },
+  'fire-station': { title: 'FIRE & RESCUE', subtitle: 'EMERGENCY RESPONSE • 24H', interior: 'office', wall: '#b9b8b2', accent: '#c83232', glass: '#b9d8e7', height: 9, width: 22, depth: 15 },
+  'police-station': { title: 'POLICE STATION', subtitle: 'COMMUNITY SAFETY • 24H', interior: 'office', wall: '#aab6c2', accent: '#315b88', glass: '#b5d3e1', height: 10, width: 20, depth: 15 },
+  aquarium: { title: 'OCEAN DISCOVERY', subtitle: 'AQUARIUM • MARINE LIFE', interior: 'museum', wall: '#245b70', accent: '#35b8c7', glass: '#65c6df', height: 12, width: 24, depth: 17 },
+  'toy-store': { title: 'PLAYHOUSE TOYS', subtitle: 'GAMES • MODELS • TOYS', interior: 'shop', wall: '#e4c9a8', accent: '#e16c54', glass: '#f6d8b4', height: 8, width: 16, depth: 12 },
+  'electronics-store': { title: 'ELECTRONICS LAB', subtitle: 'COMPUTERS • AUDIO • TECH', interior: 'tech-store', wall: '#727d8d', accent: '#42a6c8', glass: '#9bcbdc', height: 9, width: 18, depth: 13 },
+  'post-office': { title: 'POST OFFICE', subtitle: 'MAIL • PARCELS • COLLECTION', interior: 'office', wall: '#d4c9b6', accent: '#c34b3d', glass: '#c2d5dd', height: 8, width: 17, depth: 12 },
+  pharmacy: { title: 'COMMUNITY PHARMACY', subtitle: 'HEALTH • CARE • WELLBEING', interior: 'shop', wall: '#e1e5df', accent: '#398d79', glass: '#b9ddd5', height: 7, width: 15, depth: 11 },
+  'pet-store': { title: 'PAWS & WHISKERS', subtitle: 'PETS • FOOD • SUPPLIES', interior: 'shop', wall: '#d7c4a6', accent: '#7c9b63', glass: '#c9dfc2', height: 7, width: 15, depth: 11 },
+  'garden-centre': { title: 'GREENHOUSE GARDEN', subtitle: 'PLANTS • GARDEN • OUTDOORS', interior: 'shop', wall: '#8d9e80', accent: '#477c50', glass: '#b7d8b4', height: 8, width: 21, depth: 15 },
+  restaurant: { title: 'THE CORNER TABLE', subtitle: 'RESTAURANT • OPEN DAILY', interior: 'cafe', wall: '#8d6551', accent: '#d6a45e', glass: '#e7c7a1', height: 8, width: 18, depth: 13 },
+  'sports-centre': { title: 'COMMUNITY SPORTS', subtitle: 'COURTS • FITNESS • EVENTS', interior: 'office', wall: '#788694', accent: '#e18a42', glass: '#a9c6d5', height: 12, width: 24, depth: 18 },
+  'art-gallery': { title: 'CONTEMPORARY GALLERY', subtitle: 'ART • DESIGN • EXHIBITIONS', interior: 'museum', wall: '#d0cbc1', accent: '#8b6da8', glass: '#c4d4d8', height: 10, width: 20, depth: 15 },
+  'community-centre': { title: 'COMMUNITY HOUSE', subtitle: 'MEET • CREATE • CONNECT', interior: 'library', wall: '#c7bba6', accent: '#4d897c', glass: '#b5d7cf', height: 9, width: 20, depth: 15 },
+  'train-station': { title: 'CENTRAL RAIL STATION', subtitle: 'LOCAL • REGIONAL • EXPRESS', interior: 'airport', wall: '#8997a3', accent: '#d0a64b', glass: '#a9d1df', height: 13, width: 27, depth: 18 },
+  observatory: { title: 'CITY OBSERVATORY', subtitle: 'PLANETARIUM • NIGHT SKY', interior: 'observatory', wall: '#555d75', accent: '#8c83d8', glass: '#9eb8d8', height: 15, width: 19, depth: 16 },
+  theatre: { title: 'GRAND THEATRE', subtitle: 'LIVE SHOWS • PERFORMANCES', interior: 'cinema', wall: '#6b4355', accent: '#d7a45e', glass: '#d9b6b1', height: 13, width: 22, depth: 16 },
+};
 
 export interface RealWorldVenuePlacement {
   kind: RealWorldVenueKind;
@@ -320,6 +384,13 @@ export function createRealWorldVenue(
     'skatepark-meetup': 2.1, 'street-concert': 2.0, 'transit-hub': 2.4,
     'food-truck-meetup': 1.0, 'farmers-market': 1.3,
     'skatepark-meetup': 1.2, 'street-concert': 1.2, 'transit-hub': 1.8,
+    bakery: 1.9, bookshop: 1.9, florist: 1.8, 'hardware-store': 2.2,
+    library: 2.7, museum: 3.0, hotel: 3.0, university: 3.0,
+    'fire-station': 2.6, 'police-station': 2.6, aquarium: 3.0, 'toy-store': 1.9,
+    'electronics-store': 2.1, 'post-office': 2.0, pharmacy: 1.8, 'pet-store': 1.8,
+    'garden-centre': 2.4, restaurant: 2.1, 'sports-centre': 2.8,
+    'art-gallery': 2.5, 'community-centre': 2.5, 'train-station': 3.0,
+    observatory: 2.6, theatre: 2.8,
   };
   const venueScale = venueScaleByKind[placement.kind] ?? 1.8;
 
@@ -1665,6 +1736,119 @@ export function createRealWorldVenue(
     });
     obstacles.push(makeObstacleBox(placement.x, placement.z, placement.rotY, -3.5, -2.5, 4.5, 3.2));
     addPortal('office', `Metro Station Concourse & Café${placement.cityTag ? ` (${placement.cityTag})` : ''}`, -3.5, 1.8);
+  } else if (COMMUNITY_VENUE_PROFILES[placement.kind]) {
+    // Modular civic and high-street venues: seeded facade details keep each instance distinct.
+    const profile = COMMUNITY_VENUE_PROFILES[placement.kind]!;
+    clearR = Math.max(profile.width, profile.depth) * 1.25;
+    const wallMat = new THREE.MeshStandardMaterial({
+      map: textures.stuccoWall,
+      normalMap: textures.stuccoWallNormal,
+      normalScale: new THREE.Vector2(0.28, 0.28),
+      color: profile.wall,
+      roughness: 0.78,
+    });
+    const accentMat = new THREE.MeshStandardMaterial({
+      map: textures.corrugatedMetal,
+      normalMap: textures.corrugatedMetalNormal,
+      normalScale: new THREE.Vector2(0.3, 0.3),
+      color: profile.accent,
+      roughness: 0.46,
+      metalness: 0.22,
+    });
+    const glassFacade = new THREE.MeshPhysicalMaterial({
+      color: profile.glass,
+      roughness: 0.12,
+      metalness: 0.18,
+      transparent: true,
+      opacity: 0.72,
+      clearcoat: 0.9,
+    });
+    const width = profile.width;
+    const depth = profile.depth;
+    const body = new THREE.Mesh(new THREE.BoxGeometry(width, profile.height, depth), wallMat);
+    body.position.set(0, profile.height * 0.5, -depth * 0.42);
+    body.castShadow = true;
+    body.receiveShadow = true;
+    root.add(body);
+
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(width + 0.65, 0.48, depth + 0.65), accentMat);
+    roof.position.set(0, profile.height + 0.18, -depth * 0.42);
+    root.add(roof);
+
+    const windowCount = Math.max(3, Math.floor(width / 3.5));
+    const windowGeo = new THREE.BoxGeometry(Math.min(3.1, width / windowCount - 0.45), Math.min(3.4, profile.height * 0.42), 0.18);
+    const mullionMat = new THREE.MeshStandardMaterial({ color: '#d8e1e8', roughness: 0.38, metalness: 0.62 });
+    for (let i = 0; i < windowCount; i++) {
+      const x = (i - (windowCount - 1) * 0.5) * (width / windowCount);
+      const windowMesh = new THREE.Mesh(windowGeo, glassFacade);
+      windowMesh.position.set(x, Math.min(profile.height * 0.52, 4.4), depth * 0.085);
+      root.add(windowMesh);
+      const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.075, windowGeo.parameters.height + 0.12, 0.12), mullionMat);
+      mullion.position.set(x, windowMesh.position.y, depth * 0.19);
+      root.add(mullion);
+    }
+
+    const entrance = new THREE.Mesh(new THREE.BoxGeometry(2.5, 3.4, 0.28), warmGlassMat);
+    entrance.position.set(0, 1.7, depth * 0.095);
+    root.add(entrance);
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(5.0, 0.36, 2.4), accentMat);
+    canopy.position.set(0, 3.65, depth * 0.55);
+    root.add(canopy);
+
+    // A handful of seed-driven roof units, planters and lights create real variation without extra draw-call-heavy clutter.
+    let detailSeed = placement.seed >>> 0;
+    const detailRand = () => {
+      detailSeed = (detailSeed + 0x6d2b79f5) | 0;
+      let value = Math.imul(detailSeed ^ (detailSeed >>> 15), 1 | detailSeed);
+      value = (value + Math.imul(value ^ (value >>> 7), 61 | value)) ^ value;
+      return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+    };
+    for (let i = 0; i < 2 + Math.floor(detailRand() * 4); i++) {
+      const unit = new THREE.Mesh(new THREE.BoxGeometry(1.1 + detailRand() * 1.8, 0.55 + detailRand() * 0.55, 1.0 + detailRand() * 1.4), metalMat);
+      unit.position.set((detailRand() - 0.5) * (width - 4), profile.height + 0.62, -depth * 0.42 + (detailRand() - 0.5) * (depth - 3));
+      root.add(unit);
+    }
+    for (const side of [-1, 1]) {
+      const planter = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.55, 0.9), concreteMat);
+      planter.position.set(side * (width * 0.36), 0.28, depth * 0.66);
+      root.add(planter);
+      const shrub = new THREE.Mesh(new THREE.IcosahedronGeometry(0.72, 1), new THREE.MeshStandardMaterial({ color: '#4f8658', roughness: 0.88 }));
+      shrub.position.set(planter.position.x, 1.05, planter.position.z);
+      root.add(shrub);
+      const bollard = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 0.9, 8), metalMat);
+      bollard.position.set(side * 2.3, 0.45, depth * 0.78);
+      root.add(bollard);
+    }
+
+    const signTex = getVenueSignTexture(placement.kind, {
+      bg: profile.accent,
+      fg: '#ffffff',
+      title: profile.title,
+      subtitle: profile.subtitle,
+      accentBar: profile.wall,
+      accentColor: '#ffffff',
+    });
+    const signMat = new THREE.MeshStandardMaterial({
+      map: signTex,
+      emissiveMap: signTex,
+      emissive: '#ffffff',
+      emissiveIntensity: 0.16,
+      roughness: 0.52,
+    });
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(Math.min(width * 0.72, 13), 1.8, 0.24), signMat);
+    sign.position.set(0, profile.height - 1.15, depth * 0.1);
+    root.add(sign);
+
+    addSurfaceParkingLot(root, placement, textures, {
+      lotWidth: Math.min(24, width + 5),
+      lotDepth: 9,
+      lotCenterZ: depth * 0.9 + 6,
+      stallCount: Math.max(3, Math.floor(width / 4)),
+      venueName: profile.title,
+      parkingOut: parkingSpots,
+    });
+    obstacles.push(makeObstacleBox(placement.x, placement.z, placement.rotY, 0, -depth * 0.42, width * 0.5, depth * 0.5));
+    addPortal(profile.interior, `${profile.title} Interior${placement.cityTag ? ` (${placement.cityTag})` : ''}`, 0, depth * 0.56);
   } else {
     // 'diner' — Retro Chrome & Red Drive-Thru Burger Diner
     clearR = 24;
