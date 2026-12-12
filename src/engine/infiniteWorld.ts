@@ -27,6 +27,7 @@ import {
 import type { GrabbableEntityKind, GrabbableEntitySpec } from './godModeEffects';
 import { createWorldDetailKit, type FacadeBuildingSpec } from './worldDetail';
 import { createTerrainCrater, getTerrainDamageOffset } from './terrainDamage';
+import { createUrbanRegionSample, sampleUrbanRegion } from './worldRegions';
 
 export type InfiniteBiomeKind =
   | 'suburbs'
@@ -256,6 +257,8 @@ const ALL_HERO_HUB_ORIGINS: Array<[number, number]> = DESTINATIONS.map(
   (d) => d.worldOrigin as [number, number]
 );
 
+const urbanRegionScratch = createUrbanRegionSample();
+
 function isNearAnyHeroHub(wx: number, wz: number, radius: number): boolean {
   const rSq = radius * radius;
   for (let i = 0; i < ALL_HERO_HUB_ORIGINS.length; i++) {
@@ -320,28 +323,10 @@ export function sampleInfiniteBiome(worldX: number, worldZ: number): InfiniteBio
   const dAthens = Math.hypot(worldX - ATHENS_ORIGIN[0], worldZ - ATHENS_ORIGIN[1]);
   if ((dRome >= 1640 && dRome < 2450) || (dAthens >= 1640 && dAthens < 2450)) return 'mediterranean';
 
-  for (let i = 0; i < DESTINATIONS.length; i++) {
-    const d = DESTINATIONS[i];
-    if (
-      d.id === 'grand-canyon' ||
-      d.id === 'giza' ||
-      d.id === 'dubai' ||
-      d.id === 'rio' ||
-      d.id === 'swiss-alps' ||
-      d.id === 'great-wall' ||
-      d.id === 'reykjavik'
-    ) {
-      continue;
-    }
-    const dx = Math.abs(worldX - d.worldOrigin[0]);
-    const dz = Math.abs(worldZ - d.worldOrigin[1]);
-    if (dx > 2250 || dz > 2250) continue;
-    const dist = Math.hypot(dx, dz);
-    if (dist < HERO_CITY_CORE_RADIUS) return 'megacity';
-    if (dist < 1780) return 'megacity';
-    if (dist < 2220) return 'suburbs';
-    if (dist < 2520) return 'farmland';
-  }
+  const urbanRegion = sampleUrbanRegion(worldX, worldZ, urbanRegionScratch);
+  if (urbanRegion.urbanDensity > 0.35) return 'megacity';
+  if (urbanRegion.urbanDensity > 0.075) return 'suburbs';
+  if (urbanRegion.fringeDensity > 0.12 || urbanRegion.suburbDensity > 0.04) return 'farmland';
 
   // Infinite deterministic 24-biome climate + geology noise!
   const continental = fbm2D(worldX * 0.0002 + 11.3, worldZ * 0.0002 - 7.1, 3);
@@ -449,10 +434,15 @@ export function sampleInfiniteGroundHeight(worldX: number, worldZ: number): numb
   const drainageIncision = sampleDrainageIncision(worldX, worldZ, moisture);
 
   // Urban valleys gently flatten toward 2.2m dry elevation so procedural suburbs/megacities never sit below water
-  const urbanFlat =
+  const urbanRegion = sampleUrbanRegion(worldX, worldZ, urbanRegionScratch);
+  const climateUrbanFlat =
     THREE.MathUtils.smoothstep(urban, 0.52, 0.62) *
     THREE.MathUtils.smoothstep(continental, 0.35, 0.43) *
     (1 - mtnWeight);
+  const urbanFlat = Math.max(
+    climateUrbanFlat,
+    urbanRegion.coreDensity * 0.98 + urbanRegion.suburbDensity * 0.18
+  );
   const tundraDepress =
     THREE.MathUtils.smoothstep(0.32, 0.22, heat) * THREE.MathUtils.smoothstep(0.36, 0.2, roll) * 4.2;
 
@@ -501,32 +491,13 @@ export function sampleInfiniteGroundHeight(worldX: number, worldZ: number): numb
     h = THREE.MathUtils.lerp(h, getGreatWallHeightAt(worldX - WALL_ORIGIN[0], worldZ - WALL_ORIGIN[1]), w);
   }
 
-  // Smoothly level approaches around all 124 urban hubs AND guarantee a dry coastal terrace (>= 2.35m)
-  // throughout the suburb/farmland ring (1150m..2200m) so ZERO suburban houses or barns ever spawn in water!
-  for (let i = 0; i < DESTINATIONS.length; i++) {
-    const d = DESTINATIONS[i];
-    if (d.id === 'grand-canyon' || d.id === 'giza' || d.id === 'swiss-alps' || d.id === 'great-wall') {
-      continue;
-    }
-    const dx = Math.abs(worldX - d.worldOrigin[0]);
-    const dz = Math.abs(worldZ - d.worldOrigin[1]);
-    if (dx > 2350 || dz > 2350) continue;
-    const dist = Math.hypot(dx, dz);
-    if (dist < 2350) {
-      // Inside the flat city core (< 1060m), ground meets 0.0m cleanly; across the suburb/farmland belt (1180..2050m),
-      // ground is guaranteed to sit on a dry >= 2.45m coastal shelf above sea level (-2.2m)!
-      if (dist < 1060) {
-        h = 0.0;
-      } else {
-        const coreRise = THREE.MathUtils.smoothstep(dist, 1060, 1200);
-        const shelfTargetY = coreRise * 2.45;
-        const dryShelfH = Math.max(h, shelfTargetY);
-        const coreFlatten = 1 - THREE.MathUtils.smoothstep(dist, 1060, 1340);
-        const leveledH = THREE.MathUtils.lerp(dryShelfH, shelfTargetY, coreFlatten);
-        const outerBlend = THREE.MathUtils.smoothstep(dist, 1850, 2350);
-        h = THREE.MathUtils.lerp(leveledH, h, outerBlend);
-      }
-    }
+  // The same continuous land-use field used by city and chunk generation shapes the city pad
+  // and its dry suburban terrace. No separate destination-radius loop can disagree with biome sampling.
+  h = THREE.MathUtils.lerp(h, 0, urbanRegion.coreDensity);
+  const shelfBlend = urbanRegion.suburbDensity * (1 - urbanRegion.coreDensity);
+  if (shelfBlend > 0.001) {
+    const dryShelfH = Math.max(h, 2.45);
+    h = THREE.MathUtils.lerp(h, dryShelfH, shelfBlend);
   }
 
   return h + getTerrainDamageOffset(worldX, worldZ);
@@ -578,9 +549,6 @@ export function createInfiniteWorld(
 ): InfiniteWorldHandle {
   const group = new THREE.Group();
   group.name = 'InfiniteProceduralWorld';
-  // The active prebuilt city controls a density fade in the streamed fringe, so the two city systems overlap visually rather than ending at a hard radius.
-  let activeHubBlendOrigin: [number, number] | null = null;
-
   const damageTerrainAt = (worldX: number, worldZ: number, radius: number, depth: number, seed = Math.floor(Math.abs(worldX * 31 + worldZ * 17))) => {
     const baseY = sampleInfiniteGroundHeight(worldX, worldZ) - getTerrainDamageOffset(worldX, worldZ);
     const crater = createTerrainCrater(worldX, worldZ, baseY + 0.12, radius, depth, seed);
@@ -1757,14 +1725,13 @@ export function createInfiniteWorld(
     const key = `${cx},${cz}`;
     const wx0 = cx * CHUNK_SIZE;
     const wz0 = cz * CHUNK_SIZE;
-    const biome = sampleInfiniteBiome(wx0, wz0);
-    const hubDistance = activeHubBlendOrigin
-      ? Math.hypot(wx0 + CHUNK_SIZE * 0.5 - activeHubBlendOrigin[0], wz0 + CHUNK_SIZE * 0.5 - activeHubBlendOrigin[1])
-      : Number.POSITIVE_INFINITY;
-    // Prebuilt districts taper into the streamed city over a kilometre instead of meeting it as a hard procedural seam.
-    const hubTransitionWeight = activeHubBlendOrigin
-      ? 1 - THREE.MathUtils.smoothstep(hubDistance, HERO_CITY_CORE_RADIUS, HERO_CITY_CORE_RADIUS + 1000)
-      : 1;
+    const chunkCenterX = wx0 + CHUNK_SIZE * 0.5;
+    const chunkCenterZ = wz0 + CHUNK_SIZE * 0.5;
+    const chunkRegion = sampleUrbanRegion(chunkCenterX, chunkCenterZ);
+    const biome = sampleInfiniteBiome(chunkCenterX, chunkCenterZ);
+    // City morphology follows the same continuous region field whether or not its
+    // landmark template is currently mounted in the scene.
+    const hubTransitionWeight = chunkRegion.highRiseDensity;
     const rand = chunkRand(cx, cz, 19);
     const cg = new THREE.Group();
     const disposableGeos: THREE.BufferGeometry[] = [];
@@ -2579,7 +2546,8 @@ export function createInfiniteWorld(
       }
     } else {
       // 'suburbs' or 'megacity' — Continuous stitched terrain mesh + crisp streets + enterable houses/offices!
-      const isMega = biome === 'megacity' && hubTransitionWeight > 0.32;
+      const isMega = biome === 'megacity' && chunkRegion.highRiseDensity > 0.32;
+      const localStreetWidth = THREE.MathUtils.lerp(7.2, 10.6, chunkRegion.roadDensity);
       const { mesh: terrainMesh, geo: terrainGeo } = buildHeightfieldMesh(wx0, wz0, 14, biome);
       disposableGeos.push(terrainGeo);
       cg.add(terrainMesh);
@@ -2591,10 +2559,10 @@ export function createInfiniteWorld(
       const isGlobalZ = Math.abs(cx) % 2 === 0;
       const isGlobalX = Math.abs(cz) % 2 === 0;
       if (!isGlobalZ && centerY > -0.6) {
-        buildTerrainRoadRibbon(cg, disposableGeos, 'z', wx0, wz0, cx, 10.6, false, -CHUNK_SIZE * 0.5, CHUNK_SIZE * 0.5, true);
+        buildTerrainRoadRibbon(cg, disposableGeos, 'z', wx0, wz0, cx, localStreetWidth, false, -CHUNK_SIZE * 0.5, CHUNK_SIZE * 0.5, true);
       }
       if (!isGlobalX && centerY > -0.6) {
-        buildTerrainRoadRibbon(cg, disposableGeos, 'x', wx0, wz0, cz, 10.6, false, -CHUNK_SIZE * 0.5, CHUNK_SIZE * 0.5, true);
+        buildTerrainRoadRibbon(cg, disposableGeos, 'x', wx0, wz0, cz, localStreetWidth, false, -CHUNK_SIZE * 0.5, CHUNK_SIZE * 0.5, true);
       }
 
       // Deterministic recognizable roadside Real-World Venues & Social Meetups in infinite suburbs & megacities!
@@ -2698,8 +2666,11 @@ export function createInfiniteWorld(
         }
       }
 
-      const targetBuildings = biome === 'megacity' ? THREE.MathUtils.lerp(20, 24, hubTransitionWeight) : 20;
-      const bldgTarget = Math.max(1, Math.round(targetBuildings * detailScale * hubTransitionWeight));
+      const targetBuildings = THREE.MathUtils.lerp(8, 24, chunkRegion.buildingDensity);
+      const bldgTarget = Math.max(
+        1,
+        Math.round(targetBuildings * detailScale * THREE.MathUtils.clamp(0.52 + chunkRegion.buildingDensity * 0.48, 0.35, 1))
+      );
       const styleSeed = Math.abs((cx * 73856093) ^ (cz * 19349663));
       const towerStyles = [
         archetypes.chamferedTower,
@@ -2714,7 +2685,7 @@ export function createInfiniteWorld(
         archetypes.sawtoothWarehouse,
       ];
       // Mix tower and neighbourhood silhouettes probabilistically across the fringe instead of switching archetype sets at one distance.
-      const towerStyleBlend = biome === 'megacity' ? hubTransitionWeight : 0;
+      const towerStyleBlend = biome === 'megacity' ? chunkRegion.highRiseDensity : 0;
       const useTowerStyle = rand() < towerStyleBlend;
       const shaftGeo = useTowerStyle
         ? towerStyles[styleSeed % towerStyles.length]
@@ -3456,7 +3427,6 @@ export function createInfiniteWorld(
       activeHubId === 'swiss-alps' ||
       activeHubId === 'great-wall' ||
       activeHubId === 'giza';
-    activeHubBlendOrigin = activeHubOrigin && !isNaturalTerrainHub ? activeHubOrigin : null;
     // Hide horizon guide threads within 2,400m so ZERO orange beams ever loom behind landmarks!
     for (const b of beaconEntries) {
       b.mesh.visible = Math.hypot(worldX - b.x, worldZ - b.z) > 2400;
