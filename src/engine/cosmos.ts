@@ -267,6 +267,18 @@ const BIOME_PALETTES: Record<
   'super-terrestrial': { primary: '#4c765d', secondary: '#8c9270', accent: '#c5e1a5', skyZenith: '#1d344c', skyHorizon: '#92b9c6', fog: '#85a9ad', sun: '#fff2cf', hasWater: true, waterColor: '#347c91' },
   'metallic-crust': { primary: '#555d66', secondary: '#9aa3a9', accent: '#f2bd65', skyZenith: '#171e2b', skyHorizon: '#737f8d', fog: '#606f7d', sun: '#ffe7c2', hasWater: false, waterColor: '#6b7785' },
   'aurora-ice': { primary: '#a7d7d7', secondary: '#718fae', accent: '#b5f5e8', skyZenith: '#071a32', skyHorizon: '#397d91', fog: '#397c91', sun: '#e0fbff', hasWater: true, waterColor: '#247c9d' },
+  'storm-world': { primary: '#4b5968', secondary: '#273746', accent: '#b7d9e8', skyZenith: '#101d32', skyHorizon: '#647f98', fog: '#526d85', sun: '#d9e8f4', hasWater: true, waterColor: '#294e68' },
+  'iron-dunes': { primary: '#8a6550', secondary: '#493f3b', accent: '#d8a078', skyZenith: '#241d24', skyHorizon: '#9a7064', fog: '#805e59', sun: '#f1c7a0', hasWater: false, waterColor: '#584d4c' },
+  'glass-desert': { primary: '#7f8790', secondary: '#3e5266', accent: '#b8e5f2', skyZenith: '#17263c', skyHorizon: '#8bb7c7', fog: '#789eaf', sun: '#f1fbff', hasWater: false, waterColor: '#4e8294' },
+  'spore-canopy': { primary: '#4e6651', secondary: '#8b7181', accent: '#d7b5e8', skyZenith: '#171b2b', skyHorizon: '#6e718d', fog: '#62677e', sun: '#e4d4f2', hasWater: true, waterColor: '#4b6571' },
+  'archipelago': { primary: '#3d866f', secondary: '#d1b88a', accent: '#6ee7d2', skyZenith: '#123b5a', skyHorizon: '#8dd5df', fog: '#72b8c6', sun: '#fff0c9', hasWater: true, waterColor: '#087fa4' },
+  'twilight-ocean': { primary: '#344f73', secondary: '#796b86', accent: '#f1a8ce', skyZenith: '#100f2c', skyHorizon: '#9b668c', fog: '#70567f', sun: '#ffd1bd', hasWater: true, waterColor: '#263e72' },
+  'salt-ice': { primary: '#d5e2dc', secondary: '#a6c3c7', accent: '#e6fbff', skyZenith: '#13283c', skyHorizon: '#8cb9c7', fog: '#8aadb9', sun: '#f4ffff', hasWater: true, waterColor: '#5a9db4' },
+  'obsidian': { primary: '#282b35', secondary: '#55505c', accent: '#f08b68', skyZenith: '#100e19', skyHorizon: '#624a54', fog: '#51414d', sun: '#ffd0a8', hasWater: false, waterColor: '#49343b' },
+  'cloud-giant': { primary: '#c5a58c', secondary: '#806d83', accent: '#f0d1a7', skyZenith: '#302c52', skyHorizon: '#c29a9b', fog: '#a77e88', sun: '#ffe6c7', hasWater: false, waterColor: '#8d7187' },
+  'ember-steppe': { primary: '#87513e', secondary: '#49363a', accent: '#ffad6b', skyZenith: '#24152a', skyHorizon: '#a65c49', fog: '#8b5149', sun: '#ffd0a0', hasWater: false, waterColor: '#5d3d42' },
+  'prism-reef': { primary: '#286b70', secondary: '#654e91', accent: '#8ef0e2', skyZenith: '#092a42', skyHorizon: '#4a9eaa', fog: '#3f858f', sun: '#d7fff6', hasWater: true, waterColor: '#176b91' },
+  'fossil-basin': { primary: '#9b8a70', secondary: '#5c655e', accent: '#d2c39b', skyZenith: '#283447', skyHorizon: '#a6a08b', fog: '#898774', sun: '#f5e4bf', hasWater: false, waterColor: '#6b776f' },
 };
 
 const ALL_BIOMES: ProceduralPlanetBiome[] = [
@@ -286,6 +298,18 @@ const ALL_BIOMES: ProceduralPlanetBiome[] = [
   'super-terrestrial',
   'metallic-crust',
   'aurora-ice',
+  'storm-world',
+  'iron-dunes',
+  'glass-desert',
+  'spore-canopy',
+  'archipelago',
+  'twilight-ocean',
+  'salt-ice',
+  'obsidian',
+  'cloud-giant',
+  'ember-steppe',
+  'prism-reef',
+  'fossil-basin',
 ];
 
 // ==================== HIGH-DETAIL SPACE SHADERS & TEXTURES ====================
@@ -1099,7 +1123,7 @@ function buildProceduralStarSystem(
     const pRadius = 820 + pRand() * 980;
     const orbitAngle = pRand() * Math.PI * 2;
     const orbitSpeed = (0.018 / Math.sqrt(i + 1)) * (i % 2 === 0 ? 1 : -1);
-    const hasRings = pRand() < 0.42 || biome === 'gas-moon' || biome === 'crystalline' || biome === 'metallic-crust' || biome === 'aurora-ice';
+    const hasRings = pRand() < 0.42 || biome === 'gas-moon' || biome === 'crystalline' || biome === 'metallic-crust' || biome === 'aurora-ice' || biome === 'cloud-giant' || biome === 'glass-desert';
 
     const ALIEN_CIV_NAMES = [
       'Vexari Spire Collective',
