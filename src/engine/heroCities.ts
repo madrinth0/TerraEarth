@@ -129,8 +129,8 @@ function createCityOwnedTerrainGeometry(
   // city ownership circle is represented here, and no neighbouring chunk is.
   for (let cx = minCx; cx <= maxCx; cx++) {
     for (let cz = minCz; cz <= maxCz; cz++) {
-      const centerX = (cx + 0.5) * size;
-      const centerZ = (cz + 0.5) * size;
+      const centerX = cx * size;
+      const centerZ = cz * size;
       const nearestX = Math.max(0, Math.abs(centerX - worldOrigin[0]) - half);
       const nearestZ = Math.max(0, Math.abs(centerZ - worldOrigin[1]) - half);
       if (nearestX * nearestX + nearestZ * nearestZ < HERO_CITY_CORE_RADIUS * HERO_CITY_CORE_RADIUS) {
@@ -149,8 +149,8 @@ function createCityOwnedTerrainGeometry(
   // avoids per-tile normal seams while retaining the streamer's exact ownership.
   for (let z = 0; z <= segmentsZ; z++) {
     for (let x = 0; x <= segmentsX; x++) {
-      const worldX = minCx * size + (x / segmentsPerChunk) * size;
-      const worldZ = minCz * size + (z / segmentsPerChunk) * size;
+      const worldX = (minCx + x / segmentsPerChunk) * size - half;
+      const worldZ = (minCz + z / segmentsPerChunk) * size - half;
       const localX = worldX - worldOrigin[0];
       const localZ = worldZ - worldOrigin[1];
       const distance = Math.hypot(localX, localZ);
@@ -168,8 +168,8 @@ function createCityOwnedTerrainGeometry(
       if (!ownedChunks[chunkX * chunkCountZ + chunkZ]) continue;
 
       if (riverChannel) {
-        const localX = minCx * size + ((x + 0.5) / segmentsPerChunk) * size - worldOrigin[0];
-        const localZ = minCz * size + ((z + 0.5) / segmentsPerChunk) * size - worldOrigin[1];
+        const localX = (minCx + (x + 0.5) / segmentsPerChunk) * size - half - worldOrigin[0];
+        const localZ = (minCz + (z + 0.5) / segmentsPerChunk) * size - half - worldOrigin[1];
         const crossAxis = riverChannel.axis === 'z' ? localX : localZ;
         if (Math.abs(crossAxis - riverChannel.center) < riverChannel.halfWidth + 4) continue;
       }
