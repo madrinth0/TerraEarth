@@ -209,3 +209,23 @@ export function sampleUrbanRegion(
 
   return out;
 }
+
+
+/**
+ * Shared exact chunk-footprint test used by both authored city terrain and the
+ * infinite streamer. Keeping ownership in one place prevents overlap and holes
+ * where the two render paths meet, including when the city origin is off-grid.
+ */
+export function isCityTerrainChunkOwned(
+  chunkX: number,
+  chunkZ: number,
+  worldOriginX: number,
+  worldOriginZ: number,
+  chunkSize: number,
+  radius: number
+): boolean {
+  const half = chunkSize * 0.5;
+  const nearestX = Math.max(0, Math.abs(chunkX * chunkSize - worldOriginX) - half);
+  const nearestZ = Math.max(0, Math.abs(chunkZ * chunkSize - worldOriginZ) - half);
+  return nearestX * nearestX + nearestZ * nearestZ < radius * radius;
+}

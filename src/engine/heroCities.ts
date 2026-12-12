@@ -12,6 +12,7 @@ import {
   evaluateBridgeElevation,
 } from './architecture';
 import { getGizaDesertHeightAt, getGrandCanyonHeightAt, getGreatWallHeightAt, HERO_CITY_CORE_RADIUS, INFINITE_WORLD_CHUNK_SIZE, sampleInfiniteGroundHeight } from './infiniteWorld';
+import { isCityTerrainChunkOwned } from './worldRegions';
 import type { StreetPortal } from './interiors';
 import {
   clipRoadSpecsOutsideParks,
@@ -140,11 +141,14 @@ function createCityOwnedTerrainGeometry(
   // city ownership circle is represented here, and no neighbouring chunk is.
   for (let cx = minCx; cx <= maxCx; cx++) {
     for (let cz = minCz; cz <= maxCz; cz++) {
-      const centerX = cx * size;
-      const centerZ = cz * size;
-      const nearestX = Math.max(0, Math.abs(centerX - worldOrigin[0]) - half);
-      const nearestZ = Math.max(0, Math.abs(centerZ - worldOrigin[1]) - half);
-      if (nearestX * nearestX + nearestZ * nearestZ < HERO_CITY_CORE_RADIUS * HERO_CITY_CORE_RADIUS) {
+      if (isCityTerrainChunkOwned(
+        cx,
+        cz,
+        worldOrigin[0],
+        worldOrigin[1],
+        size,
+        HERO_CITY_CORE_RADIUS
+      )) {
         ownedChunks[(cx - minCx) * chunkCountZ + (cz - minCz)] = 1;
       }
     }

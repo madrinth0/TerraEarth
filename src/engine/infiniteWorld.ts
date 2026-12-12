@@ -27,7 +27,7 @@ import {
 import type { GrabbableEntityKind, GrabbableEntitySpec } from './godModeEffects';
 import { createWorldDetailKit, type FacadeBuildingSpec } from './worldDetail';
 import { createTerrainCrater, getTerrainDamageOffset } from './terrainDamage';
-import { CITY_TEMPLATE_RADIUS, createUrbanRegionSample, sampleUrbanRegion } from './worldRegions';
+import { CITY_TEMPLATE_RADIUS, createUrbanRegionSample, isCityTerrainChunkOwned, sampleUrbanRegion } from './worldRegions';
 
 export type InfiniteBiomeKind =
   | 'suburbs'
@@ -2457,7 +2457,7 @@ export function createInfiniteWorld(
         }
       }
     } else if (biome === 'ocean' || biome === 'coral-atoll') {
-      const { mesh, geo } = buildHeightfieldMesh(wx0, wz0, 14, biome);
+      const { mesh, geo } = buildHeightfieldMesh(wx0, wz0, 18, biome, detailScale);
       disposableGeos.push(geo);
       cg.add(mesh);
 
@@ -2518,7 +2518,7 @@ export function createInfiniteWorld(
         }
       }
     } else if (biome === 'farmland') {
-      const { mesh, geo } = buildHeightfieldMesh(wx0, wz0, 14, 'farmland');
+      const { mesh, geo } = buildHeightfieldMesh(wx0, wz0, 20, 'farmland', detailScale);
       disposableGeos.push(geo);
       cg.add(mesh);
 
@@ -2584,7 +2584,7 @@ export function createInfiniteWorld(
       // 'suburbs' or 'megacity' — Continuous stitched terrain mesh + crisp streets + enterable houses/offices!
       const isMega = biome === 'megacity' && chunkRegion.highRiseDensity > 0.32;
       const localStreetWidth = THREE.MathUtils.lerp(7.2, 10.6, chunkRegion.roadDensity);
-      const { mesh: terrainMesh, geo: terrainGeo } = buildHeightfieldMesh(wx0, wz0, 14, biome);
+      const { mesh: terrainMesh, geo: terrainGeo } = buildHeightfieldMesh(wx0, wz0, 26, biome, detailScale);
       disposableGeos.push(terrainGeo);
       cg.add(terrainMesh);
       worldDetails.addGroundDetails(cg, {
@@ -3481,15 +3481,14 @@ export function createInfiniteWorld(
 
     const isChunkOwnedByHeroCity = (cx: number, cz: number): boolean => {
       if (!activeHubOrigin || isNaturalTerrainHub) return false;
-      const chunkCenterX = cx * CHUNK_SIZE;
-      const chunkCenterZ = cz * CHUNK_SIZE;
-      const dx = Math.abs(chunkCenterX - activeHubOrigin[0]);
-      const dz = Math.abs(chunkCenterZ - activeHubOrigin[1]);
-      // Chunks are centered at their integer grid coordinate. Test the nearest point
-      // of that rendered square against the circular city-foundation footprint.
-      const nearestX = Math.max(0, dx - CHUNK_SIZE * 0.5);
-      const nearestZ = Math.max(0, dz - CHUNK_SIZE * 0.5);
-      return nearestX * nearestX + nearestZ * nearestZ < HERO_CITY_CORE_RADIUS * HERO_CITY_CORE_RADIUS;
+      return isCityTerrainChunkOwned(
+        cx,
+        cz,
+        activeHubOrigin[0],
+        activeHubOrigin[1],
+        CHUNK_SIZE,
+        HERO_CITY_CORE_RADIUS
+      );
     };
 
     if (pcx !== lastPlayerCx || pcz !== lastPlayerCz || hubKey !== lastHubKey) {
