@@ -1781,6 +1781,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
   public readonly group: THREE.Group;
   public readonly totalCount: number;
   public activeCount = 0;
+  private simulationAccumulator = 0;
 
   private readonly BIRD_COUNT = 168;
   private readonly SHARK_COUNT = 26;
@@ -2360,7 +2361,16 @@ export class WildlifeManager implements WildlifeSystemHandle {
       return;
     }
 
-    const { elapsed, dt, playerPos, waterLevel, hasWater } = ctx;
+    // Wildlife is ambient simulation, not a first-person interaction system.
+    // Cap its update cadence at 30Hz on high-refresh VR displays and carry the
+    // elapsed time forward so animation speed remains stable across frame rates.
+    this.simulationAccumulator = Math.min(0.1, this.simulationAccumulator + Math.max(0, Math.min(ctx.dt, 0.05)));
+    if (this.simulationAccumulator < 1 / 30) return;
+    const simulationDt = this.simulationAccumulator;
+    this.simulationAccumulator = 0;
+
+    const { elapsed, playerPos, waterLevel, hasWater } = ctx;
+    const dt = simulationDt;
     const px = playerPos.x;
     const pz = playerPos.z;
 

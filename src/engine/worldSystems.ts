@@ -83,3 +83,18 @@ export function composeWatershedNetwork(
   const flow = Math.max(trunk, tributary * 0.62, feeder * 0.34);
   return { network, floodplain, flow };
 }
+
+
+export type WorldSimulationTier = 'near' | 'local' | 'regional' | 'distant';
+
+/**
+ * Distance-based update cadence for ambient simulation. Close interactions stay
+ * full-rate; background traffic accumulates elapsed time and catches up in larger,
+ * bounded steps instead of spending the same CPU budget on every visible agent.
+ */
+export function getWorldSimulationInterval(distance: number): number {
+  if (distance < 180) return 0;
+  if (distance < 520) return 1 / 30;
+  if (distance < 1100) return 0.1;
+  return 0.25;
+}

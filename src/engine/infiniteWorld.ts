@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { composeWatershedNetwork } from './worldSystems';
+import { composeWatershedNetwork, getWorldSimulationInterval } from './worldSystems';
 import { DESTINATIONS } from '../data/destinations';
 import type { DestinationId } from '../types';
 import { computeStructuralEnvelope } from './architecture';
@@ -27,7 +27,7 @@ import {
 import type { GrabbableEntityKind, GrabbableEntitySpec } from './godModeEffects';
 import { createWorldDetailKit, type FacadeBuildingSpec } from './worldDetail';
 import { createTerrainCrater, getTerrainDamageOffset } from './terrainDamage';
-import { CITY_TEMPLATE_RADIUS, createUrbanRegionSample, sampleUrbanRegion } from './worldRegions';
+import { CITY_TEMPLATE_RADIUS, createUrbanRegionSample, isCityTerrainChunkOwned, sampleUrbanRegion } from './worldRegions';
 
 export type InfiniteBiomeKind =
   | 'suburbs'
@@ -305,29 +305,33 @@ export function getInfiniteBiomeName(biome: InfiniteBiomeKind): string {
  * Classifies any (worldX, worldZ) across the infinite continuous Earth into 18 rich biomes!
  */
 export function sampleInfiniteBiome(worldX: number, worldZ: number): InfiniteBiomeKind {
-  if (Math.hypot(worldX - CANYON_ORIGIN[0], worldZ - CANYON_ORIGIN[1]) < 2350) return 'canyon';
-  if (Math.hypot(worldX - GIZA_ORIGIN[0], worldZ - GIZA_ORIGIN[1]) < 2150) return 'desert';
+  // Landmark biome edges use a low-frequency warped distance field rather than
+  // perfect circles. The warp is world-anchored, so chunk load order cannot change it.
+  const biomeEdgeWarp = (valueNoise2D(worldX * 0.00115 + 63.7, worldZ * 0.00115 - 28.4) - 0.5) * 260;
+  const organicDistance = (dx: number, dz: number) => Math.hypot(dx, dz) + biomeEdgeWarp;
+  if (organicDistance(worldX - CANYON_ORIGIN[0], worldZ - CANYON_ORIGIN[1]) < 2350) return 'canyon';
+  if (organicDistance(worldX - GIZA_ORIGIN[0], worldZ - GIZA_ORIGIN[1]) < 2150) return 'desert';
 
   const urbanRegion = sampleUrbanRegion(worldX, worldZ, urbanRegionScratch);
-  const dDubai = Math.hypot(worldX - DUBAI_ORIGIN[0], worldZ - DUBAI_ORIGIN[1]);
+  const dDubai = organicDistance(worldX - DUBAI_ORIGIN[0], worldZ - DUBAI_ORIGIN[1]);
   if (dDubai < 2100 && urbanRegion.urbanDensity <= 0.075) return 'desert';
-  const dRio = Math.hypot(worldX - RIO_ORIGIN[0], worldZ - RIO_ORIGIN[1]);
+  const dRio = organicDistance(worldX - RIO_ORIGIN[0], worldZ - RIO_ORIGIN[1]);
   if (dRio < 2200 && urbanRegion.urbanDensity <= 0.075) return 'rainforest';
 
-  const dAlps = Math.hypot(worldX - ALPS_ORIGIN[0], worldZ - ALPS_ORIGIN[1]);
+  const dAlps = organicDistance(worldX - ALPS_ORIGIN[0], worldZ - ALPS_ORIGIN[1]);
   if (dAlps < 1950) return 'mountains';
   if (dAlps < 2550) return 'alpine-meadow';
-  if (Math.hypot(worldX - WALL_ORIGIN[0], worldZ - WALL_ORIGIN[1]) < 2200) return 'mountains';
-  const dReykjavik = Math.hypot(worldX - REYKJAVIK_ORIGIN[0], worldZ - REYKJAVIK_ORIGIN[1]);
+  if (organicDistance(worldX - WALL_ORIGIN[0], worldZ - WALL_ORIGIN[1]) < 2200) return 'mountains';
+  const dReykjavik = organicDistance(worldX - REYKJAVIK_ORIGIN[0], worldZ - REYKJAVIK_ORIGIN[1]);
   if (dReykjavik < 2250 && urbanRegion.urbanDensity <= 0.075) {
     return worldX > REYKJAVIK_ORIGIN[0] ? 'volcanic' : 'tundra';
   }
-  const dTokyo = Math.hypot(worldX - TOKYO_ORIGIN[0], worldZ - TOKYO_ORIGIN[1]);
+  const dTokyo = organicDistance(worldX - TOKYO_ORIGIN[0], worldZ - TOKYO_ORIGIN[1]);
   if (dTokyo >= 1640 && dTokyo < 2450) return 'cherry-blossom';
-  const dSf = Math.hypot(worldX - SF_ORIGIN[0], worldZ - SF_ORIGIN[1]);
+  const dSf = organicDistance(worldX - SF_ORIGIN[0], worldZ - SF_ORIGIN[1]);
   if (dSf >= 1640 && dSf < 2450) return 'redwood-forest';
-  const dRome = Math.hypot(worldX - ROME_ORIGIN[0], worldZ - ROME_ORIGIN[1]);
-  const dAthens = Math.hypot(worldX - ATHENS_ORIGIN[0], worldZ - ATHENS_ORIGIN[1]);
+  const dRome = organicDistance(worldX - ROME_ORIGIN[0], worldZ - ROME_ORIGIN[1]);
+  const dAthens = organicDistance(worldX - ATHENS_ORIGIN[0], worldZ - ATHENS_ORIGIN[1]);
   if ((dRome >= 1640 && dRome < 2450) || (dAthens >= 1640 && dAthens < 2450)) return 'mediterranean';
 
   if (urbanRegion.urbanDensity > 0.35) return 'megacity';
@@ -794,11 +798,17 @@ export function createInfiniteWorld(
   // Smoothly passes through zero at major highway intersections (every 2*CHUNK_SIZE) so N-S & E-W corridors intersect cleanly!
   const getGlobalCorridorOffset = (worldAlong: number, corridorIdx: number): number => {
     const phase = (worldAlong / (CHUNK_SIZE * 2)) * Math.PI;
-    const junctionFade = Math.sin(phase); // 0 at every major highway crossing (multiples of 640m)
-    const sweep =
-      Math.sin(worldAlong * 0.0024 + corridorIdx * 1.37) * 34.0 +
-      Math.sin(worldAlong * 0.0068 - corridorIdx * 2.13) * 14.0;
-    return sweep * junctionFade;
+    const junctionFade = Math.sin(phase); // Preserve exact shared junction coordinates across chunks.
+    const broadSweep =
+      Math.sin(worldAlong * 0.0024 + corridorIdx * 1.37) * 28.0 +
+      Math.sin(worldAlong * 0.0068 - corridorIdx * 2.13) * 11.5;
+    // Non-periodic, world-anchored meander breaks the visible repeating S-curve
+    // pattern while retaining a smooth derivative and deterministic chunk joins.
+    const regionalMeander =
+      (valueNoise2D(worldAlong * 0.00105 + corridorIdx * 0.173, corridorIdx * 0.31 + 41.7) - 0.5) * 34;
+    const localBend =
+      (valueNoise2D(worldAlong * 0.0037 - corridorIdx * 0.29, corridorIdx * 0.67 - 13.2) - 0.5) * 9;
+    return (broadSweep + regionalMeander + localBend) * junctionFade;
   };
 
   // Gentle realistic rolling road bumps & dips along country/mountain corridors; crisp flush grade for urban streets
@@ -1259,6 +1269,7 @@ export function createInfiniteWorld(
     lastY: number;
     lastZ: number;
     lastYaw: number;
+    simulationAccumulator: number;
   }
 
   const WILD_CAR_COUNT = 44;
@@ -1307,6 +1318,7 @@ export function createInfiniteWorld(
       lastY: 0,
       lastZ: 0,
       lastYaw: 0,
+      simulationAccumulator: 0,
     });
     wChassisInst.setColorAt(i, col);
   }
@@ -2445,7 +2457,7 @@ export function createInfiniteWorld(
         }
       }
     } else if (biome === 'ocean' || biome === 'coral-atoll') {
-      const { mesh, geo } = buildHeightfieldMesh(wx0, wz0, 14, biome);
+      const { mesh, geo } = buildHeightfieldMesh(wx0, wz0, 18, biome, detailScale);
       disposableGeos.push(geo);
       cg.add(mesh);
 
@@ -2506,7 +2518,7 @@ export function createInfiniteWorld(
         }
       }
     } else if (biome === 'farmland') {
-      const { mesh, geo } = buildHeightfieldMesh(wx0, wz0, 14, 'farmland');
+      const { mesh, geo } = buildHeightfieldMesh(wx0, wz0, 20, 'farmland', detailScale);
       disposableGeos.push(geo);
       cg.add(mesh);
 
@@ -2572,10 +2584,19 @@ export function createInfiniteWorld(
       // 'suburbs' or 'megacity' — Continuous stitched terrain mesh + crisp streets + enterable houses/offices!
       const isMega = biome === 'megacity' && chunkRegion.highRiseDensity > 0.32;
       const localStreetWidth = THREE.MathUtils.lerp(7.2, 10.6, chunkRegion.roadDensity);
-      const { mesh: terrainMesh, geo: terrainGeo } = buildHeightfieldMesh(wx0, wz0, 14, biome);
+      const { mesh: terrainMesh, geo: terrainGeo } = buildHeightfieldMesh(wx0, wz0, 26, biome, detailScale);
       disposableGeos.push(terrainGeo);
       cg.add(terrainMesh);
-      worldDetails.addGroundDetails(cg, { x: wx0, z: wz0, seed: chunkSeedBase + 1409, biome, size: CHUNK_SIZE, vegetationDensity: chunkRegion.vegetationDensity, sampleHeight: sampleInfiniteGroundHeight, isClear: (x, z) => !isNearAnyRoadInChunk(x, z, cx, cz, true, 12) && !isNearGlobalHighway(x, z, 12) });
+      worldDetails.addGroundDetails(cg, {
+        x: wx0,
+        z: wz0,
+        seed: chunkSeedBase + 1409,
+        biome,
+        size: CHUNK_SIZE,
+        vegetationDensity: Math.max(chunkRegion.vegetationDensity, chunkRegion.parkDensity * 0.82),
+        sampleHeight: sampleInfiniteGroundHeight,
+        isClear: (x, z) => !isNearAnyRoadInChunk(x, z, cx, cz, true, 12) && !isNearGlobalHighway(x, z, 12),
+      });
 
       const centerY = sampleInfiniteGroundHeight(wx0, wz0);
 
@@ -2591,7 +2612,12 @@ export function createInfiniteWorld(
 
       // Deterministic recognizable roadside Real-World Venues & Social Meetups in infinite suburbs & megacities!
       let venueClear: { x: number; z: number; r: number } | null = null;
-      if (centerY > 1.2 && hash2(cx * 3 + 11, cz * 5 + 17) > 0.42) {
+      const venueOpportunity = THREE.MathUtils.clamp(
+        0.28 + chunkRegion.commercialDensity * 0.34 + chunkRegion.civicDensity * 0.22,
+        0.28,
+        0.78
+      );
+      if (centerY > 1.2 && hash2(cx * 3 + 11, cz * 5 + 17) > 1 - venueOpportunity) {
         // Test 4 candidate quadrant centers so the venue NEVER overlaps a winding global highway or local chunk street!
         const candidateQuadrants: Array<[number, number]> = [
           [78, -78],
@@ -2607,55 +2633,31 @@ export function createInfiniteWorld(
           const vyA = sampleInfiniteGroundHeight(vx + 18, vz + 18);
           const vyB = sampleInfiniteGroundHeight(vx - 18, vz - 18);
           if (vy > 1.8 && Math.abs(vyA - vy) < 2.2 && Math.abs(vyB - vy) < 2.2) {
-            const venueKinds: RealWorldVenueKind[] = [
-              'starbucks',
-              'mcdonalds',
-              'apple-store',
-              'tesco',
-              'ikea',
-              'costco',
-              'walmart',
-              'target',
-              '7-eleven',
-              'uniqlo',
-              'food-truck-meetup',
-              'farmers-market',
-              'skatepark-meetup',
-              'street-concert',
-              'transit-hub',
-              'gym',
-              'petrol-station',
-              'shopping-centre',
-              'parking-garage',
-              'diner',
-              'cinema',
-              'hospital',
-              'bakery',
-              'bookshop',
-              'florist',
-              'hardware-store',
-              'library',
-              'museum',
-              'hotel',
-              'university',
-              'fire-station',
-              'police-station',
-              'aquarium',
-              'toy-store',
-              'electronics-store',
-              'post-office',
-              'pharmacy',
-              'pet-store',
-              'garden-centre',
-              'restaurant',
-              'sports-centre',
-              'art-gallery',
-              'community-centre',
-              'train-station',
-              'observatory',
-              'theatre',
+            const commercialVenues: RealWorldVenueKind[] = [
+              'starbucks', 'mcdonalds', 'apple-store', 'tesco', 'ikea', 'costco',
+              'walmart', 'target', '7-eleven', 'uniqlo', 'shopping-centre', 'diner',
+              'cinema', 'bakery', 'bookshop', 'florist', 'hardware-store', 'toy-store',
+              'electronics-store', 'pharmacy', 'pet-store', 'restaurant',
             ];
-            const chosen = venueKinds[Math.abs(cx * 7 + cz * 13) % venueKinds.length];
+            const civicVenues: RealWorldVenueKind[] = [
+              'library', 'museum', 'hotel', 'university', 'fire-station', 'police-station',
+              'aquarium', 'post-office', 'sports-centre', 'art-gallery', 'community-centre',
+              'train-station', 'observatory', 'theatre', 'hospital',
+            ];
+            const communityVenues: RealWorldVenueKind[] = [
+              'food-truck-meetup', 'farmers-market', 'skatepark-meetup', 'street-concert',
+              'transit-hub', 'gym', 'garden-centre', 'petrol-station', 'parking-garage',
+            ];
+            const districtRoll = rand();
+            const commercialShare = chunkRegion.commercialDensity / Math.max(0.001, chunkRegion.buildingDensity);
+            const civicShare = chunkRegion.civicDensity / Math.max(0.001, chunkRegion.buildingDensity);
+            const venueKinds =
+              districtRoll < commercialShare
+                ? commercialVenues
+                : districtRoll < commercialShare + civicShare
+                  ? civicVenues
+                  : communityVenues;
+            const chosen = venueKinds[Math.floor(rand() * venueKinds.length)];
             const venue = createRealWorldVenue(
               {
                 kind: chosen,
@@ -2709,11 +2711,16 @@ export function createInfiniteWorld(
         archetypes.sawtoothWarehouse,
       ];
       // Mix tower and neighbourhood silhouettes probabilistically across the fringe instead of switching archetype sets at one distance.
-      const towerStyleBlend = biome === 'megacity' ? chunkRegion.highRiseDensity : 0;
+      const towerStyleBlend = biome === 'megacity'
+        ? Math.max(chunkRegion.highRiseDensity, chunkRegion.commercialDensity * 0.62)
+        : chunkRegion.commercialDensity * 0.18;
       const useTowerStyle = rand() < towerStyleBlend;
+      const useIndustrialStyle = !useTowerStyle && rand() < chunkRegion.industrialDensity * 1.25;
       const shaftGeo = useTowerStyle
         ? towerStyles[styleSeed % towerStyles.length]
-        : neighborhoodStyles[styleSeed % neighborhoodStyles.length];
+        : useIndustrialStyle
+          ? archetypes.sawtoothWarehouse
+          : neighborhoodStyles[styleSeed % neighborhoodStyles.length];
       const podiumInst = new THREE.InstancedMesh(archetypes.weatheredPodium, sharedMats.podium, bldgTarget);
       const shaftInst = new THREE.InstancedMesh(
         shaftGeo,
@@ -3474,15 +3481,14 @@ export function createInfiniteWorld(
 
     const isChunkOwnedByHeroCity = (cx: number, cz: number): boolean => {
       if (!activeHubOrigin || isNaturalTerrainHub) return false;
-      const chunkCenterX = cx * CHUNK_SIZE;
-      const chunkCenterZ = cz * CHUNK_SIZE;
-      const dx = Math.abs(chunkCenterX - activeHubOrigin[0]);
-      const dz = Math.abs(chunkCenterZ - activeHubOrigin[1]);
-      // Chunks are centered at their integer grid coordinate. Test the nearest point
-      // of that rendered square against the circular city-foundation footprint.
-      const nearestX = Math.max(0, dx - CHUNK_SIZE * 0.5);
-      const nearestZ = Math.max(0, dz - CHUNK_SIZE * 0.5);
-      return nearestX * nearestX + nearestZ * nearestZ < HERO_CITY_CORE_RADIUS * HERO_CITY_CORE_RADIUS;
+      return isCityTerrainChunkOwned(
+        cx,
+        cz,
+        activeHubOrigin[0],
+        activeHubOrigin[1],
+        CHUNK_SIZE,
+        HERO_CITY_CORE_RADIUS
+      );
     };
 
     if (pcx !== lastPlayerCx || pcz !== lastPlayerCz || hubKey !== lastHubKey) {
@@ -3585,20 +3591,22 @@ export function createInfiniteWorld(
       }
 
       const activeRoadLine = c.corridorIdx * CHUNK_SIZE;
-      const rawX = c.axis === 'z' ? activeRoadLine : c.pos;
-      const rawZ = c.axis === 'z' ? c.pos : activeRoadLine;
-      const biome = sampleInfiniteBiome(rawX, rawZ);
+      const latCenter = getGlobalCorridorOffset(c.pos, c.corridorIdx);
+      const wx = c.axis === 'z' ? activeRoadLine + latCenter + laneOff : c.pos;
+      const wz = c.axis === 'z' ? c.pos : activeRoadLine + latCenter + laneOff;
+      const simulationInterval = getWorldSimulationInterval(Math.hypot(wx - worldX, wz - worldZ));
+      c.simulationAccumulator = Math.min(0.25, c.simulationAccumulator + safeDt);
+      if (simulationInterval > 0 && c.simulationAccumulator < simulationInterval) continue;
+      const carDt = c.simulationAccumulator;
+      c.simulationAccumulator = 0;
 
-      // Hide inside flat Hero City core (Hero City runs its own dense urban traffic!)
-      const trafficRegion = sampleUrbanRegion(rawX, rawZ, urbanRegionScratch);
+      const biome = sampleInfiniteBiome(wx, wz);
+      // Hide inside the active authored city core, where its own traffic simulation runs.
+      const trafficRegion = sampleUrbanRegion(wx, wz, urbanRegionScratch);
       const inHeroFlatCore =
         !isNaturalHub &&
         activeHubOrigin !== null &&
         trafficRegion.coreDensity > 0.96;
-
-      const latCenter = getGlobalCorridorOffset(c.pos, c.corridorIdx);
-      const wx = c.axis === 'z' ? activeRoadLine + latCenter + laneOff : c.pos;
-      const wz = c.axis === 'z' ? c.pos : activeRoadLine + latCenter + laneOff;
       const hNowRaw = sampleInfiniteGroundHeight(wx, wz);
 
       if (c.hijacked || inHeroFlatCore || biome === 'ocean' || hNowRaw < 0.35) {
@@ -3642,8 +3650,8 @@ export function createInfiniteWorld(
         }
       }
 
-      c.speed = THREE.MathUtils.damp(c.speed, targetSpeed, 4.5, safeDt);
-      c.pos += c.speed * c.dir * safeDt;
+      c.speed = THREE.MathUtils.damp(c.speed, targetSpeed, 4.5, carDt);
+      c.pos += c.speed * c.dir * carDt;
 
       // Sample exact road curve & deck elevation (front/rear axles) so tires ride cleanly ON TOP of asphalt!
       const step = 2.4;

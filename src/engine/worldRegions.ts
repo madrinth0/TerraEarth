@@ -22,6 +22,11 @@ export interface UrbanRegionSample {
   roadDensity: number;
   populationDensity: number;
   vegetationDensity: number;
+  residentialDensity: number;
+  commercialDensity: number;
+  industrialDensity: number;
+  civicDensity: number;
+  parkDensity: number;
 }
 
 const NON_URBAN_DESTINATIONS = new Set<DestinationId>([
@@ -67,6 +72,28 @@ function smoothstep(edge0: number, edge1: number, value: number): number {
   return t * t * (3 - 2 * t);
 }
 
+function landUseHash(ix: number, iz: number, salt: number): number {
+  let h = Math.imul(ix ^ salt, 374761393) ^ Math.imul(iz + salt * 17, 668265263);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+function landUseNoise(worldX: number, worldZ: number, scale: number, salt: number): number {
+  const x = worldX * scale;
+  const z = worldZ * scale;
+  const ix = Math.floor(x);
+  const iz = Math.floor(z);
+  const fx = x - ix;
+  const fz = z - iz;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uz = fz * fz * (3 - 2 * fz);
+  const a = landUseHash(ix, iz, salt);
+  const b = landUseHash(ix + 1, iz, salt);
+  const c = landUseHash(ix, iz + 1, salt);
+  const d = landUseHash(ix + 1, iz + 1, salt);
+  return (a + (b - a) * ux) * (1 - uz) + (c + (d - c) * ux) * uz;
+}
+
 export function createUrbanRegionSample(): UrbanRegionSample {
   return {
     nearestDestinationId: null,
@@ -80,6 +107,11 @@ export function createUrbanRegionSample(): UrbanRegionSample {
     roadDensity: 0,
     populationDensity: 0,
     vegetationDensity: 1,
+    residentialDensity: 0,
+    commercialDensity: 0,
+    industrialDensity: 0,
+    civicDensity: 0,
+    parkDensity: 0,
   };
 }
 
@@ -156,5 +188,53 @@ export function sampleUrbanRegion(
   out.populationDensity = Math.min(1, Math.max(coreDensity, suburbDensity * 0.58 + fringeDensity * 0.08));
   out.vegetationDensity = Math.max(0, Math.min(1, 1 - Math.max(coreDensity * 0.96, suburbDensity * 0.5 + fringeDensity * 0.12)));
 
+  // Land use is a continuous, deterministic field rather than a per-chunk random
+  // choice. Neighbouring chunks agree on broad districts regardless of stream order.
+  const urbanStrength = out.urbanDensity;
+  const commercialSignal = landUseNoise(worldX + 318, worldZ - 941, 0.00155, 17);
+  const industrialSignal = landUseNoise(worldX - 1270, worldZ + 443, 0.00105, 43);
+  const civicSignal = landUseNoise(worldX + 2111, worldZ + 87, 0.0021, 71);
+  const greenSignal = landUseNoise(worldX - 503, worldZ - 1703, 0.0018, 109);
+  const rawResidential = 0.34 + (1 - commercialSignal) * 0.2 + (1 - industrialSignal) * 0.12;
+  const rawCommercial = 0.12 + smoothstep(0.42, 0.78, commercialSignal) * 0.72;
+  const rawIndustrial = 0.04 + smoothstep(0.58, 0.88, industrialSignal) * 0.82;
+  const rawCivic = 0.04 + smoothstep(0.62, 0.9, civicSignal) * 0.48;
+  const landUseTotal = rawResidential + rawCommercial + rawIndustrial + rawCivic;
+
+  // Green districts are real land-use exclusions, not just extra grass painted
+  // over the same building density. This leaves connected breathing room inside
+  // dense cities and gives park areas a stronger vegetation budget.
+  out.parkDensity = urbanStrength * smoothstep(0.48, 0.84, greenSignal) * 0.72;
+  const parkSuppression = out.parkDensity * 0.78;
+  const built = out.buildingDensity * (1 - parkSuppression);
+  out.buildingDensity = built;
+  out.highRiseDensity *= 1 - out.parkDensity * 0.92;
+  out.populationDensity *= 1 - out.parkDensity * 0.58;
+  out.vegetationDensity = Math.max(out.vegetationDensity, out.parkDensity * 0.94);
+  out.residentialDensity = built * rawResidential / landUseTotal;
+  out.commercialDensity = built * rawCommercial / landUseTotal;
+  out.industrialDensity = built * rawIndustrial / landUseTotal;
+  out.civicDensity = built * rawCivic / landUseTotal;
+
   return out;
+}
+
+
+/**
+ * Shared exact chunk-footprint test used by both authored city terrain and the
+ * infinite streamer. Keeping ownership in one place prevents overlap and holes
+ * where the two render paths meet, including when the city origin is off-grid.
+ */
+export function isCityTerrainChunkOwned(
+  chunkX: number,
+  chunkZ: number,
+  worldOriginX: number,
+  worldOriginZ: number,
+  chunkSize: number,
+  radius: number
+): boolean {
+  const half = chunkSize * 0.5;
+  const nearestX = Math.max(0, Math.abs(chunkX * chunkSize - worldOriginX) - half);
+  const nearestZ = Math.max(0, Math.abs(chunkZ * chunkSize - worldOriginZ) - half);
+  return nearestX * nearestX + nearestZ * nearestZ < radius * radius;
 }
