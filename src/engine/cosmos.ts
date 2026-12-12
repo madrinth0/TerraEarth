@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getSeasonalState } from './worldSystems';
+import { resolveCosmicScale } from './planetaryNavigation';
 import type {
   CosmicRealm,
   PlanetId,
@@ -58,6 +59,7 @@ export interface CosmicSystemHandle {
   group: THREE.Group;
   planets: SpacePlanetInfo[];
   universes: UniverseBubbleInfo[];
+  damagePlanetAt: (x: number, y: number, z: number, impactRadius: number, seed?: number) => boolean;
   update: (
     elapsed: number,
     cameraPos: THREE.Vector3,
@@ -265,6 +267,18 @@ const BIOME_PALETTES: Record<
   'super-terrestrial': { primary: '#4c765d', secondary: '#8c9270', accent: '#c5e1a5', skyZenith: '#1d344c', skyHorizon: '#92b9c6', fog: '#85a9ad', sun: '#fff2cf', hasWater: true, waterColor: '#347c91' },
   'metallic-crust': { primary: '#555d66', secondary: '#9aa3a9', accent: '#f2bd65', skyZenith: '#171e2b', skyHorizon: '#737f8d', fog: '#606f7d', sun: '#ffe7c2', hasWater: false, waterColor: '#6b7785' },
   'aurora-ice': { primary: '#a7d7d7', secondary: '#718fae', accent: '#b5f5e8', skyZenith: '#071a32', skyHorizon: '#397d91', fog: '#397c91', sun: '#e0fbff', hasWater: true, waterColor: '#247c9d' },
+  'storm-world': { primary: '#4b5968', secondary: '#273746', accent: '#b7d9e8', skyZenith: '#101d32', skyHorizon: '#647f98', fog: '#526d85', sun: '#d9e8f4', hasWater: true, waterColor: '#294e68' },
+  'iron-dunes': { primary: '#8a6550', secondary: '#493f3b', accent: '#d8a078', skyZenith: '#241d24', skyHorizon: '#9a7064', fog: '#805e59', sun: '#f1c7a0', hasWater: false, waterColor: '#584d4c' },
+  'glass-desert': { primary: '#7f8790', secondary: '#3e5266', accent: '#b8e5f2', skyZenith: '#17263c', skyHorizon: '#8bb7c7', fog: '#789eaf', sun: '#f1fbff', hasWater: false, waterColor: '#4e8294' },
+  'spore-canopy': { primary: '#4e6651', secondary: '#8b7181', accent: '#d7b5e8', skyZenith: '#171b2b', skyHorizon: '#6e718d', fog: '#62677e', sun: '#e4d4f2', hasWater: true, waterColor: '#4b6571' },
+  'archipelago': { primary: '#3d866f', secondary: '#d1b88a', accent: '#6ee7d2', skyZenith: '#123b5a', skyHorizon: '#8dd5df', fog: '#72b8c6', sun: '#fff0c9', hasWater: true, waterColor: '#087fa4' },
+  'twilight-ocean': { primary: '#344f73', secondary: '#796b86', accent: '#f1a8ce', skyZenith: '#100f2c', skyHorizon: '#9b668c', fog: '#70567f', sun: '#ffd1bd', hasWater: true, waterColor: '#263e72' },
+  'salt-ice': { primary: '#d5e2dc', secondary: '#a6c3c7', accent: '#e6fbff', skyZenith: '#13283c', skyHorizon: '#8cb9c7', fog: '#8aadb9', sun: '#f4ffff', hasWater: true, waterColor: '#5a9db4' },
+  'obsidian': { primary: '#282b35', secondary: '#55505c', accent: '#f08b68', skyZenith: '#100e19', skyHorizon: '#624a54', fog: '#51414d', sun: '#ffd0a8', hasWater: false, waterColor: '#49343b' },
+  'cloud-giant': { primary: '#c5a58c', secondary: '#806d83', accent: '#f0d1a7', skyZenith: '#302c52', skyHorizon: '#c29a9b', fog: '#a77e88', sun: '#ffe6c7', hasWater: false, waterColor: '#8d7187' },
+  'ember-steppe': { primary: '#87513e', secondary: '#49363a', accent: '#ffad6b', skyZenith: '#24152a', skyHorizon: '#a65c49', fog: '#8b5149', sun: '#ffd0a0', hasWater: false, waterColor: '#5d3d42' },
+  'prism-reef': { primary: '#286b70', secondary: '#654e91', accent: '#8ef0e2', skyZenith: '#092a42', skyHorizon: '#4a9eaa', fog: '#3f858f', sun: '#d7fff6', hasWater: true, waterColor: '#176b91' },
+  'fossil-basin': { primary: '#9b8a70', secondary: '#5c655e', accent: '#d2c39b', skyZenith: '#283447', skyHorizon: '#a6a08b', fog: '#898774', sun: '#f5e4bf', hasWater: false, waterColor: '#6b776f' },
 };
 
 const ALL_BIOMES: ProceduralPlanetBiome[] = [
@@ -284,6 +298,18 @@ const ALL_BIOMES: ProceduralPlanetBiome[] = [
   'super-terrestrial',
   'metallic-crust',
   'aurora-ice',
+  'storm-world',
+  'iron-dunes',
+  'glass-desert',
+  'spore-canopy',
+  'archipelago',
+  'twilight-ocean',
+  'salt-ice',
+  'obsidian',
+  'cloud-giant',
+  'ember-steppe',
+  'prism-reef',
+  'fossil-basin',
 ];
 
 // ==================== HIGH-DETAIL SPACE SHADERS & TEXTURES ====================
@@ -1097,7 +1123,7 @@ function buildProceduralStarSystem(
     const pRadius = 820 + pRand() * 980;
     const orbitAngle = pRand() * Math.PI * 2;
     const orbitSpeed = (0.018 / Math.sqrt(i + 1)) * (i % 2 === 0 ? 1 : -1);
-    const hasRings = pRand() < 0.42 || biome === 'gas-moon' || biome === 'crystalline' || biome === 'metallic-crust' || biome === 'aurora-ice';
+    const hasRings = pRand() < 0.42 || biome === 'gas-moon' || biome === 'crystalline' || biome === 'metallic-crust' || biome === 'aurora-ice' || biome === 'cloud-giant' || biome === 'glass-desert';
 
     const ALIEN_CIV_NAMES = [
       'Vexari Spire Collective',
@@ -1162,7 +1188,7 @@ function buildProceduralStarSystem(
     const tex = createProceduralPlanetTexture(spec);
     createdTextures.push(tex);
     const body = new THREE.Mesh(
-      new THREE.SphereGeometry(pRadius, 34, 24),
+      new THREE.SphereGeometry(pRadius, 96, 64),
       new THREE.MeshStandardMaterial({
         map: tex,
         roughness: biome === 'cryo' || biome === 'oceanic' ? 0.32 : 0.74,
@@ -1175,6 +1201,8 @@ function buildProceduralStarSystem(
       new THREE.SphereGeometry(pRadius * 1.07, 28, 20),
       createAtmosphereShaderMaterial(pal.skyHorizon, 3.0, 0.92)
     );
+    body.userData.planetSurfaceBody = true;
+    body.userData.planetBaseRadius = pRadius;
     pGroup.add(body, atmo);
 
     // Independent rotating cloud layer on atmospheric worlds!
@@ -1524,7 +1552,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
     pg.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
 
     const body = new THREE.Mesh(
-      new THREE.SphereGeometry(spec.radius, 72, 48),
+      new THREE.SphereGeometry(spec.radius, 144, 96),
       new THREE.MeshStandardMaterial({
         map: tex,
         bumpMap: tex,
@@ -1538,6 +1566,8 @@ export function createCosmicSystem(): CosmicSystemHandle {
       new THREE.SphereGeometry(spec.radius * 1.055, 56, 40),
       createAtmosphereShaderMaterial(spec.accent, 3.6, 0.48)
     );
+    body.userData.planetSurfaceBody = true;
+    body.userData.planetBaseRadius = spec.radius;
     pg.add(body, halo);
 
     if (spec.clouds) {
@@ -1812,6 +1842,187 @@ export function createCosmicSystem(): CosmicSystemHandle {
 
   let lastHyperSectorKey = '';
 
+  const _planetImpactPoint = new THREE.Vector3();
+  const _planetImpactCenter = new THREE.Vector3();
+  const _planetLocalHit = new THREE.Vector3();
+  const _planetSurfaceAxis = new THREE.Vector3(0, 0, 1);
+
+  const damagePlanetAt = (x: number, y: number, z: number, impactRadius: number, seed = Math.floor(Math.abs(x * 13 + y * 7 + z * 3))): boolean => {
+    _planetImpactPoint.set(x, y, z);
+    let bestMesh: THREE.Group | null = null;
+    let bestRadius = 0;
+    let bestDistance = Infinity;
+    // Avoid per-body/per-step candidate arrays and vector allocations. God Mode can
+    // query this many times per second while debris is active near a planet.
+    for (let i = 0; i < planets.length; i++) {
+      const planet = planets[i];
+      planet.mesh.updateWorldMatrix(true, false);
+      planet.mesh.getWorldPosition(_planetImpactCenter);
+      const distance = _planetImpactCenter.distanceTo(_planetImpactPoint);
+      if (distance <= planet.radius + Math.max(1, impactRadius) && distance < bestDistance) {
+        bestMesh = planet.mesh;
+        bestRadius = planet.radius;
+        bestDistance = distance;
+      }
+    }
+    if (activeSystem) {
+      for (let i = 0; i < activeSystem.planets.length; i++) {
+        const planet = activeSystem.planets[i];
+        planet.mesh.updateWorldMatrix(true, false);
+        planet.mesh.getWorldPosition(_planetImpactCenter);
+        const distance = _planetImpactCenter.distanceTo(_planetImpactPoint);
+        if (distance <= planet.radius + Math.max(1, impactRadius) && distance < bestDistance) {
+          bestMesh = planet.mesh;
+          bestRadius = planet.radius;
+          bestDistance = distance;
+        }
+      }
+    }
+    if (!bestMesh) return false;
+
+    _planetLocalHit.copy(_planetImpactPoint);
+    bestMesh.worldToLocal(_planetLocalHit);
+    const normal = _planetLocalHit.normalize();
+    const craterRadius = THREE.MathUtils.clamp(impactRadius * 1.85, 2.2, bestRadius * 0.075);
+
+    // Deform the actual planet surface, not just a floating decal. Planet bodies use
+    // impact-ready sphere tessellation; each impact pushes a bowl inward and raises
+    // an irregular ejecta rim. The operation is local to the hit hemisphere.
+    const surfaceBodyCandidates: THREE.Mesh[] = [];
+    bestMesh.traverse((object) => {
+      if ((object as THREE.Mesh).isMesh && object.userData.planetSurfaceBody === true) {
+        surfaceBodyCandidates.push(object as THREE.Mesh);
+      }
+    });
+    const surfaceBody = surfaceBodyCandidates[0];
+    if (surfaceBody) {
+      const geometry = surfaceBody.geometry as THREE.BufferGeometry;
+      const positions = geometry.getAttribute('position') as THREE.BufferAttribute;
+      const baseRadius = (surfaceBody.userData.planetBaseRadius as number) || bestRadius;
+      const angularRadius = THREE.MathUtils.clamp(craterRadius / baseRadius, 0.002, 0.18);
+      // Small meteor craters need a shallow wider deformation footprint so even a
+      // moderate-resolution VR planet mesh has vertices inside the impact bowl.
+      const deformationAngularRadius = Math.max(angularRadius, 0.035);
+      const craterDepth = THREE.MathUtils.clamp(craterRadius * 0.16, baseRadius * 0.00018, baseRadius * 0.012);
+      const rimWidth = deformationAngularRadius * 0.22;
+      for (let vertex = 0; vertex < positions.count; vertex++) {
+        const vx = positions.getX(vertex);
+        const vy = positions.getY(vertex);
+        const vz = positions.getZ(vertex);
+        const length = Math.hypot(vx, vy, vz);
+        if (length < 1e-5) continue;
+        const dot = THREE.MathUtils.clamp((vx * normal.x + vy * normal.y + vz * normal.z) / length, -1, 1);
+        const angle = Math.acos(dot);
+        if (angle > deformationAngularRadius * 1.28) continue;
+        const d = angle / deformationAngularRadius;
+        const bowl = Math.pow(Math.max(0, 1 - (d / 0.82) ** 2), 1.35);
+        const rim = Math.exp(-((angle - deformationAngularRadius * 0.94) ** 2) / Math.max(1e-8, 2 * rimWidth * rimWidth));
+        const roughness = 1 + Math.sin(vertex * 12.9898 + seed * 0.017) * 0.055;
+        const radialDelta = (-craterDepth * bowl + craterDepth * 0.22 * rim) * roughness;
+        const nextRadius = Math.max(baseRadius * 0.94, length + radialDelta);
+        positions.setXYZ(vertex, (vx / length) * nextRadius, (vy / length) * nextRadius, (vz / length) * nextRadius);
+      }
+      positions.needsUpdate = true;
+      geometry.computeVertexNormals();
+      geometry.computeBoundingSphere();
+      geometry.computeBoundingBox();
+      surfaceBody.userData.planetDamageRevision = ((surfaceBody.userData.planetDamageRevision as number) || 0) + 1;
+    }
+
+    const mark = new THREE.Group();
+    mark.name = 'PlanetImpactCrater';
+    mark.position.copy(normal).multiplyScalar(bestRadius);
+    mark.quaternion.setFromUnitVectors(_planetSurfaceAxis, normal);
+
+    // A curved bowl patch keeps small meteor craters visible between the sphere's
+    // base-mesh vertices. It follows the planet's curvature and has a real depressed
+    // floor plus a raised rim, rather than a flat black circle painted on the surface.
+    const craterRings = 9;
+    const craterSegments = 48;
+    const craterPositions = new Float32Array((craterRings + 1) * craterSegments * 3);
+    const craterIndices: number[] = [];
+    for (let ringIndex = 0; ringIndex <= craterRings; ringIndex++) {
+      const t = ringIndex / craterRings;
+      const ringRadius = craterRadius * t;
+      const bowlProfile = Math.pow(Math.max(0, 1 - (t / 0.82) ** 2), 1.35);
+      const rimProfile = Math.exp(-((t - 0.94) ** 2) / 0.018);
+      const sphericalSag = -(ringRadius * ringRadius) / Math.max(1, 2 * bestRadius);
+      const localDepth = sphericalSag - craterDepth * bowlProfile + craterDepth * 0.22 * rimProfile + 0.025;
+      for (let segment = 0; segment < craterSegments; segment++) {
+        const angle = (segment / craterSegments) * Math.PI * 2;
+        const index = (ringIndex * craterSegments + segment) * 3;
+        craterPositions[index] = Math.cos(angle) * ringRadius;
+        craterPositions[index + 1] = Math.sin(angle) * ringRadius;
+        craterPositions[index + 2] = localDepth;
+      }
+    }
+    for (let ringIndex = 0; ringIndex < craterRings; ringIndex++) {
+      for (let segment = 0; segment < craterSegments; segment++) {
+        const a = ringIndex * craterSegments + segment;
+        const b = ringIndex * craterSegments + (segment + 1) % craterSegments;
+        const c = (ringIndex + 1) * craterSegments + segment;
+        const d = (ringIndex + 1) * craterSegments + (segment + 1) % craterSegments;
+        craterIndices.push(a, c, b, b, c, d);
+      }
+    }
+    const craterGeometry = new THREE.BufferGeometry();
+    craterGeometry.setAttribute('position', new THREE.BufferAttribute(craterPositions, 3));
+    craterGeometry.setIndex(craterIndices);
+    craterGeometry.computeVertexNormals();
+    craterGeometry.computeBoundingSphere();
+    const craterBowl = new THREE.Mesh(
+      craterGeometry,
+      new THREE.MeshStandardMaterial({
+        color: '#4c4238',
+        roughness: 0.99,
+        metalness: 0,
+        side: THREE.DoubleSide,
+      })
+    );
+    craterBowl.renderOrder = 2;
+    mark.add(craterBowl);
+
+    const rim = new THREE.Mesh(
+      new THREE.TorusGeometry(craterRadius * 0.88, Math.max(0.35, craterRadius * 0.095), 7, 32),
+      new THREE.MeshStandardMaterial({ color: '#77716a', roughness: 0.98, side: THREE.DoubleSide })
+    );
+    rim.position.z = craterRadius * 0.045;
+    rim.rotation.z = (seed % 628) / 100;
+    mark.add(rim);
+
+    const ejecta = new THREE.Mesh(
+      new THREE.RingGeometry(craterRadius * 1.02, craterRadius * 1.32, 32),
+      new THREE.MeshStandardMaterial({
+        color: '#8a8074',
+        roughness: 1,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+      })
+    );
+    ejecta.position.z = craterRadius * 0.015;
+    mark.add(ejecta);
+
+    const marks = (bestMesh.userData.planetImpactMarks as THREE.Group[] | undefined) ?? [];
+    marks.push(mark);
+    bestMesh.userData.planetImpactMarks = marks;
+    bestMesh.add(mark);
+    if (marks.length > 32) {
+      const oldest = marks.shift();
+      if (oldest) {
+        oldest.parent?.remove(oldest);
+        oldest.traverse((object) => {
+          const mesh = object as THREE.Mesh;
+          mesh.geometry?.dispose();
+          if (Array.isArray(mesh.material)) mesh.material.forEach((material) => material.dispose());
+          else mesh.material?.dispose();
+        });
+      }
+    }
+    return true;
+  };
+
   const repositionHyperCosmos = (camPos: THREE.Vector3) => {
     const sx0 = Math.round(camPos.x / SECTOR_SIZE);
     const sy0 = Math.round(camPos.y / SECTOR_SIZE);
@@ -1865,7 +2076,8 @@ export function createCosmicSystem(): CosmicSystemHandle {
   ) => {
     const y = Math.max(0, cameraPos.y);
     const spaceDistance = cameraPos.length();
-    const scale = Math.max(1, playerScale ?? 1);
+    const scaleState = resolveCosmicScale(playerScale ?? 1);
+    const scale = THREE.MathUtils.clamp(Number.isFinite(playerScale) ? (playerScale as number) : 1, 0.15, 35);
     // Atmospheric fade is altitude-based; cosmic navigation uses full XYZ distance.
     // Once in orbit, sideways travel reaches the same hierarchy as vertical travel.
     // Smooth logarithmic altitude curve from 0m ground -> 50,000m+ space (zero hard skybox swaps!)
@@ -1875,18 +2087,20 @@ export function createCosmicSystem(): CosmicSystemHandle {
         ? THREE.MathUtils.clamp(Math.pow(THREE.MathUtils.clamp(logAlt, 0, 1), 1.35), 0, 1)
         : THREE.MathUtils.clamp(Math.pow(THREE.MathUtils.clamp(logAlt, 0, 1), 1.45), 0, 1);
 
-    group.visible = y > 650 || landedPlanet !== 'earth' || scale >= 4;
+    group.visible = true;
     starField.position.copy(cameraPos);
     nebulaGroup.rotation.y = elapsed * 0.00018;
     nebulaGroup.rotation.x = Math.sin(elapsed * 0.00007) * 0.012;
-    starMat.opacity = Math.max(THREE.MathUtils.smoothstep(y, 650, 3800), THREE.MathUtils.smoothstep(scale, 3, 8)) * 0.94;
+    starMat.opacity = Math.max(THREE.MathUtils.smoothstep(y, 650, 3800), THREE.MathUtils.smoothstep(spaceDistance, 650, 3800), THREE.MathUtils.smoothstep(scale, 3, 8)) * 0.94;
 
     // Match the atmosphere's solar-disk fade and the flight engine's space transition.
-    const showOrbitalSpace = y > 1800 || landedPlanet !== 'earth';
-    const showGalaxies = scale >= 4;
-    const showMultiverse = scale >= 12;
+    // The solar-system layer is the base navigation realm. Altitude changes atmosphere only;
+    // choosing a larger player scale explicitly unlocks galaxies and universes below.
+    const showOrbitalSpace = scaleState.layer >= 1 || landedPlanet !== 'earth';
+    const showGalaxies = scaleState.showGalaxies;
+    const showMultiverse = scaleState.showUniverses;
 
-    earthGlobe.visible = landedPlanet === 'earth' && y > 2200 && y < 120000;
+    earthGlobe.visible = landedPlanet === 'earth' && spaceDistance > 2200 && spaceDistance < 120000;
     earthGlobe.position.x = cameraPos.x * 0.85;
     earthGlobe.position.z = cameraPos.z * 0.85;
     earthSphere.rotation.y = elapsed * 0.015;
@@ -1956,7 +2170,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
       }
     }
 
-    const inHyper = scale >= 24;
+    const inHyper = scaleState.showHypercosmos;
     hyperGroup.visible = inHyper;
     if (inHyper) {
       repositionHyperCosmos(cameraPos);
@@ -1968,7 +2182,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
     let closestGalaxy: GalaxyAnchor | null = null;
     let bestGalaxyDist = Infinity;
 
-    if (scale >= 4 || enteredUniverse !== null) {
+    if (scaleState.showGalaxies || enteredUniverse !== null) {
       for (const ga of localGalaxyAnchors) {
         const dSq = cameraPos.distanceToSquared(ga.position);
         if (dSq < (ga.radius * 1.35) ** 2 && dSq < bestGalaxyDist) {
@@ -2086,7 +2300,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
     });
   };
 
-  return { group, planets, universes, update, dispose };
+  return { group, planets, universes, update, damagePlanetAt, dispose };
 }
 
 /**

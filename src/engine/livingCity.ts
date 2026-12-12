@@ -87,11 +87,12 @@ export interface LivingCityExtras {
   obstacles?: ObstacleRect[];
   parkingSpots?: ParkingSpotSpec[];
   beachZones?: Array<{ x: number; z: number; w: number; d: number }>;
+  buildingEntrances?: Array<{ x: number; z: number; y?: number; yaw?: number; label?: string; kind?: string; activity?: StreetActivity }>;
 }
 
 type PedMood = 'calm' | 'chatting' | 'nervous' | 'angry' | 'interacting';
 type PedArchetype = 'business' | 'leisure';
-type PedMode = 'walk' | 'stationary' | 'angry-bump' | 'walking-to-car' | 'in-car';
+type PedMode = 'walk' | 'stationary' | 'angry-bump' | 'walking-to-car' | 'walking-to-building' | 'inside-building' | 'leaving-building' | 'in-car';
 type StreetActivity = 'phone' | 'photo' | 'coffee' | 'map' | 'pointing' | 'stretch' | 'window-shopping' | 'calling' | 'bag-carry' | 'none';
 type VehicleState = 'driving' | 'turning-in' | 'parked' | 'pulling-out';
 
@@ -164,6 +165,8 @@ interface PedestrianAgent extends CrowdAgentView {
   bumpCooldown: number;
   bumpPartnerIdx: number;
   targetCarIdx: number;
+  buildingTargetIdx: number;
+  buildingCooldown: number;
   isBeachgoer?: boolean;
   crowdState?: CrowdSocialState;
   crowdGroupId?: number;
@@ -760,6 +763,7 @@ export function createLivingCity(
   const obstacles: ObstacleRect[] = [...(extras.obstacles ?? [])];
   const parkingSpots: ParkingSpotSpec[] = extras.parkingSpots ?? [];
   const beachZones = extras.beachZones ?? [];
+  const buildingEntrances = extras.buildingEntrances ?? [];
 
   const emptyMoods: CrowdMoodCounts = {
     calm: 0,
@@ -1128,6 +1132,8 @@ export function createLivingCity(
       bumpCooldown: 2 + rand() * 6,
       bumpPartnerIdx: -1,
       targetCarIdx: -1,
+      buildingTargetIdx: -1,
+      buildingCooldown: 18 + rand() * 42,
       streetActivity: (['phone','photo','coffee','map','pointing','stretch','window-shopping','calling','bag-carry','none'] as StreetActivity[])[Math.floor(rand() * 10)],
     });
   }
@@ -1201,6 +1207,8 @@ export function createLivingCity(
         bumpCooldown: 99,
         bumpPartnerIdx: -1,
         targetCarIdx: -1,
+        buildingTargetIdx: -1,
+        buildingCooldown: 18 + rand() * 42,
         isBeachgoer: onBeach,
       });
     }
@@ -2195,7 +2203,114 @@ export function createLivingCity(
             steerAroundObstacles(p, safeDt);
           }
         }
+      } else if (p.mode === 'walking-to-building') {
+        const entrance = p.buildingTargetIdx >= 0 ? buildingEntrances[p.buildingTargetIdx] : null;
+        if (!entrance) {
+          p.mode = 'walk';
+          p.buildingTargetIdx = -1;
+        } else {
+          const dx = entrance.x - p.x;
+          const dz = entrance.z - p.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 1.8) {
+            const inwardX = -Math.sin(entrance.yaw ?? 0);
+            const inwardZ = -Math.cos(entrance.yaw ?? 0);
+            p.mode = 'inside-building';
+            p.bumpTimer = 9 + (p.phase % 1) * 18;
+            p.x = entrance.x + inwardX * 4.2;
+            p.z = entrance.z + inwardZ * 4.2;
+            p.y = entrance.y ?? p.y;
+            p.yaw = Math.atan2(inwardX, inwardZ);
+          } else {
+            const step = Math.min(dist, 2.15 * safeDt);
+            p.x += (dx / Math.max(0.001, dist)) * step;
+            p.z += (dz / Math.max(0.001, dist)) * step;
+            p.yaw = Math.atan2(dx, dz);
+            steerAroundObstacles(p, safeDt);
+          }
+        }
+      } else if (p.mode === 'inside-building') {
+        p.bumpTimer -= safeDt;
+        const entrance = p.buildingTargetIdx >= 0 ? buildingEntrances[p.buildingTargetIdx] : null;
+        if (entrance) {
+          const inwardX = -Math.sin(entrance.yaw ?? 0);
+          const inwardZ = -Math.cos(entrance.yaw ?? 0);
+          const activityPhase = p.phase + elapsed * 0.18;
+          p.x = entrance.x + inwardX * 4.2 + Math.sin(activityPhase) * 1.25;
+          p.z = entrance.z + inwardZ * 4.2 + Math.cos(activityPhase) * 1.25;
+          p.y = entrance.y ?? p.y;
+          p.yaw = Math.atan2(entrance.x - p.x, entrance.z - p.z);
+        }
+        if (p.bumpTimer <= 0) {
+          const label = `${entrance?.label ?? ''} ${entrance?.kind ?? ''}`.toLowerCase();
+          p.streetActivity =
+            entrance?.activity ??
+            (label.includes('coffee') || label.includes('cafe') || label.includes('starbucks')
+              ? 'coffee'
+              : label.includes('shop') || label.includes('store') || label.includes('market') || label.includes('retail')
+                ? 'bag-carry'
+                : label.includes('museum') || label.includes('gallery') || label.includes('park') ||
+                label.includes('observatory') || label.includes('castle') || label.includes('temple') ||
+                label.includes('pyramid') || label.includes('cinema') || label.includes('arcade') ||
+                label.includes('landmark') || label.includes('tower')
+                  ? 'photo'
+                  : label.includes('airport') || label.includes('station') || label.includes('terminal')
+                    ? 'map'
+                    : label.includes('office') || label.includes('bank') || label.includes('petrol') || label.includes('fuel')
+                      ? 'phone'
+                      : label.includes('gym') || label.includes('fitness')
+                        ? 'stretch'
+                        : 'none');
+          p.mood = 'interacting';
+          p.bumpCooldown = Math.max(p.bumpCooldown, 2.5);
+          p.mode = 'leaving-building';
+        }
+      } else if (p.mode === 'leaving-building') {
+        const entrance = p.buildingTargetIdx >= 0 ? buildingEntrances[p.buildingTargetIdx] : null;
+        if (!entrance) {
+          p.mode = 'walk';
+          p.buildingTargetIdx = -1;
+        } else {
+          const dx = entrance.x - p.x;
+          const dz = entrance.z - p.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 1.55) {
+            const inwardX = -Math.sin(entrance.yaw ?? 0);
+            const inwardZ = -Math.cos(entrance.yaw ?? 0);
+            p.x = entrance.x - inwardX * 1.6;
+            p.z = entrance.z - inwardZ * 1.6;
+            p.y = entrance.y ?? p.y;
+            p.pos = p.axis === 'x' ? p.x : p.z;
+            p.sidewalkCoord = p.axis === 'x' ? p.z : p.x;
+            p.mode = 'walk';
+            p.buildingTargetIdx = -1;
+            p.buildingCooldown = 35 + (p.phase % 1) * 30;
+          } else {
+            const step = Math.min(dist, 2.15 * safeDt);
+            p.x += (dx / Math.max(0.001, dist)) * step;
+            p.z += (dz / Math.max(0.001, dist)) * step;
+            p.yaw = Math.atan2(dx, dz);
+          }
+        }
       } else if (p.mode === 'walk') {
+        p.buildingCooldown = Math.max(0, p.buildingCooldown - safeDt);
+        if (!crowdDriven && buildingEntrances.length > 0 && p.buildingCooldown <= 0 && p.archetype === 'business' && p.targetCarIdx === -1 && p.mood !== 'angry') {
+          let target = -1;
+          let bestDistanceSq = 34 * 34;
+          for (let entranceIdx = 0; entranceIdx < buildingEntrances.length; entranceIdx++) {
+            const entrance = buildingEntrances[entranceIdx];
+            const dx = entrance.x - p.x;
+            const dz = entrance.z - p.z;
+            const dSq = dx * dx + dz * dz;
+            if (dSq < bestDistanceSq) { bestDistanceSq = dSq; target = entranceIdx; }
+          }
+          if (target !== -1 && Math.sin(elapsed * 0.12 + p.phase) > 0.94) {
+            p.mode = 'walking-to-building';
+            p.buildingTargetIdx = target;
+            p.buildingCooldown = 70 + (p.phase % 1) * 55;
+            continue;
+          }
+        }
         if (!crowdDriven) {
           let pausedForInteraction = false;
           if (playerNearGround && playerLocalPos) {
@@ -2427,7 +2542,7 @@ export function createLivingCity(
             stride = elapsed * p.speed * 4.5 + p.phase;
           }
         }
-      } else if (p.mode === 'walking-to-car') {
+      } else if (p.mode === 'walking-to-car' || p.mode === 'walking-to-building' || p.mode === 'leaving-building') {
         stride = elapsed * 2.25 * 4.6 + p.phase;
       }
 
@@ -2461,7 +2576,7 @@ export function createLivingCity(
         headPitch = -0.34;
       }
 
-      const isWalking = (p.mode === 'walk' || p.mode === 'walking-to-car') && stride !== 0;
+      const isWalking = (p.mode === 'walk' || p.mode === 'walking-to-car' || p.mode === 'walking-to-building' || p.mode === 'leaving-building') && stride !== 0;
       const legSwing = isWalking ? Math.sin(stride) * (p.mood === 'angry' ? 0.58 : 0.44) : 0;
       const bob = isWalking ? Math.abs(Math.sin(stride)) * 0.055 * s : 0;
 
@@ -2472,13 +2587,25 @@ export function createLivingCity(
       let torsoLean = 0;
 
       if (isConversing) {
-        // Expressive natural conversation gestures: gentle nodding, eye contact & animated hand motions!
-        headPitch = Math.sin(elapsed * 3.1 + p.phase) * 0.1;
-        headYawOff = Math.sin(elapsed * 1.4 + p.phase) * 0.08;
-        armLPitch = -0.68 + Math.sin(elapsed * 3.6 + p.phase) * 0.24;
-        armRPitch = -0.82 + Math.cos(elapsed * 4.1 + p.phase) * 0.28;
-        armLRoll = 0.14;
-        armRRoll = -0.14;
+        // Conversation cycles between listening, explaining and brief emphasis gestures.
+        // Per-NPC phase offsets prevent a whole crowd from moving in synchronized loops.
+        const talkPhase = elapsed * 1.55 + p.phase;
+        const speaking = Math.sin(talkPhase) > -0.12;
+        const emphasis = Math.max(0, Math.sin(talkPhase * 0.72 + p.phase * 0.4));
+        headPitch = Math.sin(talkPhase * 2.0) * (speaking ? 0.13 : 0.2) - (speaking ? 0.015 : 0.055);
+        headYawOff = Math.sin(talkPhase * 0.82) * 0.12;
+        if (speaking) {
+          armLPitch = -0.62 + Math.sin(talkPhase * 2.1) * 0.2;
+          armRPitch = -0.78 + Math.cos(talkPhase * 2.35) * 0.25 - emphasis * 0.22;
+          armLRoll = 0.12 + emphasis * 0.08;
+          armRRoll = -0.14 - emphasis * 0.12;
+        } else {
+          // Relaxed listener posture with small nods rather than constant hand-waving.
+          armLPitch = -0.3 + Math.sin(talkPhase * 0.55) * 0.06;
+          armRPitch = -0.36 + Math.cos(talkPhase * 0.62) * 0.07;
+          armLRoll = 0.04;
+          armRRoll = -0.04;
+        }
       } else if (p.mode === 'angry-bump') {
         // Heated shoulder-bump argument: lean forward, shake head rapidly, throw both arms in frustration!
         torsoLean = 0.16;

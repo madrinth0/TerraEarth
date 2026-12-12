@@ -57,6 +57,8 @@ export interface GodModeWorldBridge {
     maxEjectChunks?: number
   ) => BuildingCarveResult;
   hitTestVoxelizedBuilding?: (x: number, y: number, z: number, radius: number) => boolean;
+  damageTerrainAt?: (x: number, z: number, radius: number, depth: number, seed?: number) => void;
+  damagePlanetAt?: (x: number, y: number, z: number, impactRadius: number, seed?: number) => boolean;
   triggerCityPanic: (worldX: number, worldZ: number, radius: number) => void;
   restoreAllWorldEntities: () => void;
   pulseHaptic?: (handIdx: 0 | 1, intensity: number, durationMs: number) => void;
@@ -198,6 +200,7 @@ export class GodModePhysicsSystem {
   private boatHullInst: THREE.InstancedMesh;
   private boatCabinInst: THREE.InstancedMesh;
   private boulderInst: THREE.InstancedMesh;
+  private planetInst: THREE.InstancedMesh;
   private chunkBodyVariants: THREE.InstancedMesh[] = [];
   private chunkRebarInst: THREE.InstancedMesh;
   private propInst: THREE.InstancedMesh;
@@ -420,6 +423,17 @@ export class GodModePhysicsSystem {
       }),
       BODY_POOL_MAX
     );
+    this.planetInst = makeInst(
+      new THREE.SphereGeometry(1, 40, 28),
+      new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        map: textures.mountainRock,
+        roughness: 0.96,
+        metalness: 0.015,
+      }),
+      BODY_POOL_MAX
+    );
+    this.planetInst.name = 'ThrownPlanetBodies';
 
     // Six independently fractured rubble silhouettes and surface finishes.
     // A body keeps its variant for its entire lifetime, avoiding the identical-clone look
@@ -824,6 +838,8 @@ export class GodModePhysicsSystem {
     this.boatHullInst.setMatrixAt(idx, this._zeroMatrix);
     this.boatCabinInst.setMatrixAt(idx, this._zeroMatrix);
     this.boulderInst.setMatrixAt(idx, this._zeroMatrix);
+    this.planetInst.setMatrixAt(idx, this._zeroMatrix);
+    this.planetInst.instanceMatrix.needsUpdate = true;
     for (const variant of this.chunkBodyVariants) variant.setMatrixAt(idx, this._zeroMatrix);
     this.chunkRebarInst.setMatrixAt(idx, this._zeroMatrix);
     this.propInst.setMatrixAt(idx, this._zeroMatrix);
@@ -868,8 +884,10 @@ export class GodModePhysicsSystem {
     b.baseSx = spec.scaleX;
     b.baseSy = spec.scaleY;
     b.baseSz = spec.scaleZ;
-    b.radius = Math.max(0.55, Math.max(spec.scaleX, spec.scaleY, spec.scaleZ) * 0.45);
-    b.halfHeight = Math.max(0.4, spec.scaleY * 0.5);
+    b.radius = spec.kind === 'planet'
+      ? Math.max(spec.scaleX, spec.scaleY, spec.scaleZ)
+      : Math.max(0.55, Math.max(spec.scaleX, spec.scaleY, spec.scaleZ) * 0.45);
+    b.halfHeight = spec.kind === 'planet' ? spec.scaleY : Math.max(0.4, spec.scaleY * 0.5);
     b.mass = Math.max(0.35, spec.mass);
     b.crumpled = false;
     b.exploded = false;
@@ -921,6 +939,9 @@ export class GodModePhysicsSystem {
     } else if (spec.kind === 'boulder') {
       this.boulderInst.setColorAt(idx, b.color);
       if (this.boulderInst.instanceColor) this.boulderInst.instanceColor.needsUpdate = true;
+    } else if (spec.kind === 'planet') {
+      this.planetInst.setColorAt(idx, b.color);
+      if (this.planetInst.instanceColor) this.planetInst.instanceColor.needsUpdate = true;
     } else if (spec.kind === 'building-chunk') {
       const variant = this.chunkBodyVariants[idx % this.chunkBodyVariants.length];
       variant.setColorAt(idx, b.color);
@@ -1153,14 +1174,14 @@ export class GodModePhysicsSystem {
     // If released on desktop or with minimal hand swing + super-throw charge, launch along aim ray!
     const handSpd = Math.hypot(tvx, tvy, tvz);
     if (handIdx === 2 || slot.superCharge > 0.25 || handSpd < 4.5) {
-      const raySpeed = (22 + slot.superCharge * 38) * force;
+      const raySpeed = (b.kind === 'planet' ? 240 + slot.superCharge * 180 : 22 + slot.superCharge * 38) * force;
       tvx = tvx * 0.45 + rayDir.x * raySpeed;
       tvy = tvy * 0.45 + rayDir.y * raySpeed + 4.5;
       tvz = tvz * 0.45 + rayDir.z * raySpeed;
     }
 
     // Clamp max velocity for stable collision tunneling protection
-    const maxV = 135;
+    const maxV = b.kind === 'planet' ? 720 : 135;
     const spd = Math.hypot(tvx, tvy, tvz);
     if (spd > maxV) {
       const k = maxV / spd;
@@ -1390,6 +1411,8 @@ export class GodModePhysicsSystem {
     this.audio.playExplosion(1.1);
     bridge.triggerCityPanic(x, z, radius * 1.6);
     this.addChaos(220, x, z);
+    // Ground impacts leave a persistent crater and alter subsequent terrain-height queries.
+    bridge.damageTerrainAt?.(x, z, Math.max(7, radius * 0.56), Math.min(18, Math.max(1.2, radius * 0.13)), Math.floor(x * 13 + z * 7));
 
     // Procedurally carve huge jagged cavities out of any nearby buildings/landmarks!
     if (bridge.carveBuildingAtImpact) {
@@ -1691,6 +1714,19 @@ export class GodModePhysicsSystem {
         }
       }
 
+      const hitPlanet = bridge.damagePlanetAt?.(
+        m.x, m.y, m.z, m.radius, Math.floor(m.age * 1000 + m.x * 13 + m.z * 7)
+      ) ?? false;
+      if (hitPlanet) {
+        m.active = false;
+        this.meteorInst.setMatrixAt(i, this._zeroMatrix);
+        this.effects.spawnExplosion(m.x, m.y, m.z, Math.min(3.2, m.radius / 5), m.y - m.radius);
+        this.effects.spawnShockwave(m.x, m.y, m.z, m.radius * 8, '#e2a46a');
+        this.audio.playExplosion(1.2);
+        this.addChaos(240, m.x, m.z);
+        continue;
+      }
+
       const gy = bridge.getGroundHeightAt(m.x, m.z);
       if (meteorHitBuilding || m.y <= gy + m.radius * 0.5 || m.age > 6.5) {
         m.active = false;
@@ -1716,10 +1752,10 @@ export class GodModePhysicsSystem {
       if (b.heldByHand !== -1 || b.sleeping) continue;
 
       // Gravity
-      b.vy -= 21.5 * dt;
+      if (b.kind !== 'planet') b.vy -= 21.5 * dt;
 
       // Air drag
-      const drag = Math.pow(0.992, dt * 60);
+      const drag = b.kind === 'planet' ? 1.0 : Math.pow(0.992, dt * 60);
       b.vx *= drag;
       b.vy *= drag;
       b.vz *= drag;
@@ -1727,6 +1763,17 @@ export class GodModePhysicsSystem {
       b.x += b.vx * dt;
       b.y += b.vy * dt;
       b.z += b.vz * dt;
+      if (
+        b.carveProbeTimer <= 0 &&
+        bridge.damagePlanetAt?.(b.x, b.y, b.z, b.radius, Math.floor(b.age * 1000 + b.x * 11 + b.z * 5))
+      ) {
+        this.effects.spawnExplosion(b.x, b.y, b.z, Math.min(2.8, b.radius / 5), b.y - b.radius);
+        this.effects.spawnShockwave(b.x, b.y, b.z, Math.max(12, b.radius * 5), '#d5b28a');
+        this.audio.playMetalCrunch(0.9);
+        this.addChaos(160, b.x, b.z);
+        this.releaseBodySlot(i);
+        continue;
+      }
       b.rx += b.vrx * dt;
       b.ry += b.vry * dt;
       b.rz += b.vrz * dt;
@@ -1751,6 +1798,28 @@ export class GodModePhysicsSystem {
       const minY = gy + b.halfHeight;
       if (b.y < minY) {
         const impactSpd = Math.hypot(b.vx, b.vy, b.vz);
+        if (
+          (b.kind === 'boulder' || b.kind === 'asteroid' || b.kind === 'planet') &&
+          impactSpd > 17 &&
+          b.carveProbeTimer <= 0 &&
+          bridge.damageTerrainAt
+        ) {
+          const craterRadius = THREE.MathUtils.clamp(b.radius * 1.35 + impactSpd * 0.22, 6, 72);
+          bridge.damageTerrainAt(
+            b.x,
+            b.z,
+            craterRadius,
+            THREE.MathUtils.clamp(craterRadius * 0.16, 1.4, 12),
+            Math.floor(b.x * 19 + b.z * 23 + b.age * 31)
+          );
+          b.carveProbeTimer = 0.85;
+          this.effects.spawnExplosion(b.x, gy + 0.1, b.z, Math.min(3.8, craterRadius / 24), gy);
+          this.effects.spawnShockwave(b.x, gy + 0.15, b.z, craterRadius * 1.6, '#d9a77b');
+          if (b.kind === 'planet') {
+            this.releaseBodySlot(i);
+            continue;
+          }
+        }
         b.y = minY;
         if (Math.abs(b.vy) > 3.2) {
           b.vy = -b.vy * (b.organic ? 0.22 : 0.34);
@@ -1972,6 +2041,7 @@ export class GodModePhysicsSystem {
     let anyBlimp = false;
     let anyBoat = false;
     let anyBoulder = false;
+    let anyPlanet = false;
     let anyChunk = false;
     let anyProp = false;
     let anyRag = false;
@@ -2123,6 +2193,13 @@ export class GodModePhysicsSystem {
         this._dummy.scale.set(b.sx, b.sy, b.sz);
         this._dummy.updateMatrix();
         this.boulderInst.setMatrixAt(i, this._dummy.matrix);
+      } else if (b.kind === 'planet') {
+        anyPlanet = true;
+        this._dummy.position.set(b.x, b.y, b.z);
+        this._dummy.rotation.set(b.rx, b.ry, b.rz, 'YXZ');
+        this._dummy.scale.set(b.sx, b.sy, b.sz);
+        this._dummy.updateMatrix();
+        this.planetInst.setMatrixAt(i, this._dummy.matrix);
       } else if (b.kind === 'building-chunk' || b.kind === 'rubble-chunk') {
         anyChunk = true;
         this._dummy.position.set(b.x, b.y, b.z);
@@ -2161,6 +2238,7 @@ export class GodModePhysicsSystem {
       this.boatCabinInst.instanceMatrix.needsUpdate = true;
     }
     if (anyBoulder) this.boulderInst.instanceMatrix.needsUpdate = true;
+    if (anyPlanet) this.planetInst.instanceMatrix.needsUpdate = true;
     if (anyChunk) {
       for (const variant of this.chunkBodyVariants) variant.instanceMatrix.needsUpdate = true;
       this.chunkRebarInst.instanceMatrix.needsUpdate = true;
@@ -2295,6 +2373,7 @@ export class GodModePhysicsSystem {
     this.boatHullInst.instanceMatrix.needsUpdate = true;
     this.boatCabinInst.instanceMatrix.needsUpdate = true;
     this.boulderInst.instanceMatrix.needsUpdate = true;
+    this.planetInst.instanceMatrix.needsUpdate = true;
     for (const variant of this.chunkBodyVariants) variant.instanceMatrix.needsUpdate = true;
     this.chunkRebarInst.instanceMatrix.needsUpdate = true;
     this.propInst.instanceMatrix.needsUpdate = true;

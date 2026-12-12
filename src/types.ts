@@ -51,11 +51,26 @@ export type ActiveInterior =
   | 'chalet'
   | 'barn'
   | 'penthouse'
-  | 'pyramid';
+  | 'pyramid'
+  | 'airport'
+  | 'airplane-cabin'
+  | 'tech-store'
+  | 'supermarket'
+  | 'hospital'
+  | 'arcade'
+  | 'school'
+  | 'hotel'
+  | 'bank'
+  | 'mall'
+  | 'cinema';
 
 export type InteriorArchetype = Exclude<ActiveInterior, 'none'>;
 
 export type MovementMode = 'fly' | 'walk';
+export type ControlScheme = 'standard' | 'left-handed' | 'stick-only';
+export type FlySteeringMode = 'controller' | 'head';
+export type SandboxSpawnPreset = 'human' | 'tree' | 'car' | 'helicopter' | 'meteor' | 'planet';
+export type WorldDisasterKind = 'tornado' | 'meteor-shower' | 'ufo-invasion' | 'earthquake' | 'fireworks';
 export type CosmicRealm =
   | 'city'
   | 'ocean'
@@ -85,7 +100,19 @@ export type ProceduralPlanetBiome =
   | 'methane-lakes'
   | 'super-terrestrial'
   | 'metallic-crust'
-  | 'aurora-ice';
+  | 'aurora-ice'
+  | 'storm-world'
+  | 'iron-dunes'
+  | 'glass-desert'
+  | 'spore-canopy'
+  | 'archipelago'
+  | 'twilight-ocean'
+  | 'salt-ice'
+  | 'obsidian'
+  | 'cloud-giant'
+  | 'ember-steppe'
+  | 'prism-reef'
+  | 'fossil-basin';
 
 export interface ProceduralPlanetSpec {
   id: string;
@@ -217,11 +244,36 @@ export interface VrPerformanceConfig {
   profile: PerformanceProfile;
   comfortVignette: boolean;
   snapTurn: boolean;
+  turnSpeed: number;
+  invertPitch: boolean;
+  controlScheme: ControlScheme;
+  flySteering: FlySteeringMode;
   playerScale: number; // 0.15 (tiny) .. 1.0 (human) .. 35.0 (titan god)
   speedMultiplier: number; // 0.15 (slow stroll) .. 25.0 (warp)
   movementMode: MovementMode;
   audioEnabled: boolean;
   autopilotOrbit: boolean;
+  peopleDensity: number;
+  gravityScale: number;
+  timeRate: number;
+  globalTimeScale: number;
+  experimentalHyperSpeed: boolean;
+  experimentalSuperJump: boolean;
+  experimentalBouncyPhysics: boolean;
+  experimentalDestructionScale: number;
+  experimentalWireframe: boolean;
+  showPerfOverlay: boolean;
+  foveationLevel: number;
+  xrFramebufferScale: number;
+  dynamicResolution: boolean;
+  lodEnabled: boolean;
+  simLodEnabled: boolean;
+  agentCapsEnabled: boolean;
+  spatialHashEnabled: boolean;
+  timeSliceEnabled: boolean;
+  cloudLowCost: boolean;
+  buildingLodEnabled: boolean;
+  qualityPreset: 'auto' | 'low' | 'medium' | 'high';
 }
 
 export interface NearPortalInfo {

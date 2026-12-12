@@ -1080,13 +1080,13 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                     {/* Player Size / God Scale Slider (Tiny Ant -> Human -> 35x Titan God!) */}
                     <label className="flex flex-col gap-1 lg:col-span-5">
                       <div className="flex items-center justify-between text-[11px]">
-                        <span className="text-slate-300">Your Size (Scale)</span>
+                        <span className="text-slate-300">Your Size (Scale · selects cosmic layer)</span>
                         <span className="font-mono-tabular text-sky-300">
                           {vrConfig.playerScale < 0.5
                             ? `${vrConfig.playerScale.toFixed(2)}x Tiny`
                             : vrConfig.playerScale <= 1.5
                               ? `${vrConfig.playerScale.toFixed(1)}x Human`
-                              : `${vrConfig.playerScale.toFixed(0)}x Giant God`}
+                              : `${vrConfig.playerScale.toFixed(0)}x ${vrConfig.playerScale < 4 ? 'Planetary' : vrConfig.playerScale < 12 ? 'Galaxy' : vrConfig.playerScale < 24 ? 'Universe' : 'Hypercosmos'}`}
                         </span>
                       </div>
                       <input
@@ -1782,6 +1782,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                   <li><strong className="text-white">Right Drag</strong>: Look Around</li>
                   <li><strong className="text-white">Scroll / E</strong>: Reel Object / Crush</li>
                   <li><strong className="text-white">T / R</strong>: Bullet Time Slow-Mo / Rebuild City</li>
+                  <li><strong className="text-white">F1-F5</strong>: Spawn Human, Tree, Car, Meteorite, Aircraft</li>
                 </ul>
               </div>
 

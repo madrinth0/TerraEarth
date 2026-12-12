@@ -189,45 +189,109 @@ function makeArtworkTexture(seed: number, style: 'painting' | 'hieroglyph' | 'bl
   return tex;
 }
 
+interface IndoorPlantKit {
+  pot: THREE.BufferGeometry;
+  rim: THREE.BufferGeometry;
+  soil: THREE.BufferGeometry;
+  stem: THREE.BufferGeometry;
+  leaf: THREE.BufferGeometry;
+  potMat: THREE.MeshStandardMaterial;
+  soilMat: THREE.MeshStandardMaterial;
+  stemMat: THREE.MeshStandardMaterial;
+  leafDark: THREE.MeshStandardMaterial;
+  leafBright: THREE.MeshStandardMaterial;
+}
+
+const indoorPlantKits = new WeakMap<ProceduralTextureBundle, IndoorPlantKit>();
+
+function getIndoorPlantKit(textures: ProceduralTextureBundle): IndoorPlantKit {
+  const cached = indoorPlantKits.get(textures);
+  if (cached) return cached;
+
+  // These assets are shared by every indoor plant using this texture bundle.
+  // Mark them persistent so disposing one interior cannot invalidate another.
+  const keep = <T extends THREE.BufferGeometry | THREE.Material>(asset: T): T => {
+    asset.userData.sharedInteriorAsset = true;
+    return asset;
+  };
+  const kit: IndoorPlantKit = {
+    pot: keep(new THREE.CylinderGeometry(0.36, 0.25, 0.58, 12)),
+    rim: keep(new THREE.TorusGeometry(0.36, 0.04, 7, 14)),
+    soil: keep(new THREE.CylinderGeometry(0.33, 0.33, 0.05, 10)),
+    stem: keep(new THREE.CylinderGeometry(0.02, 0.032, 1, 5)),
+    leaf: keep(new THREE.DodecahedronGeometry(0.31, 1)),
+    potMat: keep(new THREE.MeshStandardMaterial({
+      map: textures.stuccoWall, color: '#d6d3d1', roughness: 0.62, metalness: 0.08,
+    })),
+    soilMat: keep(new THREE.MeshStandardMaterial({ map: textures.dirt, roughness: 0.96 })),
+    stemMat: keep(new THREE.MeshStandardMaterial({
+      map: textures.bark, color: '#5c402c', roughness: 0.88,
+    })),
+    leafDark: keep(new THREE.MeshStandardMaterial({
+      map: textures.foliage, color: '#2b7a42', roughness: 0.56, metalness: 0.04,
+    })),
+    leafBright: keep(new THREE.MeshStandardMaterial({
+      map: textures.foliage, color: '#45a85b', roughness: 0.5, metalness: 0.05,
+    })),
+  };
+  indoorPlantKits.set(textures, kit);
+  return kit;
+}
+
 function createDetailedIndoorPlant(
   textures: ProceduralTextureBundle,
   scale = 1.0,
   potColor = '#d6d3d1'
 ): THREE.Group {
+  const kit = getIndoorPlantKit(textures);
   const g = new THREE.Group();
-  const potMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: potColor, roughness: 0.62, metalness: 0.08 });
-  const soilMat = new THREE.MeshStandardMaterial({ map: textures.dirt, roughness: 0.96 });
-  const stemMat = new THREE.MeshStandardMaterial({ map: textures.bark, color: '#5c402c', roughness: 0.88 });
-  const leafDark = new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#2b7a42', roughness: 0.56, metalness: 0.04 });
-  const leafBright = new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#45a85b', roughness: 0.5, metalness: 0.05 });
 
-  const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.25, 0.58, 12), potMat);
+  const potMaterial = potColor === '#d6d3d1' ? kit.potMat : kit.potMat.clone();
+  const pot = new THREE.Mesh(kit.pot, potMaterial);
   pot.position.y = 0.29;
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.04, 7, 14), potMat);
+
+  const rim = new THREE.Mesh(kit.rim, kit.potMat);
   rim.rotation.x = Math.PI / 2;
   rim.position.y = 0.57;
-  const soil = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.33, 0.05, 10), soilMat);
+  const soil = new THREE.Mesh(kit.soil, kit.soilMat);
   soil.position.y = 0.55;
   g.add(pot, rim, soil);
+
+  const stemInstances = new THREE.InstancedMesh(kit.stem, kit.stemMat, 6);
+  const leafInstances = new THREE.InstancedMesh(kit.leaf, kit.leafBright, 6);
+  stemInstances.name = 'Indoor plant stems';
+  leafInstances.name = 'Indoor plant foliage';
+  stemInstances.castShadow = false;
+  stemInstances.receiveShadow = true;
+  leafInstances.castShadow = false;
+  leafInstances.receiveShadow = true;
+  const dummy = new THREE.Object3D();
+  const darkLeaf = new THREE.Color('#2b7a42');
+  const brightLeaf = new THREE.Color('#45a85b');
 
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2 + (i % 2) * 0.25;
     const h = 0.72 + (i % 3) * 0.26;
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.032, h, 5), stemMat);
-    stem.position.set(Math.cos(a) * 0.1, 0.55 + h * 0.45, Math.sin(a) * 0.1);
-    stem.rotation.z = -Math.cos(a) * 0.26;
-    stem.rotation.x = Math.sin(a) * 0.26;
-    g.add(stem);
+    dummy.position.set(Math.cos(a) * 0.1, 0.55 + h * 0.45, Math.sin(a) * 0.1);
+    dummy.rotation.set(Math.sin(a) * 0.26, 0, -Math.cos(a) * 0.26);
+    dummy.scale.set(1, h, 1);
+    dummy.updateMatrix();
+    stemInstances.setMatrixAt(i, dummy.matrix);
 
-    const leaf = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(0.24 + (i % 2) * 0.07, 1),
-      i % 2 === 0 ? leafDark : leafBright
-    );
-    leaf.scale.set(1.35, 0.42, 0.9);
-    leaf.position.set(Math.cos(a) * 0.28, 0.62 + h * 0.78, Math.sin(a) * 0.28);
-    leaf.rotation.set(0.3, -a, 0.2);
-    g.add(leaf);
+    dummy.position.set(Math.cos(a) * 0.28, 0.62 + h * 0.78, Math.sin(a) * 0.28);
+    dummy.rotation.set(0.3, -a, 0.2);
+    const leafScale = i % 2 === 0 ? 0.24 / 0.31 : 1;
+    dummy.scale.set(1.35 * leafScale, 0.42 * leafScale, 0.9 * leafScale);
+    dummy.updateMatrix();
+    leafInstances.setMatrixAt(i, dummy.matrix);
+    leafInstances.setColorAt(i, i % 2 === 0 ? darkLeaf : brightLeaf);
   }
+  stemInstances.instanceMatrix.needsUpdate = true;
+  leafInstances.instanceMatrix.needsUpdate = true;
+  if (leafInstances.instanceColor) leafInstances.instanceColor.needsUpdate = true;
+  stemInstances.computeBoundingSphere();
+  leafInstances.computeBoundingSphere();
+  g.add(stemInstances, leafInstances);
 
   g.scale.setScalar(scale);
   return g;
@@ -559,9 +623,14 @@ function disposeGroup(group: THREE.Group, disposableTextures: THREE.Texture[]): 
   group.traverse((o) => {
     const m = o as THREE.Mesh;
     if (m.isMesh) {
-      m.geometry?.dispose();
-      if (Array.isArray(m.material)) m.material.forEach((mt) => mt.dispose());
-      else m.material?.dispose();
+      if (!m.geometry?.userData.sharedInteriorAsset) m.geometry?.dispose();
+      if (Array.isArray(m.material)) {
+        m.material.forEach((mt) => {
+          if (!mt.userData.sharedInteriorAsset) mt.dispose();
+        });
+      } else if (m.material && !m.material.userData.sharedInteriorAsset) {
+        m.material.dispose();
+      }
     }
   });
 }
@@ -659,6 +728,24 @@ type SpecializedVenueTheme =
   | 'mall'
   | 'garage'
   | 'petrol'
+  | 'electronics'
+  | 'apparel'
+  | 'bookstore'
+  | 'pharmacy'
+  | 'department-store'
+  | 'convenience'
+  | 'hardware'
+  | 'auto-showroom'
+  | 'transit-hub'
+  | 'market'
+  | 'hospital'
+  | 'school'
+  | 'hotel'
+  | 'bank'
+  | 'office'
+  | 'arcade'
+  | 'airport'
+  | 'airplane-cabin'
   | 'desert-hut'
   | null;
 
@@ -678,7 +765,7 @@ function detectSpecializedVenueTheme(label?: string): SpecializedVenueTheme {
     return 'desert-hut';
   }
   if (l.includes('ikea')) return 'ikea';
-  if (l.includes('apple') && (l.includes('store') || l.includes('genius'))) return 'apple-store';
+  if (l.includes('apple') && (l.includes('store') || l.includes('shop') || l.includes('genius') || l.includes('flagship'))) return 'apple-store';
   if (l.includes('tesco') || l.includes('costco') || l.includes('wholesale') || l.includes('superstore')) return 'supermarket';
   if (l.includes('starbucks') || l.includes('roastery')) return 'coffee-chain';
   if (l.includes('mcdonald') || l.includes('burger king') || l.includes('wendy') || l.includes('kfc') || l.includes('taco bell') || l.includes('five guys') || l.includes('fast food') || l.includes('drive thru')) return 'fast-food';
@@ -688,7 +775,25 @@ function detectSpecializedVenueTheme(label?: string): SpecializedVenueTheme {
   if (l.includes('cinema') || l.includes('imax') || l.includes('theater')) return 'cinema';
   if (l.includes('mall') || l.includes('shopping centre') || l.includes('galleria')) return 'mall';
   if (l.includes('garage') || l.includes('parking')) return 'garage';
-  if (l.includes('petrol') || l.includes('fuel') || l.includes('shell')) return 'petrol';
+  if (l.includes('petrol') || l.includes('fuel') || l.includes('shell') || l.includes('gas station')) return 'petrol';
+  if (l.includes('7-eleven') || l.includes('7 eleven') || l.includes('convenience') || l.includes('corner shop')) return 'convenience';
+  if (l.includes('electronics') || l.includes('best buy') || l.includes('phone shop') || l.includes('computer store') || l.includes('tech store')) return 'electronics';
+  if (l.includes('uniqlo') || l.includes('clothing') || l.includes('apparel') || l.includes('fashion') || l.includes('boutique')) return 'apparel';
+  if (l.includes('bookstore') || l.includes('book shop') || l.includes('bookshop')) return 'bookstore';
+  if (l.includes('pharmacy') || l.includes('drugstore') || l.includes('boots') || l.includes('walgreens') || l.includes('cvs')) return 'pharmacy';
+  if (l.includes('department store') || l.includes('department-store') || l.includes('target') || l.includes('walmart') || l.includes('retail warehouse')) return 'department-store';
+  if (l.includes('hardware') || l.includes('home depot') || l.includes('b&q') || l.includes('builders merchant')) return 'hardware';
+  if (l.includes('car dealer') || l.includes('dealership') || l.includes('auto showroom')) return 'auto-showroom';
+  if (l.includes('transit hub') || l.includes('train station') || l.includes('metro station') || l.includes('railway station') || l.includes('concourse')) return 'transit-hub';
+  if (l.includes('farmers market') || l.includes('farmer market') || l.includes('bazaar') || l.includes('market hall')) return 'market';
+  if (l.includes('hospital') || l.includes('medical centre') || l.includes('medical center') || l.includes('clinic')) return 'hospital';
+  if (l.includes('school') || l.includes('university') || l.includes('college') || l.includes('academy')) return 'school';
+  if (l.includes('hotel') || l.includes('resort') || l.includes('inn')) return 'hotel';
+  if (l.includes('bank') || l.includes('credit union')) return 'bank';
+  if (l.includes('office') || l.includes('headquarters') || l.includes('hq') || l.includes('business centre') || l.includes('business center')) return 'office';
+  if (l.includes('arcade') || l.includes('gaming lounge') || l.includes('video games')) return 'arcade';
+  if (l.includes('airport') || l.includes('terminal') || l.includes('departure lounge')) return 'airport';
+  if (l.includes('airplane cabin') || l.includes('aircraft cabin') || l.includes('passenger cabin')) return 'airplane-cabin';
   return null;
 }
 
@@ -707,7 +812,21 @@ function buildProceduralUniqueInterior(
   const labelHash = (customLabel || '').split('').reduce((acc, ch) => (Math.imul(acc, 31) + ch.charCodeAt(0)) | 0, 0);
   const uniqueSeed = (seed * 97 + type.length * 41 + labelHash) >>> 0;
   const rand = seededRand(uniqueSeed);
-  const venueTheme = detectSpecializedVenueTheme(customLabel);
+  const venueTheme = detectSpecializedVenueTheme(customLabel) ?? (
+    type === 'supermarket' ? 'supermarket' :
+    type === 'hospital' ? 'hospital' :
+    type === 'tech-store' ? 'electronics' :
+    type === 'arcade' ? 'arcade' :
+    type === 'office' ? 'office' :
+    type === 'airport' ? 'airport' :
+    type === 'airplane-cabin' ? 'airplane-cabin' :
+    type === 'school' ? 'school' :
+    type === 'hotel' ? 'hotel' :
+    type === 'bank' ? 'bank' :
+    type === 'mall' ? 'mall' :
+    type === 'cinema' ? 'cinema' :
+    null
+  );
 
   // Coordinate- & Biome-Driven Procedural Interior Blueprint (Hut, Industrial, Minimalist)
   const blueprint = resolveProceduralInteriorBlueprint(type, seed, geoContext, customLabel);
@@ -723,7 +842,25 @@ function buildProceduralUniqueInterior(
     venueTheme === 'cinema' ||
     venueTheme === 'mall' ||
     venueTheme === 'garage' ||
-    venueTheme === 'petrol';
+    venueTheme === 'petrol' ||
+    venueTheme === 'electronics' ||
+    venueTheme === 'apparel' ||
+    venueTheme === 'bookstore' ||
+    venueTheme === 'pharmacy' ||
+    venueTheme === 'department-store' ||
+    venueTheme === 'convenience' ||
+    venueTheme === 'hardware' ||
+    venueTheme === 'auto-showroom' ||
+    venueTheme === 'transit-hub' ||
+    venueTheme === 'market' ||
+    venueTheme === 'hospital' ||
+    venueTheme === 'school' ||
+    venueTheme === 'hotel' ||
+    venueTheme === 'bank' ||
+    venueTheme === 'office' ||
+    venueTheme === 'arcade' ||
+    venueTheme === 'airport' ||
+    venueTheme === 'airplane-cabin';
   const isMonumentLandmark =
     type === 'pyramid' || type === 'temple' || type === 'observatory' || type === 'museum' || type === 'library';
   // Activate full geographic procedural style generator for ALL non-chain, non-monument buildings (and any desert-hut portal)!
@@ -743,22 +880,55 @@ function buildProceduralUniqueInterior(
     venueTheme === 'ikea' ||
     venueTheme === 'apple-store' ||
     venueTheme === 'supermarket' ||
-    venueTheme === 'cinema';
+    venueTheme === 'cinema' ||
+    venueTheme === 'department-store' ||
+    venueTheme === 'hardware' ||
+    venueTheme === 'auto-showroom' ||
+    venueTheme === 'transit-hub' ||
+    venueTheme === 'market' ||
+    venueTheme === 'hospital' ||
+    venueTheme === 'school' ||
+    venueTheme === 'hotel' ||
+    venueTheme === 'office' ||
+    venueTheme === 'airport';
 
   const floorCount = useGeoProceduralStyle
     ? blueprint.floorCount
-    : venueTheme === 'cinema' || venueTheme === 'petrol' || venueTheme === 'apple-store'
+    : venueTheme === 'cinema' || venueTheme === 'petrol' || venueTheme === 'apple-store' ||
+      venueTheme === 'electronics' || venueTheme === 'apparel' || venueTheme === 'bookstore' ||
+      venueTheme === 'pharmacy' || venueTheme === 'convenience' || venueTheme === 'hardware' ||
+      venueTheme === 'auto-showroom' || venueTheme === 'transit-hub' || venueTheme === 'market' || venueTheme === 'bank' || venueTheme === 'arcade' || venueTheme === 'airplane-cabin'
       ? 1
-      : type === 'office' || venueTheme === 'mall' || (type === 'penthouse' && rand() > 0.5)
+      : type === 'office' || venueTheme === 'mall' || venueTheme === 'department-store' ||
+        venueTheme === 'ikea' || venueTheme === 'hospital' || venueTheme === 'school' ||
+        venueTheme === 'hotel' || venueTheme === 'office' || (type === 'penthouse' && rand() > 0.5)
         ? 3
         : 2;
 
-  const W = useGeoProceduralStyle
-    ? blueprint.width
-    : Math.round((isGrand ? 22 + rand() * 6 : 16 + rand() * 5) * 2) / 2;
-  const D = useGeoProceduralStyle
-    ? blueprint.depth
-    : Math.round((isGrand ? 18 + rand() * 6 : 14 + rand() * 5) * 2) / 2;
+  // Retail interiors use real building footprints, not the tiny generic-room
+  // defaults. Dimensions are metres at the 1 unit = 1 metre world scale.
+  const venueFootprint: Record<Exclude<SpecializedVenueTheme, null>, [number, number]> = {
+    ikea: [112, 78], 'apple-store': [48, 34], supermarket: [92, 66],
+    'coffee-chain': [28, 22], diner: [34, 26], 'fast-food': [30, 24],
+    restaurant: [42, 30], gym: [62, 44], cinema: [74, 58], mall: [148, 112],
+    garage: [76, 58], petrol: [38, 30], electronics: [78, 54],
+    apparel: [58, 42], bookstore: [42, 32], pharmacy: [34, 26],
+    'department-store': [108, 78], convenience: [28, 22],
+    hardware: [96, 72], 'auto-showroom': [92, 64],
+    'transit-hub': [116, 72], market: [58, 42],
+    hospital: [118, 86], school: [96, 72], hotel: [104, 82],
+    bank: [46, 34], office: [124, 88], arcade: [56, 38], airport: [180, 120], 'airplane-cabin': [18, 42], 'desert-hut': [18, 14],
+  };
+  const W = venueTheme
+    ? venueFootprint[venueTheme][0]
+    : useGeoProceduralStyle
+      ? blueprint.width
+      : Math.round((isGrand ? 36 + rand() * 10 : 22 + rand() * 8) * 2) / 2;
+  const D = venueTheme
+    ? venueFootprint[venueTheme][1]
+    : useGeoProceduralStyle
+      ? blueprint.depth
+      : Math.round((isGrand ? 30 + rand() * 8 : 18 + rand() * 8) * 2) / 2;
   const FH = useGeoProceduralStyle
     ? blueprint.floorHeight
     : isGrand
@@ -777,7 +947,11 @@ function buildProceduralUniqueInterior(
     leftArm: THREE.Object3D;
     rightArm: THREE.Object3D;
     phase: number;
-    role: 'wave' | 'talk' | 'read' | 'type' | 'workout' | 'eat' | 'serve' | 'cook' | 'customer-route';
+    role: 'wave' | 'talk' | 'read' | 'type' | 'workout' | 'eat' | 'serve' | 'cook' | 'customer-route' | 'venue-visitor';
+    route?: Array<{ x: number; y: number; z: number; task: 'browse' | 'checkout' | 'service' | 'refuel' | 'exercise' | 'eat' }>;
+    routeIndex: number;
+    taskTimer: number;
+    lastTaskTime?: number;
   }> = [];
   const flickeringLights: Array<{ light: THREE.PointLight; baseIntensity: number; phase: number }> = [];
   const rotatingMeshes: Array<{ obj: THREE.Object3D; speed: number }> = [];
@@ -853,11 +1027,56 @@ function buildProceduralUniqueInterior(
     wallMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#1d4ed8', roughness: 0.48, metalness: 0.25 });
     accentWallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#facc15', roughness: 0.55 });
     accentHex = '#facc15';
-  } else if (venueTheme === 'supermarket') {
+  } else if (venueTheme === 'supermarket' || venueTheme === 'department-store' || venueTheme === 'convenience') {
     floorMat = new THREE.MeshStandardMaterial({ map: textures.tileFloor, color: '#eef2f6', roughness: 0.3 });
     wallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#f1f5f9', roughness: 0.72 });
     accentWallMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#b91c1c', roughness: 0.45 });
     accentHex = '#ef4444';
+  } else if (venueTheme === 'electronics') {
+    floorMat = new THREE.MeshStandardMaterial({ map: textures.tileFloor, color: '#dfe5e9', roughness: 0.28 });
+    wallMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#eef2f5', roughness: 0.72 });
+    accentWallMat = new THREE.MeshStandardMaterial({ map: textures.metal, color: '#263b50', roughness: 0.34, metalness: 0.48 });
+    accentHex = '#38bdf8';
+  } else if (venueTheme === 'apparel') {
+    floorMat = new THREE.MeshStandardMaterial({ map: textures.woodFloor, color: '#c9b99f', roughness: 0.52 });
+    wallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#e9e5df', roughness: 0.78 });
+    accentWallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#6b7280', roughness: 0.7 });
+    accentHex = '#c084fc';
+  } else if (venueTheme === 'bookstore') {
+    floorMat = new THREE.MeshStandardMaterial({ map: textures.woodFloor, color: '#9b7658', roughness: 0.72 });
+    wallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#e4d7c6', roughness: 0.82 });
+    accentWallMat = new THREE.MeshStandardMaterial({ map: textures.woodFloor, color: '#5b3927', roughness: 0.8 });
+    accentHex = '#d6a56f';
+  } else if (venueTheme === 'pharmacy') {
+    floorMat = new THREE.MeshStandardMaterial({ map: textures.tileFloor, color: '#edf3f1', roughness: 0.32 });
+    wallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#f4f7f6', roughness: 0.76 });
+    accentWallMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#d9e8e5', roughness: 0.66 });
+    accentHex = '#14b8a6';
+  } else if (venueTheme === 'hardware' || venueTheme === 'auto-showroom') {
+    floorMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#aeb6bd', roughness: 0.78 });
+    wallMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#d6dce1', roughness: 0.62, metalness: 0.18 });
+    accentWallMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#475569', roughness: 0.7 });
+    accentHex = '#f59e0b';
+  } else if (venueTheme === 'airport') {
+    floorMat = new THREE.MeshStandardMaterial({ map: textures.tileFloor, color: '#cbd5df', roughness: 0.26 });
+    wallMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#edf2f6', roughness: 0.76 });
+    accentWallMat = new THREE.MeshStandardMaterial({ map: textures.metal, color: '#35536b', roughness: 0.34, metalness: 0.48 });
+    accentHex = '#38bdf8';
+  } else if (venueTheme === 'airplane-cabin') {
+    floorMat = new THREE.MeshStandardMaterial({ map: textures.officeCarpet, color: '#4b5563', roughness: 0.92 });
+    wallMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.82 });
+    accentWallMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.62 });
+    accentHex = '#60a5fa';
+  } else if (venueTheme === 'arcade') {
+    floorMat = new THREE.MeshStandardMaterial({ map: textures.tileFloor, color: '#202334', roughness: 0.38 });
+    wallMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#24283b', roughness: 0.72 });
+    accentWallMat = new THREE.MeshStandardMaterial({ map: textures.metal, color: '#172033', roughness: 0.28, metalness: 0.42 });
+    accentHex = '#ec4899';
+  } else if (venueTheme === 'hospital' || venueTheme === 'school' || venueTheme === 'hotel' || venueTheme === 'bank' || venueTheme === 'office') {
+    floorMat = new THREE.MeshStandardMaterial({ map: textures.tileFloor, color: venueTheme === 'hospital' ? '#e5eeeb' : '#d9dfe5', roughness: 0.36 });
+    wallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: venueTheme === 'hotel' ? '#e6d8c7' : '#edf0f2', roughness: 0.78 });
+    accentWallMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: venueTheme === 'hotel' ? '#72533c' : '#607b89', roughness: 0.62 });
+    accentHex = venueTheme === 'hospital' ? '#14b8a6' : venueTheme === 'school' ? '#eab308' : '#60a5fa';
   } else if (type === 'shop' || venueTheme === 'petrol') {
     floorMat = new THREE.MeshStandardMaterial({ map: textures.tileFloor, color: '#dce1e5', roughness: 0.38 });
     wallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#e8e9e7', roughness: 0.76 });
@@ -1203,8 +1422,9 @@ function buildProceduralUniqueInterior(
     z: number,
     rotY: number,
     seated: boolean,
-    role: 'wave' | 'talk' | 'read' | 'type' | 'workout' | 'eat' | 'serve' | 'cook' | 'customer-route',
-    shirtOverride?: string
+    role: 'wave' | 'talk' | 'read' | 'type' | 'workout' | 'eat' | 'serve' | 'cook' | 'customer-route' | 'venue-visitor',
+    shirtOverride?: string,
+    route?: Array<{ x: number; y: number; z: number; task: 'browse' | 'checkout' | 'service' | 'refuel' | 'exercise' | 'eat' }>
   ) => {
     const p = createAnimatedPerson({
       shirtColor: shirtOverride || shirtTones[Math.floor(rand() * shirtTones.length)],
@@ -1217,7 +1437,7 @@ function buildProceduralUniqueInterior(
     p.group.position.set(x, y, z);
     p.group.rotation.y = rotY;
     group.add(p.group);
-    animatedPeople.push({ group: p.group, head: p.head, leftArm: p.leftArm, rightArm: p.rightArm, phase: rand() * 6, role });
+    animatedPeople.push({ group: p.group, head: p.head, leftArm: p.leftArm, rightArm: p.rightArm, phase: rand() * 6, role, route, routeIndex: 0, taskTimer: 1.4 });
   };
 
   // Header Signboard (skipped in vernacular huts so they have zero modern digital billboards!)
@@ -1371,6 +1591,11 @@ function buildProceduralUniqueInterior(
     }
     spawnNpc(mainCenterX - 2.8, 0, -0.5, 0.6, false, 'talk');
     spawnNpc(mainCenterX + 1.8, 0, -2.5, -0.8, false, 'wave');
+    spawnNpc(mainCenterX - 4.5, 0, D / 2 - 2.8, Math.PI, false, 'venue-visitor', '#2563eb', [
+      { x: mainCenterX - 5.4, y: 0, z: -1.8, task: 'browse' },
+      { x: mainCenterX - 0.6, y: 0, z: -1.8, task: 'browse' },
+      { x: mainCenterX + 4.2, y: 0, z: 4.6, task: 'checkout' },
+    ]);
     // Floor 2 Stockroom & Staff Breakroom
     const cooler = createWaterCoolingUnit(textures);
     cooler.group.position.set(mainCenterX - 5.5, f2Y, -4.5);
@@ -1412,6 +1637,11 @@ function buildProceduralUniqueInterior(
       group.add(bench, bar, plateL, plateR);
     }
     spawnNpc(mainCenterX, 0, 2.8, Math.PI, false, 'workout', '#f43f5e');
+    spawnNpc(mainCenterX - 6.0, 0, -1.9, Math.PI, false, 'venue-visitor', '#0ea5e9', [
+      { x: mainCenterX - 6.0, y: 0, z: -3.4, task: 'exercise' },
+      { x: mainCenterX - 0.4, y: 0, z: -3.4, task: 'exercise' },
+      { x: mainCenterX + 4.0, y: 0, z: 2.2, task: 'exercise' },
+    ]);
     // Floor 2 Yoga Mats & Hydro-Cooling Juice Bar
     const matCols = ['#ec4899', '#8b5cf6', '#10b981', '#38bdf8'];
     for (let m = 0; m < 4; m++) {
@@ -1596,6 +1826,413 @@ function buildProceduralUniqueInterior(
     allFans.push(...cooler.fans);
   }
   // ==================== PROCEDURAL ARCHETYPE INTERIORS (FULLY VARIED PER SEED!) ====================
+  else if (venueTheme === 'airport') {
+    // Terminal concourse with check-in, security lanes, departure boards and gate seating.
+    const counterMat = new THREE.MeshStandardMaterial({ color: '#d4dce4', roughness: 0.48, metalness: 0.18 });
+    const screenMat = new THREE.MeshStandardMaterial({ color: '#10243a', emissive: '#0c2946', emissiveIntensity: 0.8, roughness: 0.22 });
+    for (let i = 0; i < 12; i++) {
+      const counter = new THREE.Mesh(new THREE.BoxGeometry(6.2, 1.2, 2.4), counterMat);
+      counter.position.set(-W * 0.42 + i * W * 0.84 / 11, 0.6, -D * 0.34);
+      const monitor = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.8, 0.12), screenMat);
+      monitor.position.set(counter.position.x, 1.65, -D * 0.34 - 0.2);
+      group.add(counter, monitor);
+    }
+    const board = new THREE.Mesh(new THREE.BoxGeometry(W * 0.58, 4.2, 0.2), screenMat);
+    board.position.set(mainCenterX, 5.0, -D * 0.46);
+    group.add(board);
+    for (let row = 0; row < 3; row++) {
+      for (let col = 0; col < 12; col++) {
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.62, 1.4), counterMat);
+        seat.position.set(-W * 0.38 + col * W * 0.76 / 11, 0.42, -D * 0.05 + row * 4.0);
+        group.add(seat);
+      }
+    }
+    for (let lane = 0; lane < 4; lane++) {
+      const belt = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.9, 7.0), darkWoodMat);
+      belt.position.set(-W * 0.25 + lane * W * 0.17, 0.45, D * 0.27);
+      group.add(belt);
+    }
+    spawnNpc(mainCenterX, 0, D * 0.38, Math.PI, false, 'talk', '#2563eb');
+  }
+  else if (venueTheme === 'airplane-cabin') {
+    // Narrow passenger cabin with twin aisles, paired seats and overhead luggage bins.
+    const seatMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.78 });
+    const frameMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.42, metalness: 0.24 });
+    const seatGeo = new THREE.BoxGeometry(0.78, 1.05, 0.88);
+    const seatCount = 24 * 6;
+    const seats = new THREE.InstancedMesh(seatGeo, seatMat, seatCount);
+    const dummy = new THREE.Object3D();
+    let seatIndex = 0;
+    for (let row = 0; row < 24; row++) {
+      for (let col = 0; col < 6; col++) {
+        const x = (col - 2.5) * 1.12 + (col >= 3 ? 0.65 : 0);
+        dummy.position.set(x, 0.75, -D * 0.44 + row * (D * 0.88 / 23));
+        dummy.rotation.y = Math.PI;
+        dummy.updateMatrix();
+        seats.setMatrixAt(seatIndex++, dummy.matrix);
+      }
+    }
+    seats.instanceMatrix.needsUpdate = true;
+    group.add(seats);
+    for (const side of [-1, 1]) {
+      const bin = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.62, D * 0.9), frameMat);
+      bin.position.set(side * 4.7, 2.25, 0);
+      group.add(bin);
+    }
+  }
+  else if (venueTheme === 'arcade') {
+    // Full-size arcade floor: cabinet rows, glowing screens, racing pods and a prize counter.
+    const cabinetMat = new THREE.MeshStandardMaterial({ color: '#30394a', roughness: 0.32, metalness: 0.52 });
+    const screenMat = new THREE.MeshStandardMaterial({ color: '#1d4ed8', emissive: '#2563eb', emissiveIntensity: 1.2, roughness: 0.2 });
+    const neonMats = ['#ec4899', '#22d3ee', '#a78bfa', '#f59e0b'].map(
+      (color) => new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.7, roughness: 0.28 })
+    );
+    const cabinetGeo = new THREE.BoxGeometry(1.15, 2.0, 0.9);
+    const screenGeo = new THREE.BoxGeometry(0.88, 0.58, 0.07);
+    const cabinets = new THREE.InstancedMesh(cabinetGeo, cabinetMat, 32);
+    const screens = new THREE.InstancedMesh(screenGeo, screenMat, 32);
+    const dummy = new THREE.Object3D();
+    let index = 0;
+    for (let row = 0; row < 2; row++) {
+      for (let col = 0; col < 8; col++) {
+        const x = -W * 0.36 + col * (W * 0.72 / 7);
+        const z = -D * 0.28 + row * D * 0.5;
+        dummy.position.set(x, 1.0, z);
+        dummy.rotation.y = row === 0 ? 0 : Math.PI;
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        cabinets.setMatrixAt(index, dummy.matrix);
+        dummy.position.set(x, 1.65, z + (row === 0 ? 0.49 : -0.49));
+        dummy.updateMatrix();
+        screens.setMatrixAt(index, dummy.matrix);
+        screens.setColorAt(index, new THREE.Color(neonMats[index % neonMats.length].color));
+        index++;
+      }
+    }
+    cabinets.count = index;
+    screens.count = index;
+    cabinets.instanceMatrix.needsUpdate = true;
+    screens.instanceMatrix.needsUpdate = true;
+    if (screens.instanceColor) screens.instanceColor.needsUpdate = true;
+    group.add(cabinets, screens);
+    const prizeCounter = new THREE.Mesh(new THREE.BoxGeometry(W * 0.38, 1.25, 2.0), cabinetMat);
+    prizeCounter.position.set(mainCenterX, 0.62, D * 0.40);
+    group.add(prizeCounter);
+    for (let i = 0; i < 3; i++) {
+      const racingPod = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.25, 3.2), neonMats[i]);
+      racingPod.position.set(-W * 0.22 + i * W * 0.22, 0.62, 0);
+      group.add(racingPod);
+    }
+    spawnNpc(mainCenterX, 0, D * 0.32, Math.PI, false, 'talk', '#ec4899');
+  }
+  else if (
+    venueTheme === 'hospital' || venueTheme === 'school' || venueTheme === 'hotel' ||
+    venueTheme === 'bank' || venueTheme === 'office'
+  ) {
+    // Large public and workplace interiors are built around their actual use.
+    const isHospital = venueTheme === 'hospital';
+    const isSchool = venueTheme === 'school';
+    const isHotel = venueTheme === 'hotel';
+    const isBank = venueTheme === 'bank';
+    const baseMat = new THREE.MeshStandardMaterial({ color: isHotel ? '#9a795c' : '#c4cbd1', roughness: 0.72 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: '#34414d', roughness: 0.68 });
+    const glass = new THREE.MeshPhysicalMaterial({ color: '#b7d8e6', roughness: 0.12, transparent: true, opacity: 0.38, transmission: 0.35 });
+    const counter = new THREE.Mesh(new THREE.BoxGeometry(Math.min(W * 0.32, 24), 1.12, 2.0), baseMat);
+    counter.position.set(mainCenterX, 0.56, D * 0.36);
+    group.add(counter);
+    if (isHospital) {
+      const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.16, 4.1), darkMat);
+      const mattress = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.34, 3.8), new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.92 }));
+      for (let i = 0; i < 10; i++) {
+        const x = -W * 0.32 + (i % 5) * W * 0.16;
+        const z = -D * 0.25 + Math.floor(i / 5) * D * 0.42;
+        const bed = new THREE.Group();
+        const frame = bedFrame.clone();
+        const pad = mattress.clone();
+        frame.position.y = 0.62;
+        pad.position.y = 0.88;
+        const headboard = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.9, 0.12), baseMat);
+        headboard.position.set(0, 1.15, -1.95);
+        bed.add(frame, pad, headboard);
+        bed.position.set(x, 0, z);
+        group.add(bed);
+        const divider = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.3, 4.8), glass);
+        divider.position.set(x + 1.55, 1.15, z);
+        group.add(divider);
+      }
+      spawnNpc(mainCenterX, 0, D * 0.30, Math.PI, false, 'talk', '#0f766e');
+    } else if (isSchool) {
+      const board = new THREE.Mesh(new THREE.BoxGeometry(W * 0.46, 2.4, 0.16), darkMat);
+      board.position.set(mainCenterX, 2.2, -D * 0.42);
+      group.add(board);
+      for (let row = 0; row < 5; row++) {
+        for (let col = 0; col < 7; col++) {
+          const x = mainCenterX - W * 0.30 + col * (W * 0.60 / 6);
+          const z = -D * 0.20 + row * 5.8;
+          const desk = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.12, 1.2), baseMat);
+          desk.position.set(x, 0.82, z);
+          const chair = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.9, 0.8), darkMat);
+          chair.position.set(x, 0.48, z + 1.1);
+          group.add(desk, chair);
+        }
+      }
+      spawnNpc(mainCenterX, 0, -D * 0.34, 0, false, 'talk', '#2563eb');
+    } else if (isHotel) {
+      const reception = new THREE.Mesh(new THREE.BoxGeometry(W * 0.26, 1.25, 2.2), darkMat);
+      reception.position.set(mainCenterX, 0.62, -D * 0.28);
+      group.add(reception);
+      for (let i = 0; i < 6; i++) {
+        const sofa = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.72, 1.2), baseMat);
+        sofa.position.set(-W * 0.28 + (i % 3) * W * 0.28, 0.38, D * 0.12 + Math.floor(i / 3) * 5);
+        group.add(sofa);
+      }
+      for (let i = 0; i < 8; i++) {
+        const door = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.4, 0.12), darkMat);
+        door.position.set(-W * 0.42 + i * W * 0.12, 1.2, -D * 0.44);
+        group.add(door);
+      }
+      spawnNpc(mainCenterX, 0, -D * 0.22, Math.PI, false, 'talk', '#7c2d12');
+    } else if (isBank) {
+      for (let i = 0; i < 5; i++) {
+        const teller = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.2, 1.8), baseMat);
+        teller.position.set(mainCenterX - 8.5 + i * 4.25, 0.6, -D * 0.24);
+        const screen = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.55, 0.08), darkMat);
+        screen.position.set(teller.position.x, 1.45, -D * 0.24 - 0.3);
+        group.add(teller, screen);
+      }
+      for (let i = 0; i < 4; i++) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.0, 8), baseMat);
+        post.position.set(mainCenterX - 4.5 + i * 3.0, 0.5, D * 0.10);
+        group.add(post);
+      }
+    } else {
+      for (let row = 0; row < 5; row++) {
+        for (let col = 0; col < 9; col++) {
+          const x = mainCenterX - W * 0.34 + col * (W * 0.68 / 8);
+          const z = -D * 0.22 + row * 8.0;
+          const desk = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.12, 1.8), baseMat);
+          desk.position.set(x, 0.82, z);
+          const monitor = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.62, 0.08), glass);
+          monitor.position.set(x, 1.18, z - 0.42);
+          group.add(desk, monitor);
+        }
+      }
+      spawnNpc(mainCenterX, 0, D * 0.30, Math.PI, false, 'talk', '#475569');
+    }
+    const publicTaskRoute: Array<{ x: number; y: number; z: number; task: 'browse' | 'service' | 'eat' | 'checkout' }> =
+      isHospital
+        ? [
+            { x: -W * 0.30, y: 0, z: -D * 0.25, task: 'service' },
+            { x: W * 0.18, y: 0, z: -D * 0.25, task: 'service' },
+            { x: mainCenterX, y: 0, z: D * 0.36, task: 'checkout' },
+          ]
+        : isSchool
+          ? [
+              { x: mainCenterX, y: 0, z: -D * 0.32, task: 'service' },
+              { x: -W * 0.22, y: 0, z: -D * 0.12, task: 'browse' },
+              { x: W * 0.22, y: 0, z: D * 0.12, task: 'browse' },
+            ]
+          : isHotel
+            ? [
+                { x: mainCenterX, y: 0, z: -D * 0.28 + 1.8, task: 'service' },
+                { x: -W * 0.22, y: 0, z: D * 0.12, task: 'eat' },
+                { x: W * 0.22, y: 0, z: D * 0.22, task: 'eat' },
+              ]
+            : isBank
+              ? [
+                  { x: mainCenterX - 8.5, y: 0, z: -D * 0.24 + 1.6, task: 'checkout' },
+                  { x: mainCenterX, y: 0, z: -D * 0.24 + 1.6, task: 'checkout' },
+                  { x: mainCenterX + 8.5, y: 0, z: -D * 0.24 + 1.6, task: 'checkout' },
+                ]
+              : [
+                  { x: mainCenterX - W * 0.22, y: 0, z: -D * 0.22 + 1.8, task: 'service' },
+                  { x: mainCenterX + W * 0.22, y: 0, z: -D * 0.22 + 1.8, task: 'service' },
+                  { x: mainCenterX, y: 0, z: D * 0.12, task: 'browse' },
+                ];
+    spawnNpc(mainCenterX, 0, D / 2 - 2.8, Math.PI, false, 'venue-visitor', '#477b78', publicTaskRoute);
+  }
+  else if (
+    venueTheme === 'electronics' || venueTheme === 'apparel' || venueTheme === 'bookstore' ||
+    venueTheme === 'pharmacy' || venueTheme === 'department-store' ||
+    venueTheme === 'convenience' || venueTheme === 'hardware' || venueTheme === 'auto-showroom' ||
+    venueTheme === 'transit-hub' || venueTheme === 'market'
+  ) {
+    // Category-correct retail floorplans: long aisles, realistic aisle widths,
+    // perimeter shelving, checkout/service counters and product-specific displays.
+    const isClothing = venueTheme === 'apparel';
+    const isBook = venueTheme === 'bookstore';
+    const isAuto = venueTheme === 'auto-showroom';
+    const isTech = venueTheme === 'electronics';
+    const isHome = venueTheme === 'hardware' || venueTheme === 'department-store';
+    const isTransit = venueTheme === 'transit-hub';
+    const isMarket = venueTheme === 'market';
+    const shelfMat = new THREE.MeshStandardMaterial({
+      color: isTech ? '#aeb8c2' : isClothing ? '#3b4149' : isBook ? '#76513a' : '#c4c8cc',
+      roughness: 0.72, metalness: isTech ? 0.42 : 0.12,
+    });
+    const productMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.68 });
+    const productColors = ['#d97706', '#2563eb', '#16a34a', '#dc6474', '#d6d3d1', '#7c3aed'];
+    const shelfGeo = new THREE.BoxGeometry(0.72, 0.12, 5.2);
+    const rackCount = isAuto || isTransit || isMarket ? 0 : Math.max(4, Math.floor(W / (isHome ? 10 : 8)));
+    const aisleCount = isAuto || isTransit || isMarket ? 0 : Math.max(3, Math.floor(D / 12));
+    const shelf = new THREE.InstancedMesh(shelfGeo, shelfMat, Math.max(1, rackCount * aisleCount * 5));
+    const productGeo = new THREE.BoxGeometry(isBook ? 0.18 : isTech ? 0.42 : 0.5, isBook ? 0.28 : 0.42, isBook ? 0.7 : 0.55);
+    const products = new THREE.InstancedMesh(productGeo, productMat, Math.max(1, rackCount * aisleCount * 18));
+    const dummy = new THREE.Object3D();
+    let shelfIndex = 0;
+    let productIndex = 0;
+    for (let aisle = 0; aisle < aisleCount; aisle++) {
+      const z = -D * 0.32 + aisle * Math.min(12, D * 0.64 / Math.max(1, aisleCount - 1));
+      for (let row = 0; row < rackCount; row++) {
+        const x = -W * 0.34 + row * (W * 0.68 / Math.max(1, rackCount - 1));
+        for (let level = 0; level < 5; level++) {
+          dummy.position.set(x, 0.45 + level * 0.5, z);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          shelf.setMatrixAt(shelfIndex++, dummy.matrix);
+        }
+        for (let item = 0; item < 18; item++) {
+          const col = item % 6;
+          const rowInShelf = Math.floor(item / 6);
+          dummy.position.set(x + (rowInShelf % 2 ? 0.5 : -0.5), 0.8 + rowInShelf * 0.66, z + (col - 2.5) * 0.58);
+          dummy.scale.setScalar(0.82 + (item % 4) * 0.08);
+          dummy.updateMatrix();
+          products.setMatrixAt(productIndex, dummy.matrix);
+          products.setColorAt(productIndex, new THREE.Color(productColors[item % productColors.length]));
+          productIndex++;
+        }
+      }
+    }
+    shelf.count = shelfIndex;
+    products.count = productIndex;
+    shelf.instanceMatrix.needsUpdate = true;
+    products.instanceMatrix.needsUpdate = true;
+    if (products.instanceColor) products.instanceColor.needsUpdate = true;
+    if (shelfIndex) group.add(shelf);
+    if (productIndex) group.add(products);
+
+    if (isClothing) {
+      const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, W * 0.58, 10), shelfMat);
+      rail.rotation.z = Math.PI / 2;
+      rail.position.set(0, 1.65, D * 0.36);
+      group.add(rail);
+      for (let i = 0; i < 14; i++) {
+        const garment = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.25, 0.12), new THREE.MeshStandardMaterial({ color: productColors[i % productColors.length], roughness: 0.82 }));
+        garment.position.set(-W * 0.26 + i * W * 0.52 / 13, 1.0, D * 0.36);
+        group.add(garment);
+      }
+    } else if (isAuto) {
+      const carPaints = ['#d7dde2', '#252a30', '#b3262d', '#244d76'].map(
+        (color) => new THREE.MeshStandardMaterial({ color, metalness: 0.72, roughness: 0.22 })
+      );
+      for (let i = 0; i < 4; i++) {
+        const car = new THREE.Group();
+        const body = new THREE.Mesh(new THREE.BoxGeometry(6.8, 1.25, 3.0), carPaints[i]);
+        body.position.y = 0.72;
+        const cabin = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.05, 2.65), new THREE.MeshPhysicalMaterial({ color: '#9bb8c7', roughness: 0.12, metalness: 0.28, transparent: true, opacity: 0.68 }));
+        cabin.position.y = 1.72;
+        car.add(body, cabin);
+        car.position.set(-W * 0.28 + i * W * 0.18, 0, 0);
+        group.add(car);
+      }
+    }
+
+    if (isTransit) {
+      // Station concourse: ticketing, fare gates, departure information and seating.
+      const boardMat = new THREE.MeshStandardMaterial({ color: '#0b1d2b', emissive: '#0b3952', emissiveIntensity: 0.7, roughness: 0.3 });
+      const board = new THREE.Mesh(new THREE.BoxGeometry(W * 0.42, 3.2, 0.24), boardMat);
+      board.position.set(mainCenterX, FH * 0.78, -D * 0.43);
+      group.add(board);
+      for (let i = 0; i < 8; i++) {
+        const gate = new THREE.Group();
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.05, 0.28), shelfMat);
+        const wing = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.06, 0.06), new THREE.MeshStandardMaterial({ color: '#38bdf8', transparent: true, opacity: 0.55, roughness: 0.2 }));
+        wing.position.set(0.58, 0.82, 0);
+        gate.add(post, wing);
+        gate.position.set(mainCenterX - 7 + i * 2, 0, -D * 0.12);
+        group.add(gate);
+      }
+      for (let row = 0; row < 3; row++) {
+        const bench = new THREE.Mesh(new THREE.BoxGeometry(W * 0.24, 0.42, 1.0), shelfMat);
+        bench.position.set(mainCenterX - W * 0.27 + row * W * 0.27, 0.34, D * 0.24);
+        group.add(bench);
+      }
+      for (let i = 0; i < 4; i++) {
+        const kiosk = new THREE.Mesh(new THREE.BoxGeometry(1.0, 2.1, 0.8), productMat);
+        kiosk.position.set(mainCenterX - 6 + i * 4, 1.05, D * 0.38);
+        group.add(kiosk);
+      }
+    }
+    if (isMarket) {
+      // Open market hall with vendor counters and instanced produce, not supermarket aisles.
+      const produceMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.82 });
+      const produceGeo = new THREE.BoxGeometry(0.55, 0.42, 0.55);
+      const produceInstances = new THREE.InstancedMesh(produceGeo, produceMat, 48);
+      const produceDummy = new THREE.Object3D();
+      let produceIndex = 0;
+      for (let stall = 0; stall < 8; stall++) {
+        const x = -W * 0.34 + (stall % 4) * W * 0.22;
+        const z = -D * 0.24 + Math.floor(stall / 4) * D * 0.46;
+        const counter = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.0, 3.2), shelfMat);
+        counter.position.set(x, 0.5, z);
+        group.add(counter);
+        for (let crate = 0; crate < 6; crate++) {
+          produceDummy.position.set(x - 1.8 + (crate % 3) * 1.8, 1.2, z - 0.65 + Math.floor(crate / 3) * 1.3);
+          produceDummy.rotation.set(0, 0, 0);
+          produceDummy.scale.setScalar(0.9 + (crate % 3) * 0.08);
+          produceDummy.updateMatrix();
+          produceInstances.setMatrixAt(produceIndex, produceDummy.matrix);
+          produceInstances.setColorAt(produceIndex, new THREE.Color(productColors[crate % productColors.length]));
+          produceIndex++;
+        }
+      }
+      produceInstances.count = produceIndex;
+      produceInstances.instanceMatrix.needsUpdate = true;
+      if (produceInstances.instanceColor) produceInstances.instanceColor.needsUpdate = true;
+      group.add(produceInstances);
+    }
+
+    if (!isTransit && !isMarket) {
+      const serviceCounter = new THREE.Mesh(new THREE.BoxGeometry(Math.min(18, W * 0.22), 1.12, 1.6), darkWoodMat);
+      serviceCounter.position.set(mainCenterX, 0.56, D * 0.40);
+      group.add(serviceCounter);
+      for (let i = 0; i < 4; i++) {
+        const checkout = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.0, 1.2), shelfMat);
+        checkout.position.set(mainCenterX + (i - 1.5) * 3.4, 0.5, D * 0.44);
+        group.add(checkout);
+      }
+    }
+    spawnNpc(mainCenterX - W * 0.24, 0, D * 0.39, 0, false, 'customer-route', '#2563eb');
+    spawnNpc(mainCenterX + W * 0.24, 0, D * 0.39, Math.PI, false, 'customer-route', '#0f766e');
+    const retailTaskRoute: Array<{ x: number; y: number; z: number; task: 'browse' | 'service' | 'eat' | 'checkout' }> =
+      isAuto
+        ? [
+            { x: -W * 0.28, y: 0, z: 1.8, task: 'browse' },
+            { x: 0, y: 0, z: 1.8, task: 'browse' },
+            { x: W * 0.28, y: 0, z: 1.8, task: 'browse' },
+            { x: mainCenterX, y: 0, z: D * 0.40, task: 'service' },
+          ]
+        : isTransit
+          ? [
+              { x: mainCenterX - 5, y: 0, z: -D * 0.12, task: 'checkout' },
+              { x: mainCenterX + 5, y: 0, z: -D * 0.12, task: 'checkout' },
+              { x: mainCenterX, y: 0, z: D * 0.38, task: 'service' },
+            ]
+          : isMarket
+            ? [
+                { x: -W * 0.34, y: 0, z: -D * 0.24 + 2, task: 'browse' },
+                { x: W * 0.10, y: 0, z: -D * 0.24 + 2, task: 'browse' },
+                { x: -W * 0.12, y: 0, z: D * 0.22 + 2, task: 'checkout' },
+              ]
+            : [
+                { x: -W * 0.30, y: 0, z: -D * 0.25, task: 'browse' },
+                { x: 0, y: 0, z: -D * 0.25, task: 'browse' },
+                { x: W * 0.30, y: 0, z: -D * 0.25, task: 'browse' },
+                { x: mainCenterX, y: 0, z: D * 0.40, task: 'checkout' },
+              ];
+    spawnNpc(mainCenterX - W * 0.18, 0, D / 2 - 2.8, Math.PI, false, 'venue-visitor', '#0f766e', retailTaskRoute);
+  }
   else if (venueTheme === 'apple-store') {
     // Flagship technology showroom: no domestic sofas, kitchen counters or grocery shelving.
     const aluminum = new THREE.MeshStandardMaterial({
@@ -1779,8 +2416,12 @@ function buildProceduralUniqueInterior(
         group.add(spot);
       }
     }
-    spawnNpc(mainCenterX - 4.6, 0, 5.4, Math.PI, false, 'customer-route');
-    spawnNpc(mainCenterX + 4.6, 0, 5.4, Math.PI, false, 'customer-route');
+    const appleVisitorRoute: Array<{ x: number; y: number; z: number; task: 'browse' | 'service' }> = [
+      ...tablePositions.map(([tx, tz]) => ({ x: tx, y: 0, z: tz + 1.62, task: 'browse' as const })),
+      { x: barX - 2.8, y: 0, z: barZ + 1.55, task: 'service' },
+    ];
+    spawnNpc(mainCenterX - 4.6, 0, D / 2 - 2.8, Math.PI, false, 'venue-visitor', '#2563eb', appleVisitorRoute);
+    spawnNpc(mainCenterX + 4.6, 0, D / 2 - 2.8, Math.PI, false, 'venue-visitor', '#0f766e', [...appleVisitorRoute].reverse());
   }
   else if (type === 'shop' || type === 'cafe' || venueTheme === 'coffee-chain' || venueTheme === 'petrol') {
     const counterX = mainCenterX + (rand() - 0.5) * 2.2;
@@ -1812,6 +2453,18 @@ function buildProceduralUniqueInterior(
     group.add(counterBody, counterTop, ...counterEquipment);
 
     spawnNpc(counterX, 0, -D * 0.28 - 1.2, 0, false, 'wave', venueTheme === 'coffee-chain' ? '#047857' : '#15803d');
+    const storeVisitorRoute = type === 'cafe' || venueTheme === 'coffee-chain'
+      ? [
+          { x: counterX - 1.6, y: 0, z: -D * 0.25 + 1.0, task: 'browse' as const },
+          { x: counterX + 1.6, y: 0, z: -D * 0.28 + 1.0, task: 'service' as const },
+          { x: mainCenterX - 3.2, y: 0, z: 2.6, task: 'eat' as const },
+        ]
+      : [
+          { x: mainCenterX - 3.6, y: 0, z: 1.4, task: 'browse' as const },
+          { x: mainCenterX + 1.6, y: 0, z: 1.4, task: 'browse' as const },
+          { x: counterX + 2.25, y: 0, z: -D * 0.28 + 1.15, task: 'checkout' as const },
+        ];
+    spawnNpc(mainCenterX - 4.2, 0, D / 2 - 2.8, Math.PI, false, 'venue-visitor', '#2563eb', storeVisitorRoute);
 
     if (type === 'shop' || venueTheme === 'petrol') {
       const shelfMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.45, metalness: 0.65 });
@@ -2518,11 +3171,65 @@ function buildProceduralUniqueInterior(
     }
   }
 
+  // Every remaining interior gets a real visitor loop too. Named venues above supply
+  // exact object-adjacent task points; generic homes, offices and public buildings use
+  // clear circulation points beside their central furniture and service surfaces.
+  if (!animatedPeople.some((person) => person.role === 'venue-visitor')) {
+    const genericTaskRoute: Array<{ x: number; y: number; z: number; task: 'browse' | 'service' | 'eat' }> = [
+      { x: mainCenterX - W * 0.22, y: 0, z: -D * 0.18, task: type === 'house' || type === 'apartment' ? 'eat' : 'browse' },
+      { x: mainCenterX + W * 0.2, y: 0, z: D * 0.02, task: type === 'office' || type === 'observatory' ? 'service' : 'browse' },
+      { x: mainCenterX, y: 0, z: -D * 0.32, task: 'browse' },
+    ];
+    spawnNpc(mainCenterX, 0, D / 2 - 2.8, Math.PI, false, 'venue-visitor', '#477b78', genericTaskRoute);
+  }
+
   // Keep unused corrugated material disposed cleanly if not added to scene
   const extraMats = [woodMat, tileMat, carpetMat, stoneMat, sandStoneMat, metalMat, corrMat, goldMat, darkWoodMat, glassMat];
 
   const update = (elapsed: number) => {
     for (const p of animatedPeople) {
+      if (p.role === 'venue-visitor' && p.route && p.route.length > 0) {
+        const target = p.route[p.routeIndex % p.route.length];
+        const taskDt = Math.min(0.05, Math.max(0, elapsed - (p.lastTaskTime ?? elapsed - 0.016)));
+        const dx = target.x - p.group.position.x;
+        const dz = target.z - p.group.position.z;
+        const distance = Math.hypot(dx, dz);
+        if (distance > 0.72) {
+          const step = Math.min(distance, 1.18 * taskDt);
+          p.group.position.x += (dx / Math.max(0.001, distance)) * step;
+          p.group.position.z += (dz / Math.max(0.001, distance)) * step;
+          p.group.position.y = Math.abs(Math.sin(elapsed * 5.2 + p.phase)) * 0.035;
+          p.group.rotation.y = Math.atan2(dx, dz);
+          p.leftArm.rotation.x = -Math.sin(elapsed * 5.2 + p.phase) * 0.24;
+          p.rightArm.rotation.x = Math.sin(elapsed * 5.2 + p.phase) * 0.24;
+          p.head.rotation.x = 0;
+        } else {
+          p.group.position.y = 0;
+          p.group.rotation.y = Math.atan2(dx, dz);
+          p.taskTimer -= taskDt;
+          const motion = Math.sin(elapsed * (target.task === 'exercise' ? 4.8 : 2.6) + p.phase);
+          p.head.rotation.x = target.task === 'browse' || target.task === 'checkout' ? 0.24 : 0.08;
+          if (target.task === 'browse' || target.task === 'service' || target.task === 'checkout' || target.task === 'refuel') {
+            p.rightArm.rotation.x = -1.0 + motion * 0.12;
+            p.rightArm.rotation.z = -0.16 + Math.sin(elapsed * 1.7 + p.phase) * 0.07;
+            p.leftArm.rotation.x = -0.72 + Math.cos(elapsed * 1.4 + p.phase) * 0.08;
+          } else if (target.task === 'exercise') {
+            p.leftArm.rotation.x = -1.1 + motion * 0.58;
+            p.rightArm.rotation.x = -1.1 - motion * 0.58;
+            p.group.position.y = Math.abs(motion) * 0.045;
+          } else {
+            const bite = Math.max(0, motion);
+            p.rightArm.rotation.x = -0.48 - bite * 0.62;
+            p.leftArm.rotation.x = -0.28 + Math.sin(elapsed * 0.7 + p.phase) * 0.08;
+          }
+          if (p.taskTimer <= 0) {
+            p.routeIndex = (p.routeIndex + 1) % p.route.length;
+            p.taskTimer = 2.2 + ((p.phase * 17) % 2.4);
+          }
+        }
+        p.lastTaskTime = elapsed;
+        continue;
+      }
       if (p.role === 'customer-route') {
         const t = (elapsed * 0.045 + p.phase * 0.037) % 1;
         const route = [

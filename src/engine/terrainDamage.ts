@@ -6,22 +6,61 @@ interface TerrainCrater {
   radius: number;
   depth: number;
   seed: number;
+  root: THREE.Group;
 }
 
 const craters: TerrainCrater[] = [];
+const craterBins = new Map<string, TerrainCrater[]>();
 const MAX_CRATERS = 72;
+const BIN_SIZE = 256;
+
+function binKey(x: number, z: number): string {
+  return `${x},${z}`;
+}
+
+function craterBinsFor(crater: TerrainCrater): string[] {
+  const reach = crater.radius * 1.18;
+  const minX = Math.floor((crater.x - reach) / BIN_SIZE);
+  const maxX = Math.floor((crater.x + reach) / BIN_SIZE);
+  const minZ = Math.floor((crater.z - reach) / BIN_SIZE);
+  const maxZ = Math.floor((crater.z + reach) / BIN_SIZE);
+  const keys: string[] = [];
+  for (let x = minX; x <= maxX; x++) {
+    for (let z = minZ; z <= maxZ; z++) keys.push(binKey(x, z));
+  }
+  return keys;
+}
+
+function removeCrater(crater: TerrainCrater): void {
+  for (const key of craterBinsFor(crater)) {
+    const bin = craterBins.get(key);
+    if (!bin) continue;
+    const index = bin.indexOf(crater);
+    if (index >= 0) bin.splice(index, 1);
+    if (bin.length === 0) craterBins.delete(key);
+  }
+  crater.root.parent?.remove(crater.root);
+  crater.root.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    mesh.geometry?.dispose();
+    if (Array.isArray(mesh.material)) mesh.material.forEach((material) => material.dispose());
+    else mesh.material?.dispose();
+  });
+}
 
 /** Persistent, deterministic heightfield deformation shared by terrain and collision queries. */
 export function getTerrainDamageOffset(x: number, z: number): number {
+  const bin = craterBins.get(binKey(Math.floor(x / BIN_SIZE), Math.floor(z / BIN_SIZE)));
+  if (!bin) return 0;
   let offset = 0;
-  for (let i = 0; i < craters.length; i++) {
-    const crater = craters[i];
+  for (let i = 0; i < bin.length; i++) {
+    const crater = bin[i];
     const dx = x - crater.x;
     const dz = z - crater.z;
-    const r = Math.hypot(dx, dz) / crater.radius;
-    if (r >= 1.18) continue;
-    const bowl = Math.pow(Math.max(0, 1 - (r / 0.86) ** 2), 1.45);
-    const rim = Math.exp(-((r - 0.91) ** 2) / 0.012) * 0.19;
+    const normalizedDistance = Math.hypot(dx, dz) / crater.radius;
+    if (normalizedDistance >= 1.18) continue;
+    const bowl = Math.pow(Math.max(0, 1 - (normalizedDistance / 0.86) ** 2), 1.45);
+    const rim = Math.exp(-((normalizedDistance - 0.91) ** 2) / 0.012) * 0.19;
     offset += -crater.depth * bowl + crater.depth * rim;
   }
   return offset;
@@ -37,62 +76,45 @@ export function createTerrainCrater(
 ): THREE.Group {
   const safeRadius = THREE.MathUtils.clamp(radius, 3.5, 180);
   const safeDepth = THREE.MathUtils.clamp(depth, 0.7, safeRadius * 0.24);
-  craters.push({ x, z, radius: safeRadius, depth: safeDepth, seed });
-  if (craters.length > MAX_CRATERS) craters.shift();
-
   const root = new THREE.Group();
   root.name = 'PersistentTerrainImpact';
   root.position.set(x, baseY, z);
-  const segments = 56;
-  const rings = 9;
-  const positions: number[] = [];
-  const colors: number[] = [];
-  const indices: number[] = [];
-  for (let ring = 0; ring <= rings; ring++) {
-    const t = ring / rings;
-    for (let i = 0; i <= segments; i++) {
-      const angle = (i / segments) * Math.PI * 2;
-      const noise = 1 + Math.sin(angle * 5 + seed) * 0.035 + Math.sin(angle * 11 - seed * 0.7) * 0.018;
-      const r = safeRadius * t * noise;
-      const normalized = t;
-      const bowl = -safeDepth * Math.pow(Math.max(0, 1 - (normalized / 0.86) ** 2), 1.45);
-      const lip = safeDepth * 0.19 * Math.exp(-((normalized - 0.91) ** 2) / 0.012);
-      positions.push(Math.cos(angle) * r, bowl + lip + 0.035, Math.sin(angle) * r);
-      const shade = THREE.MathUtils.clamp(0.22 + normalized * 0.28 + Math.sin(angle * 7 + seed) * 0.025, 0.12, 0.58);
-      colors.push(shade * 0.82, shade * 0.72, shade * 0.58);
-      if (ring < rings && i < segments) {
-        const a = ring * (segments + 1) + i;
-        const b = a + segments + 1;
-        indices.push(a, b, a + 1, b, b + 1, a + 1);
-      }
-    }
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  const material = new THREE.MeshStandardMaterial({
-    color: '#8a7460',
-    vertexColors: true,
-    roughness: 0.98,
-    metalness: 0,
-    side: THREE.DoubleSide,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-  });
-  const bowlMesh = new THREE.Mesh(geometry, material);
-  bowlMesh.receiveShadow = true;
-  bowlMesh.castShadow = false;
-  root.add(bowlMesh);
 
-  const rimGeo = new THREE.TorusGeometry(safeRadius * 0.91, Math.max(0.22, safeRadius * 0.025), 6, 64);
+  // The depression itself is applied to the shared terrain heightfield. This
+  // raised, irregular lip supplies the displaced-rock silhouette without
+  // drawing a second bowl over the still-solid terrain.
+  const rimGeo = new THREE.TorusGeometry(safeRadius * 0.91, Math.max(0.22, safeRadius * 0.025), 7, 72);
+  const rimPos = rimGeo.getAttribute('position') as THREE.BufferAttribute;
+  for (let i = 0; i < rimPos.count; i++) {
+    const px = rimPos.getX(i);
+    const py = rimPos.getY(i);
+    const pz = rimPos.getZ(i);
+    const angle = Math.atan2(pz, px);
+    const wobble = 1 + Math.sin(angle * 5 + seed) * 0.035 + Math.sin(angle * 11 - seed * 0.7) * 0.018;
+    rimPos.setXYZ(i, px * wobble, py, pz * wobble);
+  }
+  rimPos.needsUpdate = true;
+  rimGeo.computeVertexNormals();
   const rimMat = new THREE.MeshStandardMaterial({ color: '#76624f', roughness: 1 });
   const rim = new THREE.Mesh(rimGeo, rimMat);
   rim.rotation.x = Math.PI / 2;
   rim.position.y = safeDepth * 0.12;
   rim.scale.set(1, 0.72, 1);
   rim.receiveShadow = true;
+  rim.castShadow = false;
   root.add(rim);
+
+  const crater: TerrainCrater = { x, z, radius: safeRadius, depth: safeDepth, seed, root };
+  craters.push(crater);
+  for (const key of craterBinsFor(crater)) {
+    const bin = craterBins.get(key);
+    if (bin) bin.push(crater);
+    else craterBins.set(key, [crater]);
+  }
+
+  if (craters.length > MAX_CRATERS) {
+    const oldest = craters.shift();
+    if (oldest) removeCrater(oldest);
+  }
   return root;
 }

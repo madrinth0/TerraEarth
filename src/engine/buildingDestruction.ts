@@ -6,7 +6,7 @@ import { getProceduralNormalMap, type ProceduralTextureBundle } from './procedur
 const MAX_DESTRUCTIBLE_BUILDINGS = 28;
 const MAX_INTACT_CELLS = 12000;
 const MAX_DAMAGED_CELLS = 5000;
-const DAMAGED_VARIANT_COUNT = 4;
+const DAMAGED_VARIANT_COUNT = 12;
 const MAX_DAMAGED_CELLS_PER_VARIANT = Math.ceil(MAX_DAMAGED_CELLS / DAMAGED_VARIANT_COUNT);
 const MAX_REBAR_INSTANCES = 4200;
 
@@ -164,7 +164,7 @@ export class BuildingDestructionSystem {
     });
     this.disposables.push(intactGeo, intactMat);
     this.intactInst = new THREE.InstancedMesh(intactGeo, intactMat, MAX_INTACT_CELLS);
-    this.intactInst.frustumCulled = false;
+    this.intactInst.frustumCulled = true;
     this.intactInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.intactInst.count = 0;
     this.group.add(this.intactInst);
@@ -175,10 +175,10 @@ export class BuildingDestructionSystem {
       { map: textures.sandstone, roughness: 0.94, metalness: 0.01 },
       { map: textures.mountainRock, roughness: 0.98, metalness: 0.0 },
     ];
-    const debrisRelief = [0.17, 0.22, 0.13, 0.27];
+    const debrisRelief = [0.17, 0.22, 0.13, 0.27, 0.11, 0.31, 0.2, 0.35, 0.14, 0.25, 0.09, 0.29];
     for (let variant = 0; variant < DAMAGED_VARIANT_COUNT; variant++) {
       const geo = buildFracturedMasonryGeometry(variant + 1, debrisRelief[variant]);
-      const surface = debrisMaterials[variant];
+      const surface = debrisMaterials[variant % debrisMaterials.length];
       const mat = new THREE.MeshStandardMaterial({
         color: '#d4d0c8',
         map: surface.map,
@@ -189,7 +189,7 @@ export class BuildingDestructionSystem {
       });
       this.disposables.push(geo, mat);
       const inst = new THREE.InstancedMesh(geo, mat, MAX_DAMAGED_CELLS_PER_VARIANT);
-      inst.frustumCulled = false;
+      inst.frustumCulled = true;
       inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       inst.count = 0;
       this.damagedInst.push(inst);
@@ -204,7 +204,7 @@ export class BuildingDestructionSystem {
     });
     this.disposables.push(rebarGeo, rebarMat);
     this.rebarInst = new THREE.InstancedMesh(rebarGeo, rebarMat, MAX_REBAR_INSTANCES);
-    this.rebarInst.frustumCulled = false;
+    this.rebarInst.frustumCulled = true;
     this.rebarInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.rebarInst.count = 0;
     this.group.add(this.rebarInst);
@@ -225,7 +225,6 @@ export class BuildingDestructionSystem {
         n === 'TerraWildlifeManagementSystem' ||
         n === 'DynamicWorldEvents' ||
         n === 'SkylineRingsGroup' ||
-        n === 'WalkableInteriorRoot' ||
         cur.userData?.nonDestructibleBuilding === true
       ) {
         return true;
@@ -684,37 +683,86 @@ export class BuildingDestructionSystem {
       if (iy + 1 < ny) tryPush(cur + layerStride);
     }
 
-    // 3. Any unvisited surviving cell is structurally floating -> collapse it into falling chunks!
+    // 3. Unsupported cells fall as connected 2x2x2 structural clusters.
+    // Grouping preserves large slabs and wall sections instead of spawning one body
+    // per voxel (or silently deleting every unsupported cell after the first few).
+    type FallingCluster = {
+      key: number;
+      count: number;
+      minX: number; maxX: number;
+      minY: number; maxY: number;
+      minZ: number; maxZ: number;
+    };
+    const clusters = new Map<number, FallingCluster>();
+    const clusterStrideX = Math.ceil(nx / 2);
+    const clusterStrideZ = Math.ceil(nz / 2);
     let collapsed = 0;
     for (let iy = 0; iy < ny; iy++) {
       for (let iz = 0; iz < nz; iz++) {
         for (let ix = 0; ix < nx; ix++) {
           const idx = (iy * nz + iz) * nx + ix;
-          if (cells[idx] !== 0 && this._bfsVisited[idx] === 0) {
-            cells[idx] = 0;
-            vb.aliveCells--;
-            collapsed++;
-            if (chunksOut.length < maxNewChunks) {
-              const c = this.cellWorldCenter(vb, ix, iy, iz, this._center);
-              chunksOut.push({
-                kind: 'building-chunk',
-                label: `${vb.label} Chunk`,
-                x: c.x,
-                y: c.y,
-                z: c.z,
-                yaw: 0,
-                scaleX: Math.min(8.5, vb.cellW * 0.92),
-                scaleY: Math.min(8.5, vb.cellH * 0.92),
-                scaleZ: Math.min(8.5, vb.cellD * 0.92),
-                colorHex: vb.colorHex,
-                accentHex: '#475569',
-                mass: Math.max(2.5, Math.min(12, vb.cellW * vb.cellH * vb.cellD * 0.03)),
-                organic: false,
-                subKind: 'collapsed-chunk',
-              });
-            }
+          if (cells[idx] === 0 || this._bfsVisited[idx] !== 0) continue;
+          cells[idx] = 0;
+          vb.aliveCells--;
+          collapsed++;
+
+          const cx = Math.floor(ix / 2);
+          const cy = Math.floor(iy / 2);
+          const cz = Math.floor(iz / 2);
+          const key = (cy * clusterStrideZ + cz) * clusterStrideX + cx;
+          let cluster = clusters.get(key);
+          if (!cluster) {
+            cluster = {
+              key, count: 0,
+              minX: ix, maxX: ix,
+              minY: iy, maxY: iy,
+              minZ: iz, maxZ: iz,
+            };
+            clusters.set(key, cluster);
           }
+          cluster.count++;
+          cluster.minX = Math.min(cluster.minX, ix);
+          cluster.maxX = Math.max(cluster.maxX, ix);
+          cluster.minY = Math.min(cluster.minY, iy);
+          cluster.maxY = Math.max(cluster.maxY, iy);
+          cluster.minZ = Math.min(cluster.minZ, iz);
+          cluster.maxZ = Math.max(cluster.maxZ, iz);
         }
+      }
+    }
+
+    // Prioritise the largest coherent pieces. Smaller fragments are represented
+    // by the dust/rubble pass and can be fractured further when a slab hits ground.
+    if (chunksOut.length < maxNewChunks && clusters.size > 0) {
+      const falling = Array.from(clusters.values()).sort((a, b) => b.count - a.count || a.key - b.key);
+      for (let i = 0; i < falling.length && chunksOut.length < maxNewChunks; i++) {
+        const c = falling[i];
+        const minX = vb.minX + c.minX * vb.cellW;
+        const maxX = vb.minX + (c.maxX + 1) * vb.cellW;
+        const minY = vb.minY + c.minY * vb.cellH;
+        const maxY = vb.minY + (c.maxY + 1) * vb.cellH;
+        const minZ = vb.minZ + c.minZ * vb.cellD;
+        const maxZ = vb.minZ + (c.maxZ + 1) * vb.cellD;
+        const variation = Math.sin((vb.id * 73.1 + c.key * 19.7) * 0.071);
+        const sx = Math.max(1.4, maxX - minX);
+        const sy = Math.max(1.4, maxY - minY);
+        const sz = Math.max(1.4, maxZ - minZ);
+        chunksOut.push({
+          kind: 'building-chunk',
+          label: `${vb.label} Structural Section`,
+          x: (minX + maxX) * 0.5,
+          y: (minY + maxY) * 0.5,
+          z: (minZ + maxZ) * 0.5,
+          yaw: variation * 0.16,
+          scaleX: Math.min(18, sx * (0.92 + Math.abs(variation) * 0.035)),
+          scaleY: Math.min(18, sy * 0.94),
+          scaleZ: Math.min(18, sz * (0.92 + Math.abs(variation) * 0.035)),
+          colorHex: vb.colorHex,
+          accentHex: '#475569',
+          mass: Math.max(2.5, Math.min(180, vb.cellW * vb.cellH * vb.cellD * c.count * 0.018)),
+          organic: false,
+          subKind: 'collapsed-structural-cluster',
+        });
       }
     }
 
@@ -1022,8 +1070,21 @@ export class BuildingDestructionSystem {
               intactIdx++;
             } else if (state === 2 && damagedIdx < MAX_DAMAGED_CELLS) {
               // Slight organic recession on fractured interior cells for rugged exposed-concrete depth
-              const fracture = 0.78 + Math.abs(variation) * 0.15;
-              this._dummy.scale.set(vb.cellW * fracture, vb.cellH * (0.72 + Math.abs(Math.cos(variation * 4)) * 0.2), vb.cellD * (0.78 + Math.abs(variation) * 0.14));
+              const fracture = 0.7 + Math.abs(variation) * 0.2;
+              const chipX = Math.sin(variation * 4.1) * vb.cellW * 0.055;
+              const chipY = Math.cos(variation * 3.3) * vb.cellH * 0.045;
+              const chipZ = Math.sin(variation * 5.7) * vb.cellD * 0.055;
+              this._dummy.position.set(cx + chipX, cy + chipY, cz + chipZ);
+              this._dummy.rotation.set(
+                variation * 0.11,
+                yaw + Math.sin(variation * 2.7) * 0.12,
+                Math.cos(variation * 3.1) * 0.1
+              );
+              this._dummy.scale.set(
+                vb.cellW * fracture,
+                vb.cellH * (0.64 + Math.abs(Math.cos(variation * 4)) * 0.28),
+                vb.cellD * (0.72 + Math.abs(variation) * 0.19)
+              );
               this._dummy.updateMatrix();
               const variant = ((ix * 17 + iy * 31 + iz * 47 + vb.id * 13) >>> 0) % DAMAGED_VARIANT_COUNT;
               const variantIndex = damagedVariantCounts[variant];
@@ -1056,16 +1117,19 @@ export class BuildingDestructionSystem {
     this.intactInst.count = intactIdx;
     this.intactInst.instanceMatrix.needsUpdate = true;
     if (this.intactInst.instanceColor) this.intactInst.instanceColor.needsUpdate = true;
+    this.intactInst.computeBoundingSphere();
 
     for (let variant = 0; variant < this.damagedInst.length; variant++) {
       const inst = this.damagedInst[variant];
       inst.count = damagedVariantCounts[variant];
       inst.instanceMatrix.needsUpdate = true;
       if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      inst.computeBoundingSphere();
     }
 
     this.rebarInst.count = rebarIdx;
     this.rebarInst.instanceMatrix.needsUpdate = true;
+    this.rebarInst.computeBoundingSphere();
   }
 
   public getDamagedBuildingCount(): number {

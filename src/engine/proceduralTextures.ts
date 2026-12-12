@@ -1,5 +1,18 @@
 import * as THREE from 'three';
 
+// Texture detail is generated from a fixed seed so the same material atlas is
+// reproduced between launches. This avoids flickering-looking surface changes
+// after reloads and makes screenshots / bug reports reproducible.
+let textureRandomState = 0x54455252;
+function textureRandom(): number {
+  textureRandomState = (textureRandomState + 0x6d2b79f5) >>> 0;
+  let value = textureRandomState;
+  value = Math.imul(value ^ (value >>> 15), value | 1);
+  value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+  return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+}
+
+
 const proceduralNormalMaps = new WeakMap<THREE.Texture, THREE.Texture>();
 
 /** Resolve the authored tangent-space normal map paired with a procedural albedo. */
@@ -141,10 +154,10 @@ function createGrassCanvas(): HTMLCanvasElement {
 
   // Soil underlayer & organic clover/moss patches
   for (let i = 0; i < 480; i++) {
-    const x = Math.random() * size;
-    const y = Math.random() * size;
-    const r = 8 + Math.random() * 34;
-    const shade = Math.random();
+    const x = textureRandom() * size;
+    const y = textureRandom() * size;
+    const r = 8 + textureRandom() * 34;
+    const shade = textureRandom();
     ctx.fillStyle =
       shade < 0.25
         ? 'rgba(54, 46, 30, 0.22)'
@@ -160,13 +173,13 @@ function createGrassCanvas(): HTMLCanvasElement {
 
   // Dense multi-tone grass blades & wildflower specks
   for (let i = 0; i < 8200; i++) {
-    const x = Math.random() * size;
-    const y = Math.random() * size;
-    const len = 3 + Math.random() * 8;
-    const angle = (Math.random() - 0.5) * 1.05;
-    const g = 88 + Math.floor(Math.random() * 72);
-    const r = 38 + Math.floor(Math.random() * 44);
-    const b = 22 + Math.floor(Math.random() * 26);
+    const x = textureRandom() * size;
+    const y = textureRandom() * size;
+    const len = 3 + textureRandom() * 8;
+    const angle = (textureRandom() - 0.5) * 1.05;
+    const g = 88 + Math.floor(textureRandom() * 72);
+    const r = 38 + Math.floor(textureRandom() * 44);
+    const b = 22 + Math.floor(textureRandom() * 26);
     ctx.strokeStyle = `rgba(${r},${g},${b},0.68)`;
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -190,10 +203,10 @@ function createDirtCanvas(): HTMLCanvasElement {
 
   // Damp soil patches, wheel ruts, & packed earth variation
   for (let i = 0; i < 380; i++) {
-    const x = Math.random() * size;
-    const y = Math.random() * size;
-    const r = 10 + Math.random() * 38;
-    const dark = Math.random() > 0.45;
+    const x = textureRandom() * size;
+    const y = textureRandom() * size;
+    const r = 10 + textureRandom() * 38;
+    const dark = textureRandom() > 0.45;
     ctx.fillStyle = dark ? 'rgba(46, 33, 21, 0.28)' : 'rgba(126, 98, 68, 0.22)';
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
@@ -202,10 +215,10 @@ function createDirtCanvas(): HTMLCanvasElement {
 
   // Pebbles, grit, and dry root specks
   for (let i = 0; i < 6200; i++) {
-    const x = Math.random() * size;
-    const y = Math.random() * size;
-    const sz = 1 + Math.random() * 3;
-    const v = Math.random();
+    const x = textureRandom() * size;
+    const y = textureRandom() * size;
+    const sz = 1 + textureRandom() * 3;
+    const v = textureRandom();
     ctx.fillStyle =
       v < 0.4
         ? 'rgba(34, 24, 15, 0.55)'
@@ -230,18 +243,18 @@ function createHayCanvas(): HTMLCanvasElement {
 
   // Interwoven golden straw stalks
   for (let i = 0; i < 5400; i++) {
-    const x = Math.random() * size;
-    const y = Math.random() * size;
-    const len = 12 + Math.random() * 26;
-    const angle = (Math.random() - 0.5) * 0.85;
-    const lum = Math.random();
+    const x = textureRandom() * size;
+    const y = textureRandom() * size;
+    const len = 12 + textureRandom() * 26;
+    const angle = (textureRandom() - 0.5) * 0.85;
+    const lum = textureRandom();
     ctx.strokeStyle =
       lum < 0.3
         ? 'rgba(128, 92, 32, 0.72)'
         : lum < 0.7
           ? 'rgba(218, 178, 78, 0.75)'
           : 'rgba(244, 218, 128, 0.78)';
-    ctx.lineWidth = 1.2 + Math.random() * 1.4;
+    ctx.lineWidth = 1.2 + textureRandom() * 1.4;
     ctx.beginPath();
     ctx.moveTo(x, y);
     ctx.lineTo(x + Math.cos(angle) * len, y + Math.sin(angle) * len);
@@ -272,7 +285,7 @@ function createBrickCanvas(): HTMLCanvasElement {
     const y = row * brickH;
     const offset = (row % 2) * (brickW * 0.5);
     for (let x = -brickW; x < size + brickW; x += brickW) {
-      const shade = (Math.random() - 0.5) * 34;
+      const shade = (textureRandom() - 0.5) * 34;
       const r = Math.min(190, Math.max(90, 146 + shade));
       const g = Math.min(110, Math.max(48, 76 + shade * 0.5));
       const b = Math.min(90, Math.max(38, 60 + shade * 0.4));
@@ -283,13 +296,13 @@ function createBrickCanvas(): HTMLCanvasElement {
 
   // Weathering rain streaks & soot near top/bottom edges
   for (let i = 0; i < 140; i++) {
-    const x = Math.random() * size;
-    const h = 40 + Math.random() * 160;
+    const x = textureRandom() * size;
+    const h = 40 + textureRandom() * 160;
     const grad = ctx.createLinearGradient(x, 0, x, h);
     grad.addColorStop(0, 'rgba(22, 18, 16, 0.24)');
     grad.addColorStop(1, 'rgba(22, 18, 16, 0)');
     ctx.fillStyle = grad;
-    ctx.fillRect(x, Math.random() * size * 0.6, 4 + Math.random() * 10, h);
+    ctx.fillRect(x, textureRandom() * size * 0.6, 4 + textureRandom() * 10, h);
   }
 
   return canvas;
@@ -307,10 +320,10 @@ function createConcreteCanvas(): HTMLCanvasElement {
 
   // Subtle weathered concrete aggregate & water-stain blotches
   for (let i = 0; i < 360; i++) {
-    const x = Math.random() * size;
-    const y = Math.random() * size;
-    const r = 12 + Math.random() * 44;
-    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(62, 68, 76, 0.14)' : 'rgba(210, 215, 222, 0.12)';
+    const x = textureRandom() * size;
+    const y = textureRandom() * size;
+    const r = 12 + textureRandom() * 44;
+    ctx.fillStyle = textureRandom() > 0.5 ? 'rgba(62, 68, 76, 0.14)' : 'rgba(210, 215, 222, 0.12)';
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
@@ -332,9 +345,9 @@ function createConcreteCanvas(): HTMLCanvasElement {
 
   // Gritty surface pores
   for (let i = 0; i < 4500; i++) {
-    const v = 90 + Math.floor(Math.random() * 75);
+    const v = 90 + Math.floor(textureRandom() * 75);
     ctx.fillStyle = `rgba(${v},${v},${v + 2},0.35)`;
-    ctx.fillRect(Math.random() * size, Math.random() * size, 2, 2);
+    ctx.fillRect(textureRandom() * size, textureRandom() * size, 2, 2);
   }
 
   return canvas;
@@ -354,7 +367,7 @@ function createAlleyCobbleCanvas(): HTMLCanvasElement {
   for (let y = 0; y < size; y += 32) {
     const shift = ((y / 32) % 2) * 24;
     for (let x = -48; x < size + 48; x += 48) {
-      const v = 54 + Math.floor(Math.random() * 26);
+      const v = 54 + Math.floor(textureRandom() * 26);
       ctx.fillStyle = `rgb(${v},${v + 1},${v + 3})`;
       ctx.fillRect(x + shift + 2, y + 2, 44, 28);
     }
@@ -362,9 +375,9 @@ function createAlleyCobbleCanvas(): HTMLCanvasElement {
 
   // Oil stains & damp dirt gutter streaks
   for (let i = 0; i < 32; i++) {
-    const gx = Math.random() * size;
-    const gy = Math.random() * size;
-    const r = 18 + Math.random() * 52;
+    const gx = textureRandom() * size;
+    const gy = textureRandom() * size;
+    const r = 18 + textureRandom() * 52;
     const grad = ctx.createRadialGradient(gx, gy, 2, gx, gy, r);
     grad.addColorStop(0, 'rgba(10, 12, 14, 0.65)');
     grad.addColorStop(0.6, 'rgba(38, 30, 22, 0.32)');
@@ -405,8 +418,8 @@ function createGrimeDecalCanvas(): HTMLCanvasElement {
   }
 
   for (let i = 0; i < 550; i++) {
-    const a = Math.random() * Math.PI * 2;
-    const rad = Math.random() * 98;
+    const a = textureRandom() * Math.PI * 2;
+    const rad = textureRandom() * 98;
     ctx.fillStyle = 'rgba(20, 16, 12, 0.35)';
     ctx.fillRect(128 + Math.cos(a) * rad, 128 + Math.sin(a) * rad, 2.5, 2.5);
   }
@@ -429,10 +442,10 @@ function createBrushedMetalCanvas(): HTMLCanvasElement {
   ctx.fillRect(0, 0, size, size);
 
   for (let i = 0; i < 1600; i++) {
-    const y = Math.random() * size;
-    const alpha = 0.035 + Math.random() * 0.07;
-    ctx.fillStyle = Math.random() > 0.5 ? `rgba(255,255,255,${alpha})` : `rgba(28,36,48,${alpha})`;
-    ctx.fillRect(0, y, size, 1 + Math.random() * 1.5);
+    const y = textureRandom() * size;
+    const alpha = 0.035 + textureRandom() * 0.07;
+    ctx.fillStyle = textureRandom() > 0.5 ? `rgba(255,255,255,${alpha})` : `rgba(28,36,48,${alpha})`;
+    ctx.fillRect(0, y, size, 1 + textureRandom() * 1.5);
   }
 
   // Subtle architectural panel seams (no harsh dark diamond/checker grid)
@@ -465,9 +478,9 @@ function createAsphaltCanvas(): HTMLCanvasElement {
 
   // Aggregate tarmac grain
   for (let i = 0; i < 8500; i++) {
-    const x = Math.random() * size;
-    const y = Math.random() * size;
-    const v = 26 + Math.floor(Math.random() * 34);
+    const x = textureRandom() * size;
+    const y = textureRandom() * size;
+    const v = 26 + Math.floor(textureRandom() * 34);
     ctx.fillStyle = `rgb(${v},${v + 2},${v + 6})`;
     ctx.fillRect(x, y, 2, 2);
   }
@@ -493,13 +506,13 @@ function createAsphaltCanvas(): HTMLCanvasElement {
   ctx.strokeStyle = 'rgba(12, 14, 18, 0.72)';
   ctx.lineWidth = 2;
   for (let c = 0; c < 10; c++) {
-    let cx = 60 + Math.random() * (size - 120);
-    let cy = Math.random() * size;
+    let cx = 60 + textureRandom() * (size - 120);
+    let cy = textureRandom() * size;
     ctx.beginPath();
     ctx.moveTo(cx, cy);
     for (let s = 0; s < 5; s++) {
-      cx += (Math.random() - 0.5) * 34;
-      cy += (Math.random() - 0.5) * 44;
+      cx += (textureRandom() - 0.5) * 34;
+      cy += (textureRandom() - 0.5) * 44;
       ctx.lineTo(cx, cy);
     }
     ctx.stroke();
@@ -534,7 +547,7 @@ function createSandstoneCanvas(): HTMLCanvasElement {
     const y = row * rowH;
     const offset = (row % 2) * 32;
     for (let x = -32; x < size + 32; x += 64) {
-      const shade = (Math.random() - 0.5) * 26;
+      const shade = (textureRandom() - 0.5) * 26;
       const r = Math.min(240, Math.max(155, 212 + shade));
       const g = Math.min(215, Math.max(125, 178 + shade * 0.85));
       const b = Math.min(170, Math.max(85, 126 + shade * 0.7));
@@ -549,8 +562,8 @@ function createSandstoneCanvas(): HTMLCanvasElement {
 
   for (let i = 0; i < 3600; i++) {
     ctx.fillStyle =
-      Math.random() > 0.5 ? 'rgba(255, 244, 218, 0.14)' : 'rgba(96, 68, 36, 0.15)';
-    ctx.fillRect(Math.random() * size, Math.random() * size, 2, 2);
+      textureRandom() > 0.5 ? 'rgba(255, 244, 218, 0.14)' : 'rgba(96, 68, 36, 0.15)';
+    ctx.fillRect(textureRandom() * size, textureRandom() * size, 2, 2);
   }
 
   return canvas;
@@ -579,8 +592,8 @@ function createDesertSandCanvas(): HTMLCanvasElement {
 
   for (let i = 0; i < 4500; i++) {
     ctx.fillStyle =
-      Math.random() > 0.5 ? 'rgba(255, 240, 200, 0.16)' : 'rgba(130, 92, 48, 0.14)';
-    ctx.fillRect(Math.random() * size, Math.random() * size, 2, 2);
+      textureRandom() > 0.5 ? 'rgba(255, 240, 200, 0.16)' : 'rgba(130, 92, 48, 0.14)';
+    ctx.fillRect(textureRandom() * size, textureRandom() * size, 2, 2);
   }
 
   return canvas;
@@ -601,7 +614,7 @@ function createWoodFloorCanvas(): HTMLCanvasElement {
     const y = row * plankH;
     const shift = (row % 3) * 85;
     for (let x = -128; x < size + 128; x += 256) {
-      const tone = (Math.random() - 0.5) * 24;
+      const tone = (textureRandom() - 0.5) * 24;
       ctx.fillStyle = `rgb(${Math.round(145 + tone)},${Math.round(102 + tone * 0.8)},${Math.round(64 + tone * 0.5)})`;
       ctx.fillRect(x + shift, y + 1, 254, plankH - 2);
       ctx.strokeStyle = 'rgba(48, 30, 14, 0.45)';
@@ -628,8 +641,8 @@ function createOfficeCarpetCanvas(): HTMLCanvasElement {
     }
   }
   for (let i = 0; i < 3500; i++) {
-    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.12)';
-    ctx.fillRect(Math.random() * size, Math.random() * size, 2, 1);
+    ctx.fillStyle = textureRandom() > 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.12)';
+    ctx.fillRect(textureRandom() * size, textureRandom() * size, 2, 1);
   }
   return canvas;
 }
@@ -646,7 +659,7 @@ function createTileFloorCanvas(): HTMLCanvasElement {
   ctx.fillRect(0, 0, size, size);
   for (let y = 0; y < size; y += 64) {
     for (let x = 0; x < size; x += 64) {
-      const tone = (Math.random() - 0.5) * 10;
+      const tone = (textureRandom() - 0.5) * 10;
       const r = Math.round(220 + tone);
       const g = Math.round(215 + tone);
       const b = Math.round(206 + tone);
@@ -658,13 +671,13 @@ function createTileFloorCanvas(): HTMLCanvasElement {
   ctx.strokeStyle = 'rgba(148, 138, 124, 0.22)';
   ctx.lineWidth = 1.2;
   for (let v = 0; v < 26; v++) {
-    let vx = Math.random() * size;
-    let vy = Math.random() * size;
+    let vx = textureRandom() * size;
+    let vy = textureRandom() * size;
     ctx.beginPath();
     ctx.moveTo(vx, vy);
     for (let s = 0; s < 5; s++) {
-      vx += (Math.random() - 0.3) * 28;
-      vy += (Math.random() - 0.5) * 18;
+      vx += (textureRandom() - 0.3) * 28;
+      vy += (textureRandom() - 0.5) * 18;
       ctx.lineTo(vx, vy);
     }
     ctx.stroke();
@@ -710,10 +723,10 @@ function createMountainRockCanvas(): HTMLCanvasElement {
   };
 
   for (let i = 0; i < 420; i++) {
-    const cx = Math.random() * size;
-    const cy = Math.random() * size;
-    const r = 8 + Math.random() * 34;
-    const shade = Math.random();
+    const cx = textureRandom() * size;
+    const cy = textureRandom() * size;
+    const r = 8 + textureRandom() * 34;
+    const shade = textureRandom();
     const col =
       shade < 0.35
         ? 'rgba(65, 68, 72, 0.22)'
@@ -726,25 +739,25 @@ function createMountainRockCanvas(): HTMLCanvasElement {
   // Crisp fractured rock fissures & pebble grain
   ctx.strokeStyle = 'rgba(42, 46, 52, 0.28)';
   for (let i = 0; i < 160; i++) {
-    let x = Math.random() * size;
-    let y = Math.random() * size;
-    ctx.lineWidth = 0.8 + Math.random() * 1.6;
+    let x = textureRandom() * size;
+    let y = textureRandom() * size;
+    ctx.lineWidth = 0.8 + textureRandom() * 1.6;
     ctx.beginPath();
     ctx.moveTo(x, y);
     for (let s = 0; s < 5; s++) {
-      x += (Math.random() - 0.35) * 28;
-      y += (Math.random() - 0.5) * 14;
+      x += (textureRandom() - 0.35) * 28;
+      y += (textureRandom() - 0.5) * 14;
       ctx.lineTo(x, y);
     }
     ctx.stroke();
   }
 
   for (let i = 0; i < 7500; i++) {
-    const x = Math.random() * size;
-    const y = Math.random() * size;
-    const light = Math.random() > 0.5;
+    const x = textureRandom() * size;
+    const y = textureRandom() * size;
+    const light = textureRandom() > 0.5;
     ctx.fillStyle = light ? 'rgba(245,243,238,0.34)' : 'rgba(52,55,60,0.34)';
-    ctx.fillRect(x, y, 1 + Math.random() * 2.5, 1 + Math.random() * 2);
+    ctx.fillRect(x, y, 1 + textureRandom() * 2.5, 1 + textureRandom() * 2);
   }
 
   return canvas;
@@ -774,10 +787,10 @@ function createPlanetRegolithCanvas(): HTMLCanvasElement {
 
   // Organic wind-carved dust swirls & porous mineral patches (100% seamless wrap!)
   for (let i = 0; i < 360; i++) {
-    const cx = Math.random() * size;
-    const cy = Math.random() * size;
-    const r = 10 + Math.random() * 38;
-    const col = Math.random() > 0.5 ? 'rgba(242,240,236,0.18)' : 'rgba(88,86,92,0.18)';
+    const cx = textureRandom() * size;
+    const cy = textureRandom() * size;
+    const r = 10 + textureRandom() * 38;
+    const col = textureRandom() > 0.5 ? 'rgba(242,240,236,0.18)' : 'rgba(88,86,92,0.18)';
     drawWrapped(cx, cy, r, (x, y) => {
       ctx.fillStyle = col;
       ctx.beginPath();
@@ -788,9 +801,9 @@ function createPlanetRegolithCanvas(): HTMLCanvasElement {
 
   // Micro-impact craters with subtle rim highlight & interior shadow (wrapped seamlessly)
   for (let i = 0; i < 42; i++) {
-    const cx = Math.random() * size;
-    const cy = Math.random() * size;
-    const r = 6 + Math.random() * 20;
+    const cx = textureRandom() * size;
+    const cy = textureRandom() * size;
+    const r = 6 + textureRandom() * 20;
     drawWrapped(cx, cy, r + 4, (x, y) => {
       ctx.fillStyle = 'rgba(72, 70, 76, 0.22)';
       ctx.beginPath();
@@ -806,16 +819,16 @@ function createPlanetRegolithCanvas(): HTMLCanvasElement {
 
   // Fine regolith basalt gravel & crystalline mineral speckles
   for (let i = 0; i < 8200; i++) {
-    const x = Math.random() * size;
-    const y = Math.random() * size;
-    const v = Math.random();
+    const x = textureRandom() * size;
+    const y = textureRandom() * size;
+    const v = textureRandom();
     ctx.fillStyle =
       v < 0.45
         ? 'rgba(60, 58, 64, 0.32)'
         : v < 0.88
           ? 'rgba(242, 240, 235, 0.30)'
           : 'rgba(255, 255, 255, 0.48)';
-    ctx.fillRect(x, y, 1 + Math.random() * 2, 1 + Math.random() * 2);
+    ctx.fillRect(x, y, 1 + textureRandom() * 2, 1 + textureRandom() * 2);
   }
 
   return canvas;
@@ -833,7 +846,7 @@ function createBarkCanvas(): HTMLCanvasElement {
 
   // Vertical fibrous bark ridges & deep dark fissures
   for (let x = 0; x < size; x += 4) {
-    const ridge = Math.sin((x / size) * Math.PI * 16) * 18 + (Math.random() - 0.5) * 20;
+    const ridge = Math.sin((x / size) * Math.PI * 16) * 18 + (textureRandom() - 0.5) * 20;
     const r = Math.max(45, Math.min(130, Math.round(92 + ridge)));
     const g = Math.max(32, Math.min(100, Math.round(68 + ridge * 0.78)));
     const b = Math.max(24, Math.min(78, Math.round(50 + ridge * 0.6)));
@@ -842,18 +855,18 @@ function createBarkCanvas(): HTMLCanvasElement {
   }
 
   for (let i = 0; i < 240; i++) {
-    const x = Math.random() * size;
-    const y = Math.random() * size;
-    const h = 18 + Math.random() * 52;
-    ctx.fillStyle = Math.random() > 0.38 ? 'rgba(28, 18, 12, 0.46)' : 'rgba(138, 108, 82, 0.32)';
-    ctx.fillRect(x, y, 1.5 + Math.random() * 2.5, h);
+    const x = textureRandom() * size;
+    const y = textureRandom() * size;
+    const h = 18 + textureRandom() * 52;
+    ctx.fillStyle = textureRandom() > 0.38 ? 'rgba(28, 18, 12, 0.46)' : 'rgba(138, 108, 82, 0.32)';
+    ctx.fillRect(x, y, 1.5 + textureRandom() * 2.5, h);
   }
 
   // Lichen knots & moss flecks
   for (let i = 0; i < 70; i++) {
     ctx.fillStyle = 'rgba(104, 126, 78, 0.25)';
     ctx.beginPath();
-    ctx.arc(Math.random() * size, Math.random() * size, 2 + Math.random() * 5, 0, Math.PI * 2);
+    ctx.arc(textureRandom() * size, textureRandom() * size, 2 + textureRandom() * 5, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -873,12 +886,12 @@ function createFoliageCanvas(): HTMLCanvasElement {
 
   // Layered overlapping leaf clusters (deep shadow pockets + sunlit tips)
   for (let i = 0; i < 1600; i++) {
-    const x = Math.random() * size;
-    const y = Math.random() * size;
-    const rx = 3 + Math.random() * 7;
-    const ry = 2 + Math.random() * 4;
-    const ang = Math.random() * Math.PI * 2;
-    const tone = Math.random();
+    const x = textureRandom() * size;
+    const y = textureRandom() * size;
+    const rx = 3 + textureRandom() * 7;
+    const ry = 2 + textureRandom() * 4;
+    const ang = textureRandom() * Math.PI * 2;
+    const tone = textureRandom();
     ctx.fillStyle =
       tone < 0.28
         ? 'rgba(42, 68, 34, 0.55)'
@@ -924,18 +937,18 @@ function createStuccoWallCanvas(): HTMLCanvasElement {
   }
 
   for (let i = 0; i < 320; i++) {
-    const x = Math.random() * size;
-    const y = Math.random() * size;
-    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.16)' : 'rgba(120,116,108,0.12)';
+    const x = textureRandom() * size;
+    const y = textureRandom() * size;
+    ctx.fillStyle = textureRandom() > 0.5 ? 'rgba(255,255,255,0.16)' : 'rgba(120,116,108,0.12)';
     ctx.beginPath();
-    ctx.arc(x, y, 8 + Math.random() * 28, 0, Math.PI * 2);
+    ctx.arc(x, y, 8 + textureRandom() * 28, 0, Math.PI * 2);
     ctx.fill();
   }
 
   // Fine plaster trowel stipple
   for (let i = 0; i < 7000; i++) {
-    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.22)' : 'rgba(90,88,82,0.18)';
-    ctx.fillRect(Math.random() * size, Math.random() * size, 2, 2);
+    ctx.fillStyle = textureRandom() > 0.5 ? 'rgba(255,255,255,0.22)' : 'rgba(90,88,82,0.18)';
+    ctx.fillRect(textureRandom() * size, textureRandom() * size, 2, 2);
   }
 
   return canvas;
@@ -968,8 +981,8 @@ function createCorrugatedMetalCanvas(): HTMLCanvasElement {
     ctx.fillRect(x, 130, 3, 3);
   }
   for (let i = 0; i < 1600; i++) {
-    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.12)' : 'rgba(40,48,58,0.1)';
-    ctx.fillRect(Math.random() * size, Math.random() * size, 1, 6 + Math.random() * 16);
+    ctx.fillStyle = textureRandom() > 0.5 ? 'rgba(255,255,255,0.12)' : 'rgba(40,48,58,0.1)';
+    ctx.fillRect(textureRandom() * size, textureRandom() * size, 1, 6 + textureRandom() * 16);
   }
 
   return canvas;
@@ -987,19 +1000,19 @@ function createAnimalHideCanvas(): HTMLCanvasElement {
 
   // Organic mottled fur/hide shading + fine directional hair strokes
   for (let i = 0; i < 180; i++) {
-    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.18)' : 'rgba(92,82,70,0.16)';
+    ctx.fillStyle = textureRandom() > 0.5 ? 'rgba(255,255,255,0.18)' : 'rgba(92,82,70,0.16)';
     ctx.beginPath();
-    ctx.arc(Math.random() * size, Math.random() * size, 6 + Math.random() * 20, 0, Math.PI * 2);
+    ctx.arc(textureRandom() * size, textureRandom() * size, 6 + textureRandom() * 20, 0, Math.PI * 2);
     ctx.fill();
   }
   for (let i = 0; i < 4500; i++) {
-    const x = Math.random() * size;
-    const y = Math.random() * size;
-    ctx.strokeStyle = Math.random() > 0.48 ? 'rgba(252,248,242,0.28)' : 'rgba(72,62,52,0.26)';
+    const x = textureRandom() * size;
+    const y = textureRandom() * size;
+    ctx.strokeStyle = textureRandom() > 0.48 ? 'rgba(252,248,242,0.28)' : 'rgba(72,62,52,0.26)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(x, y);
-    ctx.lineTo(x + 3 + Math.random() * 4, y + (Math.random() - 0.5) * 2);
+    ctx.lineTo(x + 3 + textureRandom() * 4, y + (textureRandom() - 0.5) * 2);
     ctx.stroke();
   }
   return canvas;

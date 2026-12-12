@@ -11,7 +11,7 @@ import {
   createStrutBetween,
   evaluateBridgeElevation,
 } from './architecture';
-import { getGizaDesertHeightAt, getGrandCanyonHeightAt } from './infiniteWorld';
+import { getGizaDesertHeightAt, getGrandCanyonHeightAt, getGreatWallHeightAt, HERO_CITY_CORE_RADIUS, INFINITE_WORLD_CHUNK_SIZE, sampleInfiniteGroundHeight } from './infiniteWorld';
 import type { StreetPortal } from './interiors';
 import {
   clipRoadSpecsOutsideParks,
@@ -47,6 +47,7 @@ import {
   applyWeatherSurfaceShader,
   type UrbanShaderUniforms,
 } from './urbanShader';
+import { createThemePark, type ThemeParkInstance } from './themePark';
 import {
   createAthensLandmarks,
   createDubaiLandmarks,
@@ -61,6 +62,7 @@ import {
 
 import type { GrabbableEntitySpec } from './godModeEffects';
 import { createWorldDetailKit } from './worldDetail';
+import { createUrbanRegionSample, sampleUrbanRegion } from './worldRegions';
 import type {
   BuildingFootprintMeta,
   CrowdAgentView,
@@ -99,6 +101,105 @@ export interface HeroCityHandle {
 
 let activeBuildingCollector: BuildingFootprintMeta[] | null = null;
 let activeObstacleCollector: ObstacleRect[] | null = null;
+
+let activeUrbanWorldOrigin: [number, number] | null = null;
+
+/**
+ * Builds the exact terrain tiles owned by a hero district. Their boundaries use
+ * the same chunk size and ownership test as the streamed world, and every vertex
+ * samples the shared world heightfield. The outer 100m eases into that heightfield
+ * so the authored city no longer sits on a separate flat square island.
+ */
+function sampleCityOwnedGroundHeight(
+  worldOrigin: [number, number],
+  localX: number,
+  localZ: number
+): number {
+  const distance = Math.hypot(localX, localZ);
+  const terrainBlend = THREE.MathUtils.smoothstep(distance, HERO_CITY_CORE_RADIUS - 100, HERO_CITY_CORE_RADIUS);
+  const sampledHeight = sampleInfiniteGroundHeight(worldOrigin[0] + localX, worldOrigin[1] + localZ);
+  return THREE.MathUtils.lerp(0, sampledHeight, terrainBlend);
+}
+
+function createCityOwnedTerrainGeometry(
+  worldOrigin: [number, number],
+  riverChannel?: { axis: 'x' | 'z'; center: number; halfWidth: number }
+): THREE.BufferGeometry {
+  const size = INFINITE_WORLD_CHUNK_SIZE;
+  const half = size * 0.5;
+  const segmentsPerChunk = 14;
+  const minCx = Math.ceil((worldOrigin[0] - HERO_CITY_CORE_RADIUS - half) / size);
+  const maxCx = Math.floor((worldOrigin[0] + HERO_CITY_CORE_RADIUS + half) / size);
+  const minCz = Math.ceil((worldOrigin[1] - HERO_CITY_CORE_RADIUS - half) / size);
+  const maxCz = Math.floor((worldOrigin[1] + HERO_CITY_CORE_RADIUS + half) / size);
+  const chunkCountX = maxCx - minCx + 1;
+  const chunkCountZ = maxCz - minCz + 1;
+  const ownedChunks = new Uint8Array(chunkCountX * chunkCountZ);
+
+  // Match the streamer's nearest-point test exactly: every chunk touching the
+  // city ownership circle is represented here, and no neighbouring chunk is.
+  for (let cx = minCx; cx <= maxCx; cx++) {
+    for (let cz = minCz; cz <= maxCz; cz++) {
+      const centerX = cx * size;
+      const centerZ = cz * size;
+      const nearestX = Math.max(0, Math.abs(centerX - worldOrigin[0]) - half);
+      const nearestZ = Math.max(0, Math.abs(centerZ - worldOrigin[1]) - half);
+      if (nearestX * nearestX + nearestZ * nearestZ < HERO_CITY_CORE_RADIUS * HERO_CITY_CORE_RADIUS) {
+        ownedChunks[(cx - minCx) * chunkCountZ + (cz - minCz)] = 1;
+      }
+    }
+  }
+
+  const segmentsX = chunkCountX * segmentsPerChunk;
+  const segmentsZ = chunkCountZ * segmentsPerChunk;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  // One continuous indexed grid shares vertices across chunk boundaries. This
+  // avoids per-tile normal seams while retaining the streamer's exact ownership.
+  for (let z = 0; z <= segmentsZ; z++) {
+    for (let x = 0; x <= segmentsX; x++) {
+      const worldX = (minCx + x / segmentsPerChunk) * size - half;
+      const worldZ = (minCz + z / segmentsPerChunk) * size - half;
+      const localX = worldX - worldOrigin[0];
+      const localZ = worldZ - worldOrigin[1];
+      positions.push(localX, sampleCityOwnedGroundHeight(worldOrigin, localX, localZ), localZ);
+      uvs.push(worldX / 24, worldZ / 24);
+    }
+  }
+
+  for (let z = 0; z < segmentsZ; z++) {
+    for (let x = 0; x < segmentsX; x++) {
+      const chunkX = Math.floor(x / segmentsPerChunk);
+      const chunkZ = Math.floor(z / segmentsPerChunk);
+      if (!ownedChunks[chunkX * chunkCountZ + chunkZ]) continue;
+
+      if (riverChannel) {
+        const localX = (minCx + (x + 0.5) / segmentsPerChunk) * size - half - worldOrigin[0];
+        const localZ = (minCz + (z + 0.5) / segmentsPerChunk) * size - half - worldOrigin[1];
+        const crossAxis = riverChannel.axis === 'z' ? localX : localZ;
+        if (Math.abs(crossAxis - riverChannel.center) < riverChannel.halfWidth + 4) continue;
+      }
+
+      const a = z * (segmentsX + 1) + x;
+      const b = a + 1;
+      const c = a + segmentsX + 1;
+      const d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  geometry.name = 'UnifiedCityTerrainTiles';
+  return geometry;
+}
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -515,11 +616,12 @@ function addOutskirtFarmAndHay(
   textures: ProceduralTextureBundle,
   x: number,
   z: number,
-  seed: number
+  seed: number,
+  baseY = 0
 ): void {
   const rand = mulberry32(seed);
   const g = new THREE.Group();
-  g.position.set(x, 0, z);
+  g.position.set(x, baseY, z);
 
   // Packed dirt farmyard + grass field border
   const dirtPad = new THREE.Mesh(
@@ -2145,40 +2247,26 @@ function populateExpandedUrbanDistrict(
   }
 ): RoadLaneSpec[] {
   const rand = mulberry32(config.seed);
+  const regionScratch = createUrbanRegionSample();
   const clippedRoads = clipRoadSpecsOutsideParks(config.roads, config.parkZones);
 
-  // Layer 0: Urban base slab top at y = -0.02m (height 7.0, center -3.52) with positive polygonOffset so outer terrain chunks never Z-fight
+  // Layer 0: terrain tiles are generated for exactly the chunk squares owned by
+  // this authored district. They sample the same continuous heightfield as streamed
+  // chunks, so the city is no longer a flat 2.7km square island.
   const landMat = makeUrbanMat('#2b313a', uniforms, { roughness: 0.9, metalness: 0.04, style: 0.0, facadeWindows: false });
   landMat.polygonOffset = true;
   landMat.polygonOffsetFactor = 1;
   landMat.polygonOffsetUnits = 1;
+  if (activeUrbanWorldOrigin) {
+    const groundGeometry = createCityOwnedTerrainGeometry(activeUrbanWorldOrigin, config.riverChannel);
+    const groundMesh = new THREE.Mesh(groundGeometry, landMat);
+    groundMesh.name = 'UnifiedCityTerrainTiles';
+    groundMesh.receiveShadow = true;
+    parent.add(groundMesh);
+  }
 
   if (config.riverChannel) {
-    const ch = config.riverChannel;
-    // Extend river banks generously to +-1360m so ZERO blue water seam ever appears between hero cities and infinite terrain!
-    const bankSpan = 1650;
-    const crossSpan = 2720;
-    for (const side of [-1, 1]) {
-      const bank = new THREE.Mesh(
-        ch.axis === 'z'
-          ? new THREE.BoxGeometry(bankSpan, 7, crossSpan, 14, 1, 24)
-          : new THREE.BoxGeometry(crossSpan, 7, bankSpan, 24, 1, 14),
-        landMat
-      );
-      if (ch.axis === 'z') {
-        bank.position.set(ch.center + side * (ch.halfWidth + bankSpan * 0.5), -3.52, 0);
-      } else {
-        bank.position.set(0, -3.52, ch.center + side * (ch.halfWidth + bankSpan * 0.5));
-      }
-      bank.receiveShadow = true;
-      parent.add(bank);
-    }
-    addWaterfrontSeawalls(parent, textures, ch);
-  } else {
-    const island = new THREE.Mesh(new THREE.BoxGeometry(2720, 7, 2720, 24, 1, 24), landMat);
-    island.position.y = -3.52;
-    island.receiveShadow = true;
-    parent.add(island);
+    addWaterfrontSeawalls(parent, textures, config.riverChannel);
   }
 
   // Render Park-Clipped Asphalt Roads with Clean Intersections + Sidewalks + Alleyways + Dirt Marks + Litter
@@ -2200,7 +2288,10 @@ function populateExpandedUrbanDistrict(
 
   // Rural Outskirt Farm with Barn, Dirt Yard & Golden Hay Bales!
   if (config.farmPos) {
-    addOutskirtFarmAndHay(parent, textures, config.farmPos.x, config.farmPos.z, config.seed + 444);
+    const farmY = activeUrbanWorldOrigin
+      ? sampleCityOwnedGroundHeight(activeUrbanWorldOrigin, config.farmPos.x, config.farmPos.z)
+      : 0;
+    addOutskirtFarmAndHay(parent, textures, config.farmPos.x, config.farmPos.z, config.seed + 444, farmY);
   }
 
   // --- IMPERFECT Real-Life Architectural Archetypes (NEVER perfect sterile geometric cubes!) ---
@@ -2302,6 +2393,17 @@ function populateExpandedUrbanDistrict(
     const dist = Math.pow(rand(), 0.78) * Math.min(config.spreadRadius, 1180);
     const x = Math.round((Math.cos(angle) * dist) / 27) * 27 + (rand() - 0.5) * 12;
     const z = Math.round((Math.sin(angle) * dist) / 27) * 27 + (rand() - 0.5) * 12;
+    const region = activeUrbanWorldOrigin
+      ? sampleUrbanRegion(activeUrbanWorldOrigin[0] + x, activeUrbanWorldOrigin[1] + z, regionScratch)
+      : null;
+    const regionalBuildingDensity = region?.buildingDensity ?? 1;
+    // The same world-space density field controls both the authored hub and streamed
+    // chunks, so the district's outer blocks thin and step down into the suburbs.
+    if (region && rand() > regionalBuildingDensity) continue;
+    const regionalHeightScale = 0.52 + regionalBuildingDensity * 0.48;
+    const groundY = activeUrbanWorldOrigin
+      ? sampleCityOwnedGroundHeight(activeUrbanWorldOrigin, x, z)
+      : 0;
 
     let blocked = false;
     for (const c of config.clearCenters) {
@@ -2348,39 +2450,39 @@ function populateExpandedUrbanDistrict(
     }
     if (blocked) continue;
 
-    const distRatio = 1.0 - Math.min(1, dist / config.spreadRadius);
+    const distRatio = (1.0 - Math.min(1, dist / config.spreadRadius)) * regionalHeightScale;
     const rotY = Math.floor(rand() * 4) * (Math.PI / 2);
 
     // Outskirts get Industrial Warehouses & Brick Brownstones; Downtown Core gets Engineered Setback Towers
     if (distRatio < 0.34 && wPlaced < warehouseMax && rand() < 0.42) {
       const ww = 22 + rand() * 18;
       const wd = 16 + rand() * 14;
-      const wh = 9 + rand() * 7;
+      const wh = (9 + rand() * 7) * regionalHeightScale;
       if (footprintBlocked(x, z, ww, wd)) continue;
       acceptedBuildingFootprints.push({ x, z, halfW: ww * 0.5, halfD: wd * 0.5 });
-      dummy.position.set(x, 0, z);
+      dummy.position.set(x, groundY, z);
       dummy.rotation.set(0, rotY, 0);
       dummy.scale.set(ww, wh, wd);
       dummy.updateMatrix();
       warehouseInst.setMatrixAt(wPlaced++, dummy.matrix);
       activeBuildingCollector?.push({ x, z, width: ww, depth: wd, height: wh, rotation: rotY, kind: 'warehouse' });
-      facadeSpecs.push({ x, z, width: ww, depth: wd, y: 1.4, height: wh, rotation: rotY, floorStep: 3.8, seed: config.seed + wPlaced * 17, kind: 'warehouse' });
+      facadeSpecs.push({ x, z, width: ww, depth: wd, y: groundY + 1.4, height: wh, rotation: rotY, floorStep: 3.8, seed: config.seed + wPlaced * 17, kind: 'warehouse' });
       continue;
     }
 
     if (distRatio < 0.65 && bPlaced < brickMax && rand() < 0.36) {
       const bw = 14 + rand() * 12;
       const bd = 14 + rand() * 12;
-      const bh = 14 + rand() * 20;
+      const bh = (14 + rand() * 20) * regionalHeightScale;
       if (footprintBlocked(x, z, bw, bd)) continue;
       acceptedBuildingFootprints.push({ x, z, halfW: bw * 0.5, halfD: bd * 0.5 });
-      dummy.position.set(x, 0, z);
+      dummy.position.set(x, groundY, z);
       dummy.rotation.set(0, rotY, 0);
       dummy.scale.set(bw, bh, bd);
       dummy.updateMatrix();
       brickInst.setMatrixAt(bPlaced, dummy.matrix);
       if (!config.haussmannMode && townhouseRoofCount < brickMax) {
-        dummy.position.set(x, 1.2, z);
+        dummy.position.set(x, groundY + 1.2, z);
         dummy.rotation.set(0, rotY, 0);
         dummy.scale.set(bw, bh, bd);
         dummy.updateMatrix();
@@ -2389,7 +2491,7 @@ function populateExpandedUrbanDistrict(
       col.set('#b87058').offsetHSL((rand() - 0.5) * 0.05, 0, (rand() - 0.5) * 0.14);
       brickInst.setColorAt(bPlaced, col);
       activeBuildingCollector?.push({ x, z, width: bw, depth: bd, height: bh, rotation: rotY, kind: 'residential' });
-      facadeSpecs.push({ x, z, width: bw, depth: bd, y: 1.2, height: bh, rotation: rotY, floorStep: 3.2, seed: config.seed + bPlaced * 23, kind: 'residential' });
+      facadeSpecs.push({ x, z, width: bw, depth: bd, y: groundY + 1.2, height: bh, rotation: rotY, floorStep: 3.2, seed: config.seed + bPlaced * 23, kind: 'residential' });
 
       // Register enterable townhouses, cafés, shops & libraries directly on real city blocks!
       if (config.outPortals && config.outPortals.length < 36 && bPlaced % 4 === 0) {
@@ -2407,7 +2509,7 @@ function populateExpandedUrbanDistrict(
         const pool = names[archId] ?? ['City Building'];
         const label = `${pool[(config.seed + bPlaced) % pool.length]} #${100 + bPlaced * 7}`;
         config.outPortals.push(
-          createLandmarkDoorPortal(archId, label, doorX, 0, doorZ, config.seed * 100 + bPlaced, rotY)
+          createLandmarkDoorPortal(archId, label, doorX, groundY, doorZ, config.seed * 100 + bPlaced, rotY)
         );
       }
 
@@ -2417,7 +2519,7 @@ function populateExpandedUrbanDistrict(
 
     if (tPlaced >= towerMax) continue;
 
-    const rawH = 22 + Math.pow(rand(), 1.5) * config.maxHeight * (0.28 + 0.86 * distRatio);
+    const rawH = (22 + Math.pow(rand(), 1.5) * config.maxHeight * (0.28 + 0.86 * distRatio)) * regionalHeightScale;
     const env = computeStructuralEnvelope({
       rawWidth: 14 + rand() * 16,
       rawDepth: 14 + rand() * 16,
@@ -2431,7 +2533,7 @@ function populateExpandedUrbanDistrict(
     col.copy(baseTint).offsetHSL((rand() - 0.5) * 0.075, (rand() - 0.5) * 0.14, (rand() - 0.5) * 0.19);
 
     // 1. Grounded Foundation Podium
-    dummy.position.set(x, 0, z);
+    dummy.position.set(x, groundY, z);
     dummy.rotation.set(0, rotY, 0);
     dummy.scale.set(env.podiumW, env.podiumH, env.podiumD);
     dummy.updateMatrix();
@@ -2439,7 +2541,7 @@ function populateExpandedUrbanDistrict(
     podiumInst.setColorAt(tPlaced, col.clone().multiplyScalar(0.84));
 
     // 2. Main Structural Shaft
-    dummy.position.set(x, env.podiumH, z);
+    dummy.position.set(x, groundY + env.podiumH, z);
     dummy.scale.set(env.shaftW, env.shaftH, env.shaftD);
     dummy.updateMatrix();
     const shaftVariant = config.haussmannMode ? 3 : Math.floor(rand() * shaftVariants.length);
@@ -2451,7 +2553,7 @@ function populateExpandedUrbanDistrict(
     // 3. Zoning Setback Tier (or Haussmann Mansard)
     let roofY = env.podiumH + env.shaftH;
     if (env.setbackH > 0.5) {
-      dummy.position.set(x, roofY, z);
+      dummy.position.set(x, groundY + roofY, z);
       dummy.scale.set(env.setbackW, env.setbackH, env.setbackD);
       dummy.updateMatrix();
       setbackInst.setMatrixAt(sbPlaced, dummy.matrix);
@@ -2464,7 +2566,7 @@ function populateExpandedUrbanDistrict(
     }
 
     // 4. Core-Aligned Mechanical Penthouse / Chiller Housing
-    dummy.position.set(x, roofY, z);
+    dummy.position.set(x, groundY + roofY, z);
     dummy.scale.set(env.mechW, env.mechH, env.mechD);
     dummy.updateMatrix();
     mechInst.setMatrixAt(tPlaced, dummy.matrix);
@@ -2477,7 +2579,7 @@ function populateExpandedUrbanDistrict(
       rotation: rotY,
       kind: roofY > 42 ? 'tower' : 'commercial',
     });
-    facadeSpecs.push({ x, z, width: env.shaftW, depth: env.shaftD, y: env.podiumH + 1.4, height: env.shaftH, rotation: rotY, floorStep: 4.2, seed: config.seed + tPlaced * 31, kind: 'tower' });
+    facadeSpecs.push({ x, z, width: env.shaftW, depth: env.shaftD, y: groundY + env.podiumH + 1.4, height: env.shaftH, rotation: rotY, floorStep: 4.2, seed: config.seed + tPlaced * 31, kind: 'tower' });
 
     // Register enterable skyscraper lobbies, sky penthouses, offices, museums & cafés!
     if (config.outPortals && config.outPortals.length < 36 && tPlaced % 14 === 2) {
@@ -2495,7 +2597,7 @@ function populateExpandedUrbanDistrict(
         apartment: `${cityTag}Grand Residences #${tPlaced}`,
       };
       config.outPortals.push(
-        createLandmarkDoorPortal(archId, towerLabel[archId] ?? `${cityTag}Building #${tPlaced}`, doorX, 0, doorZ, config.seed * 100 + 500 + tPlaced, rotY)
+        createLandmarkDoorPortal(archId, towerLabel[archId] ?? `${cityTag}Building #${tPlaced}`, doorX, groundY, doorZ, config.seed * 100 + 500 + tPlaced, rotY)
       );
     }
 
@@ -2855,10 +2957,14 @@ export function buildHeroCity(
 ): HeroCityHandle {
   const group = new THREE.Group();
   group.name = `HeroCity_${destinationId}`;
+  const destinationOrigin = getDestinationById(destinationId).worldOrigin;
+  const isUrbanHub = !['grand-canyon', 'giza', 'swiss-alps', 'great-wall'].includes(destinationId);
+  activeUrbanWorldOrigin = isUrbanHub ? [destinationOrigin[0], destinationOrigin[1]] : null;
   const cityDetailKit = createWorldDetailKit();
   const cityAdTextures: THREE.Texture[] = [];
 
   let londonEyeWheel: THREE.Group | null = null;
+  let themeParkInstance: ThemeParkInstance | null = null;
   let livingCity: LivingCityHandle | null = null;
   let finalRoads: RoadLaneSpec[] = [];
   let activeParks: ParkZoneRect[] = [];
@@ -2907,7 +3013,26 @@ export function buildHeroCity(
     clearCenters.push({ x: opts.x, z: opts.z, r: Math.max(opts.length, opts.depth) * 0.45 });
   };
 
-  if (destinationId === 'new-york') {
+  if (destinationId === 'disneyland') {
+    // Disneyland is a dedicated resort layout, not a randomly generated city monument.
+    themeParkInstance = createThemePark({
+      isDisneyland: true,
+      centerX: 0,
+      centerZ: 0,
+      textures,
+      uniforms,
+    });
+    group.add(themeParkInstance.group);
+    portals.push(...themeParkInstance.portals);
+    cityObstacles.push(...themeParkInstance.obstacles);
+    activeParks = [{ x: 0, z: 0, w: 260, d: 270 }];
+    finalRoads = [
+      { axis: 'x', center: 168, min: -520, max: 520 },
+      { axis: 'x', center: -178, min: -520, max: 520 },
+      { axis: 'z', center: 168, min: -520, max: 520 },
+      { axis: 'z', center: -178, min: -520, max: 520 },
+    ];
+  } else if (destinationId === 'new-york') {
     const empire = createEmpireStateBuilding(uniforms, textures);
     const owtc = createOneWTC(uniforms, textures);
     // Give the hero skyline's large exposed surfaces actual deterministic relief,
@@ -3244,12 +3369,47 @@ export function buildHeroCity(
     const arc = createArcDeTriomphe(textures);
     arc.position.set(-215, 0, -275);
     arc.rotation.y = 0.4;
-    const louvre = new THREE.Mesh(
-      new THREE.ConeGeometry(34, 28, 4),
-      new THREE.MeshPhysicalMaterial({ color: '#bfe0ff', roughness: 0.08, metalness: 0.4, clearcoat: 1 })
+    // The Louvre entrance is a transparent square glass pyramid, not a solid cone.
+    // Its 21m footprint and 21m apex preserve the real human-scale relationship
+    // with the surrounding palace courtyard.
+    const louvre = new THREE.Group();
+    const louvreGlass = new THREE.MeshPhysicalMaterial({
+      color: '#bfe0ff', roughness: 0.08, metalness: 0.12,
+      transparent: true, opacity: 0.48, transmission: 0.62,
+      thickness: 0.08, clearcoat: 1, side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const louvreFrame = new THREE.MeshStandardMaterial({
+      color: '#7d8992', roughness: 0.28, metalness: 0.82,
+    });
+    const halfBase = 10.8;
+    const apex = new THREE.Vector3(0, 21.6, 0);
+    const corners = [
+      new THREE.Vector3(-halfBase, 0, -halfBase),
+      new THREE.Vector3(halfBase, 0, -halfBase),
+      new THREE.Vector3(halfBase, 0, halfBase),
+      new THREE.Vector3(-halfBase, 0, halfBase),
+    ];
+    for (let side = 0; side < 4; side++) {
+      const a = corners[side];
+      const b = corners[(side + 1) % 4];
+      const panelGeo = new THREE.BufferGeometry();
+      panelGeo.setAttribute('position', new THREE.Float32BufferAttribute([
+        a.x, a.y, a.z, b.x, b.y, b.z, apex.x, apex.y, apex.z,
+      ], 3));
+      panelGeo.computeVertexNormals();
+      louvre.add(new THREE.Mesh(panelGeo, louvreGlass));
+      louvre.add(createStrutBetween(a, apex, 0.12, 0.12, louvreFrame, 6));
+      const baseBar = createStrutBetween(a, b, 0.13, 0.13, louvreFrame, 6);
+      louvre.add(baseBar);
+    }
+    const louvreBase = new THREE.Mesh(
+      new THREE.BoxGeometry(22.8, 0.5, 22.8),
+      makeUrbanMat('#d7d0c4', uniforms, { roughness: 0.82, map: textures.sandstone })
     );
-    louvre.rotation.y = Math.PI / 4;
-    louvre.position.set(245, 14, -215);
+    louvreBase.position.y = 0.25;
+    louvre.add(louvreBase);
+    louvre.position.set(245, 0, -215);
 
     for (const bx of [-175, 145]) {
       const seineBridge = createStoneArchBridge({
@@ -3442,6 +3602,8 @@ export function buildHeroCity(
     );
   } else if (destinationId === 'grand-canyon') {
     group.add(createGrandCanyonTerrain(uniforms, textures));
+    // Place the visitor portal on the same sampled east-rim surface as the skywalk.
+    portals.push(createLandmarkDoorPortal('observatory', 'Grand Canyon Skywalk Visitor Centre', 382, getGrandCanyonHeightAt(382, 45), 45, 8114, Math.PI / 2));
   } else if (destinationId === 'rio') {
     group.add(createRioLandmarks(textures));
     activeParks = [{ x: -160, z: 100, w: 200, d: 180 }];
@@ -3657,6 +3819,14 @@ export function buildHeroCity(
     );
   } else if (destinationId === 'great-wall') {
     group.add(createGreatWallTerrainAndLandmarks(textures));
+    // The first western beacon tower (i = 3) shares the wall's sampled ridge height
+    // and tangent, so its entrance stays attached to the same winding mountain path.
+    const towerX = -711;
+    const towerZ = Math.sin(towerX * 0.0028) * 185 + Math.cos(towerX * 0.0065) * 65;
+    const nextX = towerX + 23;
+    const nextZ = Math.sin(nextX * 0.0028) * 185 + Math.cos(nextX * 0.0065) * 65;
+    const towerYaw = -Math.atan2(nextZ - towerZ, nextX - towerX);
+    portals.push(createLandmarkDoorPortal('museum', 'Great Wall Beacon Watchtower', towerX, getGreatWallHeightAt(towerX, towerZ), towerZ, 8671, towerYaw));
   } else if (destinationId === 'sydney') {
     group.add(createSydneyLandmarks(textures));
     activeParks = [{ x: 255, z: 345, w: 220, d: 210 }];
@@ -4024,11 +4194,20 @@ export function buildHeroCity(
 
   activeBuildingCollector = null;
   activeObstacleCollector = null;
+  activeUrbanWorldOrigin = null;
 
   livingCity = createLivingCity(destinationId, finalRoads, activeParks, {
     obstacles: cityObstacles,
     parkingSpots: cityParkingSpots,
     beachZones: cityBeachZones,
+    buildingEntrances: portals
+      .map((portal) => ({
+        x: portal.position.x,
+        y: portal.position.y,
+        z: portal.position.z,
+        label: portal.label,
+        kind: portal.id,
+      })),
   });
   if (destinationId === 'giza') {
     livingCity.group.position.y = getGizaDesertHeightAt(245, 0);
@@ -4068,11 +4247,13 @@ export function buildHeroCity(
     if (londonEyeWheel) {
       londonEyeWheel.rotation.z = elapsed * 0.08;
     }
+    themeParkInstance?.update(elapsed, dt);
     livingCity?.update(elapsed, dt, playerLocalPos, crowdDriven);
   };
 
   const dispose = () => {
     livingCity?.dispose();
+    themeParkInstance?.dispose();
     group.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (mesh.isMesh) {

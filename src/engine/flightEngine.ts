@@ -24,6 +24,7 @@ import type {
   PlanetId,
   ProceduralPlanetSpec,
   ShaderEnhancementConfig,
+  SandboxSpawnPreset,
   VrPerformanceConfig,
 } from '../types';
 import {
@@ -32,6 +33,7 @@ import {
   type ResolvedWeather,
 } from './atmosphere';
 import { FlightAudioEngine } from './audio';
+import { applyWorldQualityPass } from './qualityOverhaul';
 import { BuildingDestructionSystem } from './buildingDestruction';
 import {
   createCosmicSystem,
@@ -44,6 +46,7 @@ import {
 import { buildHeroCity, type HeroCityHandle } from './heroCities';
 import type { GrabbableEntitySpec } from './godModeEffects';
 import { GodModePhysicsSystem, type GodModeWorldBridge } from './godModePhysics';
+import { clampMovementVector, getSpaceTravelSpeed } from './planetaryNavigation';
 import {
   createInfiniteWorld,
   getInfiniteBiomeName,
@@ -164,8 +167,8 @@ const PROFILE_SETTINGS: Record<
   PerformanceProfile,
   { foveation: number; pixelRatioCap: number; cloudCount: number }
 > = {
-  // Keep the standalone headset's render target conservative; foveation is already enabled at runtime.
-  'quest3-90hz': { foveation: 1.0, pixelRatioCap: 1.0, cloudCount: 48 },
+  // Headsets use XR framebuffer scale + foveation; this cap is for the desktop renderer.
+  'quest3-90hz': { foveation: 0.72, pixelRatioCap: 1.5, cloudCount: 48 },
   balanced: { foveation: 0.55, pixelRatioCap: 1.35, cloudCount: 80 },
   ultra: { foveation: 0.2, pixelRatioCap: 1.65, cloudCount: 120 },
 };
@@ -193,6 +196,8 @@ export class TerraFlightEngine {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
+  private comfortVignetteMesh: THREE.Mesh;
+  private comfortVignetteMaterial: THREE.ShaderMaterial;
   private flightRig: THREE.Group;
   private atmosphere: AtmosphereSystem;
   private urbanUniforms: UrbanShaderUniforms;
@@ -389,6 +394,10 @@ export class TerraFlightEngine {
   private paused = false;
   private contextLost = false;
   private cameraShake = 0;
+  // Motion history for acceleration-aware VR comfort; kept as reusable vectors to avoid frame allocations.
+  private readonly _comfortPreviousVelocity = new THREE.Vector3();
+  private readonly _comfortPreviousForward = new THREE.Vector3(0, 0, -1);
+  private comfortVignetteOpacity = 0;
   private walkVerticalVel = 0;
   private walkGrounded = true;
   private footstepAccum = 0;
@@ -437,6 +446,38 @@ export class TerraFlightEngine {
     this.flightRig = new THREE.Group();
     this.flightRig.name = 'FlightRig';
     this.flightRig.add(this.camera);
+    this.comfortVignetteMaterial = new THREE.ShaderMaterial({
+      uniforms: { uOpacity: { value: 0 } },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec2 vUv;
+        uniform float uOpacity;
+        void main() {
+          vec2 p = (vUv - 0.5) * 2.0;
+          float edge = smoothstep(0.48, 1.16, length(p));
+          gl_FragColor = vec4(0.0, 0.0, 0.0, edge * uOpacity);
+        }
+      `,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    this.comfortVignetteMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.48, 0.98),
+      this.comfortVignetteMaterial
+    );
+    this.comfortVignetteMesh.name = 'VRMotionComfortVignette';
+    this.comfortVignetteMesh.position.set(0, 0, -0.72);
+    this.comfortVignetteMesh.renderOrder = 1000;
+    this.comfortVignetteMesh.frustumCulled = false;
+    this.camera.add(this.comfortVignetteMesh);
     this.scene.add(this.flightRig);
 
     this.renderer = new THREE.WebGLRenderer({
@@ -493,6 +534,7 @@ export class TerraFlightEngine {
     // 1. Minecraft-Style Infinite Procedural Chunk World
     this.infiniteWorld = createInfiniteWorld(this.urbanUniforms, this.textures);
     this.scene.add(this.infiniteWorld.group);
+    applyWorldQualityPass(this.infiniteWorld.group, { maxAnisotropy: this.renderer.capabilities.getMaxAnisotropy(), castShadows: false, seed: 0x54455252 });
 
     // 2. Hero Landmark Hub Root (mounted continuously at destination.worldOrigin!)
     this.heroRoot = new THREE.Group();
@@ -578,6 +620,10 @@ export class TerraFlightEngine {
         ),
       hitTestVoxelizedBuilding: (x: number, y: number, z: number, radius: number) =>
         this.buildingDestruction.hitTestVoxelizedCell(x, y, z, radius),
+      damageTerrainAt: (x: number, z: number, radius: number, depth: number, seed?: number) =>
+        this.infiniteWorld.damageTerrainAt(x, z, radius, depth, seed),
+      damagePlanetAt: (x: number, y: number, z: number, impactRadius: number, seed?: number) =>
+        this.cosmos.damagePlanetAt(x, y, z, impactRadius, seed),
       triggerCityPanic: (worldX: number, worldZ: number, radius: number) => {
         if (this.heroCity && this.loadedHubOrigin) {
           this.heroCity.triggerPanic(
@@ -621,6 +667,8 @@ export class TerraFlightEngine {
     this.interiorRoot.name = 'WalkableInteriorRoot';
     this.interiorRoot.visible = false;
     this.scene.add(this.interiorRoot);
+    // Interior meshes participate in the same structural damage system as their parent buildings.
+    this.buildingDestruction.setDestructibleRoots([this.heroRoot, this.infiniteWorld.group, this.interiorRoot]);
 
     this.ringsGroup = new THREE.Group();
     this.ringsGroup.name = 'SkylineRingsGroup';
@@ -654,6 +702,7 @@ export class TerraFlightEngine {
       onRebuildWorld: () => {
         this.rebuildWorld();
       },
+      onSpawnPreset: (preset) => this.spawnGodModePreset(preset),
       onFlyToDoor: (type) => this.flyToBuildingDoor(type),
       onExitInterior: () => this.exitInterior(),
       onSelectFloor: (fl) => this.teleportToFloor(fl),
@@ -811,13 +860,13 @@ export class TerraFlightEngine {
     const heldTxt =
       godStats.grabbedLeftLabel || godStats.grabbedRightLabel
         ? `HELD: ${godStats.grabbedLeftLabel ?? godStats.grabbedRightLabel}`
-        : `GRIP: GRAB · TRIG: POWER · ${this.vrConfig.playerScale.toFixed(1)}x`;
+        : `GRIP: GRAB · TRIG: POWER · F1-F6 SPAWN`;
     ctx.fillText(
       isGod
         ? heldTxt
         : this.nearNpcInfo && !this.activeDialogueSession
           ? `A-BTN: TALK TO ${this.nearNpcInfo.name.split(' ')[0].toUpperCase()}`
-          : `HDG ${Math.round(hdg)}° · SIZE ${this.vrConfig.playerScale.toFixed(1)}x`,
+          : `HDG ${Math.round(hdg)}° · SIZE ${this.vrConfig.playerScale.toFixed(1)}x · [ ] SCALE`,
       20,
       110,
       360
@@ -881,6 +930,7 @@ export class TerraFlightEngine {
 
     this.unmountHeroHub();
     this.heroCity = buildHeroCity(dest.id, this.urbanUniforms, this.textures);
+    applyWorldQualityPass(this.heroCity.group, { maxAnisotropy: this.renderer.capabilities.getMaxAnisotropy(), castShadows: false, seed: dest.id.length * 7919 });
     this.loadedHubId = dest.id;
     this.loadedHubOrigin = [dest.worldOrigin[0], dest.worldOrigin[1]];
     this.heroRoot.position.set(dest.worldOrigin[0], 0, dest.worldOrigin[1]);
@@ -1091,6 +1141,7 @@ export class TerraFlightEngine {
     };
 
     const handle = createInteriorScene(type, this.textures, seed, label, geoContext);
+    applyWorldQualityPass(handle.group, { maxAnisotropy: this.renderer.capabilities.getMaxAnisotropy(), castShadows: !this.isSoftwareGl, seed });
     this.activeInteriorHandle = handle;
     this.activeInterior = type;
     this.activeBuildingLabel = nextLabel;
@@ -1910,9 +1961,7 @@ export class TerraFlightEngine {
       }
     }
 
-    if (this.xrSession) {
-      this.flightRig.scale.setScalar(this.vrConfig.playerScale);
-    }
+    this.flightRig.scale.setScalar(THREE.MathUtils.clamp(this.vrConfig.playerScale, 0.15, 35));
     this.vrMenu.markDirty();
   }
 
@@ -2126,12 +2175,63 @@ export class TerraFlightEngine {
     this.updateResolutionUniform();
   };
 
+  private spawnGodModeEntity(
+    kind: 'pedestrian' | 'tree' | 'car' | 'boulder' | 'aircraft' | 'helicopter' | 'planet',
+    lateralOffset = 0
+  ): void {
+    if (this.gameMode !== 'god-mode') return;
+    this.camera.getWorldDirection(this._forward);
+    this._right.crossVectors(this._forward, this._up).normalize();
+    const isPlanet = kind === 'planet';
+    const distance = isPlanet ? 108 : 24;
+    const x = this.flightRig.position.x + this._forward.x * distance + this._right.x * lateralOffset;
+    const y = isPlanet
+      ? this.flightRig.position.y + this._forward.y * distance
+      : this.getOutdoorGroundHeight(x, this.flightRig.position.z + this._forward.z * distance + this._right.z * lateralOffset);
+    const z = this.flightRig.position.z + this._forward.z * distance + this._right.z * lateralOffset;
+    const ground = isPlanet ? y : y;
+    const specs: Record<typeof kind, GrabbableEntitySpec> = {
+      pedestrian: { kind: 'pedestrian', label: 'Spawned Human', x, y: ground + 1.05, z, yaw: this.yaw, scaleX: 0.38, scaleY: 1.75, scaleZ: 0.38, colorHex: '#527c9b', accentHex: '#d7b49a', skinHex: '#d7b49a', pantsHex: '#263b52', hairHex: '#493a32', mass: 72, organic: true },
+      tree: { kind: 'tree', label: 'Spawned Tree', x, y: ground + 3.8, z, yaw: this.yaw, scaleX: 1.6, scaleY: 7.6, scaleZ: 1.6, colorHex: '#477b43', accentHex: '#6b5038', mass: 220, organic: true },
+      car: { kind: 'car', label: 'Spawned Car', x, y: ground + 0.8, z, yaw: this.yaw, scaleX: 2.1, scaleY: 1.55, scaleZ: 4.4, colorHex: '#477da8', accentHex: '#d8e2ea', mass: 1380, organic: false },
+      boulder: { kind: 'boulder', label: 'Spawned Meteorite', x, y: ground + 2.1, z, yaw: this.yaw, scaleX: 4.2, scaleY: 3.7, scaleZ: 4.0, colorHex: '#625b55', accentHex: '#b16a45', mass: 920, organic: true },
+      aircraft: { kind: 'aircraft', label: 'Spawned Aircraft', subKind: 'plane', x, y: ground + 5.2, z, yaw: this.yaw, scaleX: 1, scaleY: 1, scaleZ: 1, colorHex: '#d9e2eb', accentHex: '#64748b', mass: 4200, organic: false },
+      helicopter: { kind: 'aircraft', label: 'Spawned Helicopter', subKind: 'helicopter', x, y: ground + 5.2, z, yaw: this.yaw, scaleX: 1, scaleY: 1, scaleZ: 1, colorHex: '#647f91', accentHex: '#cbd5e1', mass: 3600, organic: false },
+      planet: { kind: 'planet', label: 'Spawned Planet', subKind: 'terrestrial', x, y, z, yaw: this.yaw, scaleX: 92, scaleY: 92, scaleZ: 92, colorHex: '#7d9a8c', accentHex: '#b5d4df', mass: 100000000, organic: false },
+    };
+    this.godPhysics.spawnBodyFromSpec(specs[kind]);
+  }
+
+  private spawnGodModePreset(preset: SandboxSpawnPreset): void {
+    if (this.gameMode !== 'god-mode') this.setGameMode('god-mode');
+    if (preset === 'human') this.spawnGodModeEntity('pedestrian');
+    else if (preset === 'tree') this.spawnGodModeEntity('tree');
+    else if (preset === 'car') this.spawnGodModeEntity('car');
+    else if (preset === 'helicopter') this.spawnGodModeEntity('helicopter');
+    else if (preset === 'meteor') this.spawnGodModeEntity('boulder');
+    else if (preset === 'planet') this.spawnGodModeEntity('planet');
+  }
+
   private handleKeyDown = (e: KeyboardEvent): void => {
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
     const code = e.code;
     this.keys.add(code);
+
+    // Scale is a deliberate navigation control, never a side effect of climbing.
+    // ] doubles scale; [ halves it. This is independent of flight direction and altitude.
+    if (code === 'BracketRight' || code === 'BracketLeft') {
+      e.preventDefault();
+      const factor = code === 'BracketRight' ? 2 : 0.5;
+      const nextConfig = {
+        ...this.vrConfig,
+        playerScale: THREE.MathUtils.clamp(this.vrConfig.playerScale * factor, 0.15, 35),
+      };
+      this.updateVrConfig(nextConfig);
+      this.callbacks.onSyncConfigs?.({ vrConfig: nextConfig });
+      return;
+    }
 
     if (code === 'KeyK' && !e.ctrlKey && !e.metaKey && !e.altKey) {
       this.togglePaused();
@@ -2153,6 +2253,19 @@ export class TerraFlightEngine {
     if (this.gameMode === 'god-mode') {
       if (code === 'KeyR') {
         this.rebuildWorld();
+        return;
+      }
+      if (code === 'F1') { this.spawnGodModeEntity('pedestrian'); return; }
+      if (code === 'F2') { this.spawnGodModeEntity('tree'); return; }
+      if (code === 'F3') { this.spawnGodModeEntity('car'); return; }
+      if (code === 'F4') { this.spawnGodModeEntity('boulder'); return; }
+      if (code === 'F5') { this.spawnGodModeEntity('aircraft'); return; }
+      if (code === 'F7') { this.spawnGodModeEntity('planet'); return; }
+      if (code === 'F6') {
+        this.camera.getWorldDirection(this._forward);
+        const x = this.flightRig.position.x + this._forward.x * 70;
+        const z = this.flightRig.position.z + this._forward.z * 70;
+        this.godPhysics.spawnMeteorStrike(x, this.getOutdoorGroundHeight(x, z), z);
         return;
       }
       if (code === 'KeyT') {
@@ -2536,6 +2649,7 @@ export class TerraFlightEngine {
       this.camera.quaternion.setFromEuler(this._euler);
     }
 
+    clampMovementVector(this.targetVelocity, walkSpeed);
     this.velocity.x = THREE.MathUtils.damp(this.velocity.x, this.targetVelocity.x, 8.5, dt);
     this.velocity.z = THREE.MathUtils.damp(this.velocity.z, this.targetVelocity.z, 8.5, dt);
 
@@ -2584,9 +2698,7 @@ export class TerraFlightEngine {
     // secretly multiplying speed until every close approach becomes a fly-by.
     const baseSpeed = isWalking
       ? 5.4 * Math.sqrt(Math.max(0.2, this.vrConfig.playerScale))
-      : altitude > 1850
-        ? THREE.MathUtils.clamp(780 + altitude * 0.055, 850, 1850)
-        : THREE.MathUtils.clamp(32 + altitude * 0.56, 26, 680);
+      : getSpaceTravelSpeed(this.vrConfig.speedMultiplier, this.wheelBoost, 1);
 
     let bodyApproachFactor = 1;
     if (!isWalking && this.landedPlanet === 'earth') {
@@ -2704,6 +2816,8 @@ export class TerraFlightEngine {
           }
         }
       }
+
+      if (!isWalking && !brake) clampMovementVector(this.targetVelocity, effectiveSpeed * boost);
 
       const dampLambda = brake ? 7.5 : isWalking ? 8.5 : 3.8;
       this.velocity.x = THREE.MathUtils.damp(this.velocity.x, this.targetVelocity.x, dampLambda, dt);
@@ -2842,6 +2956,7 @@ export class TerraFlightEngine {
       }
     }
 
+    clampMovementVector(this.targetVelocity, effectiveSpeed * (isWalking ? 1 : 1.45));
     this.velocity.x = THREE.MathUtils.damp(this.velocity.x, this.targetVelocity.x, 4.2, dt);
     this.velocity.y = THREE.MathUtils.damp(this.velocity.y, this.targetVelocity.y, 4.2, dt);
     this.velocity.z = THREE.MathUtils.damp(this.velocity.z, this.targetVelocity.z, 4.2, dt);
@@ -3521,8 +3636,16 @@ export class TerraFlightEngine {
           }
 
           // 7. Dynamic World Events (Hot Air Balloons, Blimps, Airliners, Slewing Cranes, Fireworks & Flyby Crowd Reactions)
+          const landmarkHubWithoutConstruction =
+            this.loadedHubId === 'grand-canyon' ||
+            this.loadedHubId === 'swiss-alps' ||
+            this.loadedHubId === 'rio' ||
+            this.loadedHubId === 'giza' ||
+            this.loadedHubId === 'great-wall';
           const inUrbanZone =
-            inHeroCore || currentBiomeKind === 'megacity' || currentBiomeKind === 'suburbs';
+            (!landmarkHubWithoutConstruction && inHeroCore) ||
+            currentBiomeKind === 'megacity' ||
+            currentBiomeKind === 'suburbs';
           this.worldEventsUpdateAccumulator += simDt;
           let worldReaction: ReturnType<WorldEventsHandle['update']> = null;
           if (this.worldEventsUpdateAccumulator >= 1 / 20) {
@@ -3540,8 +3663,10 @@ export class TerraFlightEngine {
             inUrbanZone,
             (x, z) => {
               const biome = sampleInfiniteBiome(x, z);
+              // Natural landmark hubs do not become construction sites just because
+              // their broad hero-region mask overlaps a nearby suburban biome.
+              if (landmarkHubWithoutConstruction) return false;
               // Tower cranes are construction-site props, never generic skyline decoration.
-              // Keep them out of canyons, deserts, forests, mountains, oceans and landmark terrain.
               return biome === 'suburbs' || biome === 'megacity';
             }
             );
@@ -3691,9 +3816,18 @@ export class TerraFlightEngine {
     if (this.adaptiveQualityAccumulator >= 1.5) {
       this.adaptiveQualityAccumulator = 0;
       const profile = PROFILE_SETTINGS[this.vrConfig.profile];
-      const minRatio = this.xrSession ? 0.75 : 0.7;
+      const isVrFrame = Boolean(this.xrSession);
+      const frameBudgetMs = isVrFrame ? 1000 / 72 : 1000 / 27;
+      const recoveryBudgetMs = isVrFrame ? 1000 / 84 : 1000 / 48;
+      const lowFrameRate =
+        (isVrFrame ? this.currentFps < 72 : this.currentFps < 27) ||
+        (this.frameTimeP95Ms > 0 && this.frameTimeP95Ms > frameBudgetMs);
+      const recoveryFrameRate =
+        (isVrFrame ? this.currentFps > 84 : this.currentFps > 48) &&
+        (this.frameTimeP95Ms <= 0 || this.frameTimeP95Ms < recoveryBudgetMs);
+      const minRatio = isVrFrame ? 0.75 : 0.7;
       const currentRatio = this.renderer.getPixelRatio();
-      if (this.currentFps < 27) {
+      if (lowFrameRate) {
         if (currentRatio > minRatio + 0.02) {
           this.renderer.setPixelRatio(Math.max(minRatio, currentRatio * 0.84));
           this.updateResolutionUniform();
@@ -3703,9 +3837,9 @@ export class TerraFlightEngine {
           this.adaptiveShadowsDisabled = true;
         }
         if (this.xrSession && typeof this.renderer.xr.setFoveation === 'function') {
-          this.renderer.xr.setFoveation(1.0);
+          this.renderer.xr.setFoveation(this.currentFps < 60 ? 1.0 : 0.9);
         }
-      } else if (this.currentFps > 48) {
+      } else if (recoveryFrameRate) {
         if (currentRatio < profile.pixelRatioCap - 0.02 && !this.xrSession) {
           this.renderer.setPixelRatio(Math.min(profile.pixelRatioCap, currentRatio + 0.08));
           this.updateResolutionUniform();
@@ -3714,8 +3848,49 @@ export class TerraFlightEngine {
           this.renderer.shadowMap.enabled = true;
           this.adaptiveShadowsDisabled = false;
         }
+        if (this.xrSession && typeof this.renderer.xr.setFoveation === 'function') {
+          this.renderer.xr.setFoveation(profile.foveation);
+        }
       }
     }
+
+    if (this.xrSession && this.vrConfig.comfortVignette) {
+      const safeDt = Math.max(1 / 120, Math.min(dt, 0.05));
+      const speed = this.velocity.length();
+      const acceleration = this.velocity.distanceTo(this._comfortPreviousVelocity) / safeDt;
+      this.camera.getWorldDirection(this._forward);
+      const turnDelta = 1 - THREE.MathUtils.clamp(
+        this._comfortPreviousForward.dot(this._forward),
+        -1,
+        1
+      );
+      const speedStress = THREE.MathUtils.clamp((speed - 1.4) / 24, 0, 1);
+      const accelerationStress = THREE.MathUtils.clamp((acceleration - 2.0) / 30, 0, 1);
+      const turnStress = THREE.MathUtils.clamp(turnDelta / 0.16, 0, 1);
+      const targetComfort = Math.max(
+        speedStress * 0.34,
+        accelerationStress * 0.25,
+        turnStress * 0.2
+      );
+      this.comfortVignetteOpacity = THREE.MathUtils.damp(
+        this.comfortVignetteOpacity,
+        targetComfort,
+        8.5,
+        safeDt
+      );
+      this._comfortPreviousVelocity.copy(this.velocity);
+      this._comfortPreviousForward.copy(this._forward);
+    } else {
+      this.comfortVignetteOpacity = THREE.MathUtils.damp(
+        this.comfortVignetteOpacity,
+        0,
+        10,
+        Math.max(0, dt)
+      );
+      this._comfortPreviousVelocity.copy(this.velocity);
+      this.camera.getWorldDirection(this._comfortPreviousForward);
+    }
+    this.comfortVignetteMaterial.uniforms.uOpacity.value = this.comfortVignetteOpacity;
 
     this.telemetryAccum += dt;
     if (this.telemetryAccum >= 0.14) {
