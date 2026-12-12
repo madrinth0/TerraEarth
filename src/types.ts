@@ -100,7 +100,19 @@ export type ProceduralPlanetBiome =
   | 'methane-lakes'
   | 'super-terrestrial'
   | 'metallic-crust'
-  | 'aurora-ice';
+  | 'aurora-ice'
+  | 'storm-world'
+  | 'iron-dunes'
+  | 'glass-desert'
+  | 'spore-canopy'
+  | 'archipelago'
+  | 'twilight-ocean'
+  | 'salt-ice'
+  | 'obsidian'
+  | 'cloud-giant'
+  | 'ember-steppe'
+  | 'prism-reef'
+  | 'fossil-basin';
 
 export interface ProceduralPlanetSpec {
   id: string;
