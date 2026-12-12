@@ -11,7 +11,7 @@ import {
   createStrutBetween,
   evaluateBridgeElevation,
 } from './architecture';
-import { getGizaDesertHeightAt, getGrandCanyonHeightAt, getGreatWallHeightAt } from './infiniteWorld';
+import { getGizaDesertHeightAt, getGrandCanyonHeightAt, getGreatWallHeightAt, sampleInfiniteGroundHeight } from './infiniteWorld';
 import type { StreetPortal } from './interiors';
 import {
   clipRoadSpecsOutsideParks,
@@ -518,11 +518,12 @@ function addOutskirtFarmAndHay(
   textures: ProceduralTextureBundle,
   x: number,
   z: number,
-  seed: number
+  seed: number,
+  baseY = 0
 ): void {
   const rand = mulberry32(seed);
   const g = new THREE.Group();
-  g.position.set(x, 0, z);
+  g.position.set(x, baseY, z);
 
   // Packed dirt farmyard + grass field border
   const dirtPad = new THREE.Mesh(
@@ -2125,6 +2126,82 @@ function buildGizaPlateau(
  * - River Waterfront Seawalls + seamless stitching into Infinite Procedural Chunks outside!
  * - Alleyways, Dirt Marks, Dumpsters, Streetlamps & Urban Litter
  */
+function createCityTerrainFoundation(
+  worldOrigin: [number, number],
+  radius = 1200
+): THREE.BufferGeometry {
+  const rings = 24;
+  const segments = 96;
+  const positions: number[] = [0, sampleInfiniteGroundHeight(worldOrigin[0], worldOrigin[1]) - 0.035, 0];
+  const uvs: number[] = [0.5, 0.5];
+  const indices: number[] = [];
+  const ringStarts = new Array<number>(rings + 1).fill(0);
+
+  for (let ring = 1; ring <= rings; ring++) {
+    const ringRadius = (radius * ring) / rings;
+    ringStarts[ring] = positions.length / 3;
+    for (let segment = 0; segment < segments; segment++) {
+      const angle = (segment / segments) * Math.PI * 2;
+      const x = Math.cos(angle) * ringRadius;
+      const z = Math.sin(angle) * ringRadius;
+      const y = sampleInfiniteGroundHeight(worldOrigin[0] + x, worldOrigin[1] + z) - 0.035;
+      positions.push(x, y, z);
+      uvs.push((x / radius + 1) * 0.5, (z / radius + 1) * 0.5);
+    }
+  }
+
+  // A radial heightfield keeps the authored district on the exact same world-space
+  // elevation function as the streamed terrain instead of sitting on a square slab.
+  for (let segment = 0; segment < segments; segment++) {
+    const next = (segment + 1) % segments;
+    indices.push(0, ringStarts[1] + next, ringStarts[1] + segment);
+  }
+  for (let ring = 1; ring < rings; ring++) {
+    const innerStart = ringStarts[ring];
+    const outerStart = ringStarts[ring + 1];
+    for (let segment = 0; segment < segments; segment++) {
+      const next = (segment + 1) % segments;
+      const a = innerStart + segment;
+      const b = innerStart + next;
+      const c = outerStart + segment;
+      const d = outerStart + next;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+
+  // A short perimeter skirt overlaps the neighbouring streamed terrain's edge skirt
+  // and hides tiny LOD interpolation differences without extending the city footprint.
+  const outerStart = ringStarts[rings];
+  const skirtStart = positions.length / 3;
+  for (let segment = 0; segment < segments; segment++) {
+    const top = outerStart + segment;
+    const offset = top * 3;
+    const x = positions[offset];
+    const y = positions[offset + 1];
+    const z = positions[offset + 2];
+    positions.push(x, y - 22, z);
+    uvs.push((x / radius + 1) * 0.5, (z / radius + 1) * 0.5);
+  }
+  for (let segment = 0; segment < segments; segment++) {
+    const next = (segment + 1) % segments;
+    const topA = outerStart + segment;
+    const topB = outerStart + next;
+    const bottomA = skirtStart + segment;
+    const bottomB = skirtStart + next;
+    indices.push(topA, topB, bottomA, topB, bottomB, bottomA);
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  geometry.name = 'SharedWorldCityTerrainFoundation';
+  return geometry;
+}
+
 function populateExpandedUrbanDistrict(
   parent: THREE.Group,
   uniforms: UrbanShaderUniforms,
@@ -2179,8 +2256,11 @@ function populateExpandedUrbanDistrict(
     }
     addWaterfrontSeawalls(parent, textures, ch);
   } else {
-    const island = new THREE.Mesh(new THREE.BoxGeometry(2720, 7, 2720, 24, 1, 24), landMat);
-    island.position.y = -3.52;
+    const foundationGeometry = activeUrbanWorldOrigin
+      ? createCityTerrainFoundation(activeUrbanWorldOrigin, 1200)
+      : new THREE.BoxGeometry(2720, 7, 2720, 24, 1, 24);
+    const island = new THREE.Mesh(foundationGeometry, landMat);
+    if (!activeUrbanWorldOrigin) island.position.y = -3.52;
     island.receiveShadow = true;
     parent.add(island);
   }
@@ -2204,7 +2284,10 @@ function populateExpandedUrbanDistrict(
 
   // Rural Outskirt Farm with Barn, Dirt Yard & Golden Hay Bales!
   if (config.farmPos) {
-    addOutskirtFarmAndHay(parent, textures, config.farmPos.x, config.farmPos.z, config.seed + 444);
+    const farmY = activeUrbanWorldOrigin
+      ? sampleInfiniteGroundHeight(activeUrbanWorldOrigin[0] + config.farmPos.x, activeUrbanWorldOrigin[1] + config.farmPos.z)
+      : 0;
+    addOutskirtFarmAndHay(parent, textures, config.farmPos.x, config.farmPos.z, config.seed + 444, farmY);
   }
 
   // --- IMPERFECT Real-Life Architectural Archetypes (NEVER perfect sterile geometric cubes!) ---
@@ -2314,6 +2397,9 @@ function populateExpandedUrbanDistrict(
     // chunks, so the district's outer blocks thin and step down into the suburbs.
     if (region && rand() > regionalBuildingDensity) continue;
     const regionalHeightScale = 0.52 + regionalBuildingDensity * 0.48;
+    const groundY = activeUrbanWorldOrigin
+      ? sampleInfiniteGroundHeight(activeUrbanWorldOrigin[0] + x, activeUrbanWorldOrigin[1] + z)
+      : 0;
 
     let blocked = false;
     for (const c of config.clearCenters) {
@@ -2370,13 +2456,13 @@ function populateExpandedUrbanDistrict(
       const wh = (9 + rand() * 7) * regionalHeightScale;
       if (footprintBlocked(x, z, ww, wd)) continue;
       acceptedBuildingFootprints.push({ x, z, halfW: ww * 0.5, halfD: wd * 0.5 });
-      dummy.position.set(x, 0, z);
+      dummy.position.set(x, groundY, z);
       dummy.rotation.set(0, rotY, 0);
       dummy.scale.set(ww, wh, wd);
       dummy.updateMatrix();
       warehouseInst.setMatrixAt(wPlaced++, dummy.matrix);
       activeBuildingCollector?.push({ x, z, width: ww, depth: wd, height: wh, rotation: rotY, kind: 'warehouse' });
-      facadeSpecs.push({ x, z, width: ww, depth: wd, y: 1.4, height: wh, rotation: rotY, floorStep: 3.8, seed: config.seed + wPlaced * 17, kind: 'warehouse' });
+      facadeSpecs.push({ x, z, width: ww, depth: wd, y: groundY + 1.4, height: wh, rotation: rotY, floorStep: 3.8, seed: config.seed + wPlaced * 17, kind: 'warehouse' });
       continue;
     }
 
@@ -2386,13 +2472,13 @@ function populateExpandedUrbanDistrict(
       const bh = (14 + rand() * 20) * regionalHeightScale;
       if (footprintBlocked(x, z, bw, bd)) continue;
       acceptedBuildingFootprints.push({ x, z, halfW: bw * 0.5, halfD: bd * 0.5 });
-      dummy.position.set(x, 0, z);
+      dummy.position.set(x, groundY, z);
       dummy.rotation.set(0, rotY, 0);
       dummy.scale.set(bw, bh, bd);
       dummy.updateMatrix();
       brickInst.setMatrixAt(bPlaced, dummy.matrix);
       if (!config.haussmannMode && townhouseRoofCount < brickMax) {
-        dummy.position.set(x, 1.2, z);
+        dummy.position.set(x, groundY + 1.2, z);
         dummy.rotation.set(0, rotY, 0);
         dummy.scale.set(bw, bh, bd);
         dummy.updateMatrix();
@@ -2401,7 +2487,7 @@ function populateExpandedUrbanDistrict(
       col.set('#b87058').offsetHSL((rand() - 0.5) * 0.05, 0, (rand() - 0.5) * 0.14);
       brickInst.setColorAt(bPlaced, col);
       activeBuildingCollector?.push({ x, z, width: bw, depth: bd, height: bh, rotation: rotY, kind: 'residential' });
-      facadeSpecs.push({ x, z, width: bw, depth: bd, y: 1.2, height: bh, rotation: rotY, floorStep: 3.2, seed: config.seed + bPlaced * 23, kind: 'residential' });
+      facadeSpecs.push({ x, z, width: bw, depth: bd, y: groundY + 1.2, height: bh, rotation: rotY, floorStep: 3.2, seed: config.seed + bPlaced * 23, kind: 'residential' });
 
       // Register enterable townhouses, cafés, shops & libraries directly on real city blocks!
       if (config.outPortals && config.outPortals.length < 36 && bPlaced % 4 === 0) {
@@ -2419,7 +2505,7 @@ function populateExpandedUrbanDistrict(
         const pool = names[archId] ?? ['City Building'];
         const label = `${pool[(config.seed + bPlaced) % pool.length]} #${100 + bPlaced * 7}`;
         config.outPortals.push(
-          createLandmarkDoorPortal(archId, label, doorX, 0, doorZ, config.seed * 100 + bPlaced, rotY)
+          createLandmarkDoorPortal(archId, label, doorX, groundY, doorZ, config.seed * 100 + bPlaced, rotY)
         );
       }
 
@@ -2443,7 +2529,7 @@ function populateExpandedUrbanDistrict(
     col.copy(baseTint).offsetHSL((rand() - 0.5) * 0.075, (rand() - 0.5) * 0.14, (rand() - 0.5) * 0.19);
 
     // 1. Grounded Foundation Podium
-    dummy.position.set(x, 0, z);
+    dummy.position.set(x, groundY, z);
     dummy.rotation.set(0, rotY, 0);
     dummy.scale.set(env.podiumW, env.podiumH, env.podiumD);
     dummy.updateMatrix();
@@ -2451,7 +2537,7 @@ function populateExpandedUrbanDistrict(
     podiumInst.setColorAt(tPlaced, col.clone().multiplyScalar(0.84));
 
     // 2. Main Structural Shaft
-    dummy.position.set(x, env.podiumH, z);
+    dummy.position.set(x, groundY + env.podiumH, z);
     dummy.scale.set(env.shaftW, env.shaftH, env.shaftD);
     dummy.updateMatrix();
     const shaftVariant = config.haussmannMode ? 3 : Math.floor(rand() * shaftVariants.length);
@@ -2463,7 +2549,7 @@ function populateExpandedUrbanDistrict(
     // 3. Zoning Setback Tier (or Haussmann Mansard)
     let roofY = env.podiumH + env.shaftH;
     if (env.setbackH > 0.5) {
-      dummy.position.set(x, roofY, z);
+      dummy.position.set(x, groundY + roofY, z);
       dummy.scale.set(env.setbackW, env.setbackH, env.setbackD);
       dummy.updateMatrix();
       setbackInst.setMatrixAt(sbPlaced, dummy.matrix);
@@ -2476,7 +2562,7 @@ function populateExpandedUrbanDistrict(
     }
 
     // 4. Core-Aligned Mechanical Penthouse / Chiller Housing
-    dummy.position.set(x, roofY, z);
+    dummy.position.set(x, groundY + roofY, z);
     dummy.scale.set(env.mechW, env.mechH, env.mechD);
     dummy.updateMatrix();
     mechInst.setMatrixAt(tPlaced, dummy.matrix);
@@ -2489,7 +2575,7 @@ function populateExpandedUrbanDistrict(
       rotation: rotY,
       kind: roofY > 42 ? 'tower' : 'commercial',
     });
-    facadeSpecs.push({ x, z, width: env.shaftW, depth: env.shaftD, y: env.podiumH + 1.4, height: env.shaftH, rotation: rotY, floorStep: 4.2, seed: config.seed + tPlaced * 31, kind: 'tower' });
+    facadeSpecs.push({ x, z, width: env.shaftW, depth: env.shaftD, y: groundY + env.podiumH + 1.4, height: env.shaftH, rotation: rotY, floorStep: 4.2, seed: config.seed + tPlaced * 31, kind: 'tower' });
 
     // Register enterable skyscraper lobbies, sky penthouses, offices, museums & cafés!
     if (config.outPortals && config.outPortals.length < 36 && tPlaced % 14 === 2) {
@@ -2507,7 +2593,7 @@ function populateExpandedUrbanDistrict(
         apartment: `${cityTag}Grand Residences #${tPlaced}`,
       };
       config.outPortals.push(
-        createLandmarkDoorPortal(archId, towerLabel[archId] ?? `${cityTag}Building #${tPlaced}`, doorX, 0, doorZ, config.seed * 100 + 500 + tPlaced, rotY)
+        createLandmarkDoorPortal(archId, towerLabel[archId] ?? `${cityTag}Building #${tPlaced}`, doorX, groundY, doorZ, config.seed * 100 + 500 + tPlaced, rotY)
       );
     }
 
