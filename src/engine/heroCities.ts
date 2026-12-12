@@ -128,10 +128,10 @@ function createCityOwnedTerrainGeometry(
   const size = INFINITE_WORLD_CHUNK_SIZE;
   const half = size * 0.5;
   const segmentsPerChunk = 14;
-  const minCx = Math.floor((worldOrigin[0] - HERO_CITY_CORE_RADIUS - half) / size);
-  const maxCx = Math.ceil((worldOrigin[0] + HERO_CITY_CORE_RADIUS + half) / size);
-  const minCz = Math.floor((worldOrigin[1] - HERO_CITY_CORE_RADIUS - half) / size);
-  const maxCz = Math.ceil((worldOrigin[1] + HERO_CITY_CORE_RADIUS + half) / size);
+  const minCx = Math.ceil((worldOrigin[0] - HERO_CITY_CORE_RADIUS - half) / size);
+  const maxCx = Math.floor((worldOrigin[0] + HERO_CITY_CORE_RADIUS + half) / size);
+  const minCz = Math.ceil((worldOrigin[1] - HERO_CITY_CORE_RADIUS - half) / size);
+  const maxCz = Math.floor((worldOrigin[1] + HERO_CITY_CORE_RADIUS + half) / size);
   const chunkCountX = maxCx - minCx + 1;
   const chunkCountZ = maxCz - minCz + 1;
   const ownedChunks = new Uint8Array(chunkCountX * chunkCountZ);
