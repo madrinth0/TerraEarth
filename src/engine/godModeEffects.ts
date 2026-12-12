@@ -2284,6 +2284,7 @@ export class GodModeEffectsSystem {
     // 3. Flush dirty decal pools
     if (this.bloodDecalDirty) {
       this.bloodDecalInst.instanceMatrix.needsUpdate = true;
+      if (this.bloodDecalInst.instanceColor) this.bloodDecalInst.instanceColor.needsUpdate = true;
       this.bloodDecalDirty = false;
     }
     if (this.scorchDecalDirty) {
