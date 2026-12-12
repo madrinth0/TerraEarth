@@ -524,6 +524,7 @@ export class GodModeEffectsSystem {
   private bloodDecalCursor = 0;
   private bloodDecalCount = 0;
   private bloodDecalDirty = false;
+  private readonly _bloodTint = new THREE.Color();
 
   private scorchDecalInst: THREE.InstancedMesh;
   private scorchDecalCursor = 0;
@@ -1660,13 +1661,13 @@ export class GodModeEffectsSystem {
     if (groundY !== undefined) {
       // Layered, irregular surface splashes make impacts read clearly at a distance
       // without adding unbounded meshes: every mark reuses the fixed instanced decal pool.
-      const decalCount = isMax ? 5 : 2;
+      const decalCount = isMax ? 7 : 3;
       for (let d = 0; d < decalCount; d++) {
-        const spread = (isMax ? 3.8 : 2.1) * Math.min(1.8, intensity);
+        const spread = (isMax ? 4.6 : 2.4) * Math.min(1.8, intensity);
         const ox = d === 0 ? 0 : (Math.random() - 0.5) * spread;
         const oz = d === 0 ? 0 : (Math.random() - 0.5) * spread;
-        const size = (0.85 + Math.random() * (isMax ? 2.0 : 1.0)) *
-          Math.min(1.9, intensity) * (isMax ? 1.2 : 0.82);
+        const size = (0.7 + Math.random() * (isMax ? 2.2 : 1.15)) *
+          Math.min(1.9, intensity) * (isMax ? 1.16 : 0.8);
         this.stampBloodDecal(x + ox, groundY, z + oz, size);
       }
     }
@@ -1696,8 +1697,13 @@ export class GodModeEffectsSystem {
       z + this._normal.z * 0.04
     );
     this._dummy.quaternion.copy(this._quat);
-    this._dummy.scale.set(radius, 1, radius * (0.82 + Math.random() * 0.36));
+    this._dummy.scale.set(radius * (0.72 + Math.random() * 0.56), 1, radius * (0.58 + Math.random() * 0.88));
     this._dummy.updateMatrix();
+    // Per-instance burgundy variation and uneven elliptical marks keep the pooled decals
+    // from reading as repeated stamps. The effect stays stylised rather than graphic.
+    const tintPalette = [0x641e1e, 0x7f1d1d, 0x991b1b, 0xb4232b];
+    this._bloodTint.setHex(tintPalette[Math.floor(Math.random() * tintPalette.length)]);
+    this.bloodDecalInst.setColorAt(idx, this._bloodTint);
     this.bloodDecalInst.setMatrixAt(idx, this._dummy.matrix);
     this.bloodDecalDirty = true;
   }
