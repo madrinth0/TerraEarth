@@ -62,7 +62,7 @@ import {
 
 import type { GrabbableEntitySpec } from './godModeEffects';
 import { createWorldDetailKit } from './worldDetail';
-import { CITY_TEMPLATE_RADIUS, createUrbanRegionSample, sampleUrbanRegion } from './worldRegions';
+import { createUrbanRegionSample, sampleUrbanRegion } from './worldRegions';
 import type {
   BuildingFootprintMeta,
   CrowdAgentView,
@@ -110,6 +110,17 @@ let activeUrbanWorldOrigin: [number, number] | null = null;
  * samples the shared world heightfield. The outer 100m eases into that heightfield
  * so the authored city no longer sits on a separate flat square island.
  */
+function sampleCityOwnedGroundHeight(
+  worldOrigin: [number, number],
+  localX: number,
+  localZ: number
+): number {
+  const distance = Math.hypot(localX, localZ);
+  const terrainBlend = THREE.MathUtils.smoothstep(distance, HERO_CITY_CORE_RADIUS - 100, HERO_CITY_CORE_RADIUS);
+  const sampledHeight = sampleInfiniteGroundHeight(worldOrigin[0] + localX, worldOrigin[1] + localZ);
+  return THREE.MathUtils.lerp(0, sampledHeight, terrainBlend);
+}
+
 function createCityOwnedTerrainGeometry(
   worldOrigin: [number, number],
   riverChannel?: { axis: 'x' | 'z'; center: number; halfWidth: number }
@@ -153,10 +164,7 @@ function createCityOwnedTerrainGeometry(
       const worldZ = (minCz + z / segmentsPerChunk) * size - half;
       const localX = worldX - worldOrigin[0];
       const localZ = worldZ - worldOrigin[1];
-      const distance = Math.hypot(localX, localZ);
-      const terrainBlend = THREE.MathUtils.smoothstep(distance, HERO_CITY_CORE_RADIUS - 100, HERO_CITY_CORE_RADIUS);
-      const sampledHeight = sampleInfiniteGroundHeight(worldX, worldZ);
-      positions.push(localX, THREE.MathUtils.lerp(0, sampledHeight, terrainBlend), localZ);
+      positions.push(localX, sampleCityOwnedGroundHeight(worldOrigin, localX, localZ), localZ);
       uvs.push(worldX / 24, worldZ / 24);
     }
   }
@@ -2281,7 +2289,7 @@ function populateExpandedUrbanDistrict(
   // Rural Outskirt Farm with Barn, Dirt Yard & Golden Hay Bales!
   if (config.farmPos) {
     const farmY = activeUrbanWorldOrigin
-      ? sampleInfiniteGroundHeight(activeUrbanWorldOrigin[0] + config.farmPos.x, activeUrbanWorldOrigin[1] + config.farmPos.z)
+      ? sampleCityOwnedGroundHeight(activeUrbanWorldOrigin, config.farmPos.x, config.farmPos.z)
       : 0;
     addOutskirtFarmAndHay(parent, textures, config.farmPos.x, config.farmPos.z, config.seed + 444, farmY);
   }
@@ -2394,7 +2402,7 @@ function populateExpandedUrbanDistrict(
     if (region && rand() > regionalBuildingDensity) continue;
     const regionalHeightScale = 0.52 + regionalBuildingDensity * 0.48;
     const groundY = activeUrbanWorldOrigin
-      ? sampleInfiniteGroundHeight(activeUrbanWorldOrigin[0] + x, activeUrbanWorldOrigin[1] + z)
+      ? sampleCityOwnedGroundHeight(activeUrbanWorldOrigin, x, z)
       : 0;
 
     let blocked = false;
