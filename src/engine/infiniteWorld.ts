@@ -3590,10 +3590,11 @@ export function createInfiniteWorld(
       const biome = sampleInfiniteBiome(rawX, rawZ);
 
       // Hide inside flat Hero City core (Hero City runs its own dense urban traffic!)
+      const trafficRegion = sampleUrbanRegion(rawX, rawZ, urbanRegionScratch);
       const inHeroFlatCore =
         !isNaturalHub &&
         activeHubOrigin !== null &&
-        (rawX - activeHubOrigin[0]) ** 2 + (rawZ - activeHubOrigin[1]) ** 2 < 1080 * 1080;
+        trafficRegion.coreDensity > 0.96;
 
       const latCenter = getGlobalCorridorOffset(c.pos, c.corridorIdx);
       const wx = c.axis === 'z' ? activeRoadLine + latCenter + laneOff : c.pos;
@@ -3618,7 +3619,10 @@ export function createInfiniteWorld(
       }
 
       // Surroundings Awareness: check ahead for water shoreline OR slower wild cars in same lane!
-      let targetSpeed = biome === 'mountains' || biome === 'canyon' ? c.maxSpeed * 0.68 : c.maxSpeed;
+      const terrainSpeed = biome === 'mountains' || biome === 'canyon' ? c.maxSpeed * 0.68 : c.maxSpeed;
+      // Ease highway traffic down as it enters denser urban districts; the active
+      // hero city handles its own local traffic inside the high-density core.
+      let targetSpeed = THREE.MathUtils.lerp(terrainSpeed, terrainSpeed * 0.58, trafficRegion.roadDensity);
       const lookAlong = c.pos + c.dir * 22;
       const lookLat = getGlobalCorridorOffset(lookAlong, c.corridorIdx);
       const lookX = c.axis === 'z' ? activeRoadLine + lookLat + laneOff : lookAlong;
