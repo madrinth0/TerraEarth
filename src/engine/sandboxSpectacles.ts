@@ -209,7 +209,6 @@ export class SandboxSpectaclesSystem {
   private readonly vaporConeMat: THREE.MeshBasicMaterial;
   private readonly streakInst: THREE.InstancedMesh;
   private readonly streakOffsets: Float32Array;
-  private wasSupersonic = false;
   private vaporConeAlpha = 0;
 
   // Pre-allocated zero-GC scratch helpers

@@ -15,6 +15,7 @@ export type HeroDestinationId =
   | 'great-wall'
   | 'sydney'
   | 'reykjavik'
+  | 'disneyland'
   | 'custom';
 
 export type DestinationId = HeroDestinationId | (string & {});
@@ -152,7 +153,10 @@ export type GodPowerMode =
   | 'lightning'
   | 'gravity-well'
   | 'shockwave'
-  | 'black-hole';
+  | 'black-hole'
+  | 'tornado'
+  | 'laser-beam'
+  | 'freeze-ray';
 export type GoreLevel = 'off' | 'arcade' | 'max';
 
 export interface GodModeConfig {
@@ -227,6 +231,14 @@ export interface ShaderEnhancementConfig {
   microDetailBlend: number; // 0..1
   windowGlow: number; // 0..1
   sharpenPhotogrammetry: number; // 0..1
+  skyPmremEnabled?: boolean;
+  contactAoEnabled?: boolean;
+  blobShadowsEnabled?: boolean;
+  worldGrimeEnabled?: boolean;
+  normalRoughnessEnabled?: boolean;
+  instanceVariationEnabled?: boolean;
+  horizonHazeEnabled?: boolean;
+  crispFacadesEnabled?: boolean;
 }
 
 export interface AtmosphereConfig {
@@ -238,6 +250,8 @@ export interface AtmosphereConfig {
   waterEnabled: boolean;
   hazeDensity: number; // 0..1
   scatteringIntensity: number; // 0..1 Rayleigh + Mie scattering strength
+  dynamicExposure?: boolean;
+  exposure?: number;
 }
 
 export interface VrPerformanceConfig {
@@ -379,6 +393,7 @@ export interface FlightTelemetry {
   contextLost?: boolean;
   gamepadConnected?: boolean;
   paused?: boolean;
+  loadingLabel?: string | null;
 }
 
 export interface FlightBookmark {

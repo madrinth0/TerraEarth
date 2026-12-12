@@ -44,6 +44,11 @@ export interface ProceduralTextureBundle {
   animalHide: THREE.CanvasTexture;
   bloodSplatter: THREE.CanvasTexture;
   scorchDecal: THREE.CanvasTexture;
+  fireballVolumetric: THREE.CanvasTexture;
+  sparkEmber: THREE.CanvasTexture;
+  smokeVolumetric: THREE.CanvasTexture;
+  shockwaveBlast: THREE.CanvasTexture;
+  accretionDisk: THREE.CanvasTexture;
   grassNormal: THREE.CanvasTexture;
   dirtNormal: THREE.CanvasTexture;
   hayNormal: THREE.CanvasTexture;
@@ -1300,6 +1305,90 @@ function applySurfaceMicrodetail(canvas: HTMLCanvasElement, seed: number, family
   }
 }
 
+function createEffectTexture(kind: 'fire' | 'spark' | 'smoke' | 'shockwave' | 'accretion'): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+  const c = size * 0.5;
+  if (kind === 'fire' || kind === 'spark') {
+    const radius = kind === 'fire' ? 126 : 116;
+    const gradient = ctx.createRadialGradient(c, c, 2, c, c, radius);
+    if (kind === 'fire') {
+      gradient.addColorStop(0, 'rgba(255,255,226,1)');
+      gradient.addColorStop(0.16, 'rgba(255,231,112,0.98)');
+      gradient.addColorStop(0.42, 'rgba(255,111,25,0.78)');
+      gradient.addColorStop(0.72, 'rgba(220,42,8,0.28)');
+      gradient.addColorStop(1, 'rgba(120,12,0,0)');
+    } else {
+      gradient.addColorStop(0, 'rgba(255,255,245,1)');
+      gradient.addColorStop(0.22, 'rgba(255,231,150,0.92)');
+      gradient.addColorStop(0.55, 'rgba(255,140,35,0.42)');
+      gradient.addColorStop(1, 'rgba(255,90,10,0)');
+    }
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, size, size);
+    if (kind === 'fire') {
+      for (let i = 0; i < 80; i++) {
+        const a = textureRandom() * Math.PI * 2;
+        const r = 18 + textureRandom() * 94;
+        ctx.strokeStyle = `rgba(255, ${120 + Math.floor(textureRandom() * 110)}, 40, ${0.08 + textureRandom() * 0.2})`;
+        ctx.lineWidth = 1 + textureRandom() * 3;
+        ctx.beginPath();
+        ctx.moveTo(c + Math.cos(a) * r, c + Math.sin(a) * r);
+        ctx.lineTo(c + Math.cos(a + 0.12) * (r + 20), c + Math.sin(a + 0.12) * (r + 20));
+        ctx.stroke();
+      }
+    }
+  } else if (kind === 'smoke') {
+    for (let i = 0; i < 24; i++) {
+      const x = c + (textureRandom() - 0.5) * 126;
+      const y = c + (textureRandom() - 0.5) * 126;
+      const r = 18 + textureRandom() * 42;
+      const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+      g.addColorStop(0, 'rgba(220,218,214,0.32)');
+      g.addColorStop(0.62, 'rgba(145,145,145,0.18)');
+      g.addColorStop(1, 'rgba(70,72,76,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (kind === 'shockwave') {
+    const g = ctx.createRadialGradient(c, c, 70, c, c, 126);
+    g.addColorStop(0, 'rgba(255,255,255,0)');
+    g.addColorStop(0.52, 'rgba(255,255,255,0)');
+    g.addColorStop(0.7, 'rgba(255,239,205,0.8)');
+    g.addColorStop(0.82, 'rgba(255,172,92,0.36)');
+    g.addColorStop(1, 'rgba(255,150,70,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+  } else {
+    ctx.save();
+    ctx.translate(c, c);
+    ctx.scale(1, 0.42);
+    const g = ctx.createRadialGradient(0, 0, 34, 0, 0, 126);
+    g.addColorStop(0, 'rgba(5,3,12,0)');
+    g.addColorStop(0.38, 'rgba(5,3,12,0)');
+    g.addColorStop(0.48, 'rgba(255,224,160,0.96)');
+    g.addColorStop(0.58, 'rgba(255,112,48,0.76)');
+    g.addColorStop(0.72, 'rgba(120,55,180,0.28)');
+    g.addColorStop(1, 'rgba(70,30,100,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(-128, -128, 256, 256);
+    ctx.restore();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.anisotropy = Math.min(4, 8);
+  texture.needsUpdate = true;
+  return texture;
+}
+
 export function createProceduralTextureBundle(
   maxAnisotropy: number
 ): ProceduralTextureBundle {
@@ -1391,7 +1480,7 @@ export function createProceduralTextureBundle(
   const animalHide = finalizeTexture(animalHideCanvas, 2, 2, maxAnisotropy);
   const animalHideNormal = createNormalTexture(animalHideCanvas, 2, 2, maxAnisotropy, 2.2);
   const bloodSplatter = finalizeTexture(withSeededRandom(2112, createBloodSplatterCanvas), 1, 1, maxAnisotropy, true);
-  const scorchDecal = finalizeTexture(withSeededRandom(2213, createScorchDecalCanvas), 1, 1, maxAnisotropy, true);
+  const scorchDecal = finalizeTexture(withSeededRandom(2213, createScorchDecalCanvas), 1, 1, maxAnisotropy, true);\n  const fireballVolumetric = createEffectTexture('fire');\n  const sparkEmber = createEffectTexture('spark');\n  const smokeVolumetric = createEffectTexture('smoke');\n  const shockwaveBlast = createEffectTexture('shockwave');\n  const accretionDisk = createEffectTexture('accretion');
 
   const normalPairs: Array<[THREE.Texture, THREE.Texture]> = [
     [grass, grassNormal], [dirt, dirtNormal], [hay, hayNormal], [brick, brickNormal],
@@ -1471,7 +1560,7 @@ export function createProceduralTextureBundle(
       corrugatedMetal.dispose();
       animalHide.dispose();
       bloodSplatter.dispose();
-      scorchDecal.dispose();
+      scorchDecal.dispose();\n      fireballVolumetric.dispose();\n      sparkEmber.dispose();\n      smokeVolumetric.dispose();\n      shockwaveBlast.dispose();\n      accretionDisk.dispose();
       grassNormal.dispose();
       dirtNormal.dispose();
       hayNormal.dispose();

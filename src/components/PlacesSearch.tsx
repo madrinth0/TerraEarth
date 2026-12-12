@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useMapsLibrary } from '@vis.gl/react-google-maps';
 import { MapPin, Search, X } from 'lucide-react';
 
 export interface SelectedWorldLocation {
@@ -56,7 +55,7 @@ export const PlacesSearch: React.FC<PlacesSearchProps> = ({
   onSelectLocation,
   onQuotaExceeded,
 }) => {
-  const placesLib = useMapsLibrary('places') as unknown as PlacesLibraryShape | null;
+  const placesLib = (window as Window & { google?: { maps?: { places?: PlacesLibraryShape } } }).google?.maps?.places ?? null;
   const sessionTokenRef = useRef<unknown | null>(null);
   const debounceRef = useRef<number | null>(null);
 
