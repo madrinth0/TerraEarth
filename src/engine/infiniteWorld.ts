@@ -306,13 +306,19 @@ export function getInfiniteBiomeName(biome: InfiniteBiomeKind): string {
 export function sampleInfiniteBiome(worldX: number, worldZ: number): InfiniteBiomeKind {
   if (Math.hypot(worldX - CANYON_ORIGIN[0], worldZ - CANYON_ORIGIN[1]) < 2350) return 'canyon';
   if (Math.hypot(worldX - GIZA_ORIGIN[0], worldZ - GIZA_ORIGIN[1]) < 2150) return 'desert';
-  if (Math.hypot(worldX - DUBAI_ORIGIN[0], worldZ - DUBAI_ORIGIN[1]) < 2100) return 'desert';
-  if (Math.hypot(worldX - RIO_ORIGIN[0], worldZ - RIO_ORIGIN[1]) < 2200) return 'rainforest';
+
+  const urbanRegion = sampleUrbanRegion(worldX, worldZ, urbanRegionScratch);
+  const dDubai = Math.hypot(worldX - DUBAI_ORIGIN[0], worldZ - DUBAI_ORIGIN[1]);
+  if (dDubai < 2100 && urbanRegion.urbanDensity <= 0.075) return 'desert';
+  const dRio = Math.hypot(worldX - RIO_ORIGIN[0], worldZ - RIO_ORIGIN[1]);
+  if (dRio < 2200 && urbanRegion.urbanDensity <= 0.075) return 'rainforest';
+
   const dAlps = Math.hypot(worldX - ALPS_ORIGIN[0], worldZ - ALPS_ORIGIN[1]);
   if (dAlps < 1950) return 'mountains';
   if (dAlps < 2550) return 'alpine-meadow';
   if (Math.hypot(worldX - WALL_ORIGIN[0], worldZ - WALL_ORIGIN[1]) < 2200) return 'mountains';
-  if (Math.hypot(worldX - REYKJAVIK_ORIGIN[0], worldZ - REYKJAVIK_ORIGIN[1]) < 2250) {
+  const dReykjavik = Math.hypot(worldX - REYKJAVIK_ORIGIN[0], worldZ - REYKJAVIK_ORIGIN[1]);
+  if (dReykjavik < 2250 && urbanRegion.urbanDensity <= 0.075) {
     return worldX > REYKJAVIK_ORIGIN[0] ? 'volcanic' : 'tundra';
   }
   const dTokyo = Math.hypot(worldX - TOKYO_ORIGIN[0], worldZ - TOKYO_ORIGIN[1]);
@@ -323,7 +329,6 @@ export function sampleInfiniteBiome(worldX: number, worldZ: number): InfiniteBio
   const dAthens = Math.hypot(worldX - ATHENS_ORIGIN[0], worldZ - ATHENS_ORIGIN[1]);
   if ((dRome >= 1640 && dRome < 2450) || (dAthens >= 1640 && dAthens < 2450)) return 'mediterranean';
 
-  const urbanRegion = sampleUrbanRegion(worldX, worldZ, urbanRegionScratch);
   if (urbanRegion.urbanDensity > 0.35) return 'megacity';
   if (urbanRegion.urbanDensity > 0.075) return 'suburbs';
   if (urbanRegion.fringeDensity > 0.12 || urbanRegion.suburbDensity > 0.04) return 'farmland';
