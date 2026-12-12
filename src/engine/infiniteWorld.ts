@@ -627,6 +627,17 @@ export function createInfiniteWorld(
       }),
       { puddleBias: 0.34 }
     ),
+    canyonTerrain: makeSurface(
+      new THREE.MeshStandardMaterial({
+        map: textures.sandstone,
+        normalMap: textures.sandstoneNormal,
+        normalScale: new THREE.Vector2(0.42, 0.42),
+        vertexColors: true,
+        roughness: 0.96,
+        metalness: 0.0,
+      }),
+      { puddleBias: 0.04, allowSnow: false }
+    ),
     oceanFloor: makeSurface(
       new THREE.MeshStandardMaterial({
         map: textures.sand,
@@ -1574,7 +1585,11 @@ export function createInfiniteWorld(
     geo.computeBoundingBox();
     geo.computeBoundingSphere();
 
-    const mat = biome === 'ocean' ? sharedMats.oceanFloor : sharedMats.seamlessTerrain;
+    const mat = biome === 'ocean'
+      ? sharedMats.oceanFloor
+      : biome === 'canyon' || biome === 'badlands-mesa'
+        ? sharedMats.canyonTerrain
+        : sharedMats.seamlessTerrain;
     const mesh = new THREE.Mesh(geo, mat);
     mesh.name = 'TerrainHeightfield';
     mesh.userData.terrainVertexCount = pos.count;

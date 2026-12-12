@@ -1884,6 +1884,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
     bestMesh.worldToLocal(_planetLocalHit);
     const normal = _planetLocalHit.normalize();
     const craterRadius = THREE.MathUtils.clamp(impactRadius * 1.85, 2.2, bestRadius * 0.075);
+    const craterDepth = THREE.MathUtils.clamp(craterRadius * 0.16, bestRadius * 0.00018, bestRadius * 0.012);
 
     // Deform the actual planet surface, not just a floating decal. Planet bodies use
     // impact-ready sphere tessellation; each impact pushes a bowl inward and raises
@@ -1903,7 +1904,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
       // Small meteor craters need a shallow wider deformation footprint so even a
       // moderate-resolution VR planet mesh has vertices inside the impact bowl.
       const deformationAngularRadius = Math.max(angularRadius, 0.035);
-      const craterDepth = THREE.MathUtils.clamp(craterRadius * 0.16, baseRadius * 0.00018, baseRadius * 0.012);
+      const localCraterDepth = THREE.MathUtils.clamp(craterRadius * 0.16, baseRadius * 0.00018, baseRadius * 0.012);
       const rimWidth = deformationAngularRadius * 0.22;
       for (let vertex = 0; vertex < positions.count; vertex++) {
         const vx = positions.getX(vertex);
@@ -1918,7 +1919,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
         const bowl = Math.pow(Math.max(0, 1 - (d / 0.82) ** 2), 1.35);
         const rim = Math.exp(-((angle - deformationAngularRadius * 0.94) ** 2) / Math.max(1e-8, 2 * rimWidth * rimWidth));
         const roughness = 1 + Math.sin(vertex * 12.9898 + seed * 0.017) * 0.055;
-        const radialDelta = (-craterDepth * bowl + craterDepth * 0.22 * rim) * roughness;
+        const radialDelta = (-localCraterDepth * bowl + localCraterDepth * 0.22 * rim) * roughness;
         const nextRadius = Math.max(baseRadius * 0.94, length + radialDelta);
         positions.setXYZ(vertex, (vx / length) * nextRadius, (vy / length) * nextRadius, (vz / length) * nextRadius);
       }
@@ -2100,7 +2101,8 @@ export function createCosmicSystem(): CosmicSystemHandle {
     const showGalaxies = scaleState.showGalaxies;
     const showMultiverse = scaleState.showUniverses;
 
-    earthGlobe.visible = landedPlanet === 'earth' && spaceDistance > 2200 && spaceDistance < 120000;
+    const earthOrbitalAltitude = cameraPos.y;
+    earthGlobe.visible = landedPlanet === 'earth' && earthOrbitalAltitude > 2200 && earthOrbitalAltitude < 120000 && spaceFactor > 0.035;
     earthGlobe.position.x = cameraPos.x * 0.85;
     earthGlobe.position.z = cameraPos.z * 0.85;
     earthSphere.rotation.y = elapsed * 0.015;
