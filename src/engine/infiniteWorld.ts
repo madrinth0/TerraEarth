@@ -1740,8 +1740,10 @@ export function createInfiniteWorld(
     const key = `${cx},${cz}`;
     const wx0 = cx * CHUNK_SIZE;
     const wz0 = cz * CHUNK_SIZE;
-    const chunkCenterX = wx0 + CHUNK_SIZE * 0.5;
-    const chunkCenterZ = wz0 + CHUNK_SIZE * 0.5;
+    // Heightfield geometry is centered at (cx * CHUNK_SIZE, cz * CHUNK_SIZE).
+    // Sample land use at that exact origin so the region field matches the rendered mesh.
+    const chunkCenterX = wx0;
+    const chunkCenterZ = wz0;
     const chunkRegion = sampleUrbanRegion(chunkCenterX, chunkCenterZ);
     const biome = sampleInfiniteBiome(chunkCenterX, chunkCenterZ);
     // City morphology follows the same continuous region field whether or not its
@@ -3468,13 +3470,12 @@ export function createInfiniteWorld(
 
     const isInsideFlatUrbanHub = (cx: number, cz: number): boolean => {
       if (!activeHubOrigin || isNaturalTerrainHub) return false;
-      const chunkCenterX = (cx + 0.5) * CHUNK_SIZE;
-      const chunkCenterZ = (cz + 0.5) * CHUNK_SIZE;
+      const chunkCenterX = cx * CHUNK_SIZE;
+      const chunkCenterZ = cz * CHUNK_SIZE;
       const dx = Math.abs(chunkCenterX - activeHubOrigin[0]);
       const dz = Math.abs(chunkCenterZ - activeHubOrigin[1]);
-      // Test the nearest point of the chunk square against the round city footprint.
-      // Use the actual chunk centre; treating its lower-left corner as the centre
-      // accidentally suppresses an extra half-chunk of streamed countryside.
+      // Chunks are centered at their integer grid coordinate. Test the nearest point
+      // of that rendered square against the circular city-foundation footprint.
       const nearestX = Math.max(0, dx - CHUNK_SIZE * 0.5);
       const nearestZ = Math.max(0, dz - CHUNK_SIZE * 0.5);
       return nearestX * nearestX + nearestZ * nearestZ < HERO_CITY_CORE_RADIUS * HERO_CITY_CORE_RADIUS;
