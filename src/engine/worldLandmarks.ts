@@ -425,6 +425,7 @@ export function createRomeLandmarks(textures: ProceduralTextureBundle): THREE.Gr
     columnDetailParts.push(dentil);
   }
   const oculusRim = new THREE.TorusGeometry(2.85, 0.28, 10, 48);
+  oculusRim.rotateX(Math.PI / 2);
   oculusRim.translate(0, 49.15, 0);
   columnDetailParts.push(oculusRim);
   const columnDetails = safeMergeGeometries(columnDetailParts);
@@ -808,10 +809,12 @@ export function createDubaiLandmarks(
 export function createTajMahalLandmarks(textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
   const marble = new THREE.MeshStandardMaterial({
-    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
-    color: '#f7f3eb',
-    roughness: 0.42,
-    metalness: 0.08,
+    map: textures.concrete,
+    normalMap: textures.concreteNormal,
+    normalScale: new THREE.Vector2(0.08, 0.08),
+    color: '#f5f7fa',
+    roughness: 0.30,
+    metalness: 0.06,
   });
   const redSandstone = new THREE.MeshStandardMaterial({
     map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
@@ -883,21 +886,21 @@ export function createTajMahalLandmarks(textures: ProceduralTextureBundle): THRE
     for (const sz of [-20, 20]) {
       const ch = new THREE.Mesh(new THREE.LatheGeometry(domePts, 18), marble);
       ch.scale.setScalar(0.32);
-      ch.position.set(sx, 40, sz);
+      ch.position.set(sx, 45.8, sz);
       g.add(ch);
 
-      // The four corner kiosks sit on slender columns, not directly on the roof slab.
+      // The four corner kiosks sit visibly on slender columns resting on the y=40.0 roof slab.
       for (const cx of [-1, 1]) {
         for (const cz of [-1, 1]) {
-          const column = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.34, 5.6, 10), marble);
-          column.position.set(sx + cx * 3.15, 36.8, sz + cz * 3.15);
+          const column = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.34, 5.4, 10), marble);
+          column.position.set(sx + cx * 3.15, 42.7, sz + cz * 3.15);
           const capital = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.32, 0.34, 10), marble);
-          capital.position.set(sx + cx * 3.15, 39.75, sz + cz * 3.15);
+          capital.position.set(sx + cx * 3.15, 45.55, sz + cz * 3.15);
           g.add(column, capital);
         }
       }
       const kioskBase = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 5.5, 0.42, 16), marble);
-      kioskBase.position.set(sx, 40.15, sz);
+      kioskBase.position.set(sx, 45.85, sz);
       g.add(kioskBase);
     }
   }
@@ -1336,6 +1339,7 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
     [-10, 10, 14, 30, 0.14],
     [10, 10, 14, 23, -0.18],
   ];
+  shellMat.side = THREE.DoubleSide;
   for (const [sx, sy, sz, h, tilt] of shellSpecs) {
     const shellRadius = h * 0.58;
     const phiLength = Math.PI * 0.72;

@@ -794,7 +794,6 @@ export class SandboxSpectaclesSystem {
     const fastFlowFactor = ctx.isInside
       ? 0
       : THREE.MathUtils.clamp((ctx.playerSpeedKmh - 760) / 1400, 0, 1);
-    this.wasSupersonic = fastFlowFactor > 0.2;
 
     if (this.vaporConeAlpha > 0.008 || fastFlowFactor > 0.01) {
       // Gentle, translucent Prandtl-Glauert aerodynamic mist shimmer that glides in silently

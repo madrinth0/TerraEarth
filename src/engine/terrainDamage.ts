@@ -13,6 +13,14 @@ const craters: TerrainCrater[] = [];
 const craterBins = new Map<string, TerrainCrater[]>();
 const MAX_CRATERS = 72;
 const BIN_SIZE = 256;
+let sharedRimMat: THREE.MeshStandardMaterial | null = null;
+
+function getSharedRimMaterial(): THREE.MeshStandardMaterial {
+  if (!sharedRimMat) {
+    sharedRimMat = new THREE.MeshStandardMaterial({ color: '#76624f', roughness: 0.96 });
+  }
+  return sharedRimMat;
+}
 
 function binKey(x: number, z: number): string {
   return `${x},${z}`;
@@ -43,9 +51,22 @@ function removeCrater(crater: TerrainCrater): void {
   crater.root.traverse((object) => {
     const mesh = object as THREE.Mesh;
     mesh.geometry?.dispose();
-    if (Array.isArray(mesh.material)) mesh.material.forEach((material) => material.dispose());
-    else mesh.material?.dispose();
+    if (Array.isArray(mesh.material)) {
+      mesh.material.forEach((material) => {
+        if (material !== sharedRimMat) material.dispose();
+      });
+    } else if (mesh.material && mesh.material !== sharedRimMat) {
+      mesh.material.dispose();
+    }
   });
+}
+
+export function resetTerrainDamage(): void {
+  while (craters.length > 0) {
+    const c = craters.pop();
+    if (c) removeCrater(c);
+  }
+  craterBins.clear();
 }
 
 /** Persistent, deterministic heightfield deformation shared by terrain and collision queries. */
@@ -89,14 +110,14 @@ export function createTerrainCrater(
     const px = rimPos.getX(i);
     const py = rimPos.getY(i);
     const pz = rimPos.getZ(i);
-    const angle = Math.atan2(pz, px);
+    // TorusGeometry lies in XY before rim.rotation.x = Math.PI / 2, so wobble radially in XY.
+    const angle = Math.atan2(py, px);
     const wobble = 1 + Math.sin(angle * 5 + seed) * 0.035 + Math.sin(angle * 11 - seed * 0.7) * 0.018;
-    rimPos.setXYZ(i, px * wobble, py, pz * wobble);
+    rimPos.setXYZ(i, px * wobble, py * wobble, pz);
   }
   rimPos.needsUpdate = true;
   rimGeo.computeVertexNormals();
-  const rimMat = new THREE.MeshStandardMaterial({ color: '#76624f', roughness: 1 });
-  const rim = new THREE.Mesh(rimGeo, rimMat);
+  const rim = new THREE.Mesh(rimGeo, getSharedRimMaterial());
   rim.rotation.x = Math.PI / 2;
   rim.position.y = safeDepth * 0.12;
   rim.scale.set(1, 0.72, 1);

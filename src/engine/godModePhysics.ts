@@ -826,23 +826,51 @@ export class GodModePhysicsSystem {
     }
     b.active = false;
     b.heldByHand = -1;
-    this.carBodyInst.setMatrixAt(idx, this._zeroMatrix);
-    this.carCabinInst.setMatrixAt(idx, this._zeroMatrix);
-    for (let w = 0; w < 4; w++) this.carWheelInst.setMatrixAt(idx * 4 + w, this._zeroMatrix);
-    this.treeTrunkInst.setMatrixAt(idx, this._zeroMatrix);
-    this.treeCanopyInst.setMatrixAt(idx, this._zeroMatrix);
-    this.planeInst.setMatrixAt(idx, this._zeroMatrix);
-    this.heliInst.setMatrixAt(idx, this._zeroMatrix);
-    this.heliRotorInst.setMatrixAt(idx, this._zeroMatrix);
-    this.blimpInst.setMatrixAt(idx, this._zeroMatrix);
-    this.boatHullInst.setMatrixAt(idx, this._zeroMatrix);
-    this.boatCabinInst.setMatrixAt(idx, this._zeroMatrix);
-    this.boulderInst.setMatrixAt(idx, this._zeroMatrix);
-    this.planetInst.setMatrixAt(idx, this._zeroMatrix);
-    this.planetInst.instanceMatrix.needsUpdate = true;
-    for (const variant of this.chunkBodyVariants) variant.setMatrixAt(idx, this._zeroMatrix);
-    this.chunkRebarInst.setMatrixAt(idx, this._zeroMatrix);
-    this.propInst.setMatrixAt(idx, this._zeroMatrix);
+    // Clear only the instanced mesh(es) matching this body's kind AND mark needsUpdate
+    // so releasing the last active body of a kind never leaves a frozen ghost mesh behind.
+    if (b.kind === 'car') {
+      this.carBodyInst.setMatrixAt(idx, this._zeroMatrix);
+      this.carCabinInst.setMatrixAt(idx, this._zeroMatrix);
+      for (let w = 0; w < 4; w++) this.carWheelInst.setMatrixAt(idx * 4 + w, this._zeroMatrix);
+      this.carBodyInst.instanceMatrix.needsUpdate = true;
+      this.carCabinInst.instanceMatrix.needsUpdate = true;
+      this.carWheelInst.instanceMatrix.needsUpdate = true;
+    } else if (b.kind === 'tree') {
+      this.treeTrunkInst.setMatrixAt(idx, this._zeroMatrix);
+      this.treeCanopyInst.setMatrixAt(idx, this._zeroMatrix);
+      this.treeTrunkInst.instanceMatrix.needsUpdate = true;
+      this.treeCanopyInst.instanceMatrix.needsUpdate = true;
+    } else if (b.kind === 'aircraft') {
+      this.planeInst.setMatrixAt(idx, this._zeroMatrix);
+      this.heliInst.setMatrixAt(idx, this._zeroMatrix);
+      this.heliRotorInst.setMatrixAt(idx, this._zeroMatrix);
+      this.blimpInst.setMatrixAt(idx, this._zeroMatrix);
+      this.planeInst.instanceMatrix.needsUpdate = true;
+      this.heliInst.instanceMatrix.needsUpdate = true;
+      this.heliRotorInst.instanceMatrix.needsUpdate = true;
+      this.blimpInst.instanceMatrix.needsUpdate = true;
+    } else if (b.kind === 'boat') {
+      this.boatHullInst.setMatrixAt(idx, this._zeroMatrix);
+      this.boatCabinInst.setMatrixAt(idx, this._zeroMatrix);
+      this.boatHullInst.instanceMatrix.needsUpdate = true;
+      this.boatCabinInst.instanceMatrix.needsUpdate = true;
+    } else if (b.kind === 'boulder') {
+      this.boulderInst.setMatrixAt(idx, this._zeroMatrix);
+      this.boulderInst.instanceMatrix.needsUpdate = true;
+    } else if (b.kind === 'planet') {
+      this.planetInst.setMatrixAt(idx, this._zeroMatrix);
+      this.planetInst.instanceMatrix.needsUpdate = true;
+    } else if (b.kind === 'building-chunk') {
+      for (const variant of this.chunkBodyVariants) {
+        variant.setMatrixAt(idx, this._zeroMatrix);
+        variant.instanceMatrix.needsUpdate = true;
+      }
+      this.chunkRebarInst.setMatrixAt(idx, this._zeroMatrix);
+      this.chunkRebarInst.instanceMatrix.needsUpdate = true;
+    } else {
+      this.propInst.setMatrixAt(idx, this._zeroMatrix);
+      this.propInst.instanceMatrix.needsUpdate = true;
+    }
   }
 
   private hideRagdollSlot(rIdx: number): void {
@@ -981,15 +1009,15 @@ export class GodModePhysicsSystem {
       const spec = res.chunks[i];
       const idx = this.spawnBodyFromSpec(spec);
       const cb = this.bodies[idx];
-      const isCollapsed = spec.subKind === 'collapsed-chunk';
+      const isCollapsed = spec.subKind === 'collapsed-chunk' || spec.subKind === 'collapsed-structural-cluster';
       const dx = spec.x - res.hitX;
       const dy = spec.y - res.hitY;
       const dz = spec.z - res.hitZ;
       const d = Math.hypot(dx, dy, dz) || 1;
-      const blast = isCollapsed ? 5.5 + Math.random() * 6 : 10 + Math.random() * 14;
-      cb.vx = (dx / d) * blast + impactVx * (isCollapsed ? 0.06 : 0.24) + (Math.random() - 0.5) * 6;
-      cb.vy = (isCollapsed ? -1.5 + Math.random() * 4.5 : 4 + Math.random() * 10) + impactVy * 0.14;
-      cb.vz = (dz / d) * blast + impactVz * (isCollapsed ? 0.06 : 0.24) + (Math.random() - 0.5) * 6;
+      const blast = isCollapsed ? 2.5 + Math.random() * 4 : 10 + Math.random() * 14;
+      cb.vx = (dx / d) * blast + impactVx * (isCollapsed ? 0.05 : 0.24) + (Math.random() - 0.5) * (isCollapsed ? 3 : 6);
+      cb.vy = (isCollapsed ? -2.5 - Math.random() * 2.5 : 4 + Math.random() * 10) + impactVy * (isCollapsed ? 0.04 : 0.14);
+      cb.vz = (dz / d) * blast + impactVz * (isCollapsed ? 0.05 : 0.24) + (Math.random() - 0.5) * (isCollapsed ? 3 : 6);
       cb.vrx = (Math.random() - 0.5) * 5.5;
       cb.vry = (Math.random() - 0.5) * 5.5;
       cb.vrz = (Math.random() - 0.5) * 5.5;
@@ -1607,6 +1635,7 @@ export class GodModePhysicsSystem {
         const originY = b.y;
         const originZ = b.z;
         const parentKind = b.kind;
+        const parentMass = b.mass;
         this.releaseBodySlot(this.bodies.indexOf(b));
         for (let k = 0; k < 2; k++) {
           const sIdx = this.spawnBodyFromSpec({
@@ -1620,7 +1649,7 @@ export class GodModePhysicsSystem {
             scaleY: halfSy,
             scaleZ: halfSz,
             colorHex: hex,
-            mass: Math.max(1.2, b.mass * 0.42),
+            mass: Math.max(1.2, parentMass * 0.42),
             organic: false,
             subKind: 'fractured-shard',
           });
@@ -1974,61 +2003,68 @@ export class GodModePhysicsSystem {
       if (!a.active || a.sleeping) continue;
       const cx = Math.floor(a.x / HASH_CELL_SIZE);
       const cz = Math.floor(a.z / HASH_CELL_SIZE);
-      const h = (((cx * 73856093) ^ (cz * 19349663)) & (HASH_TABLE_SIZE - 1));
 
-      let j = this.cellHead[h];
-      while (j !== -1) {
-        if (j > i) {
-          const b = this.bodies[j];
-          const dx = b.x - a.x;
-          const dy = b.y - a.y;
-          const dz = b.z - a.z;
-          const minR = a.radius + b.radius;
-          const dSq = dx * dx + dy * dy + dz * dz;
-          if (dSq > 0.0001 && dSq < minR * minR) {
-            const d = Math.sqrt(dSq);
-            const nx = dx / d;
-            const ny = dy / d;
-            const nz = dz / d;
-            const pen = (minR - d) * 0.5;
-            if (a.heldByHand === -1) {
-              a.x -= nx * pen;
-              a.y -= ny * pen;
-              a.z -= nz * pen;
-            }
-            if (b.heldByHand === -1) {
-              b.x += nx * pen;
-              b.y += ny * pen;
-              b.z += nz * pen;
-            }
+      // Check 3x3 neighboring hash cells so bodies straddling cell boundaries still collide!
+      for (let ox = -1; ox <= 1; ox++) {
+        for (let oz = -1; oz <= 1; oz++) {
+          const h = ((((cx + ox) * 73856093) ^ ((cz + oz) * 19349663)) & (HASH_TABLE_SIZE - 1));
+          let j = this.cellHead[h];
+          while (j !== -1) {
+            if (j > i && a.active) {
+              const b = this.bodies[j];
+              if (b.active) {
+                const dx = b.x - a.x;
+                const dy = b.y - a.y;
+                const dz = b.z - a.z;
+                const minR = a.radius + b.radius;
+                const dSq = dx * dx + dy * dy + dz * dz;
+                if (dSq > 0.0001 && dSq < minR * minR) {
+                  const d = Math.sqrt(dSq);
+                  const nx = dx / d;
+                  const ny = dy / d;
+                  const nz = dz / d;
+                  const pen = (minR - d) * 0.5;
+                  if (a.heldByHand === -1) {
+                    a.x -= nx * pen;
+                    a.y -= ny * pen;
+                    a.z -= nz * pen;
+                  }
+                  if (b.heldByHand === -1) {
+                    b.x += nx * pen;
+                    b.y += ny * pen;
+                    b.z += nz * pen;
+                  }
 
-            const rvx = b.vx - a.vx;
-            const rvy = b.vy - a.vy;
-            const rvz = b.vz - a.vz;
-            const vn = rvx * nx + rvy * ny + rvz * nz;
-            if (vn < 0) {
-              const imp = -(1 + 0.35) * vn / (1 / a.mass + 1 / b.mass);
-              if (a.heldByHand === -1) {
-                a.vx -= (imp / a.mass) * nx;
-                a.vy -= (imp / a.mass) * ny;
-                a.vz -= (imp / a.mass) * nz;
-                a.sleeping = false;
-              }
-              if (b.heldByHand === -1) {
-                b.vx += (imp / b.mass) * nx;
-                b.vy += (imp / b.mass) * ny;
-                b.vz += (imp / b.mass) * nz;
-                b.sleeping = false;
-              }
-              const relSpd = Math.abs(vn);
-              if (relSpd > 11) {
-                this.onHighImpulseImpact(a, relSpd, config, bridge, false);
-                this.onHighImpulseImpact(b, relSpd, config, bridge, false);
+                  const rvx = b.vx - a.vx;
+                  const rvy = b.vy - a.vy;
+                  const rvz = b.vz - a.vz;
+                  const vn = rvx * nx + rvy * ny + rvz * nz;
+                  if (vn < 0) {
+                    const imp = -(1 + 0.35) * vn / (1 / a.mass + 1 / b.mass);
+                    if (a.heldByHand === -1) {
+                      a.vx -= (imp / a.mass) * nx;
+                      a.vy -= (imp / a.mass) * ny;
+                      a.vz -= (imp / a.mass) * nz;
+                      a.sleeping = false;
+                    }
+                    if (b.heldByHand === -1) {
+                      b.vx += (imp / b.mass) * nx;
+                      b.vy += (imp / b.mass) * ny;
+                      b.vz += (imp / b.mass) * nz;
+                      b.sleeping = false;
+                    }
+                    const relSpd = Math.abs(vn);
+                    if (relSpd > 11) {
+                      this.onHighImpulseImpact(a, relSpd, config, bridge, false);
+                      if (b.active) this.onHighImpulseImpact(b, relSpd, config, bridge, false);
+                    }
+                  }
+                }
               }
             }
+            j = this.bodyNext[j];
           }
         }
-        j = this.bodyNext[j];
       }
     }
   }

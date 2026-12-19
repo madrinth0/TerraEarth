@@ -1480,7 +1480,12 @@ export function createProceduralTextureBundle(
   const animalHide = finalizeTexture(animalHideCanvas, 2, 2, maxAnisotropy);
   const animalHideNormal = createNormalTexture(animalHideCanvas, 2, 2, maxAnisotropy, 2.2);
   const bloodSplatter = finalizeTexture(withSeededRandom(2112, createBloodSplatterCanvas), 1, 1, maxAnisotropy, true);
-  const scorchDecal = finalizeTexture(withSeededRandom(2213, createScorchDecalCanvas), 1, 1, maxAnisotropy, true);\n  const fireballVolumetric = createEffectTexture('fire');\n  const sparkEmber = createEffectTexture('spark');\n  const smokeVolumetric = createEffectTexture('smoke');\n  const shockwaveBlast = createEffectTexture('shockwave');\n  const accretionDisk = createEffectTexture('accretion');
+  const scorchDecal = finalizeTexture(withSeededRandom(2213, createScorchDecalCanvas), 1, 1, maxAnisotropy, true);
+  const fireballVolumetric = createEffectTexture('fire');
+  const sparkEmber = createEffectTexture('spark');
+  const smokeVolumetric = createEffectTexture('smoke');
+  const shockwaveBlast = createEffectTexture('shockwave');
+  const accretionDisk = createEffectTexture('accretion');
 
   const normalPairs: Array<[THREE.Texture, THREE.Texture]> = [
     [grass, grassNormal], [dirt, dirtNormal], [hay, hayNormal], [brick, brickNormal],
@@ -1517,6 +1522,11 @@ export function createProceduralTextureBundle(
     animalHide,
     bloodSplatter,
     scorchDecal,
+    fireballVolumetric,
+    sparkEmber,
+    smokeVolumetric,
+    shockwaveBlast,
+    accretionDisk,
     grassNormal,
     dirtNormal,
     hayNormal,
@@ -1560,7 +1570,12 @@ export function createProceduralTextureBundle(
       corrugatedMetal.dispose();
       animalHide.dispose();
       bloodSplatter.dispose();
-      scorchDecal.dispose();\n      fireballVolumetric.dispose();\n      sparkEmber.dispose();\n      smokeVolumetric.dispose();\n      shockwaveBlast.dispose();\n      accretionDisk.dispose();
+      scorchDecal.dispose();
+      fireballVolumetric.dispose();
+      sparkEmber.dispose();
+      smokeVolumetric.dispose();
+      shockwaveBlast.dispose();
+      accretionDisk.dispose();
       grassNormal.dispose();
       dirtNormal.dispose();
       hayNormal.dispose();

@@ -144,6 +144,7 @@ export class BuildingDestructionSystem {
   private readonly _size = new THREE.Vector3();
   private readonly _center = new THREE.Vector3();
   private readonly _color = new THREE.Color();
+  private readonly _instColor = new THREE.Color();
   private readonly _rayOrigin = new THREE.Vector3();
   private readonly _rayDir = new THREE.Vector3();
   private readonly _bfsQueue = new Int32Array(1024);
@@ -288,9 +289,8 @@ export class BuildingDestructionSystem {
       this._color.copy((mat as THREE.MeshStandardMaterial).color);
     }
     if (mesh instanceof THREE.InstancedMesh && instanceId !== undefined && mesh.instanceColor) {
-      const instCol = new THREE.Color();
-      mesh.getColorAt(instanceId, instCol);
-      this._color.multiply(instCol);
+      mesh.getColorAt(instanceId, this._instColor);
+      this._color.multiply(this._instColor);
     }
     // Avoid pitch-black blocks so facades remain clearly readable
     const hsl = { h: 0, s: 0, l: 0 };
@@ -316,9 +316,11 @@ export class BuildingDestructionSystem {
   private restoreBuildingSource(vb: VoxelBuilding): void {
     const src = vb.source;
     if (src.kind === 'instance' && src.instancedMesh && src.instanceId !== undefined && src.originalMatrix) {
+      if (!src.instancedMesh.parent) return;
       src.instancedMesh.setMatrixAt(src.instanceId, src.originalMatrix);
       src.instancedMesh.instanceMatrix.needsUpdate = true;
     } else if (src.kind === 'mesh') {
+      if (!src.mesh.parent) return;
       src.mesh.visible = src.wasVisible;
     }
   }
@@ -892,9 +894,11 @@ export class BuildingDestructionSystem {
         const vb = this.voxelizeHitMesh(hit.object, hit.instanceId);
         if (vb && !touchedBuildings.includes(vb)) {
           touchedBuildings.push(vb);
-          result.hitX = hit.point.x;
-          result.hitY = hit.point.y;
-          result.hitZ = hit.point.z;
+          if (touchedBuildings.length === 1) {
+            result.hitX = hit.point.x;
+            result.hitY = hit.point.y;
+            result.hitZ = hit.point.z;
+          }
           break;
         }
       }
@@ -998,7 +1002,6 @@ export class BuildingDestructionSystem {
 
     if (result.hit) {
       this.visualsDirty = true;
-      this.syncInstancedMeshes();
     }
 
     return result;
@@ -1022,14 +1025,27 @@ export class BuildingDestructionSystem {
       ) {
         continue;
       }
-      const ix = THREE.MathUtils.clamp(Math.floor((x - vb.minX) / vb.cellW), 0, vb.nx - 1);
-      const iy = THREE.MathUtils.clamp(Math.floor((y - vb.minY) / vb.cellH), 0, vb.ny - 1);
-      const iz = THREE.MathUtils.clamp(Math.floor((z - vb.minZ) / vb.cellD), 0, vb.nz - 1);
-      if (vb.cells[this.cellIndex(vb, ix, iy, iz)] !== 0) {
-        return true;
+      const minIx = THREE.MathUtils.clamp(Math.floor((x - radius - vb.minX) / vb.cellW), 0, vb.nx - 1);
+      const maxIx = THREE.MathUtils.clamp(Math.floor((x + radius - vb.minX) / vb.cellW), 0, vb.nx - 1);
+      const minIy = THREE.MathUtils.clamp(Math.floor((y - radius - vb.minY) / vb.cellH), 0, vb.ny - 1);
+      const maxIy = THREE.MathUtils.clamp(Math.floor((y + radius - vb.minY) / vb.cellH), 0, vb.ny - 1);
+      const minIz = THREE.MathUtils.clamp(Math.floor((z - radius - vb.minZ) / vb.cellD), 0, vb.nz - 1);
+      const maxIz = THREE.MathUtils.clamp(Math.floor((z + radius - vb.minZ) / vb.cellD), 0, vb.nz - 1);
+      for (let iy = minIy; iy <= maxIy; iy++) {
+        for (let iz = minIz; iz <= maxIz; iz++) {
+          for (let ix = minIx; ix <= maxIx; ix++) {
+            if (vb.cells[this.cellIndex(vb, ix, iy, iz)] !== 0) {
+              return true;
+            }
+          }
+        }
       }
     }
     return false;
+  }
+
+  public syncIfDirty(): void {
+    if (this.visualsDirty) this.syncInstancedMeshes();
   }
 
   public syncInstancedMeshes(): void {
@@ -1094,8 +1110,8 @@ export class BuildingDestructionSystem {
                 this._color.copy(vb.damagedColor).multiplyScalar(0.76 + (variation + 1) * 0.12);
                 inst.setColorAt(variantIndex, this._color);
                 damagedVariantCounts[variant]++;
+                damagedIdx++;
               }
-              damagedIdx++;
 
               if (rebarIdx < MAX_REBAR_INSTANCES) {
                 this._dummy.scale.set(
@@ -1117,19 +1133,19 @@ export class BuildingDestructionSystem {
     this.intactInst.count = intactIdx;
     this.intactInst.instanceMatrix.needsUpdate = true;
     if (this.intactInst.instanceColor) this.intactInst.instanceColor.needsUpdate = true;
-    this.intactInst.computeBoundingSphere();
+    if (intactIdx > 0) this.intactInst.computeBoundingSphere();
 
     for (let variant = 0; variant < this.damagedInst.length; variant++) {
       const inst = this.damagedInst[variant];
       inst.count = damagedVariantCounts[variant];
       inst.instanceMatrix.needsUpdate = true;
       if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-      inst.computeBoundingSphere();
+      if (inst.count > 0) inst.computeBoundingSphere();
     }
 
     this.rebarInst.count = rebarIdx;
     this.rebarInst.instanceMatrix.needsUpdate = true;
-    this.rebarInst.computeBoundingSphere();
+    if (rebarIdx > 0) this.rebarInst.computeBoundingSphere();
   }
 
   public getDamagedBuildingCount(): number {

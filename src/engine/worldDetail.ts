@@ -9,6 +9,7 @@ export interface FacadeBuildingSpec {
 /** Shared instanced detail kit. Geometry and materials are created once per world. */
 export function createWorldDetailKit() {
   const windowGeo = new THREE.BoxGeometry(1.12, 1.42, 0.13);
+  windowGeo.translate(0, 0, -0.02);
   const frameShape = new THREE.Shape();
   frameShape.moveTo(-0.74, -0.89); frameShape.lineTo(0.74, -0.89);
   frameShape.lineTo(0.74, 0.89); frameShape.lineTo(-0.74, 0.89); frameShape.closePath();
@@ -48,7 +49,17 @@ export function createWorldDetailKit() {
   const contactGeo = new THREE.PlaneGeometry(1, 1);
   const contactMat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
-    vertexShader: 'varying vec2 vUv;\\nvoid main(){\\n vUv=uv;\\n vec4 mvPosition;\\n#ifdef USE_INSTANCING\\n mvPosition=modelViewMatrix*instanceMatrix*vec4(position,1.0);\\n#else\\n mvPosition=modelViewMatrix*vec4(position,1.0);\\n#endif\\n gl_Position=projectionMatrix*mvPosition;\\n}',
+    vertexShader: `varying vec2 vUv;
+void main() {
+  vUv = uv;
+  vec4 mvPosition;
+  #ifdef USE_INSTANCING
+    mvPosition = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+  #else
+    mvPosition = modelViewMatrix * vec4(position, 1.0);
+  #endif
+  gl_Position = projectionMatrix * mvPosition;
+}`,
     fragmentShader: 'varying vec2 vUv; void main(){ float d=length(vUv-0.5)*2.0; float a=1.0-smoothstep(0.12,1.0,d); gl_FragColor=vec4(0.025,0.028,0.03,a*0.32); }',
   });
   const dummy = new THREE.Object3D();

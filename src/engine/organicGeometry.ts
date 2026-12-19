@@ -281,58 +281,49 @@ function addArchitecturalSurfaceRelief(
       detailParts.push(vent);
     }
   } else {
+    geometry.computeBoundingBox();
+    const bb = geometry.boundingBox;
+    const hx = bb ? Math.min(0.49, Math.max(0.32, Math.max(Math.abs(bb.min.x), Math.abs(bb.max.x)))) : 0.45;
+    const hz = bb ? Math.min(0.49, Math.max(0.32, Math.max(Math.abs(bb.min.z), Math.abs(bb.max.z)))) : 0.45;
+    // Clamp slightly inside the narrowest core wall so bars never float outside chamfered/stepped corners.
+    const wx = hx * 0.96;
+    const wz = hz * 0.96;
     for (let floor = 1; floor < floors; floor++) {
       const y = THREE.MathUtils.lerp(0.10, top - 0.07, floor / floors);
-      detailParts.push(
-        new THREE.BoxGeometry(1.035, 0.018, 0.034),
-        new THREE.BoxGeometry(1.035, 0.018, 0.034),
-        new THREE.BoxGeometry(0.034, 0.018, 1.035),
-        new THREE.BoxGeometry(0.034, 0.018, 1.035)
-      );
-      detailParts[detailParts.length - 4].translate(0, y, 0.492);
-      detailParts[detailParts.length - 3].translate(0, y, -0.492);
-      detailParts[detailParts.length - 2].translate(0.492, y, 0);
-      detailParts[detailParts.length - 1].translate(-0.492, y, 0);
+      const bandFront = new THREE.BoxGeometry(wx * 2.0, 0.012, 0.016);
+      bandFront.translate(0, y, wz);
+      const bandBack = new THREE.BoxGeometry(wx * 2.0, 0.012, 0.016);
+      bandBack.translate(0, y, -wz);
+      const bandRight = new THREE.BoxGeometry(0.016, 0.012, wz * 2.0);
+      bandRight.translate(wx, y, 0);
+      const bandLeft = new THREE.BoxGeometry(0.016, 0.012, wz * 2.0);
+      bandLeft.translate(-wx, y, 0);
+      detailParts.push(bandFront, bandBack, bandRight, bandLeft);
       if (profile === 'building') {
-        for (const x of [-0.28, 0, 0.28]) {
-          const sillFront = new THREE.BoxGeometry(0.17, 0.012, 0.022);
-          sillFront.translate(x, y + 0.055, 0.505);
-          const sillSide = new THREE.BoxGeometry(0.022, 0.012, 0.17);
-          sillSide.translate(0.505, y + 0.055, x);
-          detailParts.push(sillFront, sillSide);
-        }
-        // Deep window reveals and lintels give the existing building archetypes
-        // a readable facade profile instead of relying on a flat shader overlay.
-        for (const x of [-0.25, 0.25]) {
-          for (const face of [-1, 1]) {
-            const jambA = new THREE.BoxGeometry(0.014, 0.13, 0.026);
-            jambA.translate(x - 0.078, y + 0.11, face * 0.505);
-            const jambB = new THREE.BoxGeometry(0.014, 0.13, 0.026);
-            jambB.translate(x + 0.078, y + 0.11, face * 0.505);
-            const lintel = new THREE.BoxGeometry(0.17, 0.014, 0.026);
-            lintel.translate(x, y + 0.175, face * 0.505);
-            detailParts.push(jambA, jambB, lintel);
-
-            const sideJambA = new THREE.BoxGeometry(0.026, 0.13, 0.014);
-            sideJambA.translate(face * 0.505, y + 0.11, x - 0.078);
-            const sideJambB = new THREE.BoxGeometry(0.026, 0.13, 0.014);
-            sideJambB.translate(face * 0.505, y + 0.11, x + 0.078);
-            const sideLintel = new THREE.BoxGeometry(0.026, 0.014, 0.17);
-            sideLintel.translate(face * 0.505, y + 0.175, x);
-            detailParts.push(sideJambA, sideJambB, sideLintel);
-          }
+        for (const xFrac of [-0.55, 0, 0.55]) {
+          const sx = xFrac * wx;
+          const sz = xFrac * wz;
+          const sillFront = new THREE.BoxGeometry(wx * 0.34, 0.012, 0.014);
+          sillFront.translate(sx, y + 0.055, wz + 0.004);
+          const sillBack = new THREE.BoxGeometry(wx * 0.34, 0.012, 0.014);
+          sillBack.translate(sx, y + 0.055, -(wz + 0.004));
+          const sillRight = new THREE.BoxGeometry(0.014, 0.012, wz * 0.34);
+          sillRight.translate(wx + 0.004, y + 0.055, sz);
+          const sillLeft = new THREE.BoxGeometry(0.014, 0.012, wz * 0.34);
+          sillLeft.translate(-(wx + 0.004), y + 0.055, sz);
+          detailParts.push(sillFront, sillBack, sillRight, sillLeft);
         }
       }
     }
-    for (const x of [-0.47, 0.47]) {
-      for (const z of [-0.47, 0.47]) {
-        const pier = new THREE.BoxGeometry(0.028, top, 0.028);
-        pier.translate(x, top * 0.5, z);
+    for (const sx of [-wx, wx]) {
+      for (const sz of [-wz, wz]) {
+        const pier = new THREE.BoxGeometry(0.022, top, 0.022);
+        pier.translate(sx, top * 0.5, sz);
         detailParts.push(pier);
       }
     }
     if (profile === 'building') {
-      const cornice = new THREE.BoxGeometry(1.045, 0.026, 1.045);
+      const cornice = new THREE.BoxGeometry(wx * 2.04, 0.024, wz * 2.04);
       cornice.translate(0, top - 0.012, 0);
       detailParts.push(cornice);
     }
@@ -773,20 +764,12 @@ export function createImperfectBuildingArchetypes(): ImperfectBuildingArchetypes
   terraceTowerParts.forEach((part) => part.dispose());
 
 
-  // Apply the same physical-detail pass to every existing model family. This improves the actual instanced meshes rather than adding new archetype names.
-  addArchitecturalSurfaceRelief(chamferedTower, 7, 0.94);
+  // Apply physical facade relief only to simple rectangular box archetypes so
+  // stepped/chamfered/tapered towers never get floating exterior grid lines outside setbacks.
   addArchitecturalSurfaceRelief(weatheredPodium, 3, 0.96);
   addArchitecturalSurfaceRelief(gabledTownhouse, 3, 0.72);
   addArchitecturalSurfaceRelief(sawtoothWarehouse, 4, 0.76, 'industrial');
   addArchitecturalSurfaceRelief(rooftopClutter, 2, 0.82, 'mechanical');
-  addArchitecturalSurfaceRelief(stuccoVilla, 3, 0.78);
-  addArchitecturalSurfaceRelief(steppedArtDeco, 7, 1.14);
-  addArchitecturalSurfaceRelief(desertAdobeHut, 2, 0.72);
-  addArchitecturalSurfaceRelief(brutalistTower, 7, 0.94);
-  addArchitecturalSurfaceRelief(terracedMidrise, 5, 1.02);
-  addArchitecturalSurfaceRelief(gothicCivic, 4, 0.91);
-  addArchitecturalSurfaceRelief(glassAtrium, 7, 1.04);
-  addArchitecturalSurfaceRelief(terraceTower, 6, 1.0);
 
   return {
     chamferedTower,
@@ -898,10 +881,26 @@ export function createOrganicTreeGeometries(): {
     ]);
     const root = new THREE.TubeGeometry(rootCurve, 9, 0.19, 7, false);
     const rootPos = root.getAttribute('position') as THREE.BufferAttribute;
-    for (let vertex = 0; vertex < rootPos.count; vertex++) {
-      const t = vertex / Math.max(1, rootPos.count - 1);
-      const taper = 1 - Math.pow(t, 1.35) * 0.82;
-      rootPos.setXYZ(vertex, rootPos.getX(vertex) * taper, rootPos.getY(vertex), rootPos.getZ(vertex) * taper);
+    const radialSegs = 7;
+    const tubularSegs = 9;
+    const ringCenter = new THREE.Vector3();
+    for (let ring = 0; ring <= tubularSegs; ring++) {
+      const t = ring / tubularSegs;
+      rootCurve.getPointAt(t, ringCenter);
+      const taper = 1 - Math.pow(t, 1.25) * 0.72;
+      for (let seg = 0; seg <= radialSegs; seg++) {
+        const vertex = ring * (radialSegs + 1) + seg;
+        if (vertex >= rootPos.count) break;
+        const ox = rootPos.getX(vertex) - ringCenter.x;
+        const oy = rootPos.getY(vertex) - ringCenter.y;
+        const oz = rootPos.getZ(vertex) - ringCenter.z;
+        rootPos.setXYZ(
+          vertex,
+          ringCenter.x + ox * taper,
+          ringCenter.y + oy * taper,
+          ringCenter.z + oz * taper
+        );
+      }
     }
     root.computeVertexNormals();
     trunkParts.push(root);
@@ -1435,7 +1434,7 @@ export function createVolumetricCloudGeometry(seed = 123): THREE.BufferGeometry 
     [0.0, 0.32, 0.36, 0.64, 0.48, 0.58],
   ];
   const parts = puffs.map(([x, y, z, sx, sy, sz], idx) => {
-    const g = new THREE.IcosahedronGeometry(1, 3);
+    const g = new THREE.IcosahedronGeometry(1, 1);
     g.scale(sx, sy, sz);
     g.translate(x, y, z);
     return perturbGeometryWatertight(g, {

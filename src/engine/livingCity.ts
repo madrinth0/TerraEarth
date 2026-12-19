@@ -292,27 +292,26 @@ export function buildSculptedChassisGeo(): THREE.BufferGeometry {
   // Rotate so profile X (length) aligns with +Z forward and extrude depth aligns with X width
   body.rotateY(-Math.PI / 2);
 
-  // Sculpted front bumper splitter, recessed radiator grille bar, rear bumper & flared wheel-arch skirts
-  const frontLip = new THREE.BoxGeometry(0.95, 0.24, 0.12);
-  frontLip.translate(0, 0.14, 0.46);
+  // Sculpted front bumper splitter, recessed radiator grille bar, rear bumper & tucked side skirts
+  const frontLip = new THREE.BoxGeometry(0.88, 0.18, 0.09);
+  frontLip.translate(0, 0.12, 0.45);
 
-  const rearDiffuser = new THREE.BoxGeometry(0.95, 0.28, 0.11);
-  rearDiffuser.translate(0, 0.16, -0.47);
+  const rearDiffuser = new THREE.BoxGeometry(0.88, 0.22, 0.09);
+  rearDiffuser.translate(0, 0.14, -0.45);
 
-  const leftFender = new THREE.BoxGeometry(0.08, 0.34, 0.88);
-  leftFender.translate(-0.46, 0.38, 0);
-  const rightFender = new THREE.BoxGeometry(0.08, 0.34, 0.88);
-  rightFender.translate(0.46, 0.38, 0);
+  const leftFender = new THREE.BoxGeometry(0.04, 0.18, 0.72);
+  leftFender.translate(-0.44, 0.22, 0);
+  const rightFender = new THREE.BoxGeometry(0.04, 0.18, 0.72);
+  rightFender.translate(0.44, 0.22, 0);
 
-  // Wheel-arch lips and rocker trim add readable body transitions around the wheel wells.
+  // Wheel-arch lips and rocker trim tucked neatly along the lower body contour.
   const details: THREE.BufferGeometry[] = [body, frontLip, rearDiffuser, leftFender, rightFender];
   for (const side of [-1, 1]) {
-    for (const z of [-0.29, 0.29]) {
-      const arch = new THREE.TorusGeometry(0.255, 0.035, 6, 18, Math.PI);
-      arch.rotateZ(Math.PI);
+    for (const z of [-0.28, 0.28]) {
+      const arch = new THREE.TorusGeometry(0.215, 0.025, 6, 16, Math.PI);
       arch.rotateY(Math.PI / 2);
-      arch.scale(1, 1.08, 1);
-      arch.translate(side * 0.475, 0.34, z);
+      arch.scale(1, 1.0, 1);
+      arch.translate(side * 0.445, 0.24, z);
       details.push(arch);
     }
     const rocker = new THREE.BoxGeometry(0.075, 0.10, 0.58);
@@ -410,10 +409,10 @@ export function buildSculptedCabinGeo(): THREE.BufferGeometry {
   const details: THREE.BufferGeometry[] = [greenhouse, mirrorL, mirrorR];
   // Slim A/B/C pillars, door beltline and side window divisions.
   for (const side of [-1, 1]) {
-    for (const [x, y] of [[-0.43, 0.38], [-0.12, 0.43], [0.23, 0.42]] as const) {
-      const pillar = new THREE.BoxGeometry(0.035, 0.82, 0.035);
-      pillar.rotateZ(-0.20);
-      pillar.translate(side * 0.405, y, x);
+    for (const [zPos, yPos, tiltX] of [[-0.43, 0.38, -0.26], [-0.12, 0.43, 0.0], [0.23, 0.42, 0.34]] as const) {
+      const pillar = new THREE.BoxGeometry(0.035, 0.72, 0.035);
+      pillar.rotateX(tiltX);
+      pillar.translate(side * 0.405, yPos, zPos);
       details.push(pillar);
     }
     const belt = new THREE.BoxGeometry(0.025, 0.035, 0.72);

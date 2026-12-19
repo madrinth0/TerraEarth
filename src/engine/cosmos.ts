@@ -2092,12 +2092,20 @@ export function createCosmicSystem(): CosmicSystemHandle {
     starField.position.copy(cameraPos);
     nebulaGroup.rotation.y = elapsed * 0.00018;
     nebulaGroup.rotation.x = Math.sin(elapsed * 0.00007) * 0.012;
-    starMat.opacity = Math.max(THREE.MathUtils.smoothstep(y, 650, 3800), THREE.MathUtils.smoothstep(spaceDistance, 650, 3800), THREE.MathUtils.smoothstep(scale, 3, 8)) * 0.94;
+    // Keep stars, nebulas, planets, asteroid belt, and orbital station completely OUT of
+    // Earth's daytime/low-altitude sky — reveal them smoothly as you ascend into space or scale up!
+    starMat.opacity = Math.max(
+      THREE.MathUtils.smoothstep(y, 1200, 4800),
+      landedPlanet !== 'earth' ? THREE.MathUtils.smoothstep(spaceDistance, 900, 4200) : 0,
+      THREE.MathUtils.smoothstep(scale, 3.5, 8)
+    ) * 0.94;
+    starField.visible = starMat.opacity > 0.01;
+    nebulaGroup.visible = landedPlanet !== 'earth'
+      ? spaceFactor > 0.08 || scale > 4
+      : spaceFactor > 0.25 || y > 2800 || scale > 6;
 
-    // Match the atmosphere's solar-disk fade and the flight engine's space transition.
-    // The solar-system layer is the base navigation realm. Altitude changes atmosphere only;
-    // choosing a larger player scale explicitly unlocks galaxies and universes below.
-    const showOrbitalSpace = scaleState.layer >= 1 || landedPlanet !== 'earth';
+    // Only show orbital solar-system bodies when off-Earth, in high altitude / orbit, or scaled out.
+    const showOrbitalSpace = landedPlanet !== 'earth' || spaceFactor > 0.14 || y > 1200 || scale > 4;
     const showGalaxies = scaleState.showGalaxies;
     const showMultiverse = scaleState.showUniverses;
 

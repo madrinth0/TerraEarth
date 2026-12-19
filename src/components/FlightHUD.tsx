@@ -270,7 +270,13 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
 
   const locationLabel =
     activeInterior !== 'none'
-      ? `${telemetry.activeBuildingLabel ?? destination.name} · ${telemetry.floorLabel}`
+      ? (() => {
+          const bLabel = telemetry.activeBuildingLabel ?? destination.name;
+          const fLabel = telemetry.floorLabel ?? '';
+          if (!fLabel) return bLabel;
+          if (fLabel.toLowerCase().includes(bLabel.toLowerCase())) return fLabel;
+          return `${bLabel} · ${fLabel}`;
+        })()
       : telemetry.landedPlanet !== 'earth'
         ? telemetry.alienCivilizationName
           ? `${telemetry.landedPlanetName} · ${telemetry.alienCivilizationName}`
@@ -289,11 +295,30 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                     ? 'Low Earth Orbit'
                     : telemetry.realm === 'ocean'
                       ? `${telemetry.infiniteBiome} → ${telemetry.oceanHeadingCountry ?? 'Endless Frontier'}`
-                      : `${destination.name} · ${telemetry.infiniteBiome}`;
+                      : telemetry.infiniteBiome && telemetry.infiniteBiome !== destination.name
+                        ? `${destination.name} · ${telemetry.infiniteBiome}`
+                        : destination.name;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between">
       {/* Live A/B Shader Split Comparison Overlay */}
+      {vrConfig.showPerfOverlay && (
+        <div className="pointer-events-none fixed bottom-14 right-3 z-30 rounded-lg border border-emerald-400/30 bg-[#0b1222]/90 px-3 py-2 font-mono text-[11px] leading-relaxed text-emerald-100 shadow-lg backdrop-blur-sm">
+          <div className="font-semibold text-emerald-300">WebGL Telemetry</div>
+          <div>
+            {telemetry.fps} FPS · {(telemetry.frameTimeMs ?? 0).toFixed(1)} ms (P95{' '}
+            {(telemetry.frameTimeP95Ms ?? 0).toFixed(1)} ms)
+          </div>
+          <div>
+            Draws: {telemetry.drawCalls ?? 0} · Tris:{' '}
+            {((telemetry.triangles ?? 0) / 1000).toFixed(1)}k
+          </div>
+          <div>
+            Geos: {telemetry.geometries ?? 0} · Tex: {telemetry.textures ?? 0}
+          </div>
+        </div>
+      )}
+
       {activeInterior === 'none' && shaderConfig.enabled && shaderConfig.splitCompare && (
         <div
           className="pointer-events-none fixed inset-y-0 z-10"
@@ -404,6 +429,22 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
             ) : (
               <VolumeX className="h-4 w-4 text-slate-400" />
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              onChangeVrConfig({ ...vrConfig, showPerfOverlay: !vrConfig.showPerfOverlay })
+            }
+            aria-label="Toggle performance overlay"
+            title="WebGL Performance Stats"
+            className={`rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+              vrConfig.showPerfOverlay
+                ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                : 'border-white/15 bg-[#0e1526] text-slate-300 hover:border-white/30'
+            }`}
+          >
+            {telemetry.fps} FPS
           </button>
 
           <button
@@ -1777,7 +1818,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                 <h3 className="mb-2 font-semibold text-red-400">God Mode Sandbox</h3>
                 <ul className="space-y-1 text-slate-300">
                   <li><strong className="text-white">G</strong>: Toggle God Mode Sandbox</li>
-                  <li><strong className="text-white">1 - 5</strong>: Grab, Meteor, Lightning, Well, Slam</li>
+                  <li><strong className="text-white">1 - 6</strong>: Grab, Meteor, Lightning, Well, Slam, Black Hole</li>
                   <li><strong className="text-white">Left Click</strong>: Grab / Trigger Power</li>
                   <li><strong className="text-white">Right Drag</strong>: Look Around</li>
                   <li><strong className="text-white">Scroll / E</strong>: Reel Object / Crush</li>

@@ -272,7 +272,7 @@ export function applyUrbanFidelityShader(
 
   material.userData.__ufEnhanced = true;
   material.customProgramCacheKey = () =>
-    `terraflight-urban-photogrammetry-v6-${isTile}-${styleBias.toFixed(1)}-${facadeWindows}`;
+    `terraflight-urban-photogrammetry-v7-${isTile}-${facadeWindows}`;
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -372,8 +372,9 @@ export function applyUrbanFidelityShader(
         float ufGreenHue = clamp((diffuseColor.g - max(diffuseColor.r, diffuseColor.b)) * 5.0, 0.0, 1.0);
         float ufBlueWater = clamp((diffuseColor.b - diffuseColor.r) * 3.5, 0.0, 1.0) * (1.0 - smoothstep(2.0, 8.0, vUfWorldPos.y));
         float ufUrbanValid = clamp(1.0 - ufGreenHue * 1.4 - ufBlueWater * 1.6, 0.0, 1.0);
-        float ufLocalBuildingHeight = vUfWorldPos.y - vUfBuildingOrigin.y;
-        ufFacadeMask *= ufUrbanValid * smoothstep(2.2, 4.6, ufLocalBuildingHeight);
+        // Use world height above ground (vUfWorldPos.y) instead of subtracting centered mesh origin.y,
+        // otherwise centered BoxGeometry skyscrapers (like Chrysler/Empire State) lose windows on their lower 50%!
+        ufFacadeMask *= ufUrbanValid * smoothstep(2.0, 4.5, vUfWorldPos.y);
 
         // Subtle photogrammetry contrast & micro-tone sharpening
         float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
@@ -445,7 +446,10 @@ export function applyUrbanFidelityShader(
                   : vec2(0.16, 0.18);
 
             vec2 winUv = (cellUv - frameBorder) / max(vec2(0.05), 1.0 - 2.0 * frameBorder);
-            inWindow = step(0.0, winUv.x) * step(winUv.x, 1.0) * step(0.0, winUv.y) * step(winUv.y, 1.0);
+            // Smooth anti-aliased window borders prevent sub-pixel black/white flickering moiré
+            float winEdge = clamp(0.03 + (1.0 - ufNearLod) * 0.08, 0.03, 0.12);
+            inWindow = smoothstep(-winEdge, winEdge, winUv.x) * smoothstep(1.0 + winEdge, 1.0 - winEdge, winUv.x)
+                     * smoothstep(-winEdge, winEdge, winUv.y) * smoothstep(1.0 + winEdge, 1.0 - winEdge, winUv.y);
             inWindow *= uUfFacadeWindows;
             // Architectural double-pane window muntin bar on historic brick & ashlar buildings
             float muntin = (isBrick + isAshlar) * smoothstep(0.045, 0.015, abs(winUv.x - 0.5)) * inWindow;
@@ -512,14 +516,15 @@ export function applyUrbanFidelityShader(
               }
             }
 
-            // Realistic Fresnel low-E architectural glass sky reflection
+            // Realistic Fresnel low-E architectural glass sky reflection (fast multiply + safe pow)
             float ufNdotV = clamp(dot(ufN, ufViewWorld), 0.0, 1.0);
-            float ufFresnel = pow(1.0 - ufNdotV, 3.0);
+            float ufOneMinus = 1.0 - ufNdotV;
+            float ufFresnel = ufOneMinus * ufOneMinus * ufOneMinus;
             vec3 ufReflectDir = reflect(-ufViewWorld, ufN);
             float ufSkyGrad = clamp(ufReflectDir.y * 0.5 + 0.5, 0.0, 1.0);
-            vec3 ufSkyRefl = mix(uUfSkyHorizon, uUfSkyZenith, pow(ufSkyGrad, 0.65));
-            float ufSunSpec = pow(max(dot(ufReflectDir, normalize(uUfSunDir)), 0.0), 42.0);
-            ufSkyRefl += vec3(1.0, 0.88, 0.68) * ufSunSpec * (1.0 - uUfNightFactor) * 1.35;
+            vec3 ufSkyRefl = mix(uUfSkyHorizon, uUfSkyZenith, pow(max(ufSkyGrad, 1e-4), 0.65));
+            float ufSunSpec = pow(max(dot(ufReflectDir, normalize(uUfSunDir)), 1e-4), 32.0);
+            ufSkyRefl += vec3(1.0, 0.88, 0.68) * ufSunSpec * (1.0 - uUfNightFactor) * 0.85;
 
             vec3 glassTint = mix(vec3(0.10, 0.19, 0.28), vec3(0.16, 0.23, 0.24), ufStyleHash);
             vec3 windowComposite = mix(
@@ -607,7 +612,7 @@ export function applyUrbanFidelityShader(
         }
 
         // ==================== DYNAMIC WET WEATHER REFLECTIONS & PUDDLES ====================
-        if (uUfWetness > 0.16 && ufCamDist < 300.0) {
+        if (uUfWetness > 0.16 && ufCamDist < 160.0) {
           float flatSurface = smoothstep(0.92, 0.985, ufN.y) * ufUrbanValid;
           float puddleNoise = ufFbm2(vUfWorldPos.xz * 0.08);
           ufPuddleMask = flatSurface * smoothstep(0.56 - uUfWetness * 0.28, 0.74 - uUfWetness * 0.20, puddleNoise) * uUfWetness;
@@ -703,7 +708,7 @@ export function applyUrbanFidelityShader(
 
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <fog_fragment>',
-      `if (ufCamDist > 110.0) { gl_FragColor.rgb = ufApplyAtmosphericScattering(gl_FragColor.rgb, vUfWorldPos, cameraPosition); }`
+      `if (ufCamDist > 70.0) { vec3 ufScatRgb = ufApplyAtmosphericScattering(gl_FragColor.rgb, vUfWorldPos, cameraPosition); gl_FragColor.rgb = mix(gl_FragColor.rgb, ufScatRgb, smoothstep(70.0, 180.0, ufCamDist)); }`
     );
   };
 
@@ -730,7 +735,7 @@ export function applyWeatherSurfaceShader(
 
   material.userData.__ufWeatherSurface = true;
   material.customProgramCacheKey = () =>
-    `terraflight-weather-surface-v2-${puddleBias.toFixed(2)}-${allowSnow}-${isRoad}`;
+    `terraflight-weather-surface-v3-${allowSnow}-${isRoad}`;
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -832,10 +837,10 @@ export function applyWeatherSurfaceShader(
         }
       }
 
-      float wsWetDistFade = smoothstep(720.0, 340.0, wsCamDist);
-      if (uUfWetness > 0.01 && wsWetDistFade > 0.005) {
+      float wsWetDistFade = smoothstep(240.0, 120.0, wsCamDist);
+      if (uUfWetness > 0.08 && wsWetDistFade > 0.01) {
         float canPool = max(uWsIsRoad, smoothstep(0.50, 0.62, uWsPuddleBias));
-        float pNoise = ufFbm2(vUfWorldPos.xz * (uWsIsRoad > 0.5 ? 0.09 : 0.05));
+        float pNoise = ufNoise(vUfWorldPos.xz * (uWsIsRoad > 0.5 ? 0.09 : 0.05));
         float thresh = mix(0.68, 0.38, uWsPuddleBias) - uUfWetness * 0.22;
         wsPuddleMask = wsFlat * canPool * smoothstep(thresh, thresh + 0.20, pNoise) * uUfWetness * wsWetDistFade;
         wsWetMask = clamp(uUfWetness * mix(0.42, 0.92, wsUp), 0.0, 1.0) * wsWetDistFade;

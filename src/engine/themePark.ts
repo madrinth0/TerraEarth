@@ -555,14 +555,16 @@ export function createThemePark(opts: ThemeParkBuildOptions): ThemeParkInstance 
   root.add(ferrisGroup);
   addLocalObstacle(wheelX, wheelZ, 12, 7);
 
-  // Twin A-frame steel support legs
-  const legLen = Math.hypot(hubY, 11);
+  // Twin A-frame steel support legs aligned precisely from ground to axle hub
+  const legSpread = 11;
+  const legLen = Math.hypot(hubY, legSpread);
+  const legAngle = Math.atan2(legSpread, hubY);
   const legGeo = track(new THREE.CylinderGeometry(0.55, 0.85, legLen, 8));
   for (const sz of [-4.2, 4.2]) {
     for (const sx of [-1, 1]) {
       const leg = new THREE.Mesh(legGeo, whiteSteelMat);
-      leg.position.set(sx * 5.6, hubY * 0.5, sz);
-      leg.rotation.z = sx * 0.31;
+      leg.position.set(sx * legSpread * 0.5, hubY * 0.5, sz);
+      leg.rotation.z = sx * legAngle;
       ferrisGroup.add(leg);
     }
   }

@@ -723,12 +723,14 @@ export function populateProceduralStyleInterior(hooks: ProceduralStyleBuildHooks
         group.add(post);
       }
       const hammockCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(-4.3, 1.48, -3.5),
-        new THREE.Vector3(-2.8, 0.76, -3.5),
-        new THREE.Vector3(-1.3, 1.48, -3.5),
+        new THREE.Vector3(-1.5, 0.36, 0),
+        new THREE.Vector3(0, -0.36, 0),
+        new THREE.Vector3(1.5, 0.36, 0),
       ]);
-      const hammockMesh = new THREE.Mesh(new THREE.TubeGeometry(hammockCurve, 18, 0.34, 8, false), rugAccent);
-      hammockMesh.scale.set(1, 0.32, 1.45);
+      const hammockGeo = new THREE.TubeGeometry(hammockCurve, 18, 0.34, 8, false);
+      hammockGeo.scale(1, 0.42, 1.45);
+      const hammockMesh = new THREE.Mesh(hammockGeo, rugAccent);
+      hammockMesh.position.set(-2.8, 1.12, -3.5);
       group.add(hammockMesh);
 
       // Driftwood Low Table + Coconut Bowls + Tropical Fruit Platter

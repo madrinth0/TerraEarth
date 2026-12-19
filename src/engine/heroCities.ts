@@ -687,12 +687,26 @@ function addOutskirtFarmAndHay(
     }
   }
 
-  // Wooden Split-Rail Perimeter Fence
+  // Wooden Split-Rail Perimeter Fence with grounded vertical posts
   const fenceMat = new THREE.MeshStandardMaterial({ color: '#6b4c35', roughness: 0.92 });
+  const railGeo = new THREE.BoxGeometry(112, 0.25, 0.25);
+  const postGeo = new THREE.BoxGeometry(0.34, 2.0, 0.34);
   for (const fz of [-44, 44]) {
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(112, 0.25, 0.25), fenceMat);
+    const rail = new THREE.Mesh(railGeo, fenceMat);
     rail.position.set(0, 1.5, fz);
-    g.add(rail);
+    const lowRail = new THREE.Mesh(railGeo, fenceMat);
+    lowRail.position.set(0, 0.85, fz);
+    g.add(rail, lowRail);
+    const postsPerSide = 21;
+    const posts = new THREE.InstancedMesh(postGeo, fenceMat, postsPerSide);
+    const pDummy = new THREE.Object3D();
+    for (let i = 0; i < postsPerSide; i++) {
+      pDummy.position.set(-55 + i * 5.5, 1.0, fz);
+      pDummy.updateMatrix();
+      posts.setMatrixAt(i, pDummy.matrix);
+    }
+    posts.instanceMatrix.needsUpdate = true;
+    g.add(posts);
   }
 
   parent.add(g);
@@ -782,6 +796,7 @@ function addUrbanGritAlleywaysAndLitter(
     dump.rotation.y = dRot;
     const lid = new THREE.Mesh(new THREE.BoxGeometry(2.44, 0.12, 1.62), lidMat);
     lid.position.set(dx, 1.67, dz);
+    lid.rotation.order = 'YXZ';
     lid.rotation.y = dRot;
     lid.rotation.x = 0.06;
     const crate = new THREE.Mesh(crateGeo, crateMat);
@@ -1354,8 +1369,8 @@ function createEmpireStateBuilding(
 
 function createOneWTC(uniforms: UrbanShaderUniforms, textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
-  const baseMat = makeUrbanMat('#7c8b9c', uniforms, { roughness: 0.42, metalness: 0.45, style: 0.72 });
-  const glassMat = makeUrbanMat('#88bce3', uniforms, { roughness: 0.12, metalness: 0.7, style: 0.88 });
+  const baseMat = makeUrbanMat('#7c8b9c', uniforms, { roughness: 0.42, metalness: 0.45, style: 0.72, map: textures.concrete, normalMap: textures.concreteNormal, normalScale: new THREE.Vector2(0.18, 0.18) });
+  const glassMat = makeUrbanMat('#88bce3', uniforms, { roughness: 0.14, metalness: 0.68, style: 0.88, map: textures.metal, normalMap: textures.metalNormal, normalScale: new THREE.Vector2(0.08, 0.08) });
   const steelMat = makeMetalMat(textures, '#dce4ee', 0.2, 0.92);
 
   // Reinforced concrete blast-resistant cubic podium
@@ -1387,7 +1402,7 @@ function createChryslerBuilding(
   textures: ProceduralTextureBundle
 ): THREE.Group {
   const g = new THREE.Group();
-  const stoneMat = makeUrbanMat('#dfd8ca', uniforms, { roughness: 0.6, metalness: 0.18, style: 0.22 });
+  const stoneMat = makeUrbanMat('#dfd8ca', uniforms, { roughness: 0.62, metalness: 0.16, style: 0.22, map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.18, 0.18) });
   const chromeMat = makeMetalMat(textures, '#e4ecf5', 0.15, 0.96);
 
   const base = new THREE.Mesh(new THREE.BoxGeometry(44, 42, 44), stoneMat);
@@ -1700,7 +1715,7 @@ function createBigBen(uniforms: UrbanShaderUniforms, textures: ProceduralTexture
 
 function createTheShard(uniforms: UrbanShaderUniforms, textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
-  const glassMat = makeUrbanMat('#9ecbf0', uniforms, { roughness: 0.1, metalness: 0.78, style: 0.88 });
+  const glassMat = makeUrbanMat('#9ecbf0', uniforms, { roughness: 0.12, metalness: 0.76, style: 0.88, map: textures.metal, normalMap: textures.metalNormal, normalScale: new THREE.Vector2(0.08, 0.08) });
   const ribMat = makeMetalMat(textures, '#d8e3ef', 0.22, 0.88);
   const core = new THREE.Mesh(new THREE.ConeGeometry(28, 265, 8, 1, false), glassMat);
   core.position.y = 132.5;
@@ -1721,7 +1736,7 @@ function createTheShard(uniforms: UrbanShaderUniforms, textures: ProceduralTextu
 
 function createGherkin(uniforms: UrbanShaderUniforms, textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
-  const glassMat = makeUrbanMat('#6d9cb5', uniforms, { roughness: 0.15, metalness: 0.68, style: 0.82 });
+  const glassMat = makeUrbanMat('#6d9cb5', uniforms, { roughness: 0.16, metalness: 0.68, style: 0.82, map: textures.metal, normalMap: textures.metalNormal, normalScale: new THREE.Vector2(0.08, 0.08) });
   const pts: THREE.Vector2[] = [];
   for (let i = 0; i <= 20; i++) {
     const t = i / 20;
@@ -1737,7 +1752,7 @@ function createGherkin(uniforms: UrbanShaderUniforms, textures: ProceduralTextur
   const diagridMat = makeMetalMat(textures, '#2b3947', 0.3, 0.85);
   diagridMat.wireframe = true;
   const grid = new THREE.Mesh(geo, diagridMat);
-  grid.scale.setScalar(1.012);
+  grid.scale.set(1.008, 1.0, 1.008);
   g.add(grid);
   return g;
 }
@@ -2043,26 +2058,89 @@ function createLatticeTower(
 function createArcDeTriomphe(textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
   const stoneMat = new THREE.MeshStandardMaterial({
-    map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24),
-    color: '#dfd5c0',
-    roughness: 0.78,
+    map: textures.sandstone,
+    normalMap: textures.sandstoneNormal,
+    normalScale: new THREE.Vector2(0.28, 0.28),
+    color: '#e5dccb',
+    roughness: 0.76,
+  });
+  const reliefMat = new THREE.MeshStandardMaterial({
+    map: textures.concrete,
+    normalMap: textures.concreteNormal,
+    normalScale: new THREE.Vector2(0.32, 0.32),
+    color: '#d4c9b4',
+    roughness: 0.82,
+  });
+  const shadowVaultMat = new THREE.MeshStandardMaterial({
+    map: textures.sandstone,
+    color: '#a89d8a',
+    roughness: 0.88,
   });
 
-  // Grounded stone plinth + twin triumphal piers + barrel arch vault + cornice attic
-  const plinth = new THREE.Mesh(new THREE.BoxGeometry(54, 4, 28), stoneMat);
-  plinth.position.y = 0;
+  // Stepped masonry plinth
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(56, 3.2, 28), stoneMat);
+  plinth.position.y = 1.6;
+  plinth.receiveShadow = true;
   g.add(plinth);
-  for (const sx of [-16, 16]) {
-    const pier = new THREE.Mesh(new THREE.BoxGeometry(14, 38, 22), stoneMat);
-    pier.position.set(sx, 19, 0);
-    pier.castShadow = true;
-    g.add(pier);
+
+  // True curved triumphal arch silhouette via ExtrudeGeometry with semicircular cutout
+  const archShape = new THREE.Shape();
+  archShape.moveTo(-24.5, 3.0);
+  archShape.lineTo(-24.5, 39.5);
+  archShape.lineTo(24.5, 39.5);
+  archShape.lineTo(24.5, 3.0);
+  archShape.lineTo(8.5, 3.0);
+  archShape.lineTo(8.5, 21.0);
+  archShape.absarc(0, 21.0, 8.5, 0, Math.PI, false);
+  archShape.lineTo(-8.5, 3.0);
+  archShape.closePath();
+  const mainBodyGeo = new THREE.ExtrudeGeometry(archShape, {
+    depth: 22,
+    bevelEnabled: true,
+    bevelThickness: 0.35,
+    bevelSize: 0.35,
+    bevelSegments: 2,
+    curveSegments: 20,
+  });
+  mainBodyGeo.translate(0, 0, -11);
+  const mainBody = new THREE.Mesh(mainBodyGeo, stoneMat);
+  mainBody.castShadow = true;
+  mainBody.receiveShadow = true;
+  g.add(mainBody);
+
+  // Sculpted front/back haut-relief plinths flanking the central arch
+  for (const sx of [-16.5, 16.5]) {
+    for (const sz of [-11.3, 11.3]) {
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(9.2, 11.5, 1.1), reliefMat);
+      panel.position.set(sx, 11.5, sz);
+      panel.castShadow = true;
+      g.add(panel);
+      const baseMolding = new THREE.Mesh(new THREE.BoxGeometry(10.6, 2.2, 1.6), shadowVaultMat);
+      baseMolding.position.set(sx, 4.4, sz);
+      g.add(baseMolding);
+    }
   }
-  const topAttic = new THREE.Mesh(new THREE.BoxGeometry(48, 16, 24), stoneMat);
-  topAttic.position.y = 46;
-  const cornice = new THREE.Mesh(new THREE.BoxGeometry(51, 3, 26), stoneMat);
-  cornice.position.y = 38;
-  g.add(topAttic, cornice);
+
+  // Stepped classical entablature cornice + sculpted frieze band + attic story
+  const frieze = new THREE.Mesh(new THREE.BoxGeometry(50.2, 3.4, 23.6), reliefMat);
+  frieze.position.y = 39.2;
+  const cornice = new THREE.Mesh(new THREE.BoxGeometry(53.4, 2.4, 26.8), stoneMat);
+  cornice.position.y = 42.1;
+  cornice.castShadow = true;
+  const attic = new THREE.Mesh(new THREE.BoxGeometry(49.2, 7.6, 22.8), stoneMat);
+  attic.position.y = 47.0;
+  attic.castShadow = true;
+  const topCrown = new THREE.Mesh(new THREE.BoxGeometry(51.6, 1.8, 25.2), reliefMat);
+  topCrown.position.y = 51.6;
+  g.add(frieze, cornice, attic, topCrown);
+
+  // Eternal flame bronze ring on ground under central vault
+  const flameRing = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.6, 1.9, 0.35, 16),
+    new THREE.MeshStandardMaterial({ color: '#453f37', roughness: 0.55, metalness: 0.65 })
+  );
+  flameRing.position.set(0, 3.2, 0);
+  g.add(flameRing);
   return g;
 }
 
@@ -2185,7 +2263,7 @@ function buildGizaPlateau(
   parent.add(farmG);
 
   // Dry, elevated Cairo District using Imperfect Stucco Vernacular Architecture (ZERO sterile cubes or flooding!)
-  const cairoMat = makeUrbanMat('#d1c2aa', uniforms, { roughness: 0.74, metalness: 0.1, style: 0.22 });
+  const cairoMat = makeUrbanMat('#d1c2aa', uniforms, { roughness: 0.76, metalness: 0.08, style: 0.22, map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.22, 0.22) });
   const cairoArch = createImperfectBuildingArchetypes();
   const cairoCount = 220;
   const cairoBlocks = new THREE.InstancedMesh(cairoArch.stuccoVilla, cairoMat, cairoCount);
@@ -2257,7 +2335,15 @@ function populateExpandedUrbanDistrict(
   // Layer 0: terrain tiles are generated for exactly the chunk squares owned by
   // this authored district. They sample the same continuous heightfield as streamed
   // chunks, so the city is no longer a flat 2.7km square island.
-  const landMat = makeUrbanMat('#2b313a', uniforms, { roughness: 0.9, metalness: 0.04, style: 0.0, facadeWindows: false });
+  const landMat = makeUrbanMat('#4b5461', uniforms, {
+    roughness: 0.92,
+    metalness: 0.02,
+    style: 0.0,
+    facadeWindows: false,
+    map: textures.asphalt,
+    normalMap: textures.asphaltNormal,
+    normalScale: new THREE.Vector2(0.22, 0.22),
+  });
   landMat.polygonOffset = true;
   landMat.polygonOffsetFactor = 1;
   landMat.polygonOffsetUnits = 1;
@@ -2612,7 +2698,7 @@ function populateExpandedUrbanDistrict(
   // Real facade construction pass. The previous skyline silhouettes were mostly bare
   // massing shells; these inset glazing bays, stone surrounds and floor spandrels give
   // every generated structure an actual readable facade at city scale.
-  const maxFacadeWindows = 26000;
+  const maxFacadeWindows = 11000;
   const windowGeo = new THREE.BoxGeometry(1, 1, 0.16);
   // A frame must be an open ring. The former solid stone box sat in front of
   // the glazing and concealed most of every generated window.
@@ -2681,13 +2767,13 @@ function populateExpandedUrbanDistrict(
   cornerPierInst.name = 'FacadeCornerPilasters';
   entranceDoorInst.name = 'BuildingStreetEntranceDoors';
   balconyInst.name = 'ResidentialProjectingBalconies';
-  windowInst.castShadow = false; windowInst.receiveShadow = true;
-  frameInst.castShadow = true; frameInst.receiveShadow = true;
-  mullionInst.castShadow = true; mullionInst.receiveShadow = true;
-  floorBandInst.castShadow = true; floorBandInst.receiveShadow = true;
-  cornerPierInst.castShadow = true; cornerPierInst.receiveShadow = true;
+  windowInst.castShadow = false; windowInst.receiveShadow = false;
+  frameInst.castShadow = false; frameInst.receiveShadow = true;
+  mullionInst.castShadow = false; mullionInst.receiveShadow = false;
+  floorBandInst.castShadow = false; floorBandInst.receiveShadow = true;
+  cornerPierInst.castShadow = false; cornerPierInst.receiveShadow = true;
   entranceDoorInst.castShadow = false; entranceDoorInst.receiveShadow = true;
-  balconyInst.castShadow = true; balconyInst.receiveShadow = true;
+  balconyInst.castShadow = false; balconyInst.receiveShadow = true;
   const facadeDummy = new THREE.Object3D();
   const balconyDummy = new THREE.Object3D();
   let balconyCount = 0;
@@ -2750,7 +2836,31 @@ function populateExpandedUrbanDistrict(
     for (let sideIndex = 0; sideIndex < sides.length && facadeCount < maxFacadeWindows; sideIndex++) {
       const side = sides[sideIndex];
       const cols = Math.max(2, Math.min(12, Math.floor(side.span / (spec.width > 36 ? 4.8 : 3.4))));
+      const faceYaw = spec.rotation + (side.axis === 'z' ? (side.sign > 0 ? 0 : Math.PI) : (side.sign > 0 ? Math.PI / 2 : -Math.PI / 2));
+      const bandCenterLX = side.axis === 'z' ? 0 : side.offset;
+      const bandCenterLZ = side.axis === 'z' ? side.offset : 0;
+      const bandWX = spec.x + bandCenterLX * cos + bandCenterLZ * sin;
+      const bandWZ = spec.z - bandCenterLX * sin + bandCenterLZ * cos;
       for (let row = 0; row < floors && facadeCount < maxFacadeWindows; row++) {
+        // Place ONE properly centered belt course per floor per side (NOT per window column!)
+        // Previously this placed full-width bars centered on each window column, shooting half a building-width into mid-air!
+        if (floorBandCount < maxFacadeWindows) {
+          facadeDummy.position.set(bandWX, spec.y + row * spec.floorStep + 0.12, bandWZ);
+          facadeDummy.rotation.set(0, faceYaw, 0);
+          facadeDummy.scale.set(side.span + 0.08, 0.12, 0.16);
+          facadeDummy.updateMatrix();
+          floorBandInst.setMatrixAt(floorBandCount, facadeDummy.matrix);
+          facadeColor.set(
+            spec.kind === 'tower'
+              ? '#788897'
+              : spec.kind === 'residential'
+                ? '#b9a28d'
+                : '#8d969e'
+          );
+          floorBandInst.setColorAt(floorBandCount, facadeColor);
+          floorBandCount++;
+        }
+
         for (let colIndex = 0; colIndex < cols && facadeCount < maxFacadeWindows; colIndex++) {
           const along = ((colIndex + 0.5) / cols - 0.5) * side.span;
           const localX = side.axis === 'z' ? along : side.offset;
@@ -2758,10 +2868,9 @@ function populateExpandedUrbanDistrict(
           const wx = spec.x + localX * cos + localZ * sin;
           const wz = spec.z - localX * sin + localZ * cos;
           const wy = spec.y + 0.92 + row * spec.floorStep;
-          const faceYaw = spec.rotation + (side.axis === 'z' ? (side.sign > 0 ? 0 : Math.PI) : (side.sign > 0 ? Math.PI / 2 : -Math.PI / 2));
           const width = side.span > 36 ? 1.55 : 1.08;
           const height = side.span > 36 ? 2.25 : 1.95;
-          facadeDummy.position.set(wx, wy, wz);
+          facadeDummy.position.set(wx + Math.sin(faceYaw) * 0.025, wy, wz + Math.cos(faceYaw) * 0.025);
           facadeDummy.rotation.set(0, faceYaw, 0);
           facadeDummy.scale.set(width, height, 1);
           facadeDummy.updateMatrix();
@@ -2770,25 +2879,11 @@ function populateExpandedUrbanDistrict(
           facadeDummy.scale.set(width, height, 1);
           facadeDummy.updateMatrix();
           frameInst.setMatrixAt(facadeCount, facadeDummy.matrix);
-          facadeDummy.position.set(wx, wy, wz);
+          facadeDummy.position.set(wx + Math.sin(faceYaw) * 0.03, wy, wz + Math.cos(faceYaw) * 0.03);
           facadeDummy.rotation.set(0, faceYaw, 0);
           facadeDummy.scale.set(1, 1, 1);
           facadeDummy.updateMatrix();
           mullionInst.setMatrixAt(facadeCount, facadeDummy.matrix);
-
-          // Projecting belt courses create real floor separation and catch light across
-          // long tower elevations; on homes they read as masonry string courses.
-          facadeDummy.position.set(wx, spec.y + row * spec.floorStep + 0.12, wz);
-          facadeDummy.rotation.set(0, faceYaw, 0);
-          facadeDummy.scale.set(side.span + 0.18, 0.14, 0.28);
-          facadeDummy.updateMatrix();
-          floorBandInst.setMatrixAt(floorBandCount, facadeDummy.matrix);
-          floorBandInst.setColorAt(floorBandCount, spec.kind === 'tower'
-            ? new THREE.Color('#788897')
-            : spec.kind === 'residential'
-              ? new THREE.Color('#b9a28d')
-              : new THREE.Color('#8d969e'));
-          floorBandCount++;
 
           // Residential street fronts gain real projecting balconies, not painted-on window grids.
           if (spec.kind === 'residential' && sideIndex === 0 && row % 2 === 0 && colIndex % 2 === 0 && balconyCount < 1800) {
@@ -3516,7 +3611,7 @@ export function buildHeroCity(
     goldenGate.position.set(0, 0, 15);
 
     const transamerica = new THREE.Group();
-    const bodyMat = makeUrbanMat('#e3e7ec', uniforms, { roughness: 0.4, metalness: 0.25, style: 0.65 });
+    const bodyMat = makeUrbanMat('#e3e7ec', uniforms, { roughness: 0.42, metalness: 0.24, style: 0.65, map: textures.concrete, normalMap: textures.concreteNormal, normalScale: new THREE.Vector2(0.16, 0.16) });
     const py = new THREE.Mesh(new THREE.ConeGeometry(28, 225, 4), bodyMat);
     py.rotation.y = Math.PI / 4;
     py.position.y = 112.5;
@@ -3536,7 +3631,7 @@ export function buildHeroCity(
     rock.position.y = 6;
     const cellhouse = new THREE.Mesh(
       new THREE.BoxGeometry(58, 12, 20),
-      makeUrbanMat('#c9c5bb', uniforms, { roughness: 0.8 })
+      makeUrbanMat('#c9c5bb', uniforms, { roughness: 0.82, map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.2, 0.2) })
     );
     cellhouse.position.y = 20;
     alcatraz.add(rock, cellhouse);

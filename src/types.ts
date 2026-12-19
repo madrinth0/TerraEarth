@@ -353,6 +353,10 @@ export interface FlightTelemetry {
   /** Percentage of sampled frames exceeding the Quest 3 72 Hz frame budget. */
   frameBudgetOverrunPct?: number;
   frameBudgetTargetMs?: number;
+  drawCalls?: number;
+  triangles?: number;
+  geometries?: number;
+  textures?: number;
   xrSupported: boolean;
   xrActive: boolean;
   vrMenuOpen: boolean;

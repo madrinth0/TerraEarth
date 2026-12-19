@@ -34,6 +34,7 @@ import {
 } from './atmosphere';
 import { FlightAudioEngine } from './audio';
 import { applyWorldQualityPass } from './qualityOverhaul';
+import { resetTerrainDamage } from './terrainDamage';
 import { BuildingDestructionSystem } from './buildingDestruction';
 import {
   createCosmicSystem,
@@ -230,7 +231,6 @@ export class TerraFlightEngine {
   private cachedNearPortal: NearPortalInfo | null = null;
   private cachedPortalDistance = 65;
   private adaptiveQualityAccumulator = 0;
-  private adaptiveShadowsDisabled = false;
   private readonly sampleGroundHeightBound = (x: number, z: number) =>
     this.infiniteWorld.getGroundHeightAt(x, z);
   private readonly wildlifeCtx: WildlifeUpdateContext = {
@@ -388,6 +388,8 @@ export class TerraFlightEngine {
   private fpsAccum = 0;
   private currentFps = 60;
   private frameTimeSamples: number[] = [];
+  private frameTimeWriteIdx = 0;
+  private frameTimeSortScratch: number[] = [];
   private frameTimeMs = 0;
   private frameTimeP95Ms = 0;
   private frameBudgetOverrunPct = 0;
@@ -439,8 +441,8 @@ export class TerraFlightEngine {
     this.camera = new THREE.PerspectiveCamera(
       68,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
-      0.15,
-      560000
+      0.6,
+      180000
     );
 
     this.flightRig = new THREE.Group();
@@ -641,6 +643,7 @@ export class TerraFlightEngine {
       },
       restoreAllWorldEntities: () => {
         this.buildingDestruction.resetAll();
+        resetTerrainDamage();
         this.heroCity?.restoreAllHijacked();
         this.wildlife.restoreAllHijacked();
         this.infiniteWorld.restoreAllHijackedProps();
@@ -2010,12 +2013,6 @@ export class TerraFlightEngine {
     if (mode === 'god-mode') {
       this.manualOverride = true;
       this.vrConfig.autopilotOrbit = false;
-      if (this.vrConfig.playerScale < 2.0) {
-        this.vrConfig.playerScale = 8.0;
-        if (this.xrSession) {
-          this.flightRig.scale.setScalar(this.vrConfig.playerScale);
-        }
-      }
       this.godHand0.visible = true;
       this.godHand1.visible = true;
       this.audio.setTimeScale(this.godConfig.timeScale);
@@ -3270,8 +3267,12 @@ export class TerraFlightEngine {
     const rawFrameDelta = this.clock.getDelta();
     const dt = Math.min(rawFrameDelta, 0.08);
     this.frameTimeMs = rawFrameDelta * 1000;
-    this.frameTimeSamples.push(this.frameTimeMs);
-    if (this.frameTimeSamples.length > 120) this.frameTimeSamples.shift();
+    if (this.frameTimeSamples.length < 120) {
+      this.frameTimeSamples.push(this.frameTimeMs);
+    } else {
+      this.frameTimeSamples[this.frameTimeWriteIdx] = this.frameTimeMs;
+      this.frameTimeWriteIdx = (this.frameTimeWriteIdx + 1) % 120;
+    }
     const elapsed = this.clock.elapsedTime;
     this.doorCooldown = Math.max(0, this.doorCooldown - dt);
     this.planetLandCooldown = Math.max(0, this.planetLandCooldown - dt);
@@ -3693,6 +3694,22 @@ export class TerraFlightEngine {
             this.godConfig,
             this.godBridge
           );
+          this.buildingDestruction.syncIfDirty();
+
+          // Keep sun directional shadow frustum centered near player so shadows never vanish past 360m
+          if (!this.isSoftwareGl && this.atmosphere.sunLight.castShadow) {
+            const snap = 16;
+            const tx = Math.round(this._worldPos.x / snap) * snap;
+            const tz = Math.round(this._worldPos.z / snap) * snap;
+            const sun = this.atmosphere.sunLight;
+            sun.target.position.set(tx, 0, tz);
+            sun.position.set(
+              tx + this.urbanUniforms.uUfSunDir.value.x * 520,
+              Math.max(120, this.urbanUniforms.uUfSunDir.value.y * 520),
+              tz + this.urbanUniforms.uUfSunDir.value.z * 520
+            );
+            sun.target.updateMatrixWorld();
+          }
 
           const groundFloorY = this.getOutdoorGroundHeight(this._worldPos.x, this._worldPos.z);
           this.atmosphere.updateFrame(
@@ -3825,29 +3842,19 @@ export class TerraFlightEngine {
       const recoveryFrameRate =
         (isVrFrame ? this.currentFps > 84 : this.currentFps > 48) &&
         (this.frameTimeP95Ms <= 0 || this.frameTimeP95Ms < recoveryBudgetMs);
-      const minRatio = isVrFrame ? 0.75 : 0.7;
+      const minRatio = isVrFrame ? 0.75 : 0.75;
       const currentRatio = this.renderer.getPixelRatio();
       if (lowFrameRate) {
-        if (currentRatio > minRatio + 0.02) {
-          this.renderer.setPixelRatio(Math.max(minRatio, currentRatio * 0.84));
-          this.updateResolutionUniform();
-        }
-        if (!this.adaptiveShadowsDisabled && this.renderer.shadowMap.enabled) {
-          this.renderer.shadowMap.enabled = false;
-          this.adaptiveShadowsDisabled = true;
-        }
         if (this.xrSession && typeof this.renderer.xr.setFoveation === 'function') {
           this.renderer.xr.setFoveation(this.currentFps < 60 ? 1.0 : 0.9);
         }
-      } else if (recoveryFrameRate) {
-        if (currentRatio < profile.pixelRatioCap - 0.02 && !this.xrSession) {
-          this.renderer.setPixelRatio(Math.min(profile.pixelRatioCap, currentRatio + 0.08));
+        // Only reduce resolution gently on extreme sustained slowdown; never toggle
+        // renderer.shadowMap.enabled at runtime because that forces full-scene shader recompiles.
+        if (currentRatio > minRatio + 0.05 && this.currentFps < (isVrFrame ? 55 : 18)) {
+          this.renderer.setPixelRatio(Math.max(minRatio, currentRatio * 0.9));
           this.updateResolutionUniform();
         }
-        if (this.adaptiveShadowsDisabled && !this.isSoftwareGl) {
-          this.renderer.shadowMap.enabled = true;
-          this.adaptiveShadowsDisabled = false;
-        }
+      } else if (recoveryFrameRate) {
         if (this.xrSession && typeof this.renderer.xr.setFoveation === 'function') {
           this.renderer.xr.setFoveation(profile.foveation);
         }
@@ -3918,14 +3925,22 @@ export class TerraFlightEngine {
         ? this.activeInteriorHandle.floorLabels[floorIdx - 1] ?? ''
         : '';
 
-      if (this.frameTimeSamples.length > 0) {
-        const sortedFrameTimes = [...this.frameTimeSamples].sort((a, b) => a - b);
-        this.frameTimeP95Ms = sortedFrameTimes[Math.min(
-          sortedFrameTimes.length - 1,
-          Math.ceil(sortedFrameTimes.length * 0.95) - 1
+      const sampleCount = this.frameTimeSamples.length;
+      if (sampleCount > 0) {
+        this.frameTimeSortScratch.length = sampleCount;
+        let overBudget = 0;
+        const targetMs = 1000 / 72;
+        for (let i = 0; i < sampleCount; i++) {
+          const s = this.frameTimeSamples[i];
+          this.frameTimeSortScratch[i] = s;
+          if (s > targetMs) overBudget++;
+        }
+        this.frameTimeSortScratch.sort((a, b) => a - b);
+        this.frameTimeP95Ms = this.frameTimeSortScratch[Math.min(
+          sampleCount - 1,
+          Math.ceil(sampleCount * 0.95) - 1
         )];
-        const overBudget = this.frameTimeSamples.reduce((count, sample) => count + (sample > 1000 / 72 ? 1 : 0), 0);
-        this.frameBudgetOverrunPct = (overBudget / this.frameTimeSamples.length) * 100;
+        this.frameBudgetOverrunPct = (overBudget / sampleCount) * 100;
       }
 
       this.callbacks.onTelemetry({
@@ -3939,6 +3954,10 @@ export class TerraFlightEngine {
         frameTimeP95Ms: this.frameTimeP95Ms,
         frameBudgetOverrunPct: this.frameBudgetOverrunPct,
         frameBudgetTargetMs: 1000 / 72,
+        drawCalls: this.renderer.info.render.calls,
+        triangles: this.renderer.info.render.triangles,
+        geometries: this.renderer.info.memory.geometries,
+        textures: this.renderer.info.memory.textures,
         xrSupported: this.xrSupported,
         xrActive: Boolean(this.xrSession),
         vrMenuOpen: this.vrMenu.isOpen,
@@ -4066,6 +4085,11 @@ export class TerraFlightEngine {
     this.audio.dispose();
     this.wristTexture.dispose();
 
+    resetTerrainDamage();
+    if (this.scene.environment) {
+      this.scene.environment.dispose();
+      this.scene.environment = null;
+    }
     this.renderer.dispose();
     if (dom.parentElement === this.container) {
       this.container.removeChild(dom);

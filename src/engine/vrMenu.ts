@@ -1045,7 +1045,7 @@ export class VrInteractiveMenu {
         296,
         50,
         `Dynamic Exposure: ${snap.atmosphereConfig.dynamicExposure ? 'AUTO' : 'MANUAL'}`,
-        snap.atmosphereConfig.dynamicExposure,
+        Boolean(snap.atmosphereConfig.dynamicExposure),
         '#f59e0b',
         () =>
           cb.onChangeAtmosphereConfig({

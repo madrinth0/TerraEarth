@@ -274,9 +274,19 @@ function buildGeometryForSpec(spec: ProceduralModelSpec): THREE.BufferGeometry {
 
     case 'barn': {
       parts.push(tint(box(9.6, 4.6, 13.0, 0, 2.3, 0), P));
-      parts.push(tint(box(8.8, 2.2, 13.2, 0, 5.5, 0), P));
-      parts.push(tint(cyl(4.9, 4.9, 13.4, 4, 0, 6.2, 0, Math.PI / 2, 0), A));
-      parts.push(tint(box(2.2, 2.6, 2.2, 0, 8.2, 0), A));
+      // Proper extruded gable/gambrel roof aligned with the walls instead of a 45-deg diamond cylinder
+      const gableShape = new THREE.Shape();
+      gableShape.moveTo(-5.25, 0);
+      gableShape.lineTo(-3.6, 2.5);
+      gableShape.lineTo(0, 4.3);
+      gableShape.lineTo(3.6, 2.5);
+      gableShape.lineTo(5.25, 0);
+      gableShape.closePath();
+      const roofGeo = new THREE.ExtrudeGeometry(gableShape, { depth: 13.5, bevelEnabled: false });
+      roofGeo.translate(0, 4.6, -6.75);
+      parts.push(tint(roofGeo, A));
+      parts.push(tint(box(2.2, 2.0, 2.2, 0, 9.2, 0), A));
+      parts.push(tint(box(3.2, 3.6, 0.28, 0, 1.8, 6.55), '#f8fafc'));
       break;
     }
 

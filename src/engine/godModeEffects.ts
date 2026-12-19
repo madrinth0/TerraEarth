@@ -1225,11 +1225,14 @@ export class GodModeEffectsSystem {
   public spawnExplosion(x: number, y: number, z: number, scale = 1.0, groundY = 0, isSpace = false): void {
     const s = Math.max(0.5, Math.min(4.5, scale));
 
-    // 1. Dynamic warm explosion illumination flash (lights up surrounding buildings & streets!)
-    this.explosionLight.position.set(x, y + 2.5 * s, z);
-    this.explosionLight.color.set('#ff9e44');
-    this.explosionLight.distance = Math.min(360, 120 * s);
-    this.explosionLightPower = Math.max(this.explosionLightPower, 18 * s);
+    // 1. Dynamic warm explosion illumination flash (don't let a weaker distant blast hijack an active flash!)
+    const nextPower = 18 * s;
+    if (nextPower >= this.explosionLightPower * 0.85) {
+      this.explosionLight.position.set(x, y + 2.5 * s, z);
+      this.explosionLight.color.set('#ff9e44');
+      this.explosionLight.distance = Math.min(360, 120 * s);
+      this.explosionLightPower = Math.max(this.explosionLightPower, nextPower);
+    }
 
     // 2. Blinding white-gold thermal flash core
     for (let i = 0; i < 2; i++) {
@@ -1709,6 +1712,8 @@ export class GodModeEffectsSystem {
   }
 
   public stampScorchDecal(x: number, y: number, z: number, radius: number): void {
+    // Do not stamp permanent black scorch craters onto ocean/river water surfaces
+    if (y < -1.2) return;
     const idx = this.scorchDecalCursor % SCORCH_DECAL_MAX;
     this.scorchDecalCursor = (idx + 1) % SCORCH_DECAL_MAX;
     this.scorchDecalCount = Math.min(SCORCH_DECAL_MAX, this.scorchDecalCount + 1);
@@ -1824,6 +1829,7 @@ export class GodModeEffectsSystem {
     if (Math.random() < 0.35) {
       const a = Math.random() * Math.PI * 2;
       const r = 10 * pulse;
+      const sparkIdx = this.sparkCursor;
       this.sparkCursor = this.spawnFromPool(
         this.sparkPool,
         this.sparkCursor,
@@ -1841,6 +1847,8 @@ export class GodModeEffectsSystem {
         0.96,
         0
       );
+      this.sparkInst.setColorAt(sparkIdx, this._color.set('#93c5fd'));
+      if (this.sparkInst.instanceColor) this.sparkInst.instanceColor.needsUpdate = true;
     }
   }
 
@@ -2687,12 +2695,15 @@ export class GodModeEffectsSystem {
       for (let w = 0; w < 4; w++) this.respWheelInst.setMatrixAt(i * 4 + w, this._zeroMatrix);
       this.respLightRedInst.setMatrixAt(i, this._zeroMatrix);
       this.respLightBlueInst.setMatrixAt(i, this._zeroMatrix);
+      this.respCrewInst.setMatrixAt(i * 2, this._zeroMatrix);
+      this.respCrewInst.setMatrixAt(i * 2 + 1, this._zeroMatrix);
     }
     this.respChassisInst.instanceMatrix.needsUpdate = true;
     this.respCabinInst.instanceMatrix.needsUpdate = true;
     this.respWheelInst.instanceMatrix.needsUpdate = true;
     this.respLightRedInst.instanceMatrix.needsUpdate = true;
     this.respLightBlueInst.instanceMatrix.needsUpdate = true;
+    this.respCrewInst.instanceMatrix.needsUpdate = true;
     this.activeResponderCount = 0;
   }
 

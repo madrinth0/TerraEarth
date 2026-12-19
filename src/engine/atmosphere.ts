@@ -338,7 +338,7 @@ export function createAtmosphereSystem(
     uLightning: { value: 0.0 },
     uTime: { value: 0 },
   };
-  const skyGeo = new THREE.SphereGeometry(280000, 32, 20);
+  const skyGeo = new THREE.SphereGeometry(95000, 32, 20);
   const skyMat = new THREE.ShaderMaterial({
     uniforms: skyUniforms,
     vertexShader: SKY_VERTEX_SHADER,
@@ -401,7 +401,7 @@ export function createAtmosphereSystem(
     vertexShader: WATER_VERTEX_SHADER,
     fragmentShader: WATER_FRAGMENT_SHADER,
     transparent: true,
-    depthWrite: true,
+    depthWrite: false,
   });
   const waterMesh = new THREE.Mesh(waterGeo, waterMat);
   waterMesh.position.y = -2.0;
@@ -454,21 +454,19 @@ export function createAtmosphereSystem(
       varying vec3 vColor;
       varying float vLocalY;
 
-      float cHash(vec3 p) {
-        p = fract(p * 0.3183099 + 0.1);
-        p *= 17.0;
-        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+      float cHash2(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
       }
-      float cNoise(vec3 x) {
-        vec3 i = floor(x);
-        vec3 f = fract(x);
+      float cNoise2(vec2 x) {
+        vec2 i = floor(x);
+        vec2 f = fract(x);
         f = f * f * (3.0 - 2.0 * f);
         return mix(
-          mix(mix(cHash(i), cHash(i + vec3(1,0,0)), f.x),
-              mix(cHash(i + vec3(0,1,0)), cHash(i + vec3(1,1,0)), f.x), f.y),
-          mix(mix(cHash(i + vec3(0,0,1)), cHash(i + vec3(1,0,1)), f.x),
-              mix(cHash(i + vec3(0,1,1)), cHash(i + vec3(1,1,1)), f.x), f.y),
-          f.z
+          mix(cHash2(i), cHash2(i + vec2(1.0, 0.0)), f.x),
+          mix(cHash2(i + vec2(0.0, 1.0)), cHash2(i + vec2(1.0, 1.0)), f.x),
+          f.y
         );
       }
 
@@ -479,10 +477,10 @@ export function createAtmosphereSystem(
         vec3 V = toCam / max(dist, 0.001);
         vec3 L = normalize(uSunDir);
 
-        // Soft wispy 3D noise puff breakup so clouds never look like hard clay rocks!
-        float wisp = cNoise(vWorldPos * 0.014) * 0.65 + cNoise(vWorldPos * 0.036) * 0.35;
+        // Fast soft wispy 2D noise puff breakup (8x fewer hashes than double 3D noise)
+        float wisp = cNoise2(vWorldPos.xz * 0.015 + vWorldPos.y * 0.008);
         float ndotv = abs(dot(N, V));
-        float softEdge = smoothstep(0.06, 0.68, ndotv + (wisp - 0.5) * 0.36);
+        float softEdge = smoothstep(0.08, 0.70, ndotv + (wisp - 0.5) * 0.34);
 
         // Wrapped solar lighting + forward-scattering silver lining
         float sunWrap = clamp(dot(N, L) * 0.55 + 0.55, 0.0, 1.0);
@@ -493,8 +491,8 @@ export function createAtmosphereSystem(
         baseShade *= mix(0.86, 1.08, vColor.r * 0.6 + wisp * 0.4);
         baseShade += uCloudTopColor * forwardScatter * (0.45 + 0.55 * (1.0 - ndotv));
 
-        // Seamless distance horizon dissolve
-        float distFade = smoothstep(2850.0, 1550.0, dist) * smoothstep(25.0, 95.0, dist);
+        // Seamless distance horizon dissolve (and smooth close-range fade to avoid clipping seams)
+        float distFade = smoothstep(2850.0, 1550.0, dist) * smoothstep(55.0, 165.0, dist);
         float fogMix = smoothstep(750.0, 2650.0, dist) * 0.72;
         vec3 col = mix(baseShade, uFogColor, fogMix);
 
@@ -522,6 +520,7 @@ export function createAtmosphereSystem(
     rotY: number;
     layer: 0 | 1 | 2;
   }> = [];
+  let lastCloudMatrixElapsed = -999;
 
   const dummy = new THREE.Object3D();
   const cColor = new THREE.Color();
@@ -959,6 +958,7 @@ export function createAtmosphereSystem(
     }
 
     waterMesh.visible = currentWaterEnabled && hasWater && smoothSpace < 0.88 && !planetOverride;
+    skyMesh.visible = smoothSpace < 0.72;
     waterMesh.position.set(cameraPos.x, waterLevel, cameraPos.z);
     waterUniforms.uTime.value = elapsed;
 
@@ -978,7 +978,8 @@ export function createAtmosphereSystem(
           : 0;
 
     cloudGroup.visible = currentCloudsEnabled && spaceFactor < 0.75;
-    if (cloudGroup.visible) {
+    if (cloudGroup.visible && (elapsed - lastCloudMatrixElapsed >= 0.05 || lastCloudMatrixElapsed > elapsed)) {
+      lastCloudMatrixElapsed = elapsed;
       cloudGroup.count = desiredClouds;
       const windMult = effectiveWeather === 'storm' ? 2.4 : effectiveWeather === 'rain' ? 1.6 : 1.0;
       for (let i = 0; i < desiredClouds; i++) {

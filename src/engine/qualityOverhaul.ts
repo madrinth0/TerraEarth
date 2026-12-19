@@ -24,7 +24,7 @@ export function applyWorldQualityPass(
   root: THREE.Object3D,
   options: WorldQualityPassOptions = {}
 ): WorldQualityPassStats {
-  const maxAnisotropy = Math.max(1, Math.min(16, options.maxAnisotropy ?? 8));
+  const maxAnisotropy = Math.max(1, Math.min(4, options.maxAnisotropy ?? 4));
   const castShadows = options.castShadows ?? false;
   const seed = options.seed ?? 0;
   const seenMaterials = new Set<THREE.Material>();
@@ -36,7 +36,7 @@ export function applyWorldQualityPass(
     if (!mesh.isMesh) return;
     meshes++;
     mesh.frustumCulled = true;
-    mesh.receiveShadow = true;
+    if (castShadows) mesh.receiveShadow = true;
     if (castShadows && mesh.geometry && mesh.geometry.boundingSphere === null) {
       mesh.geometry.computeBoundingSphere();
     }

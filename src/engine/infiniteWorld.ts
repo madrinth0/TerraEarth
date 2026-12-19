@@ -96,8 +96,8 @@ export interface InfiniteWorldHandle {
 
 export const INFINITE_WORLD_CHUNK_SIZE = 320;
 const CHUNK_SIZE = INFINITE_WORLD_CHUNK_SIZE;
-const STREAM_RADIUS = 3; // 7x7 chunks around camera (~2,240m span)
-const EVICT_RADIUS = 4;
+const STREAM_RADIUS = 2; // 5x5 chunks around camera (~1,600m span, ~2x fewer draw calls than 7x7)
+const EVICT_RADIUS = 3;
 export const HERO_CITY_CORE_RADIUS = CITY_TEMPLATE_RADIUS;
 
 function hash2(ix: number, iz: number): number {
@@ -565,6 +565,7 @@ export function createInfiniteWorld(
   group.name = 'InfiniteProceduralWorld';
   const damageTerrainAt = (worldX: number, worldZ: number, radius: number, depth: number, seed = Math.floor(Math.abs(worldX * 31 + worldZ * 17))) => {
     const baseY = sampleInfiniteGroundHeight(worldX, worldZ) - getTerrainDamageOffset(worldX, worldZ);
+    if (baseY < -1.0) return;
     const crater = createTerrainCrater(worldX, worldZ, baseY + 0.12, radius, depth, seed);
     group.add(crater);
     const reach = Math.max(1, radius + CHUNK_SIZE * 0.72);
@@ -760,6 +761,7 @@ export function createInfiniteWorld(
   unitBox.translate(0, 0.5, 0);
   const hayCylGeo = new THREE.CylinderGeometry(1.4, 1.4, 2.1, 18, 2);
   hayCylGeo.rotateZ(Math.PI / 2);
+  const lavaPoolGeo = new THREE.CylinderGeometry(10, 14, 1.4, 9);
 
   // Rustic mountain pathway gravel/asphalt + highway embankment materials (strong polygonOffset prevents ALL terrain Z-fighting!)
   const mountainRoadMat = makeSurface(
@@ -1390,8 +1392,20 @@ export function createInfiniteWorld(
       target.set('#4b7b3e').lerp(_tmpColA.set('#648c4a'), micro * 0.55);
     } else if (b === 'forest') {
       target.set('#356832').lerp(_tmpColA.set('#4b7e3c'), micro * 0.65);
+    } else if (b === 'wetlands' || b === 'mangrove') {
+      target.set('#3b5d3f').lerp(_tmpColA.set('#4d6b47'), micro * 0.6);
+    } else if (b === 'steppe') {
+      target.set('#7a8c50').lerp(_tmpColA.set('#969c60'), micro * 0.55);
+    } else if (b === 'salt-flat') {
+      target.set('#d5d8dc').lerp(_tmpColA.set('#e6e8ec'), micro * 0.45);
+    } else if (b === 'cloud-forest') {
+      target.set('#2c5d3a').lerp(_tmpColA.set('#3d7448'), micro * 0.6);
+    } else if (b === 'fjord') {
+      target.set('#4f646e').lerp(_tmpColA.set('#627780'), micro * 0.55);
+    } else if (b === 'ocean') {
+      target.set('#4b6578').lerp(_tmpColA.set('#5e7a8e'), micro * 0.4);
     } else {
-      target.set('#cbb78d');
+      target.set('#5c6f4b').lerp(_tmpColA.set('#717e58'), micro * 0.5);
     }
   };
 
@@ -1531,13 +1545,13 @@ export function createInfiniteWorld(
 
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
-    // Add downward skirts around all four chunk edges. They overlap lower LOD
-    // neighbours, preventing horizon cracks while retaining independently sized grids.
-    const baseIndex = geo.index ? Array.from(geo.index.array as ArrayLike<number>) : [];
-    const positionData = Array.from((geo.attributes.position as THREE.BufferAttribute).array as ArrayLike<number>);
-    const colorData = Array.from(colors);
-    const uvData = Array.from((geo.attributes.uv as THREE.BufferAttribute).array as ArrayLike<number>);
-    const skirtIndices: number[] = [];
+    // Add downward skirts around all four chunk edges using typed arrays (no Array.from, no second computeVertexNormals!)
+    const srcPos = (geo.attributes.position as THREE.BufferAttribute).array as Float32Array;
+    const srcNorm = terrainNormals.array as Float32Array;
+    const srcUv = (geo.attributes.uv as THREE.BufferAttribute).array as Float32Array;
+    const srcIdx = geo.index ? (geo.index.array as Uint16Array | Uint32Array) : null;
+    const baseVertCount = pos.count;
+    const baseIdxCount = srcIdx ? srcIdx.length : 0;
     const edgeEpsilon = 0.01;
     const edges: Array<{ side: 'x' | 'z'; value: number; reverse: boolean }> = [
       { side: 'z', value: -CHUNK_SIZE * 0.5, reverse: false },
@@ -1546,42 +1560,78 @@ export function createInfiniteWorld(
       { side: 'x', value: CHUNK_SIZE * 0.5, reverse: false },
     ];
     const skirtDepth = biome === 'ocean' ? 36 : 22;
+    const edgePointsList: Array<Array<{ index: number; along: number }>> = [];
+    let extraVerts = 0;
+    let extraIndices = 0;
     for (const edge of edges) {
       const points: Array<{ index: number; along: number }> = [];
-      for (let i = 0; i < pos.count; i++) {
-        const x = pos.getX(i);
-        const z = pos.getZ(i);
+      for (let i = 0; i < baseVertCount; i++) {
+        const x = srcPos[i * 3];
+        const z = srcPos[i * 3 + 2];
         const edgeCoord = edge.side === 'x' ? x : z;
         if (Math.abs(edgeCoord - edge.value) <= edgeEpsilon) {
           points.push({ index: i, along: edge.side === 'x' ? z : x });
         }
       }
       points.sort((a, b) => edge.reverse ? b.along - a.along : a.along - b.along);
-      const topIndices: number[] = [];
-      const bottomIndices: number[] = [];
-      for (const point of points) {
-        const i = point.index;
-        const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-        const c = i * 3;
-        const top = positionData.length / 3;
-        positionData.push(x, y, z, x, y - skirtDepth, z);
+      edgePointsList.push(points);
+      extraVerts += points.length * 2;
+      if (points.length > 1) extraIndices += (points.length - 1) * 6;
+    }
+
+    const totalVerts = baseVertCount + extraVerts;
+    const newPos = new Float32Array(totalVerts * 3);
+    const newNorm = new Float32Array(totalVerts * 3);
+    const newCol = new Float32Array(totalVerts * 3);
+    const newUv = new Float32Array(totalVerts * 2);
+    newPos.set(srcPos, 0);
+    newNorm.set(srcNorm, 0);
+    newCol.set(colors, 0);
+    newUv.set(srcUv, 0);
+
+    const newIdx = totalVerts > 65535 ? new Uint32Array(baseIdxCount + extraIndices) : new Uint16Array(baseIdxCount + extraIndices);
+    if (srcIdx) newIdx.set(srcIdx, 0);
+
+    let vCursor = baseVertCount;
+    let iCursor = baseIdxCount;
+    for (const points of edgePointsList) {
+      const startV = vCursor;
+      for (let p = 0; p < points.length; p++) {
+        const i = points[p].index;
+        const p3 = i * 3;
+        const p2 = i * 2;
+        const t3 = vCursor * 3;
+        const b3 = (vCursor + 1) * 3;
+        const t2 = vCursor * 2;
+        const b2 = (vCursor + 1) * 2;
+        const x = srcPos[p3], y = srcPos[p3 + 1], z = srcPos[p3 + 2];
+        const nx = srcNorm[p3], ny = srcNorm[p3 + 1], nz = srcNorm[p3 + 2];
+        const cr = colors[p3], cgVal = colors[p3 + 1], cb = colors[p3 + 2];
         const shade = 0.72;
-        colorData.push(colors[c], colors[c + 1], colors[c + 2], colors[c] * shade, colors[c + 1] * shade, colors[c + 2] * shade);
-        uvData.push(uv.getX(i), uv.getY(i), uv.getX(i), uv.getY(i) + skirtDepth / 42);
-        topIndices.push(top);
-        bottomIndices.push(top + 1);
+        newPos[t3] = x; newPos[t3 + 1] = y; newPos[t3 + 2] = z;
+        newPos[b3] = x; newPos[b3 + 1] = y - skirtDepth; newPos[b3 + 2] = z;
+        newNorm[t3] = nx; newNorm[t3 + 1] = ny; newNorm[t3 + 2] = nz;
+        newNorm[b3] = nx; newNorm[b3 + 1] = ny; newNorm[b3 + 2] = nz;
+        newCol[t3] = cr; newCol[t3 + 1] = cgVal; newCol[t3 + 2] = cb;
+        newCol[b3] = cr * shade; newCol[b3 + 1] = cgVal * shade; newCol[b3 + 2] = cb * shade;
+        newUv[t2] = srcUv[p2]; newUv[t2 + 1] = srcUv[p2 + 1];
+        newUv[b2] = srcUv[p2]; newUv[b2 + 1] = srcUv[p2 + 1] + skirtDepth / 42;
+        vCursor += 2;
       }
-      for (let i = 0; i < topIndices.length - 1; i++) {
-        const a = topIndices[i], b = topIndices[i + 1], c = bottomIndices[i], d = bottomIndices[i + 1];
-        skirtIndices.push(a, b, c, b, d, c);
+      for (let p = 0; p < points.length - 1; p++) {
+        const a = startV + p * 2;
+        const b = a + 2;
+        const c = a + 1;
+        const d = a + 3;
+        newIdx[iCursor++] = a; newIdx[iCursor++] = b; newIdx[iCursor++] = c;
+        newIdx[iCursor++] = b; newIdx[iCursor++] = d; newIdx[iCursor++] = c;
       }
     }
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(positionData, 3));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(colorData, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvData, 2));
-    // skirt indices were authored against the already-appended vertex array.
-    geo.setIndex([...baseIndex, ...skirtIndices]);
-    geo.computeVertexNormals();
+    geo.setAttribute('position', new THREE.BufferAttribute(newPos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(newNorm, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(newCol, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(newUv, 2));
+    geo.setIndex(new THREE.BufferAttribute(newIdx, 1));
     geo.computeBoundingBox();
     geo.computeBoundingSphere();
 
@@ -2233,7 +2283,7 @@ export function createInfiniteWorld(
         const lz = wz0 + (rand() - 0.5) * 120;
         if (!isNearGlobalHighway(lx, lz, 24)) {
           const ly = sampleInfiniteGroundHeight(lx, lz);
-          const lavaPool = new THREE.Mesh(new THREE.CylinderGeometry(10, 14, 1.4, 9), sharedMats.lavaGlow);
+          const lavaPool = new THREE.Mesh(lavaPoolGeo, sharedMats.lavaGlow);
           lavaPool.position.set(lx, ly + 0.2, lz);
           cg.add(lavaPool);
         }
@@ -2897,6 +2947,9 @@ export function createInfiniteWorld(
                 supermarket: 'Fresh Supermarket',
                 hospital: 'Medical Center',
                 arcade: 'Neon Cyber Arcade',
+                bank: 'Grand Reserve Bank',
+                hotel: 'Skyline Grand Hotel',
+                school: 'Civic Academy',
               };
               portals.push({
                 id: arch,
@@ -3434,9 +3487,9 @@ export function createInfiniteWorld(
       }
     }
 
-    // Streamed chunks are born after the engine's initial scene setup, so run
-    // the same material/texture pass on each chunk as it enters the world.
-    applyWorldQualityPass(cg, { maxAnisotropy: 8, castShadows: false, seed: chunkSeedBase });
+    // Streamed chunks use shared materials already configured at startup;
+    // cap anisotropy at 4 to avoid excessive sampler cost on mobile/VR GPUs.
+    applyWorldQualityPass(cg, { maxAnisotropy: 4, castShadows: false, seed: chunkSeedBase });
     group.add(cg);
     return { key, cx, cz, biome, detailScale, group: cg, disposableGeos, portals, grabbables };
   }
@@ -3481,8 +3534,11 @@ export function createInfiniteWorld(
       activeHubId === 'great-wall' ||
       activeHubId === 'giza';
     // Hide horizon guide threads within 2,400m so ZERO orange beams ever loom behind landmarks!
+    const beaconSqCutoff = 2400 * 2400;
     for (const b of beaconEntries) {
-      b.mesh.visible = Math.hypot(worldX - b.x, worldZ - b.z) > 2400;
+      const dx = worldX - b.x;
+      const dz = worldZ - b.z;
+      b.mesh.visible = dx * dx + dz * dz > beaconSqCutoff;
     }
 
     const pcx = Math.round(worldX / CHUNK_SIZE);
@@ -3786,6 +3842,7 @@ export function createInfiniteWorld(
     canopyClusterGeo.dispose();
     unitBox.dispose();
     hayCylGeo.dispose();
+    lavaPoolGeo.dispose();
     doorGlowMat.dispose();
     mountainRoadMat.dispose();
     wildHighwayMat.dispose();
