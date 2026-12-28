@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { getDestinationById } from '../data/destinations';
 import type { CrowdMoodCounts, DestinationId, InteriorArchetype } from '../types';
 import {
@@ -1967,42 +1968,72 @@ const CITY_AD_CAMPAIGNS = [
   { brand: 'CLEARWATER', line: 'TAKE A DEEPER BREATH', accent: '#0284c7', product: 'WATER' },
 ];
 
-function createCityAdTexture(seed: number): THREE.CanvasTexture {
-  const campaign = CITY_AD_CAMPAIGNS[seed % CITY_AD_CAMPAIGNS.length];
-  const canvas = document.createElement('canvas'); canvas.width = 768; canvas.height = 384;
+const AD_COLUMNS = 4;
+const AD_ROWS = 3;
+
+/** One sheet holds every advert in the city, so all the screens together cost a single draw. */
+function createCityAdSheet(seed: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = AD_COLUMNS * 512;
+  canvas.height = AD_ROWS * 256;
   const ctx = canvas.getContext('2d')!;
-  const grad = ctx.createLinearGradient(0, 0, 768, 384);
-  grad.addColorStop(0, '#090d18'); grad.addColorStop(1, campaign.accent);
-  ctx.fillStyle = grad; ctx.fillRect(0, 0, 768, 384);
-  ctx.fillStyle = 'rgba(255,255,255,0.08)';
-  for (let i = 0; i < 9; i++) { ctx.beginPath(); ctx.arc(600 + (i % 3) * 42, 60 + Math.floor(i / 3) * 42, 16 + (i % 2) * 9, 0, Math.PI * 2); ctx.fill(); }
-  ctx.fillStyle = '#ffffff'; ctx.font = '900 66px sans-serif'; ctx.fillText(campaign.brand, 44, 112, 650);
-  ctx.font = '600 28px sans-serif'; ctx.fillStyle = '#f8fafc'; ctx.fillText(campaign.line, 48, 164, 660);
-  ctx.fillStyle = '#ffffff'; ctx.fillRect(48, 202, 230, 5);
-  ctx.font = '800 23px sans-serif'; ctx.fillStyle = '#ffffff'; ctx.fillText(`INTRODUCING  ${campaign.product}`, 48, 260);
-  ctx.font = '500 17px sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.fillText('MADE FOR THE WAY YOU LIVE', 48, 310);
-  const tex = new THREE.CanvasTexture(canvas); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; return tex;
+  for (let i = 0; i < AD_COLUMNS * AD_ROWS; i++) {
+    const campaign = CITY_AD_CAMPAIGNS[(seed * 13 + i * 7) % CITY_AD_CAMPAIGNS.length];
+    ctx.save();
+    ctx.translate((i % AD_COLUMNS) * 512, Math.floor(i / AD_COLUMNS) * 256);
+    ctx.scale(2 / 3, 2 / 3);
+    ctx.beginPath(); ctx.rect(0, 0, 768, 384); ctx.clip();
+    const grad = ctx.createLinearGradient(0, 0, 768, 384);
+    grad.addColorStop(0, '#090d18'); grad.addColorStop(1, campaign.accent);
+    ctx.fillStyle = grad; ctx.fillRect(0, 0, 768, 384);
+    ctx.fillStyle = 'rgba(255,255,255,0.10)';
+    ctx.beginPath(); ctx.arc(650, 300, 190, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(690, 90, 90, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffffff'; ctx.font = '900 74px sans-serif'; ctx.fillText(campaign.brand, 44, 122, 650);
+    ctx.font = '600 32px sans-serif'; ctx.fillStyle = '#f8fafc'; ctx.fillText(campaign.line, 48, 180, 660);
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(48, 218, 230, 6);
+    ctx.font = '800 30px sans-serif'; ctx.fillText(campaign.product, 48, 290);
+    ctx.restore();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
 }
 
 function addCityBillboards(group: THREE.Group, buildings: BuildingFootprintMeta[], seed: number, textures: THREE.Texture[]): void {
   const candidates = buildings.filter((b) => b.height > 52 && b.width > 14 && b.depth > 14).sort((a, b) => b.height - a.height);
-  const count = Math.min(12, Math.max(4, Math.floor(candidates.length * 0.12)));
+  const count = Math.min(AD_COLUMNS * AD_ROWS, candidates.length, Math.max(4, Math.floor(candidates.length * 0.12)));
+  if (!count) return;
+  const faces: THREE.BufferGeometry[] = [];
+  const frames: THREE.BufferGeometry[] = [];
+  const pose = new THREE.Object3D();
   for (let i = 0; i < count; i++) {
-    const building = candidates[(i * 3 + seed) % candidates.length]; if (!building) continue;
-    const panel = new THREE.Group(); panel.name = `ProceduralCityAd_${i}`;
-    const w = Math.min(25, Math.max(13, building.width * 0.82)); const h = w * 0.5;
-    const frameMat = new THREE.MeshStandardMaterial({ color: '#273449', roughness: 0.34, metalness: 0.78 });
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(w + 0.7, h + 0.7, 0.48), frameMat);
-    const tex = createCityAdTexture(seed * 13 + i * 7); textures.push(tex);
-    const face = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
-    face.position.z = 0.255;
-    const glow = new THREE.Mesh(new THREE.PlaneGeometry(w + 0.24, h + 0.24), new THREE.MeshBasicMaterial({ color: '#dbeafe', transparent: true, opacity: 0.08, side: THREE.DoubleSide }));
-    glow.position.z = 0.24;
-    panel.add(frame, glow, face);
-    panel.position.set(building.x, Math.max(24, building.height * 0.58), building.z + building.depth * 0.5 + 0.8);
-    panel.rotation.y = building.rotation ?? 0;
-    group.add(panel);
+    const building = candidates[(i * 3 + seed) % candidates.length];
+    const w = Math.min(25, Math.max(13, building.width * 0.82));
+    const h = w * 0.5;
+    const yaw = building.rotation ?? 0;
+    const out = building.depth * 0.5 + 0.8;
+    pose.position.set(building.x + Math.sin(yaw) * out, Math.max(24, building.height * 0.42), building.z + Math.cos(yaw) * out);
+    pose.rotation.set(0, yaw, 0);
+    pose.updateMatrix();
+    const face = new THREE.PlaneGeometry(w, h);
+    face.translate(0, 0, 0.255);
+    const uv = face.attributes.uv;
+    for (let v = 0; v < uv.count; v++) {
+      uv.setXY(v, ((i % AD_COLUMNS) + uv.getX(v)) / AD_COLUMNS, 1 - (Math.floor(i / AD_COLUMNS) + 1 - uv.getY(v)) / AD_ROWS);
+    }
+    faces.push(face.applyMatrix4(pose.matrix));
+    frames.push(new THREE.BoxGeometry(w + 0.7, h + 0.7, 0.48).applyMatrix4(pose.matrix));
   }
+  const sheet = createCityAdSheet(seed);
+  textures.push(sheet);
+  const screens = new THREE.Mesh(mergeGeometries(faces)!, new THREE.MeshBasicMaterial({ map: sheet }));
+  screens.name = 'CityAdScreens';
+  const mounts = new THREE.Mesh(mergeGeometries(frames)!, new THREE.MeshStandardMaterial({ color: '#273449', roughness: 0.34, metalness: 0.78 }));
+  mounts.name = 'CityAdFrames';
+  group.add(screens, mounts);
+  for (const geometry of [...faces, ...frames]) geometry.dispose();
 }
 
 export function buildHeroCity(
@@ -2427,7 +2458,7 @@ export function buildHeroCity(
     const louvre = new THREE.Group();
     const louvreGlass = new THREE.MeshPhysicalMaterial({
       color: '#bfe0ff', roughness: 0.08, metalness: 0.12,
-      transparent: true, opacity: 0.48, transmission: 0.62,
+      transparent: true, opacity: 0.48,
       thickness: 0.08, clearcoat: 1, side: THREE.DoubleSide,
       depthWrite: false,
     });

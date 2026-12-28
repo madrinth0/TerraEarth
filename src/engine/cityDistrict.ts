@@ -178,12 +178,12 @@ function addStreetFurniture(group: THREE.Group, plan: CityPlan, textures: Proced
   instanced('StreetLampHeads', box(0.2, 0.05, 0.6, 0, 7.05, -1.85), lampMaterial, plan.lamps, 700);
 
   // Light pools on the pavement: additive decals instead of hundreds of real lights.
-  const pool = new THREE.PlaneGeometry(15, 15).rotateX(-Math.PI / 2).translate(0, 0.06, -2.2);
+  const pool = new THREE.PlaneGeometry(26, 26).rotateX(-Math.PI / 2).translate(0, 0.06, -2.2);
   const poolMaterial = new THREE.ShaderMaterial({
     uniforms: { uUfNightFactor: uniforms.uUfNightFactor },
     vertexShader: 'varying vec2 vUv; void main() { vUv = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4( position, 1.0 ); }',
     fragmentShader: `varying vec2 vUv; uniform float uUfNightFactor;
-      void main() { float f = max( 0.0, 1.0 - length( vUv ) ); float a = f * f * smoothstep( 0.25, 0.75, uUfNightFactor ) * 0.55; if ( a < 0.004 ) discard; gl_FragColor = vec4( vec3( 1.0, 0.66, 0.34 ) * a, 1.0 ); }`,
+      void main() { float f = max( 0.0, 1.0 - length( vUv ) ); float a = f * f * smoothstep( 0.25, 0.75, uUfNightFactor ) * 0.34; if ( a < 0.003 ) discard; gl_FragColor = vec4( vec3( 1.0, 0.66, 0.34 ) * a, 1.0 ); }`,
     blending: THREE.AdditiveBlending,
     transparent: true,
     depthWrite: false,

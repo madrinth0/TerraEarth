@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { composeWatershedNetwork, getWorldSimulationInterval } from './worldSystems';
 import { DESTINATIONS } from '../data/destinations';
 import type { DestinationId } from '../types';
+import { buildCarBody, buildCarCabin } from './carBody';
+import { GrassField } from './grassField';
 import { StaticBatcher } from './staticBatcher';
 import { applyFoliageShader } from './foliage';
 import { CityArchitecture, type ArchStyle, type BuildingSpec } from './cityArchitecture';
@@ -9,8 +11,6 @@ import { tintForStyle } from './cityLayout';
 import { manageInstancesIn } from './instanceLod';
 import {
   buildDualLampGeo,
-  buildSculptedCabinGeo,
-  buildSculptedChassisGeo,
   type RoadLaneSpec,
 } from './livingCity';
 import {
@@ -1290,15 +1290,10 @@ export function createInfiniteWorld(
   const col = new THREE.Color();
 
   // Distant horizon guide threads over global regions — completely hidden within 2,400m so they NEVER clutter landmarks!
-  const regionBeacons = new THREE.Group();
+  const beaconMatrix = new THREE.Matrix4();
+  const regionBeacons = new THREE.InstancedMesh(new THREE.CylinderGeometry(4, 10, 620, 8, 1, true), sharedMats.beaconLight, DESTINATIONS.length);
   regionBeacons.name = 'GlobalRegionBeacons';
-  const beaconEntries: Array<{ mesh: THREE.Mesh; x: number; z: number }> = [];
-  for (const d of DESTINATIONS) {
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(4, 10, 620, 8, 1, true), sharedMats.beaconLight);
-    beam.position.set(d.worldOrigin[0], 340, d.worldOrigin[1]);
-    regionBeacons.add(beam);
-    beaconEntries.push({ mesh: beam, x: d.worldOrigin[0], z: d.worldOrigin[1] });
-  }
+  regionBeacons.frustumCulled = false;
   group.add(regionBeacons);
 
   // ======================= WILD & MOUNTAIN AI TRAFFIC STREAMER (Zero-GC Instanced!) =======================
@@ -1325,14 +1320,14 @@ export function createInfiniteWorld(
 
   const WILD_CAR_COUNT = 44;
   const wildCars: WildCarAgent[] = [];
-  const wChassisGeo = buildSculptedChassisGeo();
-  const wCabinGeo = buildSculptedCabinGeo();
+  const wChassisGeo = buildCarBody();
+  const wCabinGeo = buildCarCabin();
   const wLampGeo = buildDualLampGeo();
   const wWheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.28, 10);
   wWheelGeo.rotateZ(Math.PI / 2);
 
-  const wChassisMat = new THREE.MeshStandardMaterial({ roughness: 0.26, metalness: 0.62 });
-  const wCabinMat = new THREE.MeshStandardMaterial({ color: '#172538', roughness: 0.12, metalness: 0.85 });
+  const wChassisMat = new THREE.MeshStandardMaterial({ roughness: 0.32, metalness: 0.25, vertexColors: true });
+  const wCabinMat = new THREE.MeshStandardMaterial({ roughness: 0.16, metalness: 0.3, vertexColors: true });
   const wHeadMat = new THREE.MeshStandardMaterial({ color: '#fffbeb', emissive: '#fef3c7', emissiveIntensity: 2.2 });
   const wTailMat = new THREE.MeshStandardMaterial({ color: '#ef4444', emissive: '#ef4444', emissiveIntensity: 2.0 });
   const wWheelMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.82 });
@@ -1372,6 +1367,7 @@ export function createInfiniteWorld(
       simulationAccumulator: 0,
     });
     wChassisInst.setColorAt(i, col);
+    wCabinInst.setColorAt(i, col);
   }
   if (wChassisInst.instanceColor) wChassisInst.instanceColor.needsUpdate = true;
   group.add(wChassisInst, wCabinInst, wHeadInst, wTailInst, wWheelInst);
@@ -3084,6 +3080,7 @@ export function createInfiniteWorld(
             pkChassis.setMatrixAt(idx, dummy.matrix);
             col.set(pk.color);
             pkChassis.setColorAt(idx, col);
+            pkCabin.setColorAt(idx, col);
 
             dummy.position.set(pk.x, pk.y + 0.8, pk.z);
             dummy.scale.set(1.62, 0.72, 2.35);
@@ -3403,6 +3400,32 @@ export function createInfiniteWorld(
     return activePortalsCache;
   };
 
+  const GRASS: Partial<Record<InfiniteBiomeKind, readonly [density: number, height: number]>> = {
+    'alpine-meadow': [0.95, 1.0], forest: [0.6, 0.9], farmland: [0.9, 0.8], suburbs: [0.85, 0.55], savanna: [0.85, 1.7],
+    steppe: [0.8, 1.3], mediterranean: [0.5, 0.9], 'cherry-blossom': [0.9, 0.7], rainforest: [0.7, 1.3], 'cloud-forest': [0.7, 1.1],
+    wetlands: [0.85, 1.9], mangrove: [0.4, 1.4], 'redwood-forest': [0.45, 0.9], fjord: [0.4, 0.7], mountains: [0.3, 0.6], tundra: [0.15, 0.5],
+  };
+  let grassHub: { x: number; z: number; radius: number } | null = null;
+  const grass = new GrassField(uniforms, (x, z, color) => {
+    if (grassHub && Math.hypot(x - grassHub.x, z - grassHub.z) < grassHub.radius) return null;
+    const biome = sampleInfiniteBiome(x, z);
+    const spec = GRASS[biome];
+    if (!spec) return null;
+    const y = sampleInfiniteGroundHeight(x, z);
+    if (y < 0.5) return null;
+    const cx = Math.round(x / CHUNK_SIZE);
+    const cz = Math.round(z / CHUNK_SIZE);
+    if (isNearAnyRoadInChunk(x, z, cx, cz, biome === 'suburbs', 9)) return null;
+    const slope = Math.hypot(sampleInfiniteGroundHeight(x + 1, z) - y, sampleInfiniteGroundHeight(x, z + 1) - y);
+    if (slope > 0.75) return null;
+    sampleSeamlessTerrainColor(x, z, y, slope, color);
+    // Meadow patches: thick in places, worn thin in others.
+    const patch = valueNoise2D(x * 0.07 + 3.1, z * 0.07 - 8.4);
+    return { density: spec[0] * THREE.MathUtils.smoothstep(patch, 0.12, 0.5), height: spec[1] * (0.65 + patch * 0.7), y };
+  });
+  group.add(grass.mesh);
+  let grassGround = 0;
+
   const update = (
     worldX: number,
     worldZ: number,
@@ -3418,11 +3441,19 @@ export function createInfiniteWorld(
       activeHubId === 'giza';
     // Hide horizon guide threads within 2,400m so ZERO orange beams ever loom behind landmarks!
     const beaconSqCutoff = 2400 * 2400;
-    for (const b of beaconEntries) {
-      const dx = worldX - b.x;
-      const dz = worldZ - b.z;
-      b.mesh.visible = dx * dx + dz * dz > beaconSqCutoff;
+    let beacons = 0;
+    for (const { worldOrigin: [x, z] } of DESTINATIONS) {
+      const dx = worldX - x;
+      const dz = worldZ - z;
+      if (dx * dx + dz * dz <= beaconSqCutoff) continue;
+      regionBeacons.setMatrixAt(beacons++, beaconMatrix.makeTranslation(x, 340, z));
     }
+    regionBeacons.count = beacons;
+    regionBeacons.instanceMatrix.needsUpdate = true;
+
+    grassHub = activeHubOrigin ? { x: activeHubOrigin[0], z: activeHubOrigin[1], radius: isNaturalTerrainHub ? 1100 : HERO_CITY_CORE_RADIUS } : null;
+    if (viewerY < 400) grassGround = sampleInfiniteGroundHeight(worldX, worldZ);
+    grass.update(worldX, worldZ, viewerY - grassGround);
 
     const pcx = Math.round(worldX / CHUNK_SIZE);
     const pcz = Math.round(worldZ / CHUNK_SIZE);
@@ -3773,10 +3804,9 @@ export function createInfiniteWorld(
     timberCabinMat.dispose();
     geothermalOutpostMat.dispose();
     Object.values(sharedMats).forEach((m) => m.dispose());
-    regionBeacons.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (m.geometry) m.geometry.dispose();
-    });
+    grass.dispose();
+    regionBeacons.geometry.dispose();
+    regionBeacons.dispose();
   };
 
   const _zeroMat = new THREE.Matrix4().makeScale(0.0001, 0.0001, 0.0001);

@@ -789,7 +789,9 @@ export class TerraFlightEngine {
     this.bindEvents();
 
     if (!this.isSoftwareGl) {
-      this.renderer.compile(this.scene, this.camera);
+      this.post.compile(this.renderer, this.scene, this.camera);
+      // Headsets draw straight to the display inside VR, which needs its own set of programs.
+      if (/OculusBrowser|Quest|Pico/i.test(navigator.userAgent)) void this.renderer.compileAsync(this.scene, this.camera).catch(() => {});
     }
 
     this.startDesktopLoop();
@@ -1933,7 +1935,7 @@ export class TerraFlightEngine {
   public captureScreenshot(): string | null {
     if (this.disposed || this.contextLost) return null;
     try {
-      this.renderer.render(this.scene, this.camera);
+      this.post.render(this.renderer, this.scene, this.camera);
       return this.renderer.domElement.toDataURL('image/png');
     } catch {
       return null;
@@ -3338,7 +3340,7 @@ export class TerraFlightEngine {
     const key = this.shadowKey;
     key.age += dt;
     const version = this.atmosphere.getEnvironmentVersion();
-    const direction = this.urbanUniforms.uUfSunDir.value;
+    const direction = this.atmosphere.keyLightDir;
     sun.target.position.set(x, 0, z);
     sun.position.set(x + direction.x * 1100, Math.max(90, direction.y * 1100), z + direction.z * 1100);
     sun.target.updateMatrixWorld();

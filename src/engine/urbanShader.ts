@@ -249,7 +249,7 @@ const FACADE_MAP_FRAGMENT = /* glsl */ `
 `;
 
 function injectFacade(shader: THREE.WebGLProgramParametersWithUniforms, uniforms: UrbanShaderUniforms, perVertex: boolean, layer: number, seed: number): void {
-  Object.assign(shader.uniforms, uniforms);
+  Object.assign(shader.uniforms, uniforms, { TF_FACADE: { value: new THREE.Vector4(layer, seed, 0, 0) } });
   shader.vertexShader = shader.vertexShader
     .replace(
       '#include <common>',
@@ -258,7 +258,7 @@ function injectFacade(shader: THREE.WebGLProgramParametersWithUniforms, uniforms
       varying vec3 vTfNormal;
       varying vec2 vFacadeUv;
       flat varying vec4 vFacade;
-      ${perVertex ? 'attribute vec4 aFacade;\nattribute vec4 aTint;\nvarying vec4 vTfTint;' : `const vec4 TF_FACADE = vec4( ${layer.toFixed(1)}, ${seed.toFixed(1)}, 0.0, 0.0 );`}`
+      ${perVertex ? 'attribute vec4 aFacade;\nattribute vec4 aTint;\nvarying vec4 vTfTint;' : 'uniform vec4 TF_FACADE;'}`
     )
     .replace(
       '#include <project_vertex>',
@@ -365,7 +365,8 @@ export function applyUrbanFidelityShader(
   material.normalMap = null;
   material.defines = { ...material.defines, TF_CURVE: '' };
   const seed = Math.floor((material.color.r * 97 + material.color.g * 57 + material.color.b * 31) * 1.7) % 251;
-  material.customProgramCacheKey = () => `tf-facade-${layer}-${seed}`;
+  material.userData.tfVariant = `${layer}/${seed}`;
+  material.customProgramCacheKey = () => 'tf-facade';
   material.onBeforeCompile = (shader) => injectFacade(shader, uniforms, false, layer, seed);
   material.needsUpdate = true;
   return material;
@@ -440,11 +441,12 @@ export function applyWeatherSurfaceShader(
   const snow = options?.allowSnow !== false;
   const road = Boolean(options?.isRoad);
   const terrain = options?.terrain ?? material.vertexColors;
-  const key = `tf-surface-${snow}-${road}-${terrain}-${puddle.toFixed(2)}`;
+  const key = `tf-surface-${snow}-${road}-${terrain}`;
   material.defines = { ...material.defines, TF_CURVE: '' };
+  material.userData.tfVariant = puddle;
   material.customProgramCacheKey = () => key;
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms);
+    Object.assign(shader.uniforms, uniforms, { TF_PUDDLE: { value: puddle } });
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vTfPos;\nvarying vec3 vTfNormal;\nvarying vec2 vRoadUv;')
       .replace('#include <project_vertex>', `#include <project_vertex>\n${WORLD_VARYINGS_VERTEX}\nvRoadUv = uv;`);
@@ -452,7 +454,7 @@ export function applyWeatherSurfaceShader(
       .replace(
         '#include <common>',
         `#include <common>
-        #define TF_PUDDLE ${puddle.toFixed(3)}
+        uniform float TF_PUDDLE;
         ${road ? '#define TF_ROAD' : ''}
         ${terrain ? '#define TF_TERRAIN' : ''}
         ${snow ? '#define TF_SNOW' : ''}

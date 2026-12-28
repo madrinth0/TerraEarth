@@ -320,7 +320,7 @@ function createConcreteCanvas(): HTMLCanvasElement {
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#9aa0a8';
+  ctx.fillStyle = '#a39f97';
   ctx.fillRect(0, 0, size, size);
 
   // Subtle weathered concrete aggregate & water-stain blotches
@@ -328,14 +328,14 @@ function createConcreteCanvas(): HTMLCanvasElement {
     const x = textureRandom() * size;
     const y = textureRandom() * size;
     const r = 12 + textureRandom() * 44;
-    ctx.fillStyle = textureRandom() > 0.5 ? 'rgba(62, 68, 76, 0.14)' : 'rgba(210, 215, 222, 0.12)';
+    ctx.fillStyle = textureRandom() > 0.5 ? 'rgba(78, 72, 64, 0.05)' : 'rgba(222, 217, 208, 0.05)';
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
   }
 
   // Expansion joint lines & dirt seepage
-  ctx.strokeStyle = 'rgba(42, 46, 52, 0.45)';
+  ctx.strokeStyle = 'rgba(52, 48, 43, 0.5)';
   ctx.lineWidth = 2;
   for (let p = 0; p < size; p += 128) {
     ctx.beginPath();
@@ -351,7 +351,7 @@ function createConcreteCanvas(): HTMLCanvasElement {
   // Gritty surface pores
   for (let i = 0; i < 4500; i++) {
     const v = 90 + Math.floor(textureRandom() * 75);
-    ctx.fillStyle = `rgba(${v},${v},${v + 2},0.35)`;
+    ctx.fillStyle = `rgba(${v},${v},${v - 5},0.35)`;
     ctx.fillRect(textureRandom() * size, textureRandom() * size, 2, 2);
   }
 

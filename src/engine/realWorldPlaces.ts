@@ -361,6 +361,23 @@ function addSurfaceParkingLot(
  * Builds recognizable real-world buildings with authentic branding signs, architectural detail,
  * attached parking lots/garages, obstacle bounds for pedestrians, and enterable doors!
  */
+/** Near-black shells read as holes in the street; keep the brand hue but give walls a real albedo. */
+function liftDarkWalls(root: THREE.Group): void {
+  const size = new THREE.Vector3();
+  const hsl = { h: 0, s: 0, l: 0 };
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    const material = mesh.material as THREE.MeshStandardMaterial;
+    if (!mesh.isMesh || Array.isArray(mesh.material) || !material.isMeshStandardMaterial || material.transparent) return;
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+    mesh.geometry.boundingBox!.getSize(size);
+    if (size.y < 2.4 || size.x < 5 || size.z < 3) return;
+    material.color.getHSL(hsl);
+    if (hsl.l < 0.36) material.color.setHSL(hsl.h, Math.min(hsl.s, 0.24), 0.36 + hsl.l * 0.4);
+    material.metalness = Math.min(material.metalness, 0.1);
+  });
+}
+
 export function createRealWorldVenue(
   placement: RealWorldVenuePlacement,
   textures: ProceduralTextureBundle,
@@ -1770,7 +1787,10 @@ export function createRealWorldVenue(
 
     const roof = new THREE.Mesh(new THREE.BoxGeometry(width + 0.65, 0.48, depth + 0.65), accentMat);
     roof.position.set(0, profile.height + 0.18, -depth * 0.42);
-    root.add(roof);
+    // The brand colour is a fascia line; the roof itself is ordinary membrane and gravel.
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(width - 0.5, 0.1, depth - 0.5), new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#8b8a86', roughness: 0.95 }));
+    deck.position.set(0, profile.height + 0.43, -depth * 0.42);
+    root.add(roof, deck);
 
     const windowCount = Math.max(3, Math.floor(width / 3.5));
     const windowGeo = new THREE.BoxGeometry(Math.min(3.1, width / windowCount - 0.45), Math.min(3.4, profile.height * 0.42), 0.18);
@@ -1916,6 +1936,8 @@ export function createRealWorldVenue(
     }
     if (spot.rampY !== undefined) spot.rampY *= venueScale;
   }
+
+  liftDarkWalls(root);
 
   return {
     group: root,

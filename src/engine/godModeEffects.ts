@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { REFLECTION_LAYER } from './planarReflection';
 import type { GoreLevel } from '../types';
-import { buildSculptedCabinGeo, buildSculptedChassisGeo } from './livingCity';
+import { buildCarBody, buildCarCabin } from './carBody';
 import { safeMergeGeometries } from './organicGeometry';
 import type { ProceduralTextureBundle } from './proceduralTextures';
 
@@ -1013,7 +1013,7 @@ export class GodModeEffectsSystem {
       roughness: 0.28,
       metalness: 0.58,
     });
-    this.respChassisInst = makeInst(buildSculptedChassisGeo(), respChassisMat, RESPONDER_COUNT);
+    this.respChassisInst = makeInst(buildCarBody(), respChassisMat, RESPONDER_COUNT);
 
     const respCabinMat = new THREE.MeshStandardMaterial({
       color: '#1e3a5f',
@@ -1022,7 +1022,7 @@ export class GodModeEffectsSystem {
       roughness: 0.08,
       metalness: 0.72,
     });
-    this.respCabinInst = makeInst(buildSculptedCabinGeo(), respCabinMat, RESPONDER_COUNT);
+    this.respCabinInst = makeInst(buildCarCabin(), respCabinMat, RESPONDER_COUNT);
     this.respCrewInst = makeInst(crewGeo, crewMat, RESPONDER_COUNT * 2);
     for (let i = 0; i < RESPONDER_COUNT * 2; i++) {
       this._color.set(i % 2 === 0 ? '#1e3a8a' : '#f59e0b');

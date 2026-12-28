@@ -336,7 +336,7 @@ export function applyFoliageShader(material: THREE.MeshStandardMaterial, uniform
           if ( cover < ${multisampled ? '0.08' : '0.5'} ) discard;
           diffuseColor.a = clamp( cover, 0.0, 1.0 );
           diffuseColor.rgb = diffuse * leaf.rgb * 2.3 * mix( 0.45, 1.0, vLeaf );
-          diffuseColor.rgb = mix( vec3( dot( diffuseColor.rgb, vec3( 0.33, 0.55, 0.12 ) ) ), diffuseColor.rgb, 0.72 );
+          diffuseColor.rgb = mix( vec3( dot( diffuseColor.rgb, vec3( 0.33, 0.55, 0.12 ) ) ), diffuseColor.rgb, 0.60 );
         } else {
           #include <map_fragment>
         }

@@ -23,7 +23,7 @@ function materialKey(material: THREE.Material): string {
   return [
     m.type, m.color?.getHex(), m.roughness, m.metalness, m.emissive?.getHex(), m.emissiveIntensity, m.map?.uuid, m.normalMap?.uuid,
     m.normalScale?.x, m.roughnessMap?.uuid, m.emissiveMap?.uuid, m.side, m.flatShading, m.vertexColors, m.wireframe, m.polygonOffsetFactor,
-    m.envMapIntensity, m.toneMapped, material.customProgramCacheKey(), m.visible,
+    m.envMapIntensity, m.toneMapped, material.customProgramCacheKey(), material.userData.tfVariant, m.visible,
   ].join('|');
 }
 

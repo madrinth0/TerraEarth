@@ -72,6 +72,13 @@ export class PostPipeline {
     renderer.render(this.scene, this.camera);
   }
 
+  /** Warm up shaders for the target the scene is really drawn to; output encoding is part of the program. */
+  compile(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): void {
+    renderer.setRenderTarget(this.enabled ? this.hdr : null);
+    renderer.compile(scene, camera);
+    renderer.setRenderTarget(null);
+  }
+
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): void {
     if (!this.enabled || renderer.xr.isPresenting) {
       renderer.render(scene, camera);

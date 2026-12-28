@@ -45,6 +45,8 @@ export interface PlanetAtmosphereOverride {
 export interface AtmosphereSystem {
   group: THREE.Group;
   sunLight: THREE.DirectionalLight;
+  /** Towards the sun by day, the moon by night. */
+  keyLightDir: THREE.Vector3;
   hemiLight: THREE.HemisphereLight;
   rimLight: THREE.DirectionalLight;
   waterMesh: THREE.Mesh;
@@ -372,6 +374,8 @@ export function createAtmosphereSystem(
     environmentVersion++;
   };
 
+  const keyLightDir = new THREE.Vector3(0, 1, 0);
+
   const updateConfig = (config: AtmosphereConfig, urbanUniforms: UrbanShaderUniforms) => {
     lastConfig = config;
     lastUniforms = urbanUniforms;
@@ -412,11 +416,11 @@ export function createAtmosphereSystem(
     } else {
       _zenith.set('#1c5bb5');
       _zenith.lerp(_tmpCol.set('#27528f'), goldenFactor * 0.75);
-      _zenith.lerp(_tmpCol.set('#040814'), nightFactor);
+      _zenith.lerp(_tmpCol.set('#0a1530'), nightFactor);
 
       _horizon.set('#a8d1f2');
       _horizon.lerp(_tmpCol.set('#f49f5e'), goldenFactor * 0.92);
-      _horizon.lerp(_tmpCol.set('#0d1629'), nightFactor);
+      _horizon.lerp(_tmpCol.set('#24344f'), nightFactor);
 
       _ground.set('#5c5850');
       _ground.lerp(_tmpCol.set('#4c4038'), goldenFactor * 0.7);
@@ -435,11 +439,11 @@ export function createAtmosphereSystem(
 
       _sunCol.set('#ffeedd');
       _sunCol.lerp(_tmpCol.set('#ffb56b'), goldenFactor * 0.72);
-      _sunCol.lerp(_tmpCol.set('#3b5a94'), nightFactor);
+      _sunCol.lerp(_tmpCol.set('#7f9cd0'), nightFactor);
     }
 
-    _hemiSky.set('#fff5e4').lerp(_zenith, 0.22).lerp(_tmpCol.set('#1a2844'), nightFactor);
-    _hemiGnd.set('#4a4238').lerp(_ground, 0.25).lerp(_tmpCol.set('#0b0f19'), nightFactor);
+    _hemiSky.set('#fff5e4').lerp(_zenith, 0.12).lerp(_tmpCol.set('#34486e'), nightFactor);
+    _hemiGnd.set('#8a7f70').lerp(_ground, 0.25).lerp(_tmpCol.set('#3a3026'), nightFactor);
 
     skyUniforms.uSunDir.value.copy(_sunVec);
     skyUniforms.uSunDiskMask.value = planetOverride?.hideSunDisk ? 0 : 1;
@@ -487,15 +491,18 @@ export function createAtmosphereSystem(
               : 1.0;
 
     baseScatterStrength = scatter;
-    sunLight.position.copy(_sunVec).multiplyScalar(750);
+    // After dark the key light is the moon the sky draws, never a sun below the ground.
+    if (nightFactor > 0.6 && !planetOverride) keyLightDir.set(-_sunVec.x, 0.62, -_sunVec.z).normalize();
+    else keyLightDir.copy(_sunVec).setY(Math.max(_sunVec.y, 0.06)).normalize();
+    sunLight.position.copy(keyLightDir).multiplyScalar(750);
     sunLight.color.copy(_sunCol);
     baseSunIntensity =
-      THREE.MathUtils.lerp(2.55, 0.45, planetOverride ? 0.1 : nightFactor) * sunWeatherDim;
+      THREE.MathUtils.lerp(3.0, 0.62, planetOverride ? 0.1 : nightFactor) * sunWeatherDim;
     sunLight.intensity = baseSunIntensity;
 
     hemiLight.color.copy(_hemiSky);
     hemiLight.groundColor.copy(_hemiGnd);
-    baseHemiIntensity = THREE.MathUtils.lerp(0.9, 0.34, planetOverride ? 0.15 : nightFactor);
+    baseHemiIntensity = THREE.MathUtils.lerp(1.55, 2.3, planetOverride ? 0.15 : nightFactor);
     hemiLight.intensity = baseHemiIntensity;
 
     rimLight.intensity = THREE.MathUtils.lerp(0.36, 0.18, nightFactor);
@@ -692,6 +699,7 @@ export function createAtmosphereSystem(
   return {
     group,
     sunLight,
+    keyLightDir,
     hemiLight,
     rimLight,
     waterMesh,

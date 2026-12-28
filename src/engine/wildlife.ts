@@ -532,6 +532,7 @@ interface LandAnimalAgent {
   legTint: THREE.Color;
   active: boolean;
   lastY?: number;
+  herd: LandAnimalAgent[];
 }
 
 // ==================== COMPOSITE PROCEDURAL ANIMAL GEOMETRIES ====================
@@ -1777,6 +1778,33 @@ export function buildCompleteAnimalGrabGeometry(species: string): {
  * - Dynamic per-species compact instance counts (`mesh.count = activeIdx`) keep Quest 3 GPU cost minimal!
  * - Every animal uses organic procedural fur/hide micro-texturing (`textures.animalHide`) + vertex patterns.
  */
+/** Side of the world cells that each own at most one herd. */
+const HERD_CELL = 165;
+const HERD_RANGE = 500;
+
+/** Typical group size as [fewest, most]; anything unlisted is a pair or alone. */
+const HERD_SIZE: Partial<Record<LandSpecies, readonly [number, number]>> = {
+  deer: [3, 8], zebra: [5, 11], bison: [5, 12], elephant: [3, 7], giraffe: [2, 5], camel: [3, 7], penguin: [8, 18],
+  cow: [4, 10], horse: [3, 7], wolf: [3, 6], lion: [2, 5], boar: [2, 5], 'bighorn-sheep': [4, 9], meerkat: [4, 9],
+  rabbit: [2, 5], moose: [1, 3], bear: [1, 2],
+};
+
+const POD_SIZE: Partial<Record<MarineAgent['species'], number>> = { orca: 5, dolphin: 8, whale: 2, manta: 3 };
+
+function cellRandom(x: number, z: number): () => number {
+  let state = (Math.imul(x, 374761393) ^ Math.imul(z, 668265263) ^ 0x5bd1e995) >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function gaussian(random: () => number): number {
+  return Math.sqrt(-2 * Math.log(1 - random() * 0.999)) * Math.cos(random() * Math.PI * 2);
+}
+
 export class WildlifeManager implements WildlifeSystemHandle {
   public readonly group: THREE.Group;
   public readonly totalCount: number;
@@ -1847,6 +1875,8 @@ export class WildlifeManager implements WildlifeSystemHandle {
   private legInst: THREE.InstancedMesh;
   private landAnimals: LandAnimalAgent[] = [];
   private predatorScanTimer = 0;
+  private readonly herds = new Map<string, { x: number; z: number; members: LandAnimalAgent[] }>();
+  private herdScanTimer = 0;
 
   // Reusable zero-GC math helpers
   private readonly _dummy = new THREE.Object3D();
@@ -2200,6 +2230,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
         coatTint: new THREE.Color('#9c6b43'),
         legTint: new THREE.Color('#704c2f'),
         active: false,
+        herd: [],
       });
     }
     for (let l = 0; l < this.LAND_COUNT * 4; l++) {
@@ -2279,9 +2310,83 @@ export class WildlifeManager implements WildlifeSystemHandle {
     return true;
   }
 
+  /**
+   * Herds belong to places, not to the player. Each world cell always rolls the same herd, so
+   * animals are met where they live instead of being dealt out in rings around the camera.
+   */
+  private streamHerds(ctx: WildlifeUpdateContext): void {
+    const px = ctx.playerPos.x;
+    const pz = ctx.playerPos.z;
+    for (const [key, herd] of this.herds) {
+      if (Math.hypot(herd.x - px, herd.z - pz) < HERD_RANGE + 110) continue;
+      for (const member of herd.members) {
+        member.active = false;
+        member.herd = [];
+      }
+      this.herds.delete(key);
+    }
+
+    const free = this.landAnimals.filter((animal) => animal.herd.length === 0);
+    const reach = Math.ceil(HERD_RANGE / HERD_CELL);
+    const cx = Math.floor(px / HERD_CELL);
+    const cz = Math.floor(pz / HERD_CELL);
+    const cells: Array<[number, number, number]> = [];
+    for (let ox = -reach; ox <= reach; ox++) for (let oz = -reach; oz <= reach; oz++) {
+      const distance = Math.hypot((cx + ox + 0.5) * HERD_CELL - px, (cz + oz + 0.5) * HERD_CELL - pz);
+      if (distance < HERD_RANGE && !this.herds.has(`${cx + ox},${cz + oz}`)) cells.push([distance, cx + ox, cz + oz]);
+    }
+    cells.sort((a, b) => a[0] - b[0]);
+
+    for (const [, ix, iz] of cells.slice(0, 6)) {
+      if (!free.length) return;
+      const random = cellRandom(ix, iz);
+      const homeX = (ix + 0.12 + random() * 0.76) * HERD_CELL;
+      const homeZ = (iz + 0.12 + random() * 0.76) * HERD_CELL;
+      const herd = { x: homeX, z: homeZ, members: [] as LandAnimalAgent[] };
+      this.herds.set(`${ix},${iz}`, herd);
+      if (random() > 0.72) continue;
+      const biome = ctx.sampleBiomeAt(homeX, homeZ);
+      const species = resolveLandSpeciesForBiome(biome, Math.floor(random() * 997));
+      if (!species) continue;
+      const [fewest, most] = HERD_SIZE[species] ?? [1, 2];
+      const size = Math.min(free.length, fewest + Math.floor(random() * (most - fewest + 1)));
+      const spread = 5 + Math.sqrt(size) * 4.5;
+      const facing = random() * Math.PI * 2;
+      for (let n = 0; n < size; n++) {
+        const x = homeX + gaussian(random) * spread;
+        const z = homeZ + gaussian(random) * spread * 0.8;
+        if (!this.isPointInsideHabitat(species, x, z, ctx, true)) continue;
+        const a = free.pop()!;
+        a.species = species;
+        a.biome = biome;
+        a.x = x;
+        a.z = z;
+        a.homeX = homeX;
+        a.homeZ = homeZ;
+        a.heading = facing + gaussian(random) * 0.9;
+        a.targetHeading = a.heading;
+        a.speed = 1.5 + random() * 1.6;
+        a.scale = (random() < 0.18 ? 0.58 : 0.88) + random() * 0.24;
+        a.walkPhase = random() * 6.28;
+        a.grazeTimer = random() * 6;
+        a.fleeTimer = 0;
+        a.restTimer = 8 + random() * 45;
+        a.restDuration = random() < 0.2 ? random() * 12 : 0;
+        a.drinkTimer = 20 + random() * 50;
+        a.drinkDuration = 0;
+        a.huntTimer = 0;
+        a.active = true;
+        a.herd = herd.members;
+        a.coatTint.set(resolveCoatColor(species, biome, Math.floor(random() * 97))).multiplyScalar(0.86 + random() * 0.26);
+        a.legTint.copy(a.coatTint).multiplyScalar(species === 'zebra' ? 0.55 : 0.76);
+        herd.members.push(a);
+      }
+    }
+  }
+
   private steerMarineAgent(
     agent: MarineAgent,
-    idx: number,
+    pool: MarineAgent[],
     ctx: WildlifeUpdateContext,
     maxDistFromPlayer: number,
     spawnMinR: number,
@@ -2295,17 +2400,22 @@ export class WildlifeManager implements WildlifeSystemHandle {
     const playerDz = agent.z - pz;
     if (!agent.active || playerDx * playerDx + playerDz * playerDz > maxDistFromPlayer * maxDistFromPlayer) {
       agent.active = false;
-      for (let attempt = 0; attempt < 5; attempt++) {
-        const ang = (idx * 2.39996 + attempt * 1.0472 + ctx.elapsed * 0.04) % (Math.PI * 2);
-        const dist = spawnMinR + (((idx * 7 + attempt * 13) % 17) / 17) * (spawnMaxR - spawnMinR);
-        const sx = px + Math.cos(ang) * dist;
-        const sz = pz + Math.sin(ang) * dist;
+      const podSize = POD_SIZE[agent.species] ?? 1;
+      const index = pool.indexOf(agent);
+      const lead = pool[index - (index % podSize)];
+      const follow = lead !== agent && lead.active && Math.hypot(lead.x - px, lead.z - pz) < maxDistFromPlayer * 0.9;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const ang = Math.random() * Math.PI * 2;
+        const dist = Math.sqrt(spawnMinR * spawnMinR + Math.random() * (spawnMaxR * spawnMaxR - spawnMinR * spawnMinR));
+        const podSpread = 7 * agent.scale;
+        const sx = follow ? lead.x + gaussian(Math.random) * podSpread : px + Math.cos(ang) * dist;
+        const sz = follow ? lead.z + gaussian(Math.random) * podSpread : pz + Math.sin(ang) * dist;
         if (this.isPointInsideHabitat(agent.species, sx, sz, ctx, false)) {
           agent.x = sx;
           agent.z = sz;
-          agent.homeX = sx;
-          agent.homeZ = sz;
-          agent.heading = ang + Math.PI * 0.5;
+          agent.homeX = follow ? lead.homeX : sx;
+          agent.homeZ = follow ? lead.homeZ : sz;
+          agent.heading = follow ? lead.heading + gaussian(Math.random) * 0.2 : Math.random() * Math.PI * 2;
           agent.targetHeading = agent.heading;
           agent.active = true;
           break;
@@ -2316,6 +2426,18 @@ export class WildlifeManager implements WildlifeSystemHandle {
     if (!agent.active) return false;
 
     agent.targetHeading += Math.sin(ctx.elapsed * 0.35 + agent.phase) * 0.24 * ctx.dt;
+    const podStep = POD_SIZE[agent.species] ?? 1;
+    if (podStep > 1) {
+      const index = pool.indexOf(agent);
+      const lead = pool[index - (index % podStep)];
+      if (lead !== agent && lead.active) {
+        const gapX = lead.x - agent.x;
+        const gapZ = lead.z - agent.z;
+        const gap = Math.hypot(gapX, gapZ);
+        const wanted = gap > 26 ? Math.atan2(gapX, gapZ) : lead.heading;
+        if (gap < 160) agent.targetHeading += wrapAngleDiff(wanted, agent.targetHeading) * Math.min(1, ctx.dt * 1.4);
+      }
+    }
 
     const lookDist = rule.lookAheadDistance;
     const probeX = agent.x + Math.sin(agent.heading) * lookDist;
@@ -2371,6 +2493,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
 
     const { elapsed, playerPos, waterLevel, hasWater } = ctx;
     const dt = simulationDt;
+    const step: WildlifeUpdateContext = { ...ctx, dt };
     const px = playerPos.x;
     const pz = playerPos.z;
 
@@ -2395,10 +2518,25 @@ export class WildlifeManager implements WildlifeSystemHandle {
       const birdDx = b.homeX - px;
       const birdDz = b.homeZ - pz;
       if (!b.active || birdDx * birdDx + birdDz * birdDz > 960 * 960) {
-        const ang = (i * 1.61803 + elapsed * 0.02) % (Math.PI * 2);
-        const dist = 95 + (i % 9) * 68;
-        b.homeX = px + Math.cos(ang) * dist;
-        b.homeZ = pz + Math.sin(ang) * dist;
+        // Flocks of eight share a centre and circle it as a ragged bunch.
+        const lead = this.birds[i - (i % 8)];
+        if (lead === b || !lead.active || Math.hypot(lead.homeX - px, lead.homeZ - pz) > 960) {
+          const ang = Math.random() * Math.PI * 2;
+          const dist = 90 + Math.sqrt(Math.random()) * 620;
+          b.homeX = px + Math.cos(ang) * dist;
+          b.homeZ = pz + Math.sin(ang) * dist;
+          b.altitude = 34 + Math.random() * Math.random() * 190;
+          b.orbitRadius = 45 + Math.random() * 130;
+          b.angle = ang * 3;
+          b.angularSpeed = ((7 + Math.random() * 4) / b.orbitRadius) * (Math.random() < 0.5 ? -1 : 1);
+        } else {
+          b.homeX = lead.homeX + gaussian(Math.random) * 5;
+          b.homeZ = lead.homeZ + gaussian(Math.random) * 5;
+          b.altitude = lead.altitude + gaussian(Math.random) * 3.5;
+          b.orbitRadius = Math.max(20, lead.orbitRadius + gaussian(Math.random) * 7);
+          b.angle = lead.angle + (gaussian(Math.random) * 12) / lead.orbitRadius;
+          b.angularSpeed = lead.angularSpeed;
+        }
         b.biome = ctx.sampleBiomeAt(b.homeX, b.homeZ);
         b.active = true;
         this._tmpColor.set(resolveBirdColor(b.biome, i));
@@ -2423,7 +2561,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
       const bx = b.homeX + Math.cos(b.angle) * b.orbitRadius;
       const bz = b.homeZ + Math.sin(b.angle) * b.orbitRadius;
       const groundHere = ctx.getGroundHeightAt(bx, bz);
-      const by = Math.max(groundHere + 24, waterLevel + 22, b.altitude + Math.sin(elapsed * 0.65 + b.flapPhase) * 8);
+      const by = Math.max(groundHere + 24, waterLevel + 22, b.altitude + Math.sin(elapsed * 0.35 + b.homeX * 0.01) * 7 + Math.sin(elapsed * 0.65 + b.flapPhase) * 1.4);
       b.worldX = bx;
       b.worldY = by;
       b.worldZ = bz;
@@ -2481,7 +2619,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
     if (showMarine) {
       for (let i = 0; i < this.SHARK_COUNT; i++) {
         const s = this.sharks[i];
-        if (!this.steerMarineAgent(s, i, ctx, 860, 80, 600)) {
+        if (!this.steerMarineAgent(s, this.sharks, step, 860, 80, 600)) {
           this.sharkInst.setMatrixAt(i, this._zeroMat);
           continue;
         }
@@ -2501,7 +2639,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
 
       for (let i = 0; i < this.ORCA_COUNT; i++) {
         const o = this.orcas[i];
-        if (!this.steerMarineAgent(o, i + 170, ctx, 920, 110, 660)) {
+        if (!this.steerMarineAgent(o, this.orcas, step, 920, 110, 660)) {
           this.orcaInst.setMatrixAt(i, this._zeroMat);
           continue;
         }
@@ -2519,7 +2657,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
 
       for (let i = 0; i < this.DOLPHIN_COUNT; i++) {
         const d = this.dolphins[i];
-        if (!this.steerMarineAgent(d, i + 40, ctx, 780, 70, 540)) {
+        if (!this.steerMarineAgent(d, this.dolphins, step, 780, 70, 540)) {
           this.dolphinInst.setMatrixAt(i, this._zeroMat);
           continue;
         }
@@ -2538,7 +2676,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
 
       for (let i = 0; i < this.WHALE_COUNT; i++) {
         const w = this.whales[i];
-        if (!this.steerMarineAgent(w, i + 90, ctx, 1120, 180, 760)) {
+        if (!this.steerMarineAgent(w, this.whales, step, 1120, 180, 760)) {
           this.whaleInst.setMatrixAt(i, this._zeroMat);
           this.spoutInst.setMatrixAt(i, this._zeroMat);
           continue;
@@ -2574,7 +2712,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
 
       for (let i = 0; i < this.MANTA_COUNT; i++) {
         const m = this.mantas[i];
-        if (!this.steerMarineAgent(m, i + 230, ctx, 800, 70, 560)) {
+        if (!this.steerMarineAgent(m, this.mantas, step, 800, 70, 560)) {
           this.mantaInst.setMatrixAt(i, this._zeroMat);
           continue;
         }
@@ -2590,7 +2728,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
 
       for (let i = 0; i < this.TURTLE_COUNT; i++) {
         const t = this.turtles[i];
-        if (!this.steerMarineAgent(t, i + 290, ctx, 680, 55, 480)) {
+        if (!this.steerMarineAgent(t, this.turtles, step, 680, 55, 480)) {
           this.turtleInst.setMatrixAt(i, this._zeroMat);
           continue;
         }
@@ -2613,8 +2751,8 @@ export class WildlifeManager implements WildlifeSystemHandle {
           if (!sc.active || schoolDx * schoolDx + schoolDz * schoolDz > 420 * 420) {
             sc.active = false;
             for (let attempt = 0; attempt < 5; attempt++) {
-              const ang = (s * 1.87 + attempt * 1.25 + elapsed * 0.05) % (Math.PI * 2);
-              const dist = 42 + ((s + attempt * 2) % 7) * 44;
+              const ang = Math.random() * Math.PI * 2;
+              const dist = 36 + Math.sqrt(Math.random()) * 320;
               const sx = px + Math.cos(ang) * dist;
               const sz = pz + Math.sin(ang) * dist;
               if (this.isPointInsideHabitat('fish', sx, sz, ctx, false)) {
@@ -2683,6 +2821,12 @@ export class WildlifeManager implements WildlifeSystemHandle {
 
     if (showLand) {
       let legIdx = 0;
+
+      this.herdScanTimer -= dt;
+      if (this.herdScanTimer <= 0) {
+        this.herdScanTimer = 0.3;
+        this.streamHerds(ctx);
+      }
 
       // A low-frequency local predator/prey pass creates believable threat responses
       // without an all-to-all scan on every headset frame.
@@ -2753,42 +2897,6 @@ export class WildlifeManager implements WildlifeSystemHandle {
       for (let i = 0; i < this.LAND_COUNT; i++) {
         const a = this.landAnimals[i];
 
-        const animalDx = a.x - px;
-        const animalDz = a.z - pz;
-        if (!a.active || animalDx * animalDx + animalDz * animalDz > 540 * 540) {
-          a.active = false;
-          for (let attempt = 0; attempt < 5; attempt++) {
-            const ang = (i * 2.39996 + attempt * 1.0472 + elapsed * 0.03) % (Math.PI * 2);
-            const dist = 48 + (((i * 7 + attempt * 13) % 19) / 19) * 420;
-            const cx = px + Math.cos(ang) * dist;
-            const cz = pz + Math.sin(ang) * dist;
-
-            const candidateBiome = ctx.sampleBiomeAt(cx, cz);
-            const candidateSpecies = resolveLandSpeciesForBiome(candidateBiome, i + attempt);
-            if (!candidateSpecies) continue;
-
-            if (this.isPointInsideHabitat(candidateSpecies, cx, cz, ctx, true)) {
-              a.species = candidateSpecies;
-              a.biome = candidateBiome;
-              a.x = cx;
-              a.z = cz;
-              a.homeX = cx;
-              a.homeZ = cz;
-              a.heading = (ang + Math.PI * 0.65) % (Math.PI * 2);
-              a.targetHeading = a.heading;
-              a.restTimer = 16 + ((i * 7 + attempt * 3) % 14) * 2.4;
-              a.restDuration = 0;
-              a.drinkTimer = 24 + ((i * 11 + attempt * 5) % 16) * 2.8;
-              a.drinkDuration = 0;
-              a.huntTimer = 0;
-              a.active = true;
-              a.coatTint.set(resolveCoatColor(candidateSpecies, candidateBiome, i));
-              a.legTint.copy(a.coatTint).multiplyScalar(candidateSpecies === 'zebra' ? 0.55 : 0.76);
-              break;
-            }
-          }
-        }
-
         if (!a.active) continue;
 
         const rule = WILDLIFE_HABITAT_RULES[a.species];
@@ -2847,8 +2955,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
         const grazing = a.grazeTimer < 1.35 && !fleeing && !resting && !drinking;
         const stationary = (grazing || resting || drinking) && !stalking;
 
-        // Small local herds form naturally for herd animals. The fixed six-agent
-        // neighbourhood avoids an all-to-all scan over the full wildlife population.
+        // Herd members keep loosely together without scanning the whole population.
         const isHerdAnimal =
           a.species === 'deer' ||
           a.species === 'zebra' ||
@@ -2856,14 +2963,11 @@ export class WildlifeManager implements WildlifeSystemHandle {
           a.species === 'elephant' ||
           a.species === 'giraffe';
         if (isHerdAnimal && !fleeing) {
-          const herdStart = Math.floor(i / 6) * 6;
           let herdX = 0;
           let herdZ = 0;
           let herdCount = 0;
-          for (let h = herdStart; h < Math.min(this.LAND_COUNT, herdStart + 6); h++) {
-            if (h === i) continue;
-            const peer = this.landAnimals[h];
-            if (!peer.active || peer.species !== a.species) continue;
+          for (const peer of a.herd) {
+            if (peer === a || !peer.active) continue;
             const hx = peer.x - a.x;
             const hz = peer.z - a.z;
             if (hx * hx + hz * hz > 44 * 44) continue;
@@ -2882,10 +2986,8 @@ export class WildlifeManager implements WildlifeSystemHandle {
             let alignmentX = 0;
             let alignmentZ = 0;
             let separationCount = 0;
-            for (let h = herdStart; h < Math.min(this.LAND_COUNT, herdStart + 6); h++) {
-              if (h === i) continue;
-              const peer = this.landAnimals[h];
-              if (!peer.active || peer.species !== a.species) continue;
+            for (const peer of a.herd) {
+              if (peer === a || !peer.active) continue;
               const dx = a.x - peer.x;
               const dz = a.z - peer.z;
               const dSq = dx * dx + dz * dz;
@@ -2927,7 +3029,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
           a.heading += turnDelta * Math.min(1, dt * (fleeing ? 4.2 : 2.4));
 
           const baseSpeedMult = a.species === 'penguin' || a.species === 'crocodile' ? 0.45 : a.species === 'elephant' ? 0.7 : 1.0;
-          const speedMult = fleeing ? Math.max(1.35, baseSpeedMult * 1.8) : stalking ? baseSpeedMult * 1.22 : baseSpeedMult;
+          const speedMult = fleeing ? Math.max(2.2, baseSpeedMult * 3.4) : stalking ? baseSpeedMult * 1.22 : baseSpeedMult;
           const nx = a.x + Math.sin(a.heading) * a.speed * speedMult * dt;
           const nz = a.z + Math.cos(a.heading) * a.speed * speedMult * dt;
           if (this.isPointInsideHabitat(a.species, nx, nz, ctx, true)) {
@@ -3197,7 +3299,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
         a.targetHeading = Math.atan2(dx, dz);
         a.heading = a.targetHeading;
         a.grazeTimer = 0;
-        a.speed = Math.max(a.speed, 7.5);
+        a.fleeTimer = Math.max(a.fleeTimer, 4);
       }
     }
     for (let i = 0; i < this.birds.length; i++) {
@@ -3207,7 +3309,6 @@ export class WildlifeManager implements WildlifeSystemHandle {
       const dz = b.worldZ - worldZ;
       if (dx * dx + dz * dz < rSq) {
         b.altitude = Math.min(180, b.altitude + 24);
-        b.angularSpeed *= 1.35;
       }
     }
   }

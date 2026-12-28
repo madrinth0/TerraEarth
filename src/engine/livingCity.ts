@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildCarBody, buildCarCabin } from './carBody';
 import { getCitySchedule } from './worldSystems';
 import type { CrowdMoodCounts, DestinationId } from '../types';
 import { type BridgeElevationProfile, evaluateBridgeElevation } from './architecture';
@@ -259,236 +260,6 @@ export function clipRoadSpecsOutsideParks(
   }
 
   return result;
-}
-
-/**
- * Builds sleek aerodynamic multi-part vehicle chassis geometry normalized to exact Y in [0..1]
- * (y = 0 bottom of rocker skirts/bumpers, y = 1.0 top of beltline) so cabins seat 100% flush with ZERO floating gap!
- */
-export function buildSculptedChassisGeo(): THREE.BufferGeometry {
-  const profile = new THREE.Shape();
-  // Exact bottom at y = 0.0, top of beltline at y = 0.92..1.0
-  profile.moveTo(-0.48, 0.02);
-  profile.lineTo(0.47, 0.02);
-  profile.lineTo(0.5, 0.24);
-  profile.lineTo(0.47, 0.62);
-  profile.lineTo(0.32, 0.84);
-  profile.lineTo(0.16, 0.98);
-  profile.lineTo(-0.28, 1.0);
-  profile.lineTo(-0.45, 0.88);
-  profile.lineTo(-0.5, 0.58);
-  profile.lineTo(-0.5, 0.16);
-  profile.closePath();
-
-  const body = new THREE.ExtrudeGeometry(profile, {
-    depth: 0.84,
-    bevelEnabled: true,
-    bevelThickness: 0.055,
-    bevelSize: 0.035,
-    bevelSegments: 2,
-    curveSegments: 4,
-  });
-  body.translate(0, 0, -0.42);
-  // Rotate so profile X (length) aligns with +Z forward and extrude depth aligns with X width
-  body.rotateY(-Math.PI / 2);
-
-  // Sculpted front bumper splitter, recessed radiator grille bar, rear bumper & tucked side skirts
-  const frontLip = new THREE.BoxGeometry(0.88, 0.18, 0.09);
-  frontLip.translate(0, 0.12, 0.45);
-
-  const rearDiffuser = new THREE.BoxGeometry(0.88, 0.22, 0.09);
-  rearDiffuser.translate(0, 0.14, -0.45);
-
-  const leftFender = new THREE.BoxGeometry(0.04, 0.18, 0.72);
-  leftFender.translate(-0.44, 0.22, 0);
-  const rightFender = new THREE.BoxGeometry(0.04, 0.18, 0.72);
-  rightFender.translate(0.44, 0.22, 0);
-
-  // Wheel-arch lips and rocker trim tucked neatly along the lower body contour.
-  const details: THREE.BufferGeometry[] = [body, frontLip, rearDiffuser, leftFender, rightFender];
-  for (const side of [-1, 1]) {
-    for (const z of [-0.28, 0.28]) {
-      const arch = new THREE.TorusGeometry(0.215, 0.025, 6, 16, Math.PI);
-      arch.rotateY(Math.PI / 2);
-      arch.scale(1, 1.0, 1);
-      arch.translate(side * 0.445, 0.24, z);
-      details.push(arch);
-    }
-    const rocker = new THREE.BoxGeometry(0.075, 0.10, 0.58);
-    rocker.translate(side * 0.48, 0.12, 0);
-    details.push(rocker);
-    for (const z of [-0.24, 0.24]) {
-      const archBolt = new THREE.CylinderGeometry(0.018, 0.018, 0.018, 8);
-      archBolt.rotateZ(Math.PI / 2);
-      archBolt.translate(side * 0.49, 0.34, z);
-      details.push(archBolt);
-    }
-  }
-  // Front grille bars are physical geometry, not a flat dark rectangle.
-  for (let y = 0; y < 4; y++) {
-    const grilleBar = new THREE.BoxGeometry(0.38, 0.018, 0.025);
-    grilleBar.translate(0, 0.27 + y * 0.055, 0.525);
-    details.push(grilleBar);
-  }
-
-  // Pressed-metal hood character lines catch highlights and break up the
-  // otherwise broad, featureless bonnet on every vehicle body.
-  for (const side of [-1, 1]) {
-    const hoodCrease = new THREE.BoxGeometry(0.018, 0.014, 0.34);
-    hoodCrease.rotateX(-0.08);
-    hoodCrease.translate(side * 0.29, 0.82, 0.27);
-    details.push(hoodCrease);
-
-    // Raised door shut-lines and handles are modeled into the body silhouette.
-    // They remain part of the single instanced chassis draw call.
-    const frontDoorSeam = new THREE.BoxGeometry(0.012, 0.43, 0.018);
-    frontDoorSeam.translate(side * 0.492, 0.48, 0.035);
-    details.push(frontDoorSeam);
-    const rearDoorSeam = new THREE.BoxGeometry(0.012, 0.38, 0.018);
-    rearDoorSeam.translate(side * 0.492, 0.46, -0.235);
-    details.push(rearDoorSeam);
-
-    const frontHandle = new THREE.BoxGeometry(0.018, 0.035, 0.105);
-    frontHandle.translate(side * 0.505, 0.59, 0.12);
-    details.push(frontHandle);
-    const rearHandle = new THREE.BoxGeometry(0.018, 0.035, 0.095);
-    rearHandle.translate(side * 0.505, 0.57, -0.14);
-    details.push(rearHandle);
-
-    // A lower pressed sill and shoulder crease give the side panels more depth.
-    const shoulderCrease = new THREE.BoxGeometry(0.018, 0.022, 0.58);
-    shoulderCrease.translate(side * 0.493, 0.39, 0);
-    details.push(shoulderCrease);
-    const lowerSill = new THREE.BoxGeometry(0.022, 0.035, 0.48);
-    lowerSill.translate(side * 0.493, 0.19, 0);
-    details.push(lowerSill);
-  }
-
-  // A recessed-looking plate surround and rear deck lip finish the front/rear ends.
-  const frontPlate = new THREE.BoxGeometry(0.30, 0.105, 0.018);
-  frontPlate.translate(0, 0.19, 0.535);
-  const rearPlate = new THREE.BoxGeometry(0.28, 0.095, 0.018);
-  rearPlate.translate(0, 0.27, -0.535);
-  const rearDeckLip = new THREE.BoxGeometry(0.72, 0.035, 0.055);
-  rearDeckLip.translate(0, 0.79, -0.43);
-  details.push(frontPlate, rearPlate, rearDeckLip);
-
-  const merged = safeMergeGeometries(details);
-  details.forEach((p) => p.dispose());
-  return merged;
-}
-
-/**
- * Builds aerodynamic sloped greenhouse cabin normalized to Y in [-0.08..0.96] so its base tucks
- * seamlessly INSIDE the chassis beltline (ZERO floating air gap from screenshot 194655!).
- */
-export function buildSculptedCabinGeo(): THREE.BufferGeometry {
-  const roofProfile = new THREE.Shape();
-  roofProfile.moveTo(-0.48, -0.08);
-  roofProfile.lineTo(0.47, -0.08);
-  roofProfile.lineTo(0.24, 0.94);
-  roofProfile.lineTo(-0.28, 0.94);
-  roofProfile.closePath();
-
-  const greenhouse = new THREE.ExtrudeGeometry(roofProfile, {
-    depth: 0.78,
-    bevelEnabled: true,
-    bevelThickness: 0.055,
-    bevelSize: 0.038,
-    bevelSegments: 2,
-  });
-  greenhouse.translate(0, 0, -0.39);
-  greenhouse.rotateY(-Math.PI / 2);
-
-  // Side wing mirrors tucked right along the A-pillar door beltline
-  const mirrorL = new THREE.BoxGeometry(0.14, 0.14, 0.09);
-  mirrorL.translate(-0.52, 0.14, 0.3);
-  const mirrorR = new THREE.BoxGeometry(0.14, 0.14, 0.09);
-  mirrorR.translate(0.52, 0.14, 0.3);
-
-  const details: THREE.BufferGeometry[] = [greenhouse, mirrorL, mirrorR];
-  // Slim A/B/C pillars, door beltline and side window divisions.
-  for (const side of [-1, 1]) {
-    for (const [zPos, yPos, tiltX] of [[-0.43, 0.38, -0.26], [-0.12, 0.43, 0.0], [0.23, 0.42, 0.34]] as const) {
-      const pillar = new THREE.BoxGeometry(0.035, 0.72, 0.035);
-      pillar.rotateX(tiltX);
-      pillar.translate(side * 0.405, yPos, zPos);
-      details.push(pillar);
-    }
-    const belt = new THREE.BoxGeometry(0.025, 0.035, 0.72);
-    belt.translate(side * 0.435, -0.015, 0);
-    details.push(belt);
-    const mirrorStem = new THREE.CylinderGeometry(0.018, 0.018, 0.12, 6);
-    mirrorStem.rotateZ(Math.PI / 2);
-    mirrorStem.translate(side * 0.52, 0.18, 0.3);
-    details.push(mirrorStem);
-  }
-  const roofSeam = new THREE.BoxGeometry(0.72, 0.018, 0.018);
-  roofSeam.translate(0, 0.91, 0);
-  details.push(roofSeam);
-  const merged = safeMergeGeometries(details);
-  details.forEach((p) => p.dispose());
-  return merged;
-}
-
-/**
- * Tinted glass panes for the existing shared car cabin. Side windows follow the roofline
- * and two sloped screens sit on the front/rear faces of the greenhouse.
- */
-function buildVehicleGlassGeo(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const windowPolygons: Array<Array<[number, number]>> = [
-    [[0.27, 0.27], [0.18, 0.79], [-0.025, 0.79], [-0.07, 0.27]],
-    [[-0.13, 0.27], [-0.105, 0.79], [-0.24, 0.79], [-0.32, 0.27]],
-  ];
-
-  for (const side of [-1, 1]) {
-    for (const polygon of windowPolygons) {
-      const shape = new THREE.Shape();
-      polygon.forEach(([z, y], index) => {
-        const x = side * z;
-        if (index === 0) shape.moveTo(x, y);
-        else shape.lineTo(x, y);
-      });
-      shape.closePath();
-      const pane = new THREE.ShapeGeometry(shape);
-      pane.rotateY(-side * Math.PI / 2);
-      pane.translate(side * 0.407, 0, 0);
-      parts.push(pane);
-    }
-  }
-
-  const windscreen = new THREE.PlaneGeometry(0.69, 0.98);
-  windscreen.rotateX(-0.22);
-  windscreen.translate(0, 0.43, 0.355);
-  parts.push(windscreen);
-
-  const rearScreen = new THREE.PlaneGeometry(0.66, 0.86);
-  rearScreen.rotateX(0.20);
-  rearScreen.translate(0, 0.43, -0.365);
-  parts.push(rearScreen);
-
-  const merged = safeMergeGeometries(parts);
-  parts.forEach((part) => part.dispose());
-  return merged;
-}
-
-/** Small flush door pulls, duplicated to both sides of every existing vehicle body. */
-function buildVehicleHandleGeo(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  for (const side of [-1, 1]) {
-    for (const z of [-0.12, 0.18]) {
-      const handle = new THREE.BoxGeometry(0.026, 0.032, 0.13);
-      handle.translate(side * 0.452, 0.18, z);
-      parts.push(handle);
-      const recess = new THREE.BoxGeometry(0.018, 0.065, 0.18);
-      recess.translate(side * 0.444, 0.18, z);
-      parts.push(recess);
-    }
-  }
-  const merged = safeMergeGeometries(parts);
-  parts.forEach((part) => part.dispose());
-  return merged;
 }
 
 /**
@@ -1215,39 +986,15 @@ export function createLivingCity(
 
   // --- Sculpted Multi-Part Instanced Vehicles ---
   const carN = vehicles.length;
-  const chassisGeo = buildSculptedChassisGeo();
-  const chassisMat = new THREE.MeshStandardMaterial({ roughness: 0.24, metalness: 0.65 });
+  const chassisGeo = buildCarBody();
+  const chassisMat = new THREE.MeshStandardMaterial({ roughness: 0.32, metalness: 0.25, vertexColors: true });
   const chassisInst = new THREE.InstancedMesh(chassisGeo, chassisMat, Math.max(1, carN));
   chassisInst.frustumCulled = false;
 
-  const cabinGeo = buildSculptedCabinGeo();
-  const cabinMat = new THREE.MeshStandardMaterial({ color: '#172538', roughness: 0.1, metalness: 0.86 });
+  const cabinGeo = buildCarCabin();
+  const cabinMat = new THREE.MeshStandardMaterial({ roughness: 0.16, metalness: 0.3, vertexColors: true });
   const cabinInst = new THREE.InstancedMesh(cabinGeo, cabinMat, Math.max(1, carN));
   cabinInst.frustumCulled = false;
-
-  const glassGeo = buildVehicleGlassGeo();
-  const glassMat = new THREE.MeshPhysicalMaterial({
-    color: '#86b8d2',
-    roughness: 0.16,
-    metalness: 0.18,
-    transparent: true,
-    opacity: 0.58,
-    clearcoat: 1,
-    clearcoatRoughness: 0.08,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
-  const glassInst = new THREE.InstancedMesh(glassGeo, glassMat, Math.max(1, carN));
-  glassInst.frustumCulled = false;
-
-  const handleGeo = buildVehicleHandleGeo();
-  const handleMat = new THREE.MeshStandardMaterial({
-    color: '#aeb8c5',
-    roughness: 0.34,
-    metalness: 0.82,
-  });
-  const handleInst = new THREE.InstancedMesh(handleGeo, handleMat, Math.max(1, carN));
-  handleInst.frustumCulled = false;
 
   const headlightGeo = buildDualLampGeo();
   const headlightMat = new THREE.MeshStandardMaterial({
@@ -1308,11 +1055,12 @@ export function createLivingCity(
       tmpCol.copy(carPalette[Math.floor(rand() * carPalette.length)]);
     }
     chassisInst.setColorAt(i, tmpCol);
+    cabinInst.setColorAt(i, tmpCol);
     v.paintHex = '#' + tmpCol.getHexString();
   }
   if (chassisInst.instanceColor) chassisInst.instanceColor.needsUpdate = true;
 
-  group.add(chassisInst, cabinInst, glassInst, handleInst, headlightInst, taillightInst, wheelInst, rimInst);
+  group.add(chassisInst, cabinInst, headlightInst, taillightInst, wheelInst, rimInst);
 
   // --- Sculpted Articulated Multi-Part Expressive Citizens (with Watches, Hats, Shoes & 16 Hair Colors!) ---
   const pedN = pedestrians.length;
@@ -2025,8 +1773,6 @@ export function createLivingCity(
       if (v.hijacked) {
         chassisInst.setMatrixAt(i, zeroMat);
         cabinInst.setMatrixAt(i, zeroMat);
-        glassInst.setMatrixAt(i, zeroMat);
-        handleInst.setMatrixAt(i, zeroMat);
         headlightInst.setMatrixAt(i, zeroMat);
         taillightInst.setMatrixAt(i, zeroMat);
         for (let w = 0; w < 4; w++) {
@@ -2076,8 +1822,6 @@ export function createLivingCity(
       dummy.scale.set(v.width * 0.88, cabH, cabL);
       dummy.updateMatrix();
       cabinInst.setMatrixAt(i, dummy.matrix);
-      glassInst.setMatrixAt(i, dummy.matrix);
-      handleInst.setMatrixAt(i, dummy.matrix);
 
       const halfL = v.length * 0.5 + 0.03;
       const lampScale = v.state === 'parked' ? 0.001 : 1; // Headlights switch off when parked, turn on when driver starts car!
@@ -2103,7 +1847,7 @@ export function createLivingCity(
       taillightInst.setMatrixAt(i, dummy.matrix);
 
       const wheelBase = v.length * 0.31;
-      const trackHalf = v.width * 0.47;
+      const trackHalf = v.width * 0.42;
       let wi = i * 4;
       for (const lz of [-wheelBase, wheelBase]) {
         for (const lx of [-trackHalf, trackHalf]) {
@@ -2132,8 +1876,6 @@ export function createLivingCity(
     if (carN > 0) {
       chassisInst.instanceMatrix.needsUpdate = true;
       cabinInst.instanceMatrix.needsUpdate = true;
-      glassInst.instanceMatrix.needsUpdate = true;
-      handleInst.instanceMatrix.needsUpdate = true;
       headlightInst.instanceMatrix.needsUpdate = true;
       taillightInst.instanceMatrix.needsUpdate = true;
       wheelInst.instanceMatrix.needsUpdate = true;
@@ -2901,10 +2643,6 @@ export function createLivingCity(
     chassisMat.dispose();
     cabinGeo.dispose();
     cabinMat.dispose();
-    glassGeo.dispose();
-    glassMat.dispose();
-    handleGeo.dispose();
-    handleMat.dispose();
     headlightGeo.dispose();
     headlightMat.dispose();
     taillightGeo.dispose();

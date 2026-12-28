@@ -13,7 +13,8 @@ import {
   type GrabbableEntityKind,
   type GrabbableEntitySpec,
 } from './godModeEffects';
-import { buildSculptedCabinGeo, buildSculptedChassisGeo, type ObstacleRect } from './livingCity';
+import { buildCarBody, buildCarCabin } from './carBody';
+import { type ObstacleRect } from './livingCity';
 import { perturbGeometryWatertight, safeMergeGeometries } from './organicGeometry';
 import type { BuildingFootprintMeta } from './proceduralCrowdBehavior';
 import type { ProceduralTextureBundle } from './proceduralTextures';
@@ -286,7 +287,7 @@ export class GodModePhysicsSystem {
 
     // 1. Sculpted Dynamic Vehicle InstancedMeshes (real chassis + greenhouse cabin + 4 rubber wheels!)
     this.carBodyInst = makeInst(
-      buildSculptedChassisGeo(),
+      buildCarBody(),
       new THREE.MeshStandardMaterial({
         color: '#ffffff',
         roughness: 0.28,
@@ -295,7 +296,7 @@ export class GodModePhysicsSystem {
       BODY_POOL_MAX
     );
     this.carCabinInst = makeInst(
-      buildSculptedCabinGeo(),
+      buildCarCabin(),
       new THREE.MeshStandardMaterial({
         color: '#172538',
         roughness: 0.14,

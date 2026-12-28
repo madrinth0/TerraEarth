@@ -1278,7 +1278,7 @@ function buildProceduralUniqueInterior(
   if (venueTheme === 'apple-store') {
     const pavilionGlass = new THREE.MeshPhysicalMaterial({
       color: '#dceaf4', roughness: 0.08, metalness: 0.18,
-      transparent: true, opacity: 0.22, transmission: 0.32,
+      transparent: true, opacity: 0.22,
       thickness: 0.08, clearcoat: 1, side: THREE.DoubleSide,
     });
     const frameMat = new THREE.MeshStandardMaterial({ color: '#aeb8c2', roughness: 0.28, metalness: 0.84 });
@@ -1936,7 +1936,7 @@ function buildProceduralUniqueInterior(
     const isBank = venueTheme === 'bank';
     const baseMat = new THREE.MeshStandardMaterial({ color: isHotel ? '#9a795c' : '#c4cbd1', roughness: 0.72 });
     const darkMat = new THREE.MeshStandardMaterial({ color: '#34414d', roughness: 0.68 });
-    const glass = new THREE.MeshPhysicalMaterial({ color: '#b7d8e6', roughness: 0.12, transparent: true, opacity: 0.38, transmission: 0.35 });
+    const glass = new THREE.MeshPhysicalMaterial({ color: '#b7d8e6', roughness: 0.12, transparent: true, opacity: 0.38 });
     const counter = new THREE.Mesh(new THREE.BoxGeometry(Math.min(W * 0.32, 24), 1.12, 2.0), baseMat);
     counter.position.set(mainCenterX, 0.56, D * 0.36);
     group.add(counter);
