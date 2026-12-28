@@ -9,9 +9,9 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 /** Centre z, centre y, half width, half height. */
 type Station = readonly [z: number, y: number, rx: number, ry: number];
 type Rgb = readonly [number, number, number];
-type Part = 'body' | 'neck' | 'head' | 'ear' | 'tail' | 'limb' | 'horn' | 'mane' | 'eye' | 'nose';
+export type Part = 'body' | 'neck' | 'head' | 'ear' | 'tail' | 'limb' | 'horn' | 'mane' | 'eye' | 'nose';
 /** Coat colour at a point; `along` runs 0..1 down the part and `up` is -1 (belly) to 1 (back). */
-type Coat = (part: Part, x: number, y: number, z: number, along: number, up: number) => Rgb;
+export type Coat = (part: Part, x: number, y: number, z: number, along: number, up: number) => Rgb;
 
 interface Build {
   /** Height of the withers, croup, brisket and belly. */
@@ -98,7 +98,7 @@ function sweep(stations: ReadonlyArray<Station>, rings: number, segments: number
   );
 }
 
-class Sculptor {
+export class Sculptor {
   readonly parts: THREE.BufferGeometry[] = [];
   constructor(private readonly coat: Coat) {}
 

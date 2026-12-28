@@ -81,7 +81,7 @@ export function buildLandform({ radius, rings, sectors, height, cover, focus = 1
   const tint = new THREE.Color();
   for (let i = 0; i < count; i++) {
     cover(position[i * 3], position[i * 3 + 1], position[i * 3 + 2], normal.getY(i), tint);
-    tint.toArray(color, i * 3);
+    tint.multiplyScalar(1.7).toArray(color, i * 3); // the rock texture itself averages well under white
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(color, 3));
   return geometry;
@@ -105,9 +105,9 @@ const c = (hex: string) => new THREE.Color(hex);
 
 /** Four-faced horn whose skirts settle onto the surrounding valley floor. */
 export function buildMatterhorn(floor: (x: number, z: number) => number): THREE.BufferGeometry {
-  const rock = c('#8d8983'), dark = c('#5d5a58'), snow = c('#ffffff'), scree = c('#9b958a'), meadow = c('#7f9255');
+  const rock = c('#8d8983'), dark = c('#5d5a58'), snow = c('#ffffff'), scree = c('#9b958a'), meadow = c('#4d6a3c');
   return buildLandform({
-    radius: 330, rings: 84, sectors: 128, focus: 1.3, grain: 34,
+    radius: 330, rings: 84, sectors: 128, focus: 1.3, grain: 102,
     height: (x, z) => {
       const d = Math.hypot(x, z), t = Math.min(1, d / 330);
       const summit = Math.exp(-d / 70);
@@ -116,16 +116,16 @@ export function buildMatterhorn(floor: (x: number, z: number) => number): THREE.
       // Mostly the square metric, so four faces meet along sharp arêtes.
       const square = Math.max(Math.abs(u), Math.abs(v) * 0.92), face = THREE.MathUtils.lerp(d, square * 1.08, 0.82);
       const q = Math.min(1, face / 330);
-      const profile = 0.6 * Math.exp(-q * 5.4) + 0.4 * (1 - q) ** 1.9;
-      const erosion = (ridged(x * 0.012, z * 0.012, 5) - 0.55) * 46 + (ridged(x * 0.045, z * 0.045, 9, 3) - 0.5) * 15;
+      const profile = 0.34 * Math.exp(-q * 7) + 0.66 * (1 - q) ** 1.75;
+      const erosion = (ridged(x * 0.0085, z * 0.0085, 5, 3) - 0.55) * 52 + (ridged(x * 0.05, z * 0.05, 9, 3) - 0.5) * 11;
       const weight = smooth(t, 0.015, 0.16) * (1 - smooth(t, 0.7, 1));
       return floor(x, z) - 5 + (400 * profile + erosion * weight) * (1 - smooth(t, 0.8, 1));
     },
     cover: (x, y, z, slope, out) => {
       const patch = fbm(x * 0.03, z * 0.03, 21), ledge = Math.sin(y * 0.2 + patch * 5);
       out.copy(rock).lerp(dark, smooth(ledge, 0.1, 0.9) * 0.55 + smooth(-slope, -0.5, -0.25) * 0.3);
-      if (y < 105) out.lerp(slope > 0.72 ? meadow : scree, 1 - smooth(y + patch * 30, 45, 105));
-      out.lerp(snow, smooth(slope + patch * 0.22 + (y - 150) * 0.0013, 0.42, 0.62) * smooth(y + patch * 60, 95, 190));
+      if (y < 105) out.lerp(slope > 0.7 ? meadow : scree, 1 - smooth(y + patch * 30, 45, 105));
+      out.lerp(snow, smooth(slope + patch * 0.3 + (y - 150) * 0.0009, 0.36, 0.5) * smooth(y + patch * 60, 95, 180));
     },
   });
 }
@@ -138,7 +138,7 @@ export function buildFuji(height: number, radius: number): THREE.BufferGeometry 
     return Math.abs(Math.sin(a * 9 + noise2(Math.cos(a) * 3, Math.sin(a) * 3, 3) * 2.4)) * 0.6 + Math.abs(Math.sin(a * 23 + 1.3)) * 0.4;
   };
   return buildLandform({
-    radius, rings: 52, sectors: 112, focus: 1.2, grain: 60,
+    radius, rings: 52, sectors: 112, focus: 1.2, grain: 180,
     height: (x, z) => {
       const d = Math.hypot(x, z), t = Math.min(1, d / radius), rim = 34;
       const cone = height * Math.pow(1 - t, 2.35) * (1 + 0.16 * t);
@@ -158,7 +158,7 @@ export function buildRioPeak(options: { height: number; summit: number; shoulder
   const { height, summit, shoulder, radius, seed, loaf } = options, squash = options.squash ?? 1;
   const granite = c('#8c8378'), stain = c('#4f4a45'), leaf = c('#3c6a2c'), light = c('#5d8a3c');
   return buildLandform({
-    radius, rings: 58, sectors: 96, focus: 1.12, grain: 30,
+    radius, rings: 58, sectors: 96, focus: 1.12, grain: 90,
     height: (x, z) => {
       const d = Math.hypot(x, z / squash), wobble = 1 + fbm(x * 0.012, z * 0.012, seed) * 0.42 * smooth(d, summit, shoulder);
       const e = d * wobble, t = Math.min(1, Math.hypot(x, z) / radius);
@@ -184,7 +184,7 @@ export function buildRioPeak(options: { height: number; summit: number; shoulder
 export function buildAcropolis(height: number, top: number, radius: number): THREE.BufferGeometry {
   const stone = c('#c9bda5'), shade = c('#8f8571'), scrub = c('#7f8450'), dust = c('#cdbd97');
   return buildLandform({
-    radius, rings: 60, sectors: 120, focus: 0.9, grain: 22,
+    radius, rings: 60, sectors: 120, focus: 0.9, grain: 66,
     height: (x, z) => {
       const a = Math.atan2(z, x), d = Math.hypot(x, z);
       const edge = top + (noise2(Math.cos(a) * 3.4, Math.sin(a) * 3.4, 4) * 9 + ridged(Math.cos(a) * 9, Math.sin(a) * 9, 6, 2) * 7);
@@ -205,7 +205,7 @@ export function buildAcropolis(height: number, top: number, radius: number): THR
 export function buildBasaltRidge(height: number, radius: number): THREE.BufferGeometry {
   const basalt = c('#5b5a5c'), dark = c('#333438'), moss = c('#6a7446'), snow = c('#ffffff');
   return buildLandform({
-    radius, rings: 60, sectors: 120, focus: 1, grain: 30,
+    radius, rings: 60, sectors: 120, focus: 1, grain: 90,
     height: (x, z) => {
       const d = Math.hypot(x * 0.72, z * 1.35), t = Math.min(1, Math.hypot(x, z) / radius);
       const cut = ridged(x * 0.011, z * 0.011, 15, 3) * 0.55;

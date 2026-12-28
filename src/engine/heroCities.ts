@@ -1,5 +1,6 @@
 import { venuesForCity, type StreetLife } from './placement';
 import * as THREE from 'three';
+import { buildSphinx, buildTowerBridgeSteel, buildTowerBridgeTower, limestone } from './landmarkForms';
 import { buildFuji, landformMaterial } from './rockForms';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { getDestinationById } from '../data/destinations';
@@ -37,7 +38,6 @@ import { createWildflowerMaterial,
   createImperfectBuildingArchetypes,
   createOrganicTreeGeometries,
   createParkBenchGeo,
-  perturbGeometryWatertight,
 } from './organicGeometry';
 import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
 import {
@@ -281,6 +281,8 @@ function addAviationBeacon(
  * Adds a lush grass park with walking dirt footpaths, multi-part instanced trees,
  * wooden park benches, and optional pond — strictly free of car traffic!
  */
+const WHITE = new THREE.Color('#ffffff');
+
 function addGrassPark(
   parent: THREE.Group,
   uniforms: UrbanShaderUniforms,
@@ -469,7 +471,7 @@ function addGrassPark(
     spec.geo,
     applyFoliageShader(new THREE.MeshStandardMaterial({
       map: textures.foliage, normalMap: textures.foliageNormal,
-      normalScale: new THREE.Vector2(0.22, 0.22), color: spec.color,
+      normalScale: new THREE.Vector2(0.22, 0.22), color: '#93b56e',
       roughness: 0.9, metalness: 0.0,
     }), uniforms),
     opts.treeCount
@@ -506,11 +508,8 @@ function addGrassPark(
     treeTrunkMeshes[trunkIndex].setMatrixAt(ti, dummy.matrix);
     canopyMeshes[canopyIndex].setMatrixAt(ci, dummy.matrix);
 
-    col.set(canopySpecs[canopyIndex].color).offsetHSL(
-      (rand() - 0.5) * 0.065,
-      (rand() - 0.5) * 0.08,
-      (rand() - 0.5) * 0.16
-    );
+    // The leaf texture and material are already green; instances only vary around that.
+    col.set(canopySpecs[canopyIndex].color).lerp(WHITE, 0.62).offsetHSL((rand() - 0.5) * 0.05, (rand() - 0.5) * 0.08, (rand() - 0.5) * 0.12);
     canopyMeshes[canopyIndex].setColorAt(ci, col);
     placed++;
   }
@@ -1262,16 +1261,15 @@ function createGherkin(uniforms: UrbanShaderUniforms, textures: ProceduralTextur
   return g;
 }
 
-function createTowerBridge(uniforms: UrbanShaderUniforms, textures: ProceduralTextureBundle): THREE.Group {
+function createTowerBridge(textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
-  const stoneMat = makeUrbanMat('#d5cab6', uniforms, {
-    roughness: 0.74,
-    metalness: 0.08,
-    style: 0.1,
-    map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24),
-  });
-  const slateMat = makeMetalMat(textures, '#395570', 0.42, 0.45);
-  const steelBlue = makeMetalMat(textures, '#5294cf', 0.34, 0.7);
+  const stoneMat = new THREE.MeshStandardMaterial({ map: textures.concrete, normalMap: textures.concreteNormal, normalScale: new THREE.Vector2(0.5, 0.5), color: '#e6d6b8', roughness: 0.86 });
+  const trimMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, normalMap: textures.stuccoWallNormal, normalScale: new THREE.Vector2(0.3, 0.3), color: '#efe6d3', roughness: 0.8 });
+  const goldMat = new THREE.MeshStandardMaterial({ color: '#d9a531', roughness: 0.34, metalness: 0.55 });
+  const paleBlue = new THREE.MeshStandardMaterial({ color: '#dcebf2', roughness: 0.45, metalness: 0.15 });
+  const windowMat = new THREE.MeshStandardMaterial({ color: '#2a3540', roughness: 0.16, metalness: 0.35, emissive: '#ffcf87', emissiveIntensity: 0.12 });
+  const slateMat = new THREE.MeshStandardMaterial({ color: '#5f6f7d', roughness: 0.6, metalness: 0.08 });
+  const steelBlue = new THREE.MeshStandardMaterial({ color: '#4f9fd0', roughness: 0.42, metalness: 0.2 });
 
   const spanLength = 210;
   const halfSpan = spanLength * 0.5;
@@ -1339,42 +1337,21 @@ function createTowerBridge(uniforms: UrbanShaderUniforms, textures: ProceduralTe
   }
 
   for (const zPos of [-62, 62]) {
-    // Deep riverbed masonry pier (strictly below deck!) + open portal arch towers (traffic drives cleanly through!)
-    const pier = new THREE.Mesh(new THREE.BoxGeometry(26, 22, 24), stoneMat);
-    pier.position.set(0, 3.4, zPos);
-    g.add(pier);
-
-    for (const xCol of [-10.2, 10.2]) {
-      const col = new THREE.Mesh(new THREE.BoxGeometry(5.2, 68, 17), stoneMat);
-      col.position.set(xCol, 48, zPos);
-      col.castShadow = true;
-      g.add(col);
-    }
-    const upperTower = new THREE.Mesh(new THREE.BoxGeometry(25, 34, 17), stoneMat);
-    upperTower.position.set(0, 65, zPos);
-    g.add(upperTower);
-
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(14, 22, 4), slateMat);
-    roof.rotation.y = Math.PI / 4;
-    roof.position.set(0, 93, zPos);
-    g.add(roof);
+    const tower = buildTowerBridgeTower(deckTopY, stoneMat, trimMat, slateMat, windowMat, goldMat);
+    tower.position.z = zPos;
+    g.add(tower);
   }
-
-  for (const xSide of [-6.4, 6.4]) {
-    const walkway = new THREE.Mesh(new THREE.BoxGeometry(3.2, 4.2, 124), steelBlue);
-    walkway.position.set(xSide, 62, 0);
-    g.add(walkway);
-  }
-
-  for (const xSide of [-9.4, 9.4]) {
-    for (const dir of [-1, 1]) {
-      const curve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(xSide, 68, dir * 62),
-        new THREE.Vector3(xSide, 34, dir * 86),
-        new THREE.Vector3(xSide, 18.5, dir * 104),
-      ]);
-      g.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 18, 0.9, 6, false), steelBlue));
-    }
+  g.add(buildTowerBridgeSteel(deckTopY, halfSpan, 62, steelBlue, paleBlue));
+  // Abutment gatehouses anchor the chains.
+  for (const end of [-1, 1]) for (const x of [-11.6, 11.6]) {
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(4.6, 34, 7), stoneMat);
+    pier.position.set(x, 14, end * (halfSpan + 6));
+    pier.castShadow = true;
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(5.4, 1, 7.8), trimMat);
+    cap.position.set(x, 31.4, end * (halfSpan + 6));
+    const spire = new THREE.Mesh(new THREE.ConeGeometry(3.4, 6.5, 4).rotateY(Math.PI / 4), slateMat);
+    spire.position.set(x, 35, end * (halfSpan + 6));
+    g.add(pier, cap, spire);
   }
   return g;
 }
@@ -1440,15 +1417,15 @@ function createLatticeTower(
 
   const mainMat = makeMetalMat(
     textures,
-    isTokyo ? '#e03e2d' : isSkytree ? '#dce6f2' : '#736559',
-    isSkytree ? 0.25 : 0.44,
-    0.72
+    isTokyo ? '#f0523c' : isSkytree ? '#e6eef6' : '#b39a80',
+    0.55,
+    0.08
   );
   const accentMat = makeMetalMat(
     textures,
-    isTokyo ? '#f8fafc' : isSkytree ? '#94a3b8' : '#8d7d70',
-    0.32,
-    0.68
+    isTokyo ? '#f8fafc' : isSkytree ? '#a9b7c8' : '#c2aa90',
+    0.5,
+    0.08
   );
   const concreteMat = new THREE.MeshStandardMaterial({ map: textures.concrete, normalMap: textures.concreteNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#b9b5ab', roughness: 0.86 });
 
@@ -1697,51 +1674,11 @@ function buildGizaPlateau(
     parent.add(queen);
   }
 
-  // Weathered Sculpted Great Sphinx of Giza (eroded limestone bedrock strata + masonry-patched paws!)
   const sphinx = new THREE.Group();
-  const sphinxMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#d4ae76', roughness: 0.9 });
-  const repairMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#c49d68', roughness: 0.92 });
-  const bodyGeo = perturbGeometryWatertight(new THREE.BoxGeometry(16, 13, 44, 4, 4, 6), {
-    amplitudeX: 0.9,
-    amplitudeY: 0.65,
-    amplitudeZ: 0.9,
-    seed: 777,
-    keepBottomFlat: true,
-  });
-  const body = new THREE.Mesh(bodyGeo, sphinxMat);
-  body.position.set(0, 6.5, 0);
-  body.castShadow = true;
-  sphinx.add(body);
-  for (const px of [-5.2, 5.2]) {
-    const pawGeo = perturbGeometryWatertight(new THREE.BoxGeometry(4.4, 4.6, 23, 2, 2, 4), {
-      amplitudeX: 0.35,
-      amplitudeY: 0.35,
-      amplitudeZ: 0.4,
-      seed: px > 0 ? 781 : 787,
-      keepBottomFlat: true,
-    });
-    const paw = new THREE.Mesh(pawGeo, repairMat);
-    paw.position.set(px, 2.3, 28);
-    sphinx.add(paw);
-  }
-  const nemesGeo = perturbGeometryWatertight(new THREE.ConeGeometry(9.4, 13.8, 6, 3), {
-    amplitudeX: 0.55,
-    amplitudeY: 0.45,
-    amplitudeZ: 0.55,
-    seed: 791,
-  });
-  const headdress = new THREE.Mesh(nemesGeo, sphinxMat);
-  headdress.rotation.y = Math.PI / 6;
-  headdress.position.set(0, 17, 16);
-  const faceGeo = perturbGeometryWatertight(new THREE.BoxGeometry(7.2, 8.2, 7.6, 3, 3, 3), {
-    amplitudeX: 0.48,
-    amplitudeY: 0.42,
-    amplitudeZ: 0.48,
-    seed: 797,
-  });
-  const face = new THREE.Mesh(faceGeo, sphinxMat);
-  face.position.set(0, 16.5, 18.2);
-  sphinx.add(headdress, face);
+  const sphinxMesh = new THREE.Mesh(buildSphinx(), limestone(textures));
+  sphinxMesh.castShadow = true;
+  sphinxMesh.receiveShadow = true;
+  sphinx.add(sphinxMesh);
   sphinx.position.set(175, getGizaDesertHeightAt(175, 145) - 0.4, 145);
   sphinx.rotation.y = Math.PI * 0.42;
   parent.add(sphinx);
@@ -2315,7 +2252,7 @@ export function* buildHeroCityInStages(
     gherkin.position.set(20, 0, -210);
     const bigBen = createBigBen(uniforms, textures);
     bigBen.position.set(-265, 0, -135);
-    const towerBridge = createTowerBridge(uniforms, textures);
+    const towerBridge = createTowerBridge(textures);
     towerBridge.position.set(-10, 0, 38);
     const eye = createLondonEye(textures);
     eye.group.position.set(-225, 0, 92);
