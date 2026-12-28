@@ -205,6 +205,8 @@ function detectSoftwareWebGL(): boolean {
   }
 }
 
+const AIRLESS_BODIES: ReadonlySet<string> = new Set(['moon', 'mercury', 'sun']);
+
 export class TerraFlightEngine {
   private container: HTMLElement;
   private callbacks: FlightEngineCallbacks;
@@ -1335,6 +1337,7 @@ export class TerraFlightEngine {
       fogColor: surface.fogColor,
       sunColor: surface.sunColor,
       hideSunDisk: surface.planetId === 'sun',
+      cloudCover: AIRLESS_BODIES.has(surface.planetId) ? 0 : surface.planetId === 'mars' ? 0.12 : undefined,
     });
 
     this.manualOverride = true;
@@ -3327,6 +3330,11 @@ export class TerraFlightEngine {
     const environment = isInside ? this.roomEnvironment : this.skyEnvironment;
     this.scene.environment = environment?.texture ?? null;
     this.scene.environmentIntensity = isInside ? 0.45 : 1;
+    if (isInside) {
+      // Rooms carry their own fittings; daylight only leaks in.
+      this.atmosphere.hemiLight.intensity *= 0.4;
+      this.atmosphere.sunLight.intensity *= 0.15;
+    }
   }
 
   private updateSunShadow(dt: number): void {

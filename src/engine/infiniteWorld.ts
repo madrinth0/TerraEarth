@@ -5,7 +5,7 @@ import type { DestinationId } from '../types';
 import { buildCarBody, buildCarCabin } from './carBody';
 import { GrassField } from './grassField';
 import { StaticBatcher } from './staticBatcher';
-import { applyFoliageShader } from './foliage';
+import { applyFoliageShader, createBroadCrown } from './foliage';
 import { CityArchitecture, type ArchStyle, type BuildingSpec } from './cityArchitecture';
 import { tintForStyle } from './cityLayout';
 import { manageInstancesIn } from './instanceLod';
@@ -1706,12 +1706,19 @@ export function createInfiniteWorld(
         const moisture = fbm2D(worldX * 0.00019 + 47.9, worldZ * 0.00019 - 28.6, 2);
         if (moisture < 0.24) continue;
         const field = sampleDrainageField(worldX, worldZ, moisture);
-        if (field.network < 0.34) continue;
+        if (field.network < 0.42) continue;
         const bedHeight = sampleInfiniteGroundHeight(worldX, worldZ);
         if (bedHeight < 1.25) continue;
+        // Standing water cannot lie on a hillside.
+        const grade = Math.max(
+          Math.abs(sampleInfiniteGroundHeight(worldX + step, worldZ) - bedHeight),
+          Math.abs(sampleInfiniteGroundHeight(worldX, worldZ + step) - bedHeight)
+        ) / step;
+        if (grade > 0.14) continue;
         const index = z * divisions + x;
         active[index] = 1;
-        cellHeights[index] = bedHeight + 0.72;
+        // Deepest mid-channel; the margins dip under the bank instead of ending in a stepped edge.
+        cellHeights[index] = bedHeight - 0.35 + Math.min(1, (field.network - 0.42) / 0.3) * 1.0;
         activeCount++;
       }
     }
@@ -1802,15 +1809,12 @@ export function createInfiniteWorld(
     return false;
   };
 
-  // Sculpted macro canopy dome geometry for dense overhead jungle/forest clusters visible when flying fast & high!
-  const canopyClusterGeo = perturbGeometryWatertight(new THREE.IcosahedronGeometry(11.5, 2), {
-    amplitudeX: 2.2,
-    amplitudeY: 1.6,
-    amplitudeZ: 2.2,
-    seed: 917,
-    keepBottomFlat: true,
-    bottomThreshold: -4.0,
-  });
+  // Woodland understorey: leaf-card thickets between the trunks.
+  const thicketGeo = createBroadCrown([
+    [0, 0.75, 0, 1.25, 0.85, 1.15],
+    [1.05, 0.55, 0.4, 0.85, 0.62, 0.8],
+    [-0.9, 0.6, -0.5, 0.95, 0.66, 0.9],
+  ], 0.55, 917, 18);
 
   const doorGlowMat = new THREE.MeshBasicMaterial({
     color: '#fde68a',
@@ -2072,15 +2076,14 @@ export function createInfiniteWorld(
           leaves.computeBoundingSphere();
           cg.add(trunks, leaves);
 
-          // Macro Undergrowth & Thick Canopy Cluster Mounds in Rainforest, Redwood, Cherry Blossom & Forest
           if (
             biome === 'rainforest' ||
             biome === 'redwood-forest' ||
             biome === 'cherry-blossom' ||
             biome === 'forest' || biome === 'cloud-forest' || biome === 'wetlands' || biome === 'mangrove'
           ) {
-            const moundCount = biome === 'rainforest' || biome === 'mangrove' ? 32 : 18;
-            const mounds = new THREE.InstancedMesh(canopyClusterGeo, canopyMat, moundCount);
+            const moundCount = biome === 'rainforest' || biome === 'mangrove' ? 90 : 56;
+            const mounds = new THREE.InstancedMesh(thicketGeo, canopyMat, moundCount);
             let mPlaced = 0;
             for (let m = 0; m < moundCount; m++) {
               const gr = groves[m % groves.length];
@@ -2089,10 +2092,10 @@ export function createInfiniteWorld(
               if (isNearGlobalHighway(mx, mz, 22)) continue;
               const my = sampleInfiniteGroundHeight(mx, mz);
               if (my < 1.0) continue;
-              const ms = biome === 'rainforest' || biome === 'redwood-forest' ? 0.9 + rand() * 1.1 : 0.7 + rand() * 0.85;
-              dummy.position.set(mx, my + 2.8 * ms, mz);
+              const ms = biome === 'rainforest' || biome === 'redwood-forest' ? 0.9 + rand() * 0.9 : 0.6 + rand() * 0.7;
+              dummy.position.set(mx, my - 0.1, mz);
               dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-              dummy.scale.set(ms * 1.35, ms * 0.65, ms * 1.25);
+              dummy.scale.set(ms * 1.2, ms, ms * 1.1);
               dummy.updateMatrix();
               mounds.setMatrixAt(mPlaced, dummy.matrix);
               col.set('#eaf7e4').offsetHSL((rand() - 0.5) * 0.05, 0, (rand() - 0.5) * 0.16);
@@ -3768,7 +3771,7 @@ export function createInfiniteWorld(
     organicTrees.dispose();
     boulderGeo.dispose();
     icebergGeo.dispose();
-    canopyClusterGeo.dispose();
+    thicketGeo.dispose();
     unitBox.dispose();
     hayCylGeo.dispose();
     lavaPoolGeo.dispose();

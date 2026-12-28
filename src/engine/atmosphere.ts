@@ -40,6 +40,8 @@ export interface PlanetAtmosphereOverride {
   sunColor: string;
   /** Suppress the atmospheric sun disk when the player is already on the Sun. */
   hideSunDisk?: boolean;
+  /** 0 for airless bodies; omitted uses the weather's own cover. */
+  cloudCover?: number;
 }
 
 export interface AtmosphereSystem {
@@ -370,7 +372,7 @@ export function createAtmosphereSystem(
     skyUniforms.uAirBlue.value = planetOverride ? 0 : 1;
     skyUniforms.uCloudLit.value.copy(cloudUniforms.uCloudTopColor.value);
     skyUniforms.uCloudShade.value.copy(cloudUniforms.uCloudBaseColor.value);
-    skyUniforms.uCloudCover.value = !currentCloudsEnabled ? 0 : isClear ? 0.24 : isStorm || isRain || isOvercast || isSnow ? 0.86 : isFog || isSand ? 0.55 : 0.47;
+    skyUniforms.uCloudCover.value = !currentCloudsEnabled ? 0 : planetOverride?.cloudCover !== undefined ? planetOverride.cloudCover : isClear ? 0.24 : isStorm || isRain || isOvercast || isSnow ? 0.86 : isFog || isSand ? 0.55 : 0.47;
     environmentVersion++;
   };
 
@@ -651,7 +653,7 @@ export function createAtmosphereSystem(
 
     const cloudFactor = effectiveWeather === 'clear' ? 0.25 : effectiveWeather === 'partly-cloudy' ? 0.7 : 1.0;
     const desiredClouds = Math.min(MAX_CLOUDS, Math.round(activeCloudCount * cloudFactor));
-    cloudGroup.visible = currentCloudsEnabled && spaceFactor < 0.75;
+    cloudGroup.visible = currentCloudsEnabled && spaceFactor < 0.75 && planetOverride?.cloudCover !== 0;
     if (cloudGroup.visible && (elapsed - lastCloudMatrixElapsed >= 0.1 || lastCloudMatrixElapsed > elapsed)) {
       lastCloudMatrixElapsed = elapsed;
       const windMult = effectiveWeather === 'storm' ? 2.4 : effectiveWeather === 'rain' ? 1.6 : 1.0;

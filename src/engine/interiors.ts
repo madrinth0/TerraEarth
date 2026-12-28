@@ -1389,7 +1389,7 @@ function buildProceduralUniqueInterior(
     const isHutLit = (useGeoProceduralStyle && blueprint.styleFamily === 'hut') || venueTheme === 'desert-hut';
     const pt = new THREE.PointLight(
       lightHex,
-      venueTheme === 'cinema' ? 16 : isHutLit ? 22 : 32,
+      venueTheme === 'cinema' ? 5 : isHutLit ? 7 : 9,
       34,
       1.2
     );
