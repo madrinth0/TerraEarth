@@ -733,12 +733,6 @@ function createEmpireStateBuilding(
     style: 0.16,
     map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24),
   });
-  const darkLimestone = new THREE.MeshStandardMaterial({
-    map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24),
-    color: '#b8afa0',
-    roughness: 0.72,
-    metalness: 0.1,
-  });
   const trimMetal = makeMetalMat(textures, '#dbe3ed', 0.18, 0.92);
   const goldTrim = makeMetalMat(textures, '#eab308', 0.24, 0.88);
   const crownGlass = new THREE.MeshPhysicalMaterial({
@@ -776,7 +770,7 @@ function createEmpireStateBuilding(
     // Recessed Art Deco stepped corner wings on main shaft
     if (ti === 2 || ti === 3) {
       for (const sx of [-1, 1]) {
-        const wing = new THREE.Mesh(new THREE.BoxGeometry(5.5, h * 0.86, d * 0.58), darkLimestone);
+        const wing = new THREE.Mesh(new THREE.BoxGeometry(5.5, h * 0.86, d * 0.58), limestone);
         wing.position.set(sx * (w * 0.5 + 1.8), yBase + h * 0.43, 0);
         wing.castShadow = true;
         g.add(wing);
@@ -797,15 +791,15 @@ function createEmpireStateBuilding(
 
   // Signature Empire State Vertical Chrome-Nickel Mullion Piers running up all 4 faces!
   for (const sx of [-16, -8, 0, 8, 16]) {
-    const finF = new THREE.Mesh(new THREE.BoxGeometry(1.15, 162, 1.4), trimMetal);
-    finF.position.set(sx, 145, 16.3);
+    const finF = new THREE.Mesh(new THREE.BoxGeometry(1.15, 96, 1.4), trimMetal);
+    finF.position.set(sx, 112, 16.3);
     const finB = finF.clone();
     finB.position.z = -16.3;
     g.add(finF, finB);
   }
   for (const sz of [-10, 0, 10]) {
-    const finL = new THREE.Mesh(new THREE.BoxGeometry(1.4, 155, 1.15), trimMetal);
-    finL.position.set(-22.2, 142, sz);
+    const finL = new THREE.Mesh(new THREE.BoxGeometry(1.4, 96, 1.15), trimMetal);
+    finL.position.set(-22.2, 112, sz);
     const finR = finL.clone();
     finR.position.x = 22.2;
     g.add(finL, finR);
