@@ -1447,7 +1447,7 @@ function createLatticeTower(
     0.32,
     0.68
   );
-  const concreteMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#cbc2b2', roughness: 0.86 });
+  const concreteMat = new THREE.MeshStandardMaterial({ map: textures.concrete, normalMap: textures.concreteNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#b9b5ab', roughness: 0.86 });
 
   const radiusAtT = (t: number): number => {
     if (isSkytree) return THREE.MathUtils.lerp(baseRadius, 4.8, Math.pow(t, 0.72));

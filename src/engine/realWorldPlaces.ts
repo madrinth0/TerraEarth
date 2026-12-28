@@ -458,6 +458,8 @@ function dressVenueShells(root: THREE.Group, textures: ProceduralTextureBundle, 
   const trim: THREE.BufferGeometry[] = [];
   const glass: THREE.BufferGeometry[] = [];
   const steel: THREE.BufferGeometry[] = [];
+  const roofs: THREE.BufferGeometry[] = [];
+  const hsl = { h: 0, s: 0, l: 0 };
   const place = new THREE.Matrix4();
   for (const child of [...root.children]) {
     const mesh = child as THREE.Mesh<THREE.BoxGeometry>;
@@ -469,6 +471,11 @@ function dressVenueShells(root: THREE.Group, textures: ProceduralTextureBundle, 
     const h = mesh.geometry.parameters.height * scale;
     const d = mesh.geometry.parameters.depth * scale;
     const base = mesh.position.y * scale - h / 2;
+    // Brand colours belong on the fascia; seen from above, a roof is grey membrane.
+    material.color.getHSL(hsl);
+    if (w > 8 && d > 5 && base + h > 3.5 && hsl.s > 0.4) {
+      roofs.push(new THREE.BoxGeometry(w - 0.5, 0.12, d - 0.5).translate(mesh.position.x * scale, base + h + 0.05, mesh.position.z * scale));
+    }
     if (w < 12 || d < 10 || h < 5 || base > 1.5) continue;
     const cx = mesh.position.x * scale, cz = mesh.position.z * scale;
     const add = (list: THREE.BufferGeometry[], bw: number, bh: number, bd: number, x: number, y: number, z: number) =>
@@ -515,6 +522,7 @@ function dressVenueShells(root: THREE.Group, textures: ProceduralTextureBundle, 
     root.add(mesh);
   };
   finish(trim, new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#c9c3b8', roughness: 0.85 }));
+  finish(roofs, new THREE.MeshStandardMaterial({ color: '#8b8a86', roughness: 0.95 }));
   finish(glass, createVenueGlass(uniforms, 'window'));
   finish(steel, new THREE.MeshStandardMaterial({ color: '#5d666d', roughness: 0.5, metalness: 0.5 }));
 }

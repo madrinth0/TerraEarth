@@ -772,7 +772,7 @@ export function createInfiniteWorld(
       roughness: 0.42,
       metalness: 0.68,
     }),
-    hay: new THREE.MeshStandardMaterial({ map: textures.hay, roughness: 0.94 }),
+    hay: new THREE.MeshStandardMaterial({ map: textures.hay, color: '#c9c4b4', roughness: 0.94 }),
     trunk: new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.42, 0.42), color: '#b08d72', roughness: 0.96 }),
     foliage: applyFoliageShader(new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#4c8e45', roughness: 0.94 }), uniforms),
     jungleFoliage: applyFoliageShader(new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#2b7d40', roughness: 0.94 }), uniforms),
@@ -785,7 +785,7 @@ export function createInfiniteWorld(
     fernFoliage: applyFoliageShader(new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#3b823e', roughness: 0.86 }), uniforms),
     cactusFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#3d7844', roughness: 0.84 }),
     wildflowerMat: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#ffffff', roughness: 0.82 }),
-    fungiMat: new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#ffffff', roughness: 0.78 }),
+    fungiMat: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.7 }),
     adobeHut: new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#c89d70', roughness: 0.93, metalness: 0.02 }),
     beaconLight: new THREE.MeshBasicMaterial({
       color: '#fbbf24',
@@ -2154,7 +2154,7 @@ export function createInfiniteWorld(
           ) {
             const fungiTarget = biome === 'rainforest' || biome === 'redwood-forest' ? 34 : 24;
             const fungiInst = new THREE.InstancedMesh(organicTrees.fungiMushroomCluster, sharedMats.fungiMat, fungiTarget);
-            const fungiPalette = ['#d93829', '#e59e24', '#9c623c', '#a855f7', '#e07a5f', '#38bdf8', '#f4a261'];
+            const fungiPalette = ['#b8473a', '#c9a064', '#8a6547', '#d8cbb4', '#a87a5a', '#7d5f4b'];
             let fnPlaced = 0;
             for (let f = 0; f < fungiTarget * 2 && fnPlaced < fungiTarget; f++) {
               const gr = groves[f % groves.length];
@@ -2163,7 +2163,7 @@ export function createInfiniteWorld(
               if (isNearGlobalHighway(fx, fz, 15)) continue;
               const fy = sampleInfiniteGroundHeight(fx, fz);
               if (fy < 0.8) continue;
-              const fs = 0.7 + rand() * 1.15;
+              const fs = 0.22 + rand() * 0.3;
               dummy.position.set(fx, fy - 0.04, fz);
               dummy.rotation.set(0, rand() * Math.PI * 2, 0);
               dummy.scale.setScalar(fs);
