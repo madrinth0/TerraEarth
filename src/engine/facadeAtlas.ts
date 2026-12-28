@@ -145,7 +145,7 @@ void slab( inout S s, vec2 uv, vec2 c, vec2 hs, vec3 col, float h, float r, floa
 
 S sampleLayer( vec2 uv ) {
   uv = fract( uv );
-  S s; vec3 stone = vec3( 0.80, 0.77, 0.71 ), white = vec3( 0.86, 0.86, 0.84 ), dark = vec3( 0.10, 0.11, 0.12 );
+  S s; vec3 stone = vec3( 0.58, 0.55, 0.49 ), white = vec3( 0.66, 0.66, 0.64 ), dark = vec3( 0.10, 0.11, 0.12 );
   if ( uLayer == 0 || uLayer == 16 ) {
     s = brick( uv, 48.0, 14.0 );
     if ( uLayer == 0 ) {

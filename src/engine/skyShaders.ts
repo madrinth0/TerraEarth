@@ -12,7 +12,7 @@ void main() {
 /** Scattering-shaped sky with sunlit cloud layers sampled from a tiling noise texture. */
 export const SKY_FRAGMENT_SHADER = /* glsl */ `
 uniform vec3 uSunDir, uZenithColor, uHorizonColor, uGroundColor;
-uniform float uSunDiskMask, uNightFactor, uSpaceFactor, uOvercast, uTurbidity, uScatterStrength, uCameraAltitude, uLightning, uTime, uCloudCover;
+uniform float uSunDiskMask, uNightFactor, uSpaceFactor, uOvercast, uTurbidity, uScatterStrength, uCameraAltitude, uLightning, uTime, uCloudCover, uAirBlue;
 uniform vec3 uCloudLit, uCloudShade;
 uniform sampler2D uNoise;
 varying vec3 vWorldDir;
@@ -33,7 +33,12 @@ void main() {
   float thin = clamp( log( 1.0 + max( 0.0, uCameraAltitude ) / 180.0 ) / 5.63, 0.0, 1.0 );
   float day = 1.0 - uNightFactor;
 
-  vec3 sky = mix( uHorizonColor, uZenithColor, pow( up, mix( 0.42, 0.30, thin ) ) );
+  // Orange blended straight into blue turns mauve; real skies pass through a pale band instead.
+  float lowSun = clamp( 1.0 - abs( uSunDir.y - 0.10 ) * 3.6, 0.0, 1.0 ) * uAirBlue * ( 1.0 - uNightFactor );
+  float glow01 = dot( uHorizonColor, vec3( 0.30, 0.59, 0.11 ) );
+  vec3 pale = mix( mix( uHorizonColor, uZenithColor, 0.5 ), glow01 * vec3( 0.80, 0.98, 1.24 ), lowSun );
+  float climb = pow( up, mix( 0.55, 0.36, thin ) );
+  vec3 sky = climb < 0.34 ? mix( uHorizonColor, pale, climb / 0.34 ) : mix( pale, uZenithColor, ( climb - 0.34 ) / 0.66 );
   // Warm band that hugs the horizon beneath a low sun, and the cool anti-solar belt opposite it.
   float low = clamp( 1.0 - abs( uSunDir.y - 0.10 ) * 3.6, 0.0, 1.0 );
   float band = exp( -up * 7.0 );

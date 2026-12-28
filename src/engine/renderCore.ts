@@ -156,7 +156,7 @@ export function applyGradeLook(look: GradeLook, night: number, golden: number, g
   const cool = k * (0.4 + golden * 0.6 + night * 0.7);
   s.x = -0.006 * cool;
   s.y = 0.004 * cool;
-  s.z = 0.02 * cool;
+  s.z = 0.009 * cool;
   h.x = 1 + k * (0.02 + golden * 0.05) - night * 0.02;
   h.y = 1 + k * golden * 0.01;
   h.z = 1 - k * (0.02 + golden * 0.07) + gloom * 0.03;

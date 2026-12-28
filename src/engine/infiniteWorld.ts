@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { composeWatershedNetwork, getWorldSimulationInterval } from './worldSystems';
 import { DESTINATIONS } from '../data/destinations';
 import type { DestinationId } from '../types';
+import { StaticBatcher } from './staticBatcher';
+import { applyFoliageShader } from './foliage';
 import { CityArchitecture, type ArchStyle, type BuildingSpec } from './cityArchitecture';
 import { tintForStyle } from './cityLayout';
 import { manageInstancesIn } from './instanceLod';
@@ -583,6 +585,7 @@ interface StreamedChunk {
   group: THREE.Group;
   disposableGeos: THREE.BufferGeometry[];
   architecture: CityArchitecture | null;
+  batcher: StaticBatcher | null;
   portals: ProceduralChunkPortal[];
   grabbables: ChunkGrabbableItem[];
 }
@@ -770,15 +773,15 @@ export function createInfiniteWorld(
     }),
     hay: new THREE.MeshStandardMaterial({ map: textures.hay, roughness: 0.94 }),
     trunk: new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.42, 0.42), color: '#7a5944', roughness: 0.96 }),
-    foliage: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#4c8e45', roughness: 0.94 }),
-    jungleFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#2b7d40', roughness: 0.94 }),
-    acaciaFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#829c46', roughness: 0.95 }),
-    pine: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: getProceduralNormalMap(textures.foliage), normalScale: new THREE.Vector2(0.18, 0.18), color: '#336d45', roughness: 0.88 }),
-    cherryBlossomFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: getProceduralNormalMap(textures.foliage), normalScale: new THREE.Vector2(0.18, 0.18), color: '#f9a8d4', roughness: 0.84 }),
-    redwoodFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: getProceduralNormalMap(textures.foliage), normalScale: new THREE.Vector2(0.18, 0.18), color: '#245836', roughness: 0.86 }),
-    cypressFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: getProceduralNormalMap(textures.foliage), normalScale: new THREE.Vector2(0.18, 0.18), color: '#5c7a3e', roughness: 0.86 }),
-    willowFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#5fa348', roughness: 0.85 }),
-    fernFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#3b823e', roughness: 0.86 }),
+    foliage: applyFoliageShader(new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#4c8e45', roughness: 0.94 }), uniforms),
+    jungleFoliage: applyFoliageShader(new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#2b7d40', roughness: 0.94 }), uniforms),
+    acaciaFoliage: applyFoliageShader(new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#829c46', roughness: 0.95 }), uniforms),
+    pine: applyFoliageShader(new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: getProceduralNormalMap(textures.foliage), normalScale: new THREE.Vector2(0.18, 0.18), color: '#336d45', roughness: 0.88 }), uniforms),
+    cherryBlossomFoliage: applyFoliageShader(new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: getProceduralNormalMap(textures.foliage), normalScale: new THREE.Vector2(0.18, 0.18), color: '#f9a8d4', roughness: 0.84 }), uniforms),
+    redwoodFoliage: applyFoliageShader(new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: getProceduralNormalMap(textures.foliage), normalScale: new THREE.Vector2(0.18, 0.18), color: '#245836', roughness: 0.86 }), uniforms),
+    cypressFoliage: applyFoliageShader(new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: getProceduralNormalMap(textures.foliage), normalScale: new THREE.Vector2(0.18, 0.18), color: '#5c7a3e', roughness: 0.86 }), uniforms),
+    willowFoliage: applyFoliageShader(new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#5fa348', roughness: 0.85 }), uniforms),
+    fernFoliage: applyFoliageShader(new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#3b823e', roughness: 0.86 }), uniforms),
     cactusFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#3d7844', roughness: 0.84 }),
     wildflowerMat: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#ffffff', roughness: 0.82 }),
     fungiMat: new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#ffffff', roughness: 0.78 }),
@@ -1845,6 +1848,7 @@ export function createInfiniteWorld(
   /** Yields between sections so streaming can be spread over several frames. */
   function* buildChunkSteps(cx: number, cz: number, detailScale: number): Generator<void, StreamedChunk> {
     let architecture: CityArchitecture | null = null;
+    let batcher: StaticBatcher | null = null;
     const key = `${cx},${cz}`;
     const wx0 = cx * CHUNK_SIZE;
     const wz0 = cz * CHUNK_SIZE;
@@ -2565,8 +2569,8 @@ export function createInfiniteWorld(
           }
         }
         if (palmPositions.length > 0) {
-          const trunks = new THREE.InstancedMesh(organicTrees.trunk, sharedMats.trunk, palmPositions.length);
-          const leaves = new THREE.InstancedMesh(organicTrees.acaciaCanopy, sharedMats.jungleFoliage, palmPositions.length);
+          const trunks = new THREE.InstancedMesh(organicTrees.palmTrunk, sharedMats.trunk, palmPositions.length);
+          const leaves = new THREE.InstancedMesh(organicTrees.palmFronds, sharedMats.jungleFoliage, palmPositions.length);
           palmPositions.forEach((p, idx) => {
             dummy.position.set(p.x, p.y - 0.35, p.z);
             dummy.rotation.set((rand() - 0.5) * 0.18, rand() * Math.PI * 2, (rand() - 0.5) * 0.18);
@@ -2770,6 +2774,7 @@ export function createInfiniteWorld(
               if (mesh.geometry) disposableGeos.push(mesh.geometry);
             });
             cg.add(venue.group);
+            batcher = new StaticBatcher(venue.group, 1000, 0.3);
             venueClear = { x: vx, z: vz, r: venue.clearCenter.r + 22 };
             for (const vp of venue.portals) {
               portals.push({
@@ -3344,13 +3349,14 @@ export function createInfiniteWorld(
     applyWorldQualityPass(cg, { maxAnisotropy: 4, castShadows: false });
     yield;
     manageInstancesIn(cg, { maxDistance: 620, lodDistance: 48 });
-    return { key, cx, cz, biome, detailScale, group: cg, disposableGeos, architecture, portals, grabbables };
+    return { key, cx, cz, biome, detailScale, group: cg, disposableGeos, architecture, batcher, portals, grabbables };
   }
 
   function disposeChunk(ch: StreamedChunk): void {
     group.remove(ch.group);
     for (const g of ch.disposableGeos) g.dispose();
     ch.architecture?.dispose();
+    ch.batcher?.dispose();
     ch.group.traverse((object) => {
       if ((object as THREE.InstancedMesh).isInstancedMesh) (object as THREE.InstancedMesh).dispose();
     });
@@ -3505,6 +3511,7 @@ export function createInfiniteWorld(
       }
     } while (performance.now() < deadline);
 
+    for (const chunk of chunks.values()) chunk.batcher?.update(1 / 72);
     const urban = Array.from(chunks.values()).filter((chunk) => chunk.architecture);
     if (urban.length > 0) {
       const chunk = urban[architectureCursor++ % urban.length];

@@ -96,6 +96,7 @@ export function createAtmosphereSystem(
     uLightning: { value: 0.0 },
     uTime: { value: 0 },
     uCloudCover: { value: 0.45 },
+    uAirBlue: { value: 1 },
     uCloudLit: { value: new THREE.Color('#ffffff') },
     uCloudShade: { value: new THREE.Color('#8194ad') },
     uNoise: urban.tfNoise,
@@ -145,6 +146,8 @@ export function createAtmosphereSystem(
   group.add(hemiLight);
 
   const rimLight = new THREE.DirectionalLight('#8baecb', 0.34);
+  // The mirror pass must see every light, or each material compiles a second variant for it.
+  rimLight.layers.enable(REFLECTION_LAYER);
   rimLight.position.set(-380, 160, -420);
   group.add(rimLight);
 
@@ -361,6 +364,8 @@ export function createAtmosphereSystem(
     // Moonlit cloud is dim; the palette above is authored as if fully lit.
     cloudUniforms.uCloudTopColor.value.multiplyScalar(THREE.MathUtils.lerp(1.05, 0.10, nightF));
     cloudUniforms.uCloudBaseColor.value.multiplyScalar(THREE.MathUtils.lerp(0.8, 0.10, nightF));
+    cloudUniforms.uCloudBaseColor.value.lerp(_fogCol, 0.55);
+    skyUniforms.uAirBlue.value = planetOverride ? 0 : 1;
     skyUniforms.uCloudLit.value.copy(cloudUniforms.uCloudTopColor.value);
     skyUniforms.uCloudShade.value.copy(cloudUniforms.uCloudBaseColor.value);
     skyUniforms.uCloudCover.value = !currentCloudsEnabled ? 0 : isClear ? 0.24 : isStorm || isRain || isOvercast || isSnow ? 0.86 : isFog || isSand ? 0.55 : 0.47;
@@ -406,15 +411,15 @@ export function createAtmosphereSystem(
       _sunCol.set(planetOverride.sunColor);
     } else {
       _zenith.set('#1c5bb5');
-      _zenith.lerp(_tmpCol.set('#1d3a75'), goldenFactor * 0.75);
+      _zenith.lerp(_tmpCol.set('#27528f'), goldenFactor * 0.75);
       _zenith.lerp(_tmpCol.set('#040814'), nightFactor);
 
       _horizon.set('#a8d1f2');
       _horizon.lerp(_tmpCol.set('#f49f5e'), goldenFactor * 0.92);
       _horizon.lerp(_tmpCol.set('#0d1629'), nightFactor);
 
-      _ground.set('#384454');
-      _ground.lerp(_tmpCol.set('#2d252b'), goldenFactor * 0.7);
+      _ground.set('#5c5850');
+      _ground.lerp(_tmpCol.set('#4c4038'), goldenFactor * 0.7);
       _ground.lerp(_tmpCol.set('#060911'), nightFactor);
 
       _fogCol.copy(_horizon).lerp(_zenith, 0.16);

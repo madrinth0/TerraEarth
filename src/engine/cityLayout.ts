@@ -61,8 +61,8 @@ function mulberry(seed: number): () => number {
 }
 
 const FACADE_TINTS: Partial<Record<ArchStyle, ReadonlyArray<string>>> = {
-  prewar: ['#a4513a', '#8f4634', '#b0705a', '#7a3e30', '#c7a184', '#9c6b52', '#d2bb9c'],
-  georgian: ['#a87a58', '#96603f', '#b58c66', '#8c4c38', '#c2a47e'],
+  prewar: ['#a3705d', '#8f6557', '#b38672', '#80594d', '#c9ad92', '#9c7a65', '#d2bfa4', '#b7a08c'],
+  georgian: ['#b0947a', '#a08167', '#bda385', '#94705f', '#c7b091'],
   mediterranean: ['#e3c79c', '#e8d8bd', '#dba878', '#e6b9a0', '#efe6d4', '#d9b36c'],
   nordic: ['#c4553d', '#d9a441', '#6f8fa8', '#e2d9c5', '#8a9f7b', '#b8443a', '#d7c3a3'],
   haussmann: ['#d9cdb4', '#e0d6c2', '#cfc2a8', '#e4dccb'],

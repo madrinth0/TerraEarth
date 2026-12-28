@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CityArchitecture, type ArchStyle } from './cityArchitecture';
 import type { CityPlan, Rect } from './cityLayout';
+import { applyFoliageShader } from './foliage';
 import { manageInstances } from './instanceLod';
 import { createOrganicTreeGeometries, safeMergeGeometries } from './organicGeometry';
 import type { ProceduralTextureBundle } from './proceduralTextures';
@@ -92,9 +93,10 @@ export function buildStreetSurfaces(plan: CityPlan, textures: ProceduralTextureB
     roads.quad([[j.x0, Y, j.z1], [j.x1, Y, j.z1], [j.x1, Y, j.z0], [j.x0, Y, j.z0]], [[2, 0], [3, 0], [3, 1], [2, 1]], [0, 1, 0]);
   }
   const roadMaterial = applyWeatherSurfaceShader(
-    new THREE.MeshStandardMaterial({ map: textures.asphalt, normalMap: textures.asphaltNormal, normalScale: new THREE.Vector2(0.35, 0.35), color: '#8d9094', roughness: 0.9, ...offset(-3) }),
+    new THREE.MeshStandardMaterial({ map: textures.asphalt, normalMap: textures.asphaltNormal, normalScale: new THREE.Vector2(0.35, 0.35), color: '#ffffff', roughness: 0.9, ...offset(-3) }),
     uniforms, { isRoad: true, puddleBias: 0.72 }
   );
+  roadMaterial.color.multiplyScalar(1.7);
   group.add(roads.mesh('CityRoads', roadMaterial));
 
   const slabs = new SurfaceWriter();
@@ -103,6 +105,7 @@ export function buildStreetSurfaces(plan: CityPlan, textures: ProceduralTextureB
     new THREE.MeshStandardMaterial({ map: textures.concrete, normalMap: textures.concreteNormal, normalScale: new THREE.Vector2(0.4, 0.4), color: '#a3a19b', roughness: 0.9, ...offset(-2) }),
     uniforms, { puddleBias: 0.5 }
   );
+  slabMaterial.color.multiplyScalar(2.1);
   group.add(slabs.mesh('CitySidewalks', slabMaterial));
 
   const paint = new SurfaceWriter();
@@ -151,7 +154,7 @@ function addStreetFurniture(group: THREE.Group, plan: CityPlan, textures: Proced
   const trees = createOrganicTreeGeometries();
   const bark = new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: textures.barkNormal, color: '#8a7460', roughness: 0.95 });
   const leaves = new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, color: '#7fa25c', roughness: 0.9 });
-  applyWeatherSurfaceShader(leaves, uniforms, { puddleBias: 0 });
+  applyFoliageShader(leaves, uniforms);
   instanced('StreetTreeTrunks', trees.trunk, bark, plan.trees, 260, 30);
   instanced('StreetTreeCanopies', trees.broadCanopy, leaves, plan.trees, 520, 38, (i, c) => c.setHSL(0.24 + ((i * 37) % 11) * 0.008, 0.36, 0.55 + ((i * 13) % 7) * 0.03));
   for (const unused of [trees.pineCanopy, trees.acaciaCanopy, trees.palmTrunk, trees.palmFronds, trees.weepingWillowCanopy, trees.fernShrubCluster, trees.desertCactusAgave, trees.wildflowerPatch, trees.fungiMushroomCluster]) unused.dispose();

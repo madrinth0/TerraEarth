@@ -39,6 +39,7 @@ import { PlanarReflection, REFLECTION_LAYER } from './planarReflection';
 import { PostPipeline } from './postPipeline';
 import { applyWorldQualityPass } from './qualityOverhaul';
 import { installRenderCore } from './renderCore';
+import { StaticBatcher } from './staticBatcher';
 import { resetTerrainDamage } from './terrainDamage';
 import { BuildingDestructionSystem } from './buildingDestruction';
 import {
@@ -227,6 +228,7 @@ export class TerraFlightEngine {
   private environmentCooldown = 0;
   private readonly shadowKey = { x: NaN, z: NaN, reach: 0, sun: -1, age: 0 };
   private xrFrameRateDropped = false;
+  private heroBatcher: StaticBatcher | null = null;
   private textures: ProceduralTextureBundle;
   private audio: FlightAudioEngine;
 
@@ -405,7 +407,7 @@ export class TerraFlightEngine {
   private combo = 1;
 
   // Loop & Telemetry
-  private clock = new THREE.Clock();
+  private clock = new THREE.Timer();
   private frameId = 0;
   private disposed = false;
   private telemetryAccum = 0;
@@ -790,7 +792,6 @@ export class TerraFlightEngine {
       this.renderer.compile(this.scene, this.camera);
     }
 
-    this.clock.start();
     this.startDesktopLoop();
   }
 
@@ -985,6 +986,7 @@ export class TerraFlightEngine {
     });
     manageInstancesIn(this.heroCity.group, { maxDistance: 420, lodDistance: 32 });
     this.shadowKey.age = 1e9;
+    this.heroBatcher = new StaticBatcher(this.heroCity.group);
     this.crowdBehavior.bindCity(
       this.heroCity.crowdMetadata,
       this.heroCity.crowdAgents,
@@ -999,6 +1001,8 @@ export class TerraFlightEngine {
     this.crowdBehavior.unbindCity();
     this.nearNpcSnapshot = null;
     this.nearNpcInfo = null;
+    this.heroBatcher?.dispose();
+    this.heroBatcher = null;
     if (this.heroCity) {
       this.heroRoot.remove(this.heroCity.group);
       this.heroCity.dispose();
@@ -3352,6 +3356,7 @@ export class TerraFlightEngine {
   private tick(): void {
     if (this.disposed || this.contextLost) return;
 
+    this.clock.update();
     const rawFrameDelta = this.clock.getDelta();
     const dt = Math.min(rawFrameDelta, 0.08);
     this.frameTimeMs = rawFrameDelta * 1000;
@@ -3361,7 +3366,7 @@ export class TerraFlightEngine {
       this.frameTimeSamples[this.frameTimeWriteIdx] = this.frameTimeMs;
       this.frameTimeWriteIdx = (this.frameTimeWriteIdx + 1) % 120;
     }
-    const elapsed = this.clock.elapsedTime;
+    const elapsed = this.clock.getElapsed();
     this.doorCooldown = Math.max(0, this.doorCooldown - dt);
     this.planetLandCooldown = Math.max(0, this.planetLandCooldown - dt);
 
@@ -3873,6 +3878,7 @@ export class TerraFlightEngine {
 
     const nextRingDist = this.updateRings(elapsed);
     this.updateSkyEnvironment(dt, isInside);
+    this.heroBatcher?.update(dt);
     updateManagedInstances(this.camera);
     const mirrorHeight = this._waterStateCache.hasWater ? this._waterStateCache.waterLevel : 0.06;
     const mirrorVisible = this._waterStateCache.hasWater || this.urbanUniforms.uUfWetness.value > 0.3;

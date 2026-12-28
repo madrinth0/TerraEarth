@@ -478,7 +478,7 @@ export function applyWeatherSurfaceShader(
           vec3 tfAlt = texture2D( map, mat2( 0.79, 0.61, -0.61, 0.79 ) * vMapUv * 0.231 + 0.37 ).rgb;
           diffuseColor.rgb = diffuse * mix( sampledDiffuseColor.rgb, tfAlt, 0.35 + 0.45 * tfMid.g );
         #endif
-        diffuseColor.rgb *= 0.80 + 0.22 * tfLow.r + 0.20 * tfMid.r;
+        diffuseColor.rgb *= 0.84 + 0.20 * tfLow.r + 0.12 * tfMid.r;
         #ifdef TF_TERRAIN
           float tfCliff = 1.0 - smoothstep( 0.55, 0.82, tfN.y );
           float tfStrata = texture2D( tfNoise, vec2( tfLow.b * 0.4, vTfPos.y * 0.021 ) ).b;

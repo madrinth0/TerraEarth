@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BUILDING_PROXY_LAYER } from './cityArchitecture';
+import { BATCH_SOURCE_LAYER } from './staticBatcher';
 
 /**
  * Per-instance culling and level of detail for InstancedMesh.
@@ -134,7 +135,7 @@ class ManagedInstances {
     if (options.lodDistance !== undefined) {
       let low = simplified.get(geometry);
       if (low === undefined) {
-        low = simplifyGeometry(geometry);
+        low = (geometry.userData.lod as THREE.BufferGeometry | undefined) ?? simplifyGeometry(geometry);
         simplified.set(geometry, low);
       }
       if (low) this.addLevel(low);
@@ -286,5 +287,6 @@ export function createWorldRaycaster(): THREE.Raycaster {
   const raycaster = new THREE.Raycaster();
   raycaster.layers.enable(INSTANCE_SOURCE_LAYER);
   raycaster.layers.enable(BUILDING_PROXY_LAYER);
+  raycaster.layers.enable(BATCH_SOURCE_LAYER);
   return raycaster;
 }

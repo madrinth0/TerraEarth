@@ -56,6 +56,7 @@ import {
   createTajMahalLandmarks,
 } from './worldLandmarks';
 
+import { applyFoliageShader } from './foliage';
 import type { GrabbableEntitySpec } from './godModeEffects';
 import { buildCityDistrict, buildStreetSurfaces, THEME_STYLES, type CityDistrict } from './cityDistrict';
 import { groundRoadSegments, planCity } from './cityLayout';
@@ -278,6 +279,7 @@ function addAviationBeacon(
  */
 function addGrassPark(
   parent: THREE.Group,
+  uniforms: UrbanShaderUniforms,
   textures: ProceduralTextureBundle,
   opts: {
     x: number;
@@ -461,11 +463,11 @@ function addGrassPark(
       ];
   const canopyMeshes = canopySpecs.map((spec) => new THREE.InstancedMesh(
     spec.geo,
-    new THREE.MeshStandardMaterial({
+    applyFoliageShader(new THREE.MeshStandardMaterial({
       map: textures.foliage, normalMap: textures.foliageNormal,
       normalScale: new THREE.Vector2(0.22, 0.22), color: spec.color,
       roughness: 0.9, metalness: 0.0,
-    }),
+    }), uniforms),
     opts.treeCount
   ));
   const trunkCounts = [0, 0];
@@ -528,7 +530,7 @@ function addGrassPark(
   const shrubCount = Math.max(18, Math.round(opts.treeCount * 0.45));
   const shrubs = new THREE.InstancedMesh(
     orgTrees.fernShrubCluster,
-    new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.2, 0.2), color: '#3f8a42', roughness: 0.86 }),
+    applyFoliageShader(new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.2, 0.2), color: '#3f8a42', roughness: 0.86 }), uniforms),
     shrubCount
   );
   const flowers = new THREE.InstancedMesh(
@@ -1719,7 +1721,7 @@ function buildGizaPlateau(
   // Bounded Nile Palm Oasis elevated cleanly on the desert plateau (self-contained blue pond, ZERO overflow!)
   const oasisGroup = new THREE.Group();
   oasisGroup.position.y = getGizaDesertHeightAt(340, -140);
-  addGrassPark(oasisGroup, textures, {
+  addGrassPark(oasisGroup, uniforms, textures, {
     x: 340,
     z: -140,
     width: 190,
@@ -1829,15 +1831,17 @@ function populateExpandedUrbanDistrict(
   // Layer 0: terrain tiles are generated for exactly the chunk squares owned by
   // this authored district. They sample the same continuous heightfield as streamed
   // chunks, so the city is no longer a flat 2.7km square island.
-  const landMat = makeUrbanMat('#4b5461', uniforms, {
+  // Paved ground between the streets: plazas, forecourts and parking.
+  const landMat = makeUrbanMat('#8e8c87', uniforms, {
     roughness: 0.92,
     metalness: 0.02,
     style: 0.0,
     facadeWindows: false,
-    map: textures.asphalt,
-    normalMap: textures.asphaltNormal,
+    map: textures.concrete,
+    normalMap: textures.concreteNormal,
     normalScale: new THREE.Vector2(0.22, 0.22),
   });
+  landMat.color.multiplyScalar(1.9);
   landMat.polygonOffset = true;
   landMat.polygonOffsetFactor = 1;
   landMat.polygonOffsetUnits = 1;
@@ -1855,7 +1859,7 @@ function populateExpandedUrbanDistrict(
 
   // Render Lush Grass Parks (with dirt walking footpaths & trees)
   config.parkZones.forEach((pz, idx) => {
-    addGrassPark(parent, textures, {
+    addGrassPark(parent, uniforms, textures, {
       x: pz.x,
       z: pz.z,
       width: pz.w,

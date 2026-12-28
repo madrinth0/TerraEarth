@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { REFLECTION_LAYER } from './planarReflection';
 import type { GoreLevel } from '../types';
 import { buildSculptedCabinGeo, buildSculptedChassisGeo } from './livingCity';
 import { safeMergeGeometries } from './organicGeometry';
@@ -728,6 +729,7 @@ export class GodModeEffectsSystem {
 
     // Dynamic pooled explosion flash light (illuminates nearby facades, roads & rubble!)
     this.explosionLight = new THREE.PointLight('#ff9a3c', 0, 140, 1.6);
+    this.explosionLight.layers.enable(REFLECTION_LAYER);
     this.explosionLight.position.set(0, -999, 0);
     this.group.add(this.explosionLight);
 

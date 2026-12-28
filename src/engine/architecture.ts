@@ -127,7 +127,7 @@ export function createStrutBetween(
 function makeEngineeredMat(
   color: string,
   uniforms: UrbanShaderUniforms,
-  opts?: { roughness?: number; metalness?: number; style?: number; map?: THREE.Texture; normalMap?: THREE.Texture }
+  opts?: { roughness?: number; metalness?: number; style?: number; map?: THREE.Texture; normalMap?: THREE.Texture; windows?: boolean }
 ): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color,
@@ -139,6 +139,7 @@ function makeEngineeredMat(
   return applyUrbanFidelityShader(mat, uniforms, {
     isPhotogrammetryTile: false,
     architecturalStyle: opts?.style ?? 0.15,
+    facadeWindows: opts?.windows ?? true,
   });
 }
 
@@ -235,7 +236,7 @@ export function createEngineeredSuspensionBridge(opts: {
     ? makeEngineeredMat(opts.towerColor, opts.uniforms, {
         roughness: 0.78,
         metalness: 0.08,
-        style: 0.1,
+        windows: false,
         map: opts.textures.sandstone,
       })
     : makeBrushedMetal(opts.textures, opts.towerColor, 0.36, 0.65);
