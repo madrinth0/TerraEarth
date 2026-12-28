@@ -951,7 +951,7 @@ export function createInfiniteWorld(
     cypressFoliage: applyFoliageShader(new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: getProceduralNormalMap(textures.foliage), normalScale: new THREE.Vector2(0.18, 0.18), color: '#5c7a3e', roughness: 0.86 }), uniforms),
     willowFoliage: applyFoliageShader(new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#5fa348', roughness: 0.85 }), uniforms),
     fernFoliage: applyFoliageShader(new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#3b823e', roughness: 0.86 }), uniforms),
-    cactusFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#3d7844', roughness: 0.84 }),
+    cactusFoliage: new THREE.MeshStandardMaterial({ color: '#7f9c63', roughness: 0.8 }),
     wildflowerMat: createWildflowerMaterial(),
     fungiMat: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.7 }),
     adobeHut: new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#c89d70', roughness: 0.93, metalness: 0.02 }),
@@ -974,7 +974,7 @@ export function createInfiniteWorld(
   const mountainRoadMat = makeSurface(
     new THREE.MeshStandardMaterial({
       map: textures.asphalt, normalMap: textures.asphaltNormal, normalScale: new THREE.Vector2(0.18, 0.18),
-      color: '#787f8a',
+      color: '#f8ffff',
       roughness: 0.88,
       metalness: 0.04,
       polygonOffset: true,
@@ -986,7 +986,7 @@ export function createInfiniteWorld(
   const wildHighwayMat = makeSurface(
     new THREE.MeshStandardMaterial({
       map: textures.asphalt, normalMap: textures.asphaltNormal, normalScale: new THREE.Vector2(0.18, 0.18),
-      color: '#464e59',
+      color: '#99a8bd',
       roughness: 0.88,
       metalness: 0.05,
       polygonOffset: true,
@@ -998,7 +998,7 @@ export function createInfiniteWorld(
   const embankmentMat = makeSurface(
     new THREE.MeshStandardMaterial({
       map: textures.mountainRock, normalMap: textures.mountainRockNormal, normalScale: new THREE.Vector2(0.28, 0.28),
-      color: '#6b675e',
+      color: '#dfd7c6',
       roughness: 0.94,
     }),
     { puddleBias: 0.25 }
@@ -1007,7 +1007,7 @@ export function createInfiniteWorld(
     map: textures.metal,
     normalMap: textures.metalNormal,
     normalScale: new THREE.Vector2(0.2, 0.2),
-    color: '#b4bcc8',
+    color: '#ffffff',
     roughness: 0.55,
     metalness: 0.52,
   });

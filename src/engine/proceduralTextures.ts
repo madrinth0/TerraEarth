@@ -478,14 +478,14 @@ function createAsphaltCanvas(): HTMLCanvasElement {
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#262b34';
+  ctx.fillStyle = '#3d4147';
   ctx.fillRect(0, 0, size, size);
 
   // Aggregate tarmac grain
   for (let i = 0; i < 8500; i++) {
     const x = textureRandom() * size;
     const y = textureRandom() * size;
-    const v = 26 + Math.floor(textureRandom() * 34);
+    const v = 44 + Math.floor(textureRandom() * 46);
     ctx.fillStyle = `rgb(${v},${v + 2},${v + 6})`;
     ctx.fillRect(x, y, 2, 2);
   }

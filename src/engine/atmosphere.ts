@@ -42,6 +42,8 @@ export interface PlanetAtmosphereOverride {
   hideSunDisk?: boolean;
   /** 0 for airless bodies; omitted uses the weather's own cover. */
   cloudCover?: number;
+  /** No air to scatter light: the sky stays black right down to the horizon. */
+  airless?: boolean;
 }
 
 export interface AtmosphereSystem {
@@ -101,6 +103,7 @@ export function createAtmosphereSystem(
     uTime: { value: 0 },
     uCloudCover: { value: 0.45 },
     uAirBlue: { value: 1 },
+    uAir: { value: 1 },
     uCloudLit: { value: new THREE.Color('#ffffff') },
     uCloudShade: { value: new THREE.Color('#8194ad') },
     uNoise: urban.tfNoise,
@@ -370,6 +373,7 @@ export function createAtmosphereSystem(
     cloudUniforms.uCloudBaseColor.value.multiplyScalar(THREE.MathUtils.lerp(0.8, 0.10, nightF));
     cloudUniforms.uCloudBaseColor.value.lerp(_fogCol, 0.55);
     skyUniforms.uAirBlue.value = planetOverride ? 0 : 1;
+    skyUniforms.uAir.value = planetOverride?.airless ? 0 : 1;
     skyUniforms.uCloudLit.value.copy(cloudUniforms.uCloudTopColor.value);
     skyUniforms.uCloudShade.value.copy(cloudUniforms.uCloudBaseColor.value);
     skyUniforms.uCloudCover.value = !currentCloudsEnabled ? 0 : planetOverride?.cloudCover !== undefined ? planetOverride.cloudCover : isClear ? 0.24 : isStorm || isRain || isOvercast || isSnow ? 0.86 : isFog || isSand ? 0.55 : 0.47;

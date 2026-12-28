@@ -6,6 +6,8 @@ import {
   perturbGeometryWatertight,
   safeMergeGeometries,
 } from './organicGeometry';
+import { buildColosseum, buildTajGate, buildTajMausoleum } from './landmarkForms';
+import { buildAcropolis, buildBasaltRidge, buildMatterhorn, buildRioPeak, landformMaterial, landformMesh } from './rockForms';
 import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
 import { applyUrbanFidelityShader, type UrbanShaderUniforms } from './urbanShader';
 
@@ -54,11 +56,7 @@ export function createRioLandmarks(textures: ProceduralTextureBundle): THREE.Gro
     color: '#6b675e',
     roughness: 0.94,
   });
-  const jungleMat = new THREE.MeshStandardMaterial({
-    map: textures.grass, normalMap: getProceduralNormalMap(textures.grass), normalScale: new THREE.Vector2(0.24, 0.24),
-    color: '#255c2b',
-    roughness: 0.9,
-  });
+  const peakMat = landformMaterial(textures);
   const soapstoneMat = new THREE.MeshStandardMaterial({
     map: textures.concrete, normalMap: getProceduralNormalMap(textures.concrete), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#e5e0d5',
@@ -67,29 +65,7 @@ export function createRioLandmarks(textures: ProceduralTextureBundle): THREE.Gro
 
   // Corcovado Peak (jagged weathered granite dome + lush jungle skirt)
   const corcovado = new THREE.Group();
-  const peakGeo = perturbGeometryWatertight(new THREE.CylinderGeometry(24, 135, 205, 36, 16), {
-    amplitudeX: 16,
-    amplitudeY: 12,
-    amplitudeZ: 16,
-    seed: 111,
-    keepBottomFlat: true,
-    bottomThreshold: -98,
-  });
-  const peak = new THREE.Mesh(peakGeo, graniteMat);
-  peak.position.y = 98;
-  peak.castShadow = true;
-  peak.receiveShadow = true;
-  const skirtGeo = perturbGeometryWatertight(new THREE.ConeGeometry(195, 115, 36, 12), {
-    amplitudeX: 18,
-    amplitudeY: 10,
-    amplitudeZ: 18,
-    seed: 119,
-    keepBottomFlat: true,
-    bottomThreshold: -54,
-  });
-  const skirt = new THREE.Mesh(skirtGeo, jungleMat);
-  skirt.position.y = 52;
-  corcovado.add(peak, skirt);
+  corcovado.add(landformMesh(buildRioPeak({ height: 197, summit: 17, shoulder: 74, radius: 200, seed: 111 }), peakMat));
 
   // Compact summit plinth and viewing deck. The peak is truncated to a real rock plateau so the monument is structurally grounded, not balanced on a cone tip.
   const terraceBase = new THREE.Mesh(new THREE.CylinderGeometry(13, 17, 5, 20), graniteMat);
@@ -178,27 +154,25 @@ export function createRioLandmarks(textures: ProceduralTextureBundle): THREE.Gro
   corcovado.position.set(-90, 0, -85);
   g.add(corcovado);
 
-  // Sugarloaf Mountain monolith rising out of Guanabara Bay!
-  const sugarBaseGeo = new THREE.CylinderGeometry(32, 108, 165, 36, 16);
-  const sPos = sugarBaseGeo.getAttribute('position') as THREE.BufferAttribute;
-  for (let i = 0; i < sPos.count; i++) {
-    const yNorm = THREE.MathUtils.clamp((sPos.getY(i) + 82.5) / 165, 0, 1);
-    const domeFactor = Math.sin(yNorm * Math.PI * 0.88) * 0.35 + (1 - yNorm * 0.65);
-    sPos.setX(i, sPos.getX(i) * domeFactor);
-    sPos.setZ(i, sPos.getZ(i) * domeFactor * 1.12);
+  // Sugarloaf and Morro da Urca, joined by the cable car.
+  const sugarloaf = landformMesh(buildRioPeak({ height: 168, summit: 10, shoulder: 62, radius: 118, squash: 1.18, seed: 139, loaf: true }), peakMat);
+  sugarloaf.position.set(232, -2, -128);
+  const urca = landformMesh(buildRioPeak({ height: 74, summit: 10, shoulder: 52, radius: 78, squash: 0.8, seed: 147, loaf: true }), peakMat);
+  urca.position.set(112, -2, -190);
+  g.add(sugarloaf, urca);
+  const steel = new THREE.MeshStandardMaterial({ color: '#3b4148', roughness: 0.5, metalness: 0.6 });
+  const from = new THREE.Vector3(112, 80, -190), to = new THREE.Vector3(232, 172, -128), sag = from.clone().lerp(to, 0.5).setY(118);
+  const line = new THREE.QuadraticBezierCurve3(from, sag, to);
+  g.add(new THREE.Mesh(new THREE.TubeGeometry(line, 24, 0.22, 5), steel));
+  for (const [x, y, z] of [[112, 74, -190], [232, 167, -128]]) {
+    const station = new THREE.Mesh(new THREE.CylinderGeometry(7, 8, 7, 14), soapstoneMat);
+    station.position.set(x, y, z);
+    g.add(station);
   }
-  const sugarGeo = perturbGeometryWatertight(sugarBaseGeo, {
-    amplitudeX: 12,
-    amplitudeY: 9,
-    amplitudeZ: 12,
-    seed: 139,
-    keepBottomFlat: true,
-    bottomThreshold: -78,
-  });
-  const sugarloaf = new THREE.Mesh(sugarGeo, graniteMat);
-  sugarloaf.position.set(220, 78, -120);
-  sugarloaf.castShadow = true;
-  g.add(sugarloaf);
+  const gondola = new THREE.Mesh(new THREE.CapsuleGeometry(1.7, 3.4, 5, 14).rotateZ(Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#d9dde0', roughness: 0.25, metalness: 0.5 }));
+  gondola.position.copy(line.getPoint(0.55)).y -= 3.4;
+  gondola.rotation.y = -Math.atan2(62, 120);
+  g.add(gondola);
   return g;
 }
 
@@ -208,14 +182,14 @@ export function createRioLandmarks(textures: ProceduralTextureBundle): THREE.Gro
 export function createRomeLandmarks(textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
   const travertine = new THREE.MeshStandardMaterial({
-    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
-    color: '#d9c6a3',
+    map: textures.stuccoWall, normalMap: textures.stuccoWallNormal, normalScale: new THREE.Vector2(0.4, 0.4),
+    color: '#fff0d6',
     roughness: 0.88,
   });
   const brickCore = new THREE.MeshStandardMaterial({
     map: textures.brick,
     normalMap: textures.brickNormal,
-    color: '#a86b51',
+    color: '#c99a7a',
     roughness: 0.9,
   });
   const domeLead = new THREE.MeshStandardMaterial({
@@ -225,120 +199,7 @@ export function createRomeLandmarks(textures: ProceduralTextureBundle): THREE.Gr
     metalness: 0.35,
   });
 
-  // COLOSSEUM AMPHITHEATRE (imperfect weathered travertine arches + authentic broken outer ring!)
-  const colosseum = new THREE.Group();
-  const segCount = 34;
-  const rx = 74;
-  const rz = 60;
-
-  // Inner elliptical arena wall (3 tiers), merged to one static draw call.
-  const innerArenaParts: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < segCount; i++) {
-    const a = (i / segCount) * Math.PI * 2;
-    const x = Math.cos(a) * (rx * 0.8);
-    const z = Math.sin(a) * (rz * 0.8);
-    const pierGeo = perturbGeometryWatertight(new THREE.BoxGeometry(5.8, 30, 6.2, 2, 3, 2), {
-      amplitudeX: 0.35,
-      amplitudeY: 0.55,
-      amplitudeZ: 0.35,
-      seed: 200 + i,
-      keepBottomFlat: true,
-    });
-    pierGeo.translate(x, 15, z);
-    pierGeo.rotateY(-a);
-    innerArenaParts.push(pierGeo);
-
-    // Outer 4-story Roman Travertine Arcade — INTENTIONALLY collapsed on ~40% of ring like real Rome, with real open arch bays & cornices!
-    const intact = i >= 2 && i <= 21;
-    const partial = i === 1 || i === 22;
-    if (intact || partial) {
-      const stories = intact ? 4 : 2;
-      const storyH = 11.2;
-      const ox = Math.cos(a) * rx;
-      const oz = Math.sin(a) * rz;
-      const bayGroup = new THREE.Group();
-      bayGroup.position.set(ox, 0, oz);
-      bayGroup.rotation.y = -a + Math.PI / 2;
-
-      for (let st = 0; st < stories; st++) {
-        const y0 = st * storyH;
-        // Left & right travertine arcade piers framing an OPEN Roman arch bay!
-        for (const px of [-4.2, 4.2]) {
-          const pierCol = new THREE.Mesh(new THREE.BoxGeometry(2.8, storyH - 2.6, 4.2), travertine);
-          pierCol.position.set(px, y0 + (storyH - 2.6) * 0.5, 0);
-          pierCol.castShadow = true;
-          bayGroup.add(pierCol);
-        }
-        // Horizontal entablature cornice lintel spanning the arch bay
-        const spandrel = new THREE.Mesh(new THREE.BoxGeometry(11.8, 2.8, 4.6), travertine);
-        spandrel.position.set(0, y0 + storyH - 1.3, 0);
-        spandrel.castShadow = true;
-        bayGroup.add(spandrel);
-
-        // True rounded Roman arch ring over the open bay, with a pronounced central keystone.
-        const archRadius = 4.15;
-        const archCenterY = y0 + 6.6;
-        const archPoints: THREE.Vector3[] = [];
-        for (let point = 0; point <= 14; point++) {
-          const angle = Math.PI - (point / 14) * Math.PI;
-          archPoints.push(new THREE.Vector3(
-            Math.cos(angle) * archRadius,
-            archCenterY + Math.sin(angle) * archRadius,
-            2.42
-          ));
-        }
-        const archCurve = new THREE.CatmullRomCurve3(archPoints);
-        const archRing = new THREE.Mesh(new THREE.TubeGeometry(archCurve, 20, 0.48, 8, false), travertine);
-        archRing.castShadow = true;
-        bayGroup.add(archRing);
-
-        const rearArchPoints = archPoints.map((point) => new THREE.Vector3(point.x, point.y, -2.42));
-        const rearArch = new THREE.Mesh(
-          new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rearArchPoints), 20, 0.42, 8, false),
-          travertine
-        );
-        bayGroup.add(rearArch);
-
-        const keystone = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.15, 4.9), travertine);
-        keystone.position.set(0, archCenterY + archRadius - 0.1, 0);
-        bayGroup.add(keystone);
-      }
-
-      // Merge all travertine piers, arch rings and spandrels for this bay into one mesh.
-      const bayParts: THREE.BufferGeometry[] = [];
-      for (const child of [...bayGroup.children]) {
-        const part = (child as THREE.Mesh).geometry.clone();
-        child.updateMatrix();
-        part.applyMatrix4(child.matrix);
-        bayParts.push(part);
-        (child as THREE.Mesh).geometry.dispose();
-      }
-      const bayGeo = safeMergeGeometries(bayParts);
-      bayParts.forEach((part) => part.dispose());
-      bayGroup.clear();
-      const bayMesh = new THREE.Mesh(bayGeo, travertine);
-      bayMesh.castShadow = true;
-      bayMesh.receiveShadow = true;
-      bayGroup.add(bayMesh);
-      colosseum.add(bayGroup);
-    }
-  }
-  const innerArenaGeo = safeMergeGeometries(innerArenaParts);
-  innerArenaParts.forEach((part) => part.dispose());
-  const innerArenaMesh = new THREE.Mesh(innerArenaGeo, brickCore);
-  innerArenaMesh.castShadow = true;
-  colosseum.add(innerArenaMesh);
-
-  // Exposed Hypogeum arena labyrinth floor & subterranean walls
-  const arenaFloor = new THREE.Mesh(new THREE.CylinderGeometry(rx * 0.68, rx * 0.68, 1.8, 28), travertine);
-  arenaFloor.scale.set(1, 1, rz / rx);
-  arenaFloor.position.y = 0.9;
-  colosseum.add(arenaFloor);
-  for (let w = -3; w <= 3; w++) {
-    const hypoWall = new THREE.Mesh(new THREE.BoxGeometry(rx * 1.15 - Math.abs(w) * 14, 3.2, 1.4), brickCore);
-    hypoWall.position.set(0, 2.4, w * 9.5);
-    colosseum.add(hypoWall);
-  }
+  const colosseum = buildColosseum(travertine, new THREE.MeshStandardMaterial({ map: textures.stuccoWall, normalMap: textures.stuccoWallNormal, color: '#cdb390', roughness: 0.95 }), 74, 60);
   g.add(colosseum);
 
   // PANTHEON (Circular Rotunda + Coffered Dome + 8-Column Pediment Portico)
@@ -438,37 +299,23 @@ export function createRomeLandmarks(textures: ProceduralTextureBundle): THREE.Gr
  */
 export function createAthensLandmarks(textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
-  const rockMat = new THREE.MeshStandardMaterial({
-    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
-    color: '#9c9282',
-    roughness: 0.95,
-  });
   const marbleMat = new THREE.MeshStandardMaterial({
-    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
-    color: '#ebe2cf',
+    map: textures.stuccoWall, normalMap: textures.stuccoWallNormal, normalScale: new THREE.Vector2(0.24, 0.24),
+    color: '#f6eedd',
     roughness: 0.78,
   });
 
   // Rugged Steep Limestone Acropolis Mesa
-  const hillGeo = perturbGeometryWatertight(new THREE.CylinderGeometry(118, 185, 76, 36, 12), {
-    amplitudeX: 16,
-    amplitudeY: 7.5,
-    amplitudeZ: 16,
-    seed: 401,
-    keepBottomFlat: true,
-    bottomThreshold: -36,
-  });
-  const hill = new THREE.Mesh(hillGeo, rockMat);
-  hill.position.set(0, 36, -15);
-  hill.receiveShadow = true;
+  const hill = landformMesh(buildAcropolis(73.6, 92, 205), landformMaterial(textures));
+  hill.position.set(0, 0, -15);
   g.add(hill);
 
   // Ultra-Detailed Parthenon Temple: 3-tier stepped marble crepidoma, fluted Doric columns with echinus/abacus capitals,
   // triglyph entablature, PROPERLY ALIGNED triangular ExtrudeGeometry pediments & inner cella sanctuary!
   const parthenon = new THREE.Group();
   const darkMarble = new THREE.MeshStandardMaterial({
-    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
-    color: '#d4cab5',
+    map: textures.stuccoWall, normalMap: textures.stuccoWallNormal, normalScale: new THREE.Vector2(0.24, 0.24),
+    color: '#dfd3bc',
     roughness: 0.82,
   });
 
@@ -595,51 +442,13 @@ export function createSwissAlpsTerrainAndLandmarks(textures: ProceduralTextureBu
   const g = new THREE.Group();
   // Continuous unified Alpine terrain is rendered seamlessly by infiniteWorld.ts (zero Z-fighting or seams!)
 
-  // Iconic Jagged Matterhorn Alpine Horn (high-resolution 36x22 mesh with sculpted 4-ridge harmonic profile)
-  const rawHorn = new THREE.ConeGeometry(245, 395, 36, 22);
-  const rawPos = rawHorn.getAttribute('position') as THREE.BufferAttribute;
-  for (let i = 0; i < rawPos.count; i++) {
-    const rx = rawPos.getX(i);
-    const ry = rawPos.getY(i);
-    const rz = rawPos.getZ(i);
-    const rad = Math.hypot(rx, rz);
-    if (rad > 0.01) {
-      const ang = Math.atan2(rz, rx);
-      const yFrac = THREE.MathUtils.clamp((ry + 197.5) / 395, 0, 1);
-      // 4 natural arête ridges (Hörnli, Furggen, Zmutt, Leone) with concave glacial faces between them
-      const arete = 1 + 0.16 * Math.cos(ang * 4 + 0.35) * (0.35 + 0.65 * yFrac);
-      rawPos.setX(i, rx * arete);
-      rawPos.setZ(i, rz * arete);
-    }
-  }
-  const hornGeo = perturbGeometryWatertight(rawHorn, {
-    amplitudeX: 22,
-    amplitudeY: 14,
-    amplitudeZ: 22,
-    seed: 615,
-    keepBottomFlat: true,
-    bottomThreshold: -190,
-  });
-  const hPos = hornGeo.getAttribute('position') as THREE.BufferAttribute;
-  const hCols = new Float32Array(hPos.count * 3);
-  for (let i = 0; i < hPos.count; i++) {
-    const y = hPos.getY(i) + 195;
-    // Slight iconic Matterhorn eastward summit hook
-    const hook = Math.pow(THREE.MathUtils.clamp(y / 395, 0, 1), 2.2) * 32;
-    hPos.setX(i, hPos.getX(i) + hook);
-    const snow = THREE.MathUtils.smoothstep(y, 110, 260) * 0.62 + 0.32;
-    hCols[i * 3] = snow;
-    hCols[i * 3 + 1] = snow * 0.99;
-    hCols[i * 3 + 2] = Math.min(1, snow * 1.04);
-  }
-  hornGeo.setAttribute('color', new THREE.BufferAttribute(hCols, 3));
-  hornGeo.computeVertexNormals();
-  const matterhorn = new THREE.Mesh(
-    hornGeo,
-    new THREE.MeshStandardMaterial({ map: textures.mountainRock, normalMap: getProceduralNormalMap(textures.mountainRock), normalScale: new THREE.Vector2(0.24, 0.24), vertexColors: true, roughness: 0.86 })
+  // The Matterhorn, its skirts blended into the terrain it stands on.
+  const [hornX, hornZ] = [-40, -240];
+  const matterhorn = landformMesh(
+    buildMatterhorn((x, z) => sampleInfiniteGroundHeight(ALPS_ORIGIN[0] + hornX + x, ALPS_ORIGIN[1] + hornZ + z)),
+    landformMaterial(textures, 0.88)
   );
-  matterhorn.position.set(-40, 195, -240);
-  matterhorn.castShadow = true;
+  matterhorn.position.set(hornX, 0, hornZ);
   g.add(matterhorn);
 
   // Cozy Gabled Swiss Timber Chalets in Zermatt Valley!
@@ -648,7 +457,7 @@ export function createSwissAlpsTerrainAndLandmarks(textures: ProceduralTextureBu
   const chalets = new THREE.InstancedMesh(arch.gabledTownhouse, chaletMat, 75);
   const dummy = new THREE.Object3D();
   const [originX, originZ] = ALPS_ORIGIN;
-  const onHorn = (x: number, z: number) => Math.hypot(x + 40, z + 240) < 275;
+  const onHorn = (x: number, z: number) => Math.hypot(x + 40, z + 240) < 290;
   const sites: Array<[number, number]> = [];
   const timber = ['#8f9a9c', '#b3bcba', '#6f7a7c', '#c3c8c2'];
   const tint = new THREE.Color();
@@ -813,13 +622,9 @@ export function createDubaiLandmarks(
  */
 export function createTajMahalLandmarks(textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
+  // White Makrana marble: bright, faintly warm, never metallic.
   const marble = new THREE.MeshStandardMaterial({
-    map: textures.concrete,
-    normalMap: textures.concreteNormal,
-    normalScale: new THREE.Vector2(0.08, 0.08),
-    color: '#f5f7fa',
-    roughness: 0.30,
-    metalness: 0.06,
+    color: '#f3ede0', roughness: 0.42, metalness: 0,
   });
   const redSandstone = new THREE.MeshStandardMaterial({
     map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
@@ -840,74 +645,21 @@ export function createTajMahalLandmarks(textures: ProceduralTextureBundle): THRE
   plinth.receiveShadow = true;
   g.add(plinth);
 
-  // Chamfered Central Mausoleum Block
-  const mainBlock = new THREE.Mesh(new THREE.CylinderGeometry(36, 36, 32, 8), marble);
-  mainBlock.rotation.y = Math.PI / 8;
-  mainBlock.position.y = 24;
-  mainBlock.castShadow = true;
-  g.add(mainBlock);
-
-  // Sculpted Bulbous Mughal Onion Dome (LatheGeometry!)
-  const domePts = [
-    new THREE.Vector2(15.5, 0),
-    new THREE.Vector2(16.2, 5),
-    new THREE.Vector2(19.5, 14),
-    new THREE.Vector2(17.8, 22),
-    new THREE.Vector2(11.5, 29),
-    new THREE.Vector2(4.2, 34),
-    new THREE.Vector2(0.5, 39),
-  ];
-  const mainDome = new THREE.Mesh(new THREE.LatheGeometry(domePts, 32), marble);
-  mainDome.position.y = 39;
-  mainDome.castShadow = true;
-  g.add(mainDome);
-
-  // Eight fine raised marble ribs follow the actual onion profile instead of reading as a smooth sphere.
-  const ribProfile = domePts.map(([radius, height]) =>
-    new THREE.Vector3(radius * 1.012, height + 39, 0)
-  );
-  const ribCurve = new THREE.CatmullRomCurve3(ribProfile);
-  for (let rib = 0; rib < 8; rib++) {
-    const angle = (rib / 8) * Math.PI * 2;
-    const points = ribCurve.getPoints(28).map((point) => new THREE.Vector3(
-      point.x * Math.sin(angle),
-      point.y,
-      point.x * Math.cos(angle)
-    ));
-    const curve = new THREE.CatmullRomCurve3(points);
-    const ribGeo = new THREE.TubeGeometry(curve, 28, 0.12, 5, false);
-    g.add(new THREE.Mesh(ribGeo, marble));
-  }
-  const finialBase = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 1.12, 0.7, 12), goldMat);
-  finialBase.position.y = 78.6;
-  const finialNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.42, 3.1, 10), goldMat);
-  finialNeck.position.y = 80.4;
-  const finial = new THREE.Mesh(new THREE.ConeGeometry(0.32, 2.1, 10), goldMat);
-  finial.position.y = 83.0;
-  g.add(finialBase, finialNeck, finial);
-
-  // 4 Corner Chhatri Pavilion Domes
-  for (const sx of [-20, 20]) {
-    for (const sz of [-20, 20]) {
-      const ch = new THREE.Mesh(new THREE.LatheGeometry(domePts, 18), marble);
-      ch.scale.setScalar(0.32);
-      ch.position.set(sx, 45.8, sz);
-      g.add(ch);
-
-      // The four corner kiosks sit visibly on slender columns resting on the y=40.0 roof slab.
-      for (const cx of [-1, 1]) {
-        for (const cz of [-1, 1]) {
-          const column = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.34, 5.4, 10), marble);
-          column.position.set(sx + cx * 3.15, 42.7, sz + cz * 3.15);
-          const capital = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.32, 0.34, 10), marble);
-          capital.position.set(sx + cx * 3.15, 45.55, sz + cz * 3.15);
-          g.add(column, capital);
-        }
-      }
-      const kioskBase = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 5.5, 0.42, 16), marble);
-      kioskBase.position.set(sx, 45.85, sz);
-      g.add(kioskBase);
-    }
+  const tajMaterials = {
+    marble, gold: goldMat, sandstone: redSandstone,
+    shade: new THREE.MeshStandardMaterial({ color: '#d8cfc2', roughness: 0.7 }),
+    inlay: new THREE.MeshStandardMaterial({ color: '#6f6a58', roughness: 0.6 }),
+    dark: new THREE.MeshStandardMaterial({ color: '#4a4440', roughness: 0.85, side: THREE.DoubleSide }),
+  };
+  const mausoleum = buildTajMausoleum(tajMaterials);
+  mausoleum.position.y = 8;
+  g.add(mausoleum);
+  // Arcaded edge to the terrace.
+  for (let side = 0; side < 4; side++) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(108, 1.1, 0.5), marble);
+    rail.position.set(Math.sin((side * Math.PI) / 2) * 53.7, 8.5, Math.cos((side * Math.PI) / 2) * 53.7);
+    rail.rotation.y = (side * Math.PI) / 2;
+    if (side) g.add(rail);
   }
 
   // 4 Slightly Outward-Leaning Corner Minarets (real earthquake-safety architectural detail!)
@@ -989,116 +741,33 @@ export function createTajMahalLandmarks(textures: ProceduralTextureBundle): THRE
     }
   }
 
-  // Recessed monumental iwans on all four faces of the mausoleum, with layered marble archivolts.
-  const recessMat = new THREE.MeshStandardMaterial({
-    color: '#51423d',
-    roughness: 0.94,
-    metalness: 0.0,
-  });
-  const pietraMat = new THREE.MeshStandardMaterial({ color: '#8f4a42', roughness: 0.52, metalness: 0.04 });
-  const jadeInlayMat = new THREE.MeshStandardMaterial({ color: '#3f7767', roughness: 0.48, metalness: 0.04 });
-  for (let face = 0; face < 4; face++) {
-    const portal = new THREE.Group();
-    const opening = new THREE.Shape();
-    opening.moveTo(-5.8, 0);
-    opening.lineTo(-5.8, 14.5);
-    opening.quadraticCurveTo(-5.8, 22, 0, 22);
-    opening.quadraticCurveTo(5.8, 22, 5.8, 14.5);
-    opening.lineTo(5.8, 0);
-    opening.closePath();
-    const recess = new THREE.Mesh(
-      new THREE.ExtrudeGeometry(opening, { depth: 0.22, bevelEnabled: false, curveSegments: 10 }),
-      recessMat
-    );
-    recess.position.set(0, 8, 0);
-    portal.add(recess);
-
-    const frameCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-6.8, 8.2, 0.18),
-      new THREE.Vector3(-6.8, 22.8, 0.18),
-      new THREE.Vector3(-5.9, 28.0, 0.18),
-      new THREE.Vector3(-3.5, 30.0, 0.18),
-      new THREE.Vector3(0, 30.5, 0.18),
-      new THREE.Vector3(3.5, 30.0, 0.18),
-      new THREE.Vector3(5.9, 28.0, 0.18),
-      new THREE.Vector3(6.8, 22.8, 0.18),
-      new THREE.Vector3(6.8, 8.2, 0.18),
-    ]);
-    portal.add(new THREE.Mesh(new THREE.TubeGeometry(frameCurve, 28, 0.52, 8, false), marble));
-
-    for (const side of [-1, 1]) {
-      const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.85, 14.5, 0.9), marble);
-      jamb.position.set(side * 6.8, 15.25, 0.22);
-      const capital = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.65, 1.05), marble);
-      capital.position.set(side * 6.8, 22.65, 0.22);
-      portal.add(jamb, capital);
-    }
-
-    const spandrel = new THREE.Mesh(new THREE.BoxGeometry(14.6, 1.0, 0.74), marble);
-    spandrel.position.set(0, 30.85, 0.2);
-    portal.add(spandrel);
-
-    // Keep the dark recess separate, but merge all surrounding marble into one façade detail mesh.
-    const portalMarble: THREE.BufferGeometry[] = [];
-    for (const child of [...portal.children]) {
-      if (child === recess) continue;
-      const part = (child as THREE.Mesh).geometry.clone();
-      child.updateMatrix();
-      part.applyMatrix4(child.matrix);
-      portalMarble.push(part);
-      (child as THREE.Mesh).geometry.dispose();
-    }
-    const portalFrameGeo = safeMergeGeometries(portalMarble);
-    portalMarble.forEach((part) => part.dispose());
-    portal.clear();
-    const portalFrame = new THREE.Mesh(portalFrameGeo, marble);
-    portalFrame.castShadow = true;
-    portal.add(recess, portalFrame);
-
-    // Restrained pietra-dura rosette above each iwan, with radial stone petals and
-    // a contrasting jade border so the marble elevations have more than plain white mass.
-    const rosetteRing = new THREE.Mesh(new THREE.TorusGeometry(1.25, 0.075, 8, 32), pietraMat);
-    rosetteRing.position.set(0, 26.0, 0.34);
-    const rosetteInner = new THREE.Mesh(new THREE.CircleGeometry(0.88, 24), jadeInlayMat);
-    rosetteInner.position.set(0, 26.0, 0.33);
-    const rosetteParts: THREE.BufferGeometry[] = [];
-    for (let petal = 0; petal < 8; petal++) {
-      const angle = (petal / 8) * Math.PI * 2;
-      const motif = new THREE.SphereGeometry(0.22, 8, 6);
-      motif.scale(0.72, 1.42, 0.32);
-      motif.rotateZ(angle);
-      motif.translate(Math.cos(angle) * 0.48, 26.0 + Math.sin(angle) * 0.48, 0.38);
-      rosetteParts.push(motif);
-    }
-    const rosettePetalsGeo = safeMergeGeometries(rosetteParts);
-    rosetteParts.forEach((part) => part.dispose());
-    portal.add(rosetteRing, rosetteInner, new THREE.Mesh(rosettePetalsGeo, pietraMat));
-
-    portal.position.set(Math.sin(face * Math.PI / 2) * 34.0, 0, Math.cos(face * Math.PI / 2) * 34.0);
-    portal.rotation.y = face * Math.PI / 2;
-    g.add(portal);
-  }
-
   // Charbagh Reflecting Pool & Red Sandstone Darwaza Gate
   const pool = new THREE.Mesh(new THREE.BoxGeometry(16, 0.6, 210), poolWater);
   pool.position.set(0, 0.4, 168);
   const poolCurb = new THREE.Mesh(new THREE.BoxGeometry(18.5, 0.35, 212.5), marble);
   poolCurb.position.set(0, 0.18, 168);
-  const gate = new THREE.Mesh(new THREE.BoxGeometry(44, 24, 22), redSandstone);
-  gate.position.set(0, 12, 290);
+  const gate = buildTajGate(tajMaterials);
+  gate.position.set(0, 0, 290);
   g.add(pool, poolCurb, gate);
 
-  // The main gateway gains an inset pointed doorway and a high contrast stone surround.
-  const gateDoor = new THREE.Mesh(new THREE.BoxGeometry(12, 17, 0.45), recessMat);
-  gateDoor.position.set(0, 8.5, 278.8);
-  const gateLintel = new THREE.Mesh(new THREE.BoxGeometry(15, 1.1, 1.0), marble);
-  gateLintel.position.set(0, 17.4, 279.0);
-  const gatePiers = [-1, 1].map((side) => {
-    const pier = new THREE.Mesh(new THREE.BoxGeometry(1.1, 18, 1.0), marble);
-    pier.position.set(side * 7.0, 9, 279.0);
-    return pier;
-  });
-  g.add(gateDoor, gateLintel, ...gatePiers);
+  // Cypresses line the water, with raised marble walks on both sides.
+  const cypress = new THREE.InstancedMesh(
+    perturbGeometryWatertight(new THREE.LatheGeometry([[0.05, 0], [0.5, 0.5], [1.25, 1.8], [1.35, 3.6], [0.95, 6], [0.4, 8], [0.02, 9]].map(([r, y]) => new THREE.Vector2(r, y)), 12), { amplitudeX: 0.16, amplitudeY: 0.1, amplitudeZ: 0.16, seed: 61 }),
+    new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#5d8f4e', roughness: 0.95 }),
+    44
+  );
+  const spot = new THREE.Object3D();
+  for (let i = 0; i < 44; i++) {
+    const side = i % 2 ? 1 : -1, z = 72 + Math.floor(i / 2) * 9.3;
+    spot.position.set(side * 13.5, 0, z);
+    spot.rotation.y = i * 1.7;
+    spot.scale.setScalar(0.85 + ((i * 37) % 10) * 0.03);
+    spot.updateMatrix();
+    cypress.setMatrixAt(i, spot.matrix);
+  }
+  cypress.castShadow = true;
+  cypress.computeBoundingSphere();
+  g.add(cypress);
   return g;
 }
 
@@ -1494,7 +1163,6 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
 export function createReykjavikLandmarks(textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
   const concreteMat = new THREE.MeshStandardMaterial({ map: textures.concrete, normalMap: getProceduralNormalMap(textures.concrete), normalScale: new THREE.Vector2(0.24, 0.24), color: '#dce1e8', roughness: 0.72 });
-  const basaltMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24), color: '#373b42', roughness: 0.94 });
   const lagoonMat = new THREE.MeshPhysicalMaterial({
     color: '#38bdf8',
     emissive: '#0ea5e9',
@@ -1502,7 +1170,7 @@ export function createReykjavikLandmarks(textures: ProceduralTextureBundle): THR
     roughness: 0.14,
     clearcoat: 1,
   });
-  const iceMat = new THREE.MeshPhysicalMaterial({ color: '#dbeafe', roughness: 0.2, clearcoat: 0.9 });
+
 
   // Hallgrimskirkja — Stepped Organ-Pipe Basalt Concrete Church Spire!
   const church = new THREE.Group();
@@ -1517,16 +1185,8 @@ export function createReykjavikLandmarks(textures: ProceduralTextureBundle): THR
   g.add(church);
 
   // Basalt Glacial Cliff Ridge overlooking the Fjord!
-  const cliffGeo = perturbGeometryWatertight(new THREE.CylinderGeometry(115, 195, 138, 32, 14), {
-    amplitudeX: 22,
-    amplitudeY: 14,
-    amplitudeZ: 22,
-    seed: 809,
-    keepBottomFlat: true,
-    bottomThreshold: -66,
-  });
-  const cliff = new THREE.Mesh(cliffGeo, basaltMat);
-  cliff.position.set(-250, 64, -220);
+  const cliff = landformMesh(buildBasaltRidge(142, 215), landformMaterial(textures));
+  cliff.position.set(-250, 0, -220);
   g.add(cliff);
 
   // Glowing Turquoise Geothermal Blue Lagoon!
@@ -1534,18 +1194,5 @@ export function createReykjavikLandmarks(textures: ProceduralTextureBundle): THR
   lagoon.position.set(210, 0.6, -180);
   g.add(lagoon);
 
-  // Floating Jagged Arctic Icebergs in the Fjord!
-  for (let i = 0; i < 9; i++) {
-    const bergGeo = perturbGeometryWatertight(new THREE.ConeGeometry(16 + (i % 4) * 6, 22 + (i % 3) * 10, 22, 8), {
-      amplitudeX: 3.8,
-      amplitudeY: 2.5,
-      amplitudeZ: 3.8,
-      seed: 840 + i,
-    });
-    const berg = new THREE.Mesh(bergGeo, iceMat);
-    berg.position.set(-320 + i * 95, 4, 210 + Math.sin(i * 1.4) * 65);
-    berg.rotation.y = i * 0.9;
-    g.add(berg);
-  }
   return g;
 }

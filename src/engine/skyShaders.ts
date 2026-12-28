@@ -12,7 +12,7 @@ void main() {
 /** Scattering-shaped sky with sunlit cloud layers sampled from a tiling noise texture. */
 export const SKY_FRAGMENT_SHADER = /* glsl */ `
 uniform vec3 uSunDir, uZenithColor, uHorizonColor, uGroundColor;
-uniform float uSunDiskMask, uNightFactor, uSpaceFactor, uOvercast, uTurbidity, uScatterStrength, uCameraAltitude, uLightning, uTime, uCloudCover, uAirBlue;
+uniform float uSunDiskMask, uNightFactor, uSpaceFactor, uOvercast, uTurbidity, uScatterStrength, uCameraAltitude, uLightning, uTime, uCloudCover, uAirBlue, uAir;
 uniform vec3 uCloudLit, uCloudShade;
 uniform sampler2D uNoise;
 varying vec3 vWorldDir;
@@ -40,7 +40,7 @@ void main() {
   float climb = pow( up, mix( 0.55, 0.36, thin ) );
   vec3 sky = climb < 0.34 ? mix( uHorizonColor, pale, climb / 0.34 ) : mix( pale, uZenithColor, ( climb - 0.34 ) / 0.66 );
   // Warm band that hugs the horizon beneath a low sun, and the cool anti-solar belt opposite it.
-  float low = clamp( 1.0 - abs( uSunDir.y - 0.10 ) * 3.6, 0.0, 1.0 );
+  float low = clamp( 1.0 - abs( uSunDir.y - 0.10 ) * 3.6, 0.0, 1.0 ) * uAir;
   float band = exp( -up * 7.0 );
   sky += vec3( 1.0, 0.40, 0.13 ) * band * pow( mu * 0.5 + 0.5, 3.0 ) * low * 0.75 * uScatterStrength;
   sky += vec3( 0.30, 0.14, 0.26 ) * exp( -abs( dir.y - 0.12 ) * 11.0 ) * pow( max( -mu, 0.0 ), 2.0 ) * low * 0.5;
@@ -48,12 +48,15 @@ void main() {
   vec3 deck = mix( vec3( 0.30, 0.33, 0.37 ), vec3( 0.012, 0.015, 0.024 ), uNightFactor );
   sky = mix( sky, deck * ( 0.75 + 0.5 * band ), uOvercast * 0.85 );
 
-  vec3 sunTint = mix( vec3( 1.0, 0.52, 0.22 ), vec3( 1.0, 0.95, 0.86 ), clamp( uSunDir.y * 2.6, 0.0, 1.0 ) );
+  vec3 sunTint = mix( vec3( 1.0, 0.52, 0.22 ), vec3( 1.0, 0.95, 0.86 ), max( clamp( uSunDir.y * 2.6, 0.0, 1.0 ), 1.0 - uAir ) );
   float g = 0.76, glow = ( 1.0 - g * g ) / pow( 1.0 + g * g - 2.0 * g * mu, 1.5 );
   float clear = ( 1.0 - uOvercast * 0.92 ) * day;
-  sky += sunTint * glow * 0.030 * ( 0.6 + 0.4 * uTurbidity ) * clear;
+  sky += sunTint * glow * 0.030 * uAir * ( 0.6 + 0.4 * uTurbidity ) * clear;
   float disk = smoothstep( 0.99985, 0.99995, mu ) * 38.0 + pow( max( mu, 0.0 ), 900.0 ) * 1.6;
   sky += sunTint * disk * clear * uSunDiskMask;
+
+  // Nothing overhead but space: only the sun, the stars and a faint lens glow remain.
+  sky = mix( ( sunTint * disk * day * uSunDiskMask + 0.0016 ), sky, uAir );
 
   float starVis = max( uNightFactor * ( 1.0 - uOvercast ), uSpaceFactor );
   if ( starVis > 0.05 && dir.y > -0.05 ) {

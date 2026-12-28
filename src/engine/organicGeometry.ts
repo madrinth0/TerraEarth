@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildPyramid, limestone } from './landmarkForms';
 import { createBroadCrown, createConiferCrown, createFernCluster, createWillowCrown } from './foliage';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { ProceduralTextureBundle } from './proceduralTextures';
@@ -894,18 +895,28 @@ export function createOrganicTreeGeometries(): {
 
   // 8. Desert Saguaro Cactus (ribbed 16-segment columns with rounded dome caps & curved elbows) + Curved Agave Rosette
   const cactusParts: THREE.BufferGeometry[] = [];
-  const mainStem = new THREE.CylinderGeometry(0.34, 0.40, 4.6, 16, 4);
+  // Pleated flesh: every other column of vertices is pulled in to make ribs.
+  const pleat = (g: THREE.BufferGeometry, columns: number, rows: number, depth: number, axis: (row: number) => THREE.Vector3) => {
+    const p = g.attributes.position, at = new THREE.Vector3();
+    for (let i = 0; i < p.count; i++) {
+      if ((i % (columns + 1)) % 2 === 0) continue;
+      at.fromBufferAttribute(p, i).lerp(axis(Math.floor(i / (columns + 1)) / rows), depth).toArray(p.array, i * 3);
+    }
+    return g;
+  };
+  const mainStem = pleat(new THREE.CylinderGeometry(0.34, 0.40, 4.6, 28, 4, true), 28, 4, 0.17, (t) => new THREE.Vector3(0, 2.3 - t * 4.6, 0));
   mainStem.translate(0, 2.3, 0);
   const mainCap = new THREE.SphereGeometry(0.34, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.55);
   mainCap.translate(0, 4.58, 0);
 
+  const pleatTube = (curve: THREE.CatmullRomCurve3, r: number) => pleat(new THREE.TubeGeometry(curve, 10, r, 20, false), 20, 10, 0.17, (t) => curve.getPointAt(Math.min(1, t)));
   const arm1Curve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0.22, 2.25, 0),
     new THREE.Vector3(0.95, 2.32, 0),
     new THREE.Vector3(1.15, 2.85, 0),
     new THREE.Vector3(1.15, 3.95, 0),
   ]);
-  const arm1 = new THREE.TubeGeometry(arm1Curve, 10, 0.24, 12, false);
+  const arm1 = pleatTube(arm1Curve, 0.24);
   const arm1Cap = new THREE.SphereGeometry(0.24, 12, 8);
   arm1Cap.translate(1.15, 3.95, 0);
 
@@ -915,7 +926,7 @@ export function createOrganicTreeGeometries(): {
     new THREE.Vector3(-1.04, 2.25, 0.15),
     new THREE.Vector3(-1.04, 3.22, 0.15),
   ]);
-  const arm2 = new THREE.TubeGeometry(arm2Curve, 10, 0.22, 12, false);
+  const arm2 = pleatTube(arm2Curve, 0.22);
   const arm2Cap = new THREE.SphereGeometry(0.22, 12, 8);
   arm2Cap.translate(-1.04, 3.22, 0.15);
   cactusParts.push(mainStem, mainCap, arm1, arm1Cap, arm2, arm2Cap);
@@ -1064,210 +1075,35 @@ export function createDetailedWeatheredPyramid(
   const pg = new THREE.Group();
   const seed = opts.seed;
 
-  const courseCount = baseWidth > 160 ? 38 : baseWidth > 90 ? 28 : 16;
   const topFraction = opts.truncatedTop ? 0.048 : 0.016;
-  const courseH = height / courseCount;
-
-  // 1. Build terraced weathered masonry courses merged into ONE ultra-efficient BufferGeometry
-  const courseParts: THREE.BufferGeometry[] = [];
-  for (let c = 0; c < courseCount; c++) {
-    const t0 = c / courseCount;
-    const t1 = (c + 1) / courseCount;
-    // Slight real-world inward concavity (the famous 8-sided subtle indentation of Khufu!) + erosion wobble
-    const wBottom = THREE.MathUtils.lerp(baseWidth, baseWidth * topFraction, t0);
-    const wTop = THREE.MathUtils.lerp(baseWidth, baseWidth * topFraction, t1);
-    const courseW = (wBottom + wTop) * 0.5;
-    const hVar = courseH * (1.03 + (hash3f(c, 1, 2, seed) - 0.5) * 0.14);
-
-    // Subdivided course slab so each face has real uneven block recession & chipped corners!
-    const segs = baseWidth > 140 ? 4 : 2;
-    const slab = new THREE.BoxGeometry(courseW, hVar, courseW, segs, 1, segs);
-    const pos = slab.getAttribute('position') as THREE.BufferAttribute;
-    const halfW = courseW * 0.5;
-
-    for (let i = 0; i < pos.count; i++) {
-      let x = pos.getX(i);
-      let y = pos.getY(i);
-      let z = pos.getZ(i);
-
-      // Subtle center-face concavity (authentic Giza architectural feature)
-      const absX = Math.abs(x) / Math.max(1, halfW);
-      const absZ = Math.abs(z) / Math.max(1, halfW);
-      if (absX < 0.35 && absZ > 0.85) z *= 0.985;
-      if (absZ < 0.35 && absX > 0.85) x *= 0.985;
-
-      // Chipped & eroded pyramid corners (corners wear down faster over 4,500 years!)
-      const isCorner = absX > 0.85 && absZ > 0.85;
-      const chip = isCorner ? 0.965 + hash3f(x, c, z, seed + 7) * 0.035 : 1.0;
-
-      // Per-block masonry jitter (protruding & recessed weathered limestone courses)
-      const jitter = (hash3f(x * 0.2, c * 1.3, z * 0.2, seed + 19) - 0.5) * Math.min(2.6, courseW * 0.025);
-      const yJitter = (hash3f(x * 0.15, c * 2.1, z * 0.15, seed + 41) - 0.5) * (courseH * 0.18);
-
-      pos.setXYZ(i, x * chip + jitter, y + yJitter, z * chip + jitter);
-    }
-
-    slab.translate(
-      (hash3f(c, 3, 5, seed) - 0.5) * 0.45,
-      c * courseH + hVar * 0.5,
-      (hash3f(c, 7, 11, seed) - 0.5) * 0.45
-    );
-    courseParts.push(slab);
-  }
-
-  const bodyGeo = safeMergeGeometries(courseParts);
-  courseParts.forEach((p) => p.dispose());
-
-  // Bake subtle warm-sunlit vs dusty-weathered limestone color variation per vertex!
-  const bPos = bodyGeo.getAttribute('position') as THREE.BufferAttribute;
-  const bCol = new Float32Array(bPos.count * 3);
-  const col = new THREE.Color();
-  for (let i = 0; i < bPos.count; i++) {
-    const vx = bPos.getX(i);
-    const vy = bPos.getY(i);
-    const vz = bPos.getZ(i);
-    const courseIdx = Math.floor(vy / courseH);
-    const bandTone = hash3f(courseIdx, Math.floor(vx * 0.12), Math.floor(vz * 0.12), seed + 99);
-    const dustBase = THREE.MathUtils.smoothstep(vy, 0, height * 0.24);
-    col.set('#d5b17a').offsetHSL(
-      (bandTone - 0.5) * 0.022,
-      (bandTone - 0.5) * 0.08,
-      (bandTone - 0.5) * 0.14 - (1 - dustBase) * 0.05
-    );
-    bCol[i * 3] = col.r;
-    bCol[i * 3 + 1] = col.g;
-    bCol[i * 3 + 2] = col.b;
-  }
-  bodyGeo.setAttribute('color', new THREE.BufferAttribute(bCol, 3));
-
-  const stoneTex = textures.sandstone.clone();
-  stoneTex.needsUpdate = true;
-  stoneTex.repeat.set(Math.max(4, Math.round(baseWidth / 16)), Math.max(4, Math.round(height / 10)));
-  const bodyMat = new THREE.MeshStandardMaterial({
-    map: stoneTex,
-    vertexColors: true,
-    roughness: 0.9,
-    metalness: 0.03,
-  });
-
-  const pyramidBody = new THREE.Mesh(bodyGeo, bodyMat);
+  const pyramidBody = new THREE.Mesh(buildPyramid(baseWidth, height, seed, { truncated: opts.truncatedTop, casing: opts.hasRemnantCasingCap }), limestone(textures));
   pyramidBody.castShadow = true;
   pyramidBody.receiveShadow = true;
   pg.add(pyramidBody);
 
-  // 2. Scattered Protruding Weathered Masonry Blocks & Fallen Rubble Stones (1 InstancedMesh draw call!)
-  const blockCount = baseWidth > 140 ? 150 : 65;
-  const blockGeo = new THREE.BoxGeometry(1, 1, 1, 2, 1, 2);
-  perturbGeometryWatertight(blockGeo, { amplitudeX: 0.12, amplitudeY: 0.08, amplitudeZ: 0.12, seed: seed + 303 });
-  const blockMat = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
-    color: '#cfaa74',
-    roughness: 0.92,
-  });
-  const rubbleInst = new THREE.InstancedMesh(blockGeo, blockMat, blockCount);
+  // Fallen blocks half buried around the foot.
+  const blockCount = baseWidth > 140 ? 170 : 60;
+  const blockGeo = perturbGeometryWatertight(new THREE.BoxGeometry(1, 1, 1, 2, 1, 2), { amplitudeX: 0.12, amplitudeY: 0.08, amplitudeZ: 0.12, seed: seed + 303 });
+  const rubble = new THREE.InstancedMesh(blockGeo, new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#d8bb8a', roughness: 0.94 }), blockCount);
   const dummy = new THREE.Object3D();
-
+  const col = new THREE.Color();
   for (let i = 0; i < blockCount; i++) {
-    const r0 = hash3f(i, 1, 0, seed + 501);
-    const r1 = hash3f(i, 2, 0, seed + 502);
-    const r2 = hash3f(i, 3, 0, seed + 503);
-    const face = i % 4;
-
-    if (i < blockCount * 0.55) {
-      // Protruding / half-slipped limestone blocks on the stepped pyramid flanks
-      const fracH = 0.04 + r0 * 0.86;
-      const y = fracH * height;
-      const halfSpan = THREE.MathUtils.lerp(baseWidth * 0.5, baseWidth * topFraction * 0.5, fracH);
-      const along = (r1 * 2 - 1) * (halfSpan * 0.92);
-      const px = face === 0 ? along : face === 1 ? along : face === 2 ? halfSpan : -halfSpan;
-      const pz = face === 0 ? halfSpan : face === 1 ? -halfSpan : along;
-
-      dummy.position.set(px, y, pz);
-      dummy.rotation.set((r2 - 0.5) * 0.12, (r0 - 0.5) * 0.18, (r1 - 0.5) * 0.12);
-      dummy.scale.set(
-        2.4 + r1 * 4.2,
-        courseH * (0.85 + r2 * 0.45),
-        2.2 + r0 * 3.6
-      );
-    } else {
-      // Fallen weathered rubble blocks & eroded masonry piled naturally around the pyramid base!
-      const halfSpan = baseWidth * 0.5 + 1.5 + r0 * 14;
-      const along = (r1 * 2 - 1) * (baseWidth * 0.52);
-      const px = face === 0 ? along : face === 1 ? along : face === 2 ? halfSpan : -halfSpan;
-      const pz = face === 0 ? halfSpan : face === 1 ? -halfSpan : along;
-      const s = 1.6 + r2 * 3.8;
-      dummy.position.set(px, s * 0.35, pz);
-      dummy.rotation.set(r0 * 0.5, r1 * Math.PI * 2, r2 * 0.5);
-      dummy.scale.set(s * 1.25, s * 0.72, s);
-    }
+    const r0 = hash3f(i, 1, 0, seed + 501), r1 = hash3f(i, 2, 0, seed + 502), r2 = hash3f(i, 3, 0, seed + 503);
+    const face = i % 4, out = baseWidth * 0.5 + 0.5 + r0 * r0 * 16, along = (r1 * 2 - 1) * baseWidth * 0.52, s = 0.9 + r2 * 2.6;
+    dummy.position.set(face < 2 ? along : face === 2 ? out : -out, s * 0.22, face === 0 ? out : face === 1 ? -out : along);
+    dummy.rotation.set(r0 * 0.5, r1 * Math.PI * 2, r2 * 0.5);
+    dummy.scale.set(s * 1.25, s * 0.72, s);
     dummy.updateMatrix();
-    rubbleInst.setMatrixAt(i, dummy.matrix);
-    col.set('#d2ae76').offsetHSL((r2 - 0.5) * 0.03, 0, (r0 - 0.5) * 0.15);
-    rubbleInst.setColorAt(i, col);
+    rubble.setMatrixAt(i, dummy.matrix);
+    rubble.setColorAt(i, col.set('#ffffff').multiplyScalar(0.78 + r0 * 0.3));
   }
-  rubbleInst.instanceMatrix.needsUpdate = true;
-  if (rubbleInst.instanceColor) rubbleInst.instanceColor.needsUpdate = true;
-  rubbleInst.computeBoundingSphere();
-  pg.add(rubbleInst);
-
-  // 3. Wind-blown Sand Talus Apron hugging the lower courses asymmetrically
-  const talusGeo = new THREE.CylinderGeometry(baseWidth * 0.52, baseWidth * 0.78, Math.min(18, height * 0.14), 16, 2);
-  talusGeo.rotateY(Math.PI / 4);
-  talusGeo.translate(0, Math.min(8, height * 0.06), 0);
-  perturbGeometryWatertight(talusGeo, {
-    amplitudeX: baseWidth * 0.035,
-    amplitudeY: 3.4,
-    amplitudeZ: baseWidth * 0.035,
-    seed: seed + 613,
-    keepBottomFlat: true,
-    bottomThreshold: 0.5,
-  });
-  const talusMesh = new THREE.Mesh(
-    talusGeo,
-    new THREE.MeshStandardMaterial({ map: textures.sand, color: '#e2bf85', roughness: 0.96 })
-  );
-  talusMesh.receiveShadow = true;
-  pg.add(talusMesh);
-
-  // 4. Ragged Fractured Tura White Limestone Casing Remnant (authentic Khafre summit cap!)
-  if (opts.hasRemnantCasingCap) {
-    const capH = height * 0.25;
-    const capBottomR = (baseWidth * 0.265) / Math.SQRT2;
-    const capGeo = new THREE.ConeGeometry(capBottomR, capH, 4, 5);
-    capGeo.rotateY(Math.PI / 4);
-    const cPos = capGeo.getAttribute('position') as THREE.BufferAttribute;
-    for (let i = 0; i < cPos.count; i++) {
-      const cx = cPos.getX(i);
-      const cy = cPos.getY(i);
-      const cz = cPos.getZ(i);
-      // Irregular jagged lower break line where centuries of quarrying stripped the outer casing!
-      if (cy < -capH * 0.35) {
-        const jag = Math.sin(Math.atan2(cz, cx) * 5.0 + seed) * 3.8 + (hash3f(cx, cy, cz, seed + 701) - 0.5) * 4.2;
-        cPos.setY(i, cy + jag);
-      } else {
-        const wear = (hash3f(cx, cy, cz, seed + 709) - 0.5) * 0.9;
-        cPos.setXYZ(i, cx + wear, cy, cz + wear);
-      }
-    }
-    capGeo.computeVertexNormals();
-    const capMesh = new THREE.Mesh(
-      capGeo,
-      new THREE.MeshStandardMaterial({
-        map: textures.sandstone,
-        color: '#ede2cb',
-        roughness: 0.68,
-        metalness: 0.04,
-      })
-    );
-    capMesh.position.y = height - capH * 0.5 + 0.6;
-    capMesh.castShadow = true;
-    pg.add(capMesh);
-  }
+  rubble.computeBoundingSphere();
+  pg.add(rubble);
 
   // 5. Recessed North-Face Chevron Limestone Entrance Niche (Khufu's iconic entrance!)
   if (opts.hasEntranceNiche) {
     const darkMat = new THREE.MeshStandardMaterial({ color: '#1b140d', roughness: 0.98 });
-    const lintelMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, color: '#c49d65', roughness: 0.88 });
+    const lintelMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#d9b987', roughness: 0.88 });
     const nicheY = height * 0.14;
     const nicheZ = THREE.MathUtils.lerp(baseWidth * 0.5, baseWidth * topFraction * 0.5, 0.14) + 0.8;
 
