@@ -839,6 +839,37 @@ function createEmpireStateBuilding(
   return g;
 }
 
+/** The tower's real form: a square base turning into a square roof set at 45 degrees, joined by eight tall triangles. */
+function createChamferedShaft(baseHalf: number, topHalf: number, height: number): THREE.BufferGeometry {
+  const lower = [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([x, z]) => new THREE.Vector3(x * baseHalf, 0, z * baseHalf));
+  const reach = topHalf * Math.SQRT2;
+  const upper = [[0, 1], [1, 0], [0, -1], [-1, 0]].map(([x, z]) => new THREE.Vector3(x * reach, height, z * reach));
+  const position: number[] = [];
+  const normal: number[] = [];
+  const uv: number[] = [];
+  const face = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, along: THREE.Vector3, middle: THREE.Vector3) => {
+    const n = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a)).normalize();
+    for (const p of [a, b, c]) {
+      position.push(p.x, p.y, p.z);
+      normal.push(n.x, n.y, n.z);
+      uv.push(new THREE.Vector3().subVectors(p, middle).dot(along) / 3.2, p.y / 3.6);
+    }
+  };
+  for (let i = 0; i < 4; i++) {
+    const a = lower[i], b = lower[(i + 1) % 4], top = upper[i], next = upper[(i + 1) % 4];
+    face(a, b, top, new THREE.Vector3().subVectors(b, a).normalize(), top);
+    face(b, next, top, new THREE.Vector3().subVectors(next, top).normalize(), b);
+  }
+  face(upper[0], upper[1], upper[2], new THREE.Vector3(1, 0, 0), upper[0]);
+  face(upper[0], upper[2], upper[3], new THREE.Vector3(1, 0, 0), upper[0]);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geometry.userData.tfFitted = true;
+  return geometry;
+}
+
 function createOneWTC(uniforms: UrbanShaderUniforms, textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
   const baseMat = makeUrbanMat('#7c8b9c', uniforms, { roughness: 0.42, metalness: 0.45, style: 0.72, map: textures.concrete, normalMap: textures.concreteNormal, normalScale: new THREE.Vector2(0.18, 0.18) });
@@ -852,9 +883,8 @@ function createOneWTC(uniforms: UrbanShaderUniforms, textures: ProceduralTexture
   g.add(podium);
 
   // Tapering chamfered octagonal glass shaft
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(19, 31, 245, 8), glassMat);
-  shaft.position.y = 40 + 122.5;
-  shaft.rotation.y = Math.PI / 8;
+  const shaft = new THREE.Mesh(createChamferedShaft(25, 17.6, 245), glassMat);
+  shaft.position.y = 40;
   shaft.castShadow = true;
   g.add(shaft);
 
@@ -1798,7 +1828,7 @@ function addDistrictPortals(portals: StreetPortal[], buildings: BuildingSpec[], 
   }
 }
 
-function populateExpandedUrbanDistrict(
+function* populateExpandedUrbanDistrict(
   parent: THREE.Group,
   uniforms: UrbanShaderUniforms,
   textures: ProceduralTextureBundle,
@@ -1819,7 +1849,7 @@ function populateExpandedUrbanDistrict(
     palette: string[];
     outPortals?: StreetPortal[];
   }
-): RoadLaneSpec[] {
+): Generator<void, RoadLaneSpec[]> {
   const regionScratch = createUrbanRegionSample();
   const clippedRoads = clipRoadSpecsOutsideParks(config.roads, config.parkZones);
 
@@ -1847,13 +1877,15 @@ function populateExpandedUrbanDistrict(
     groundMesh.receiveShadow = true;
     parent.add(groundMesh);
   }
+  yield;
 
   if (config.riverChannel) {
     addWaterfrontSeawalls(parent, textures, config.riverChannel);
   }
 
   // Render Lush Grass Parks (with dirt walking footpaths & trees)
-  config.parkZones.forEach((pz, idx) => {
+  for (const [idx, pz] of config.parkZones.entries()) {
+    yield;
     addGrassPark(parent, uniforms, textures, {
       x: pz.x,
       z: pz.z,
@@ -1863,7 +1895,7 @@ function populateExpandedUrbanDistrict(
       seed: config.seed + idx * 77,
       hasPond: idx === 0,
     });
-  });
+  }
 
   // Rural Outskirt Farm with Barn, Dirt Yard & Golden Hay Bales!
   if (config.farmPos) {
@@ -1873,6 +1905,7 @@ function populateExpandedUrbanDistrict(
     addOutskirtFarmAndHay(parent, textures, config.farmPos.x, config.farmPos.z, config.seed + 444, farmY);
   }
 
+  yield;
   const plan = planCity({
     seed: config.seed,
     radius: Math.min(config.spreadRadius, 1170),
@@ -1892,9 +1925,11 @@ function populateExpandedUrbanDistrict(
         : 1,
     groundHeight: (x, z) => (activeUrbanWorldOrigin ? sampleCityOwnedGroundHeight(activeUrbanWorldOrigin, x, z) : 0),
   });
-  const district = buildCityDistrict(plan, textures, uniforms);
+  yield;
+  const district = yield* buildCityDistrict(plan, textures, uniforms);
   parent.add(district.group);
   activeDistrict = district;
+  yield;
 
   for (const b of plan.buildings) {
     activeBuildingCollector?.push({
@@ -2030,11 +2065,23 @@ function addCityBillboards(group: THREE.Group, buildings: BuildingFootprintMeta[
   for (const geometry of [...faces, ...frames]) geometry.dispose();
 }
 
-export function buildHeroCity(
+export function buildHeroCity(destinationId: DestinationId, uniforms: UrbanShaderUniforms, textures: ProceduralTextureBundle): HeroCityHandle {
+  const stages = buildHeroCityInStages(destinationId, uniforms, textures);
+  for (;;) {
+    const step = stages.next();
+    if (step.done) return step.value;
+  }
+}
+
+/**
+ * Builds a city in short steps so it can stream in during flight. Uses module state between steps:
+ * abandon an unfinished build before starting another.
+ */
+export function* buildHeroCityInStages(
   destinationId: DestinationId,
   uniforms: UrbanShaderUniforms,
   textures: ProceduralTextureBundle
-): HeroCityHandle {
+): Generator<void, HeroCityHandle> {
   const group = new THREE.Group();
   group.name = `HeroCity_${destinationId}`;
   const destinationOrigin = getDestinationById(destinationId).worldOrigin;
@@ -2058,11 +2105,12 @@ export function buildHeroCity(
   activeObstacleCollector = cityObstacles;
 
   // Mount recognizable real-world places (IKEA, Tesco, Costco, Starbucks, Malls, Gyms, Parking Garages, etc.)
-  const placeVenues = (
+  const placeVenues = function* (
     venues: RealWorldVenuePlacement[],
     clearCenters: Array<{ x: number; z: number; r: number }>
-  ) => {
+  ): Generator<void, void> {
     for (const spec of venues) {
+      yield;
       const built = createRealWorldVenue(spec, textures, uniforms);
       group.add(built.group);
       clearCenters.push(built.clearCenter);
@@ -2189,7 +2237,7 @@ export function buildHeroCity(
       { x: -38, z: 18, r: 26 },
     ];
 
-    placeVenues(
+    yield* placeVenues(
       [
         { kind: 'starbucks', x: 118, z: 32, rotY: 0, roadAxis: 'x', roadCoord: 70, seed: 9101, cityTag: 'Midtown' },
         { kind: 'apple-store', x: -45, z: 112, rotY: Math.PI, roadAxis: 'x', roadCoord: 70, seed: 9111, cityTag: '5th Ave' },
@@ -2214,7 +2262,7 @@ export function buildHeroCity(
     // Brooklyn East River Sandy Beach & Boardwalk
     placeBeach({ x: 525, z: 340, length: 185, depth: 36, rotY: -Math.PI / 2, tropical: false, seed: 9190 }, nycClear);
 
-    finalRoads = populateExpandedUrbanDistrict(group, uniforms, textures, {
+    finalRoads = yield* populateExpandedUrbanDistrict(group, uniforms, textures, {
       seed: 101,
       cityLabel: 'Manhattan',
       buildingCount: 640,
@@ -2282,7 +2330,7 @@ export function buildHeroCity(
       { x: 75, z: -112, r: 26 },
     ];
 
-    placeVenues(
+    yield* placeVenues(
       [
         { kind: 'tesco', x: -85, z: 268, rotY: Math.PI, roadAxis: 'x', roadCoord: 225, seed: 9201, cityTag: 'Southwark' },
         { kind: 'starbucks', x: 78, z: 260, rotY: Math.PI, roadAxis: 'x', roadCoord: 225, seed: 9202, cityTag: 'Thames' },
@@ -2299,7 +2347,7 @@ export function buildHeroCity(
       londonClear
     );
 
-    finalRoads = populateExpandedUrbanDistrict(group, uniforms, textures, {
+    finalRoads = yield* populateExpandedUrbanDistrict(group, uniforms, textures, {
       seed: 202,
       cityLabel: 'London',
       buildingCount: 580,
@@ -2404,7 +2452,7 @@ export function buildHeroCity(
       { x: -120, z: 82, r: 26 },
     ];
 
-    placeVenues(
+    yield* placeVenues(
       [
         { kind: 'starbucks', x: 45, z: 130, rotY: Math.PI, roadAxis: 'x', roadCoord: 95, seed: 9301, cityTag: 'Shibuya' },
         { kind: 'uniqlo', x: -30, z: 146, rotY: Math.PI, roadAxis: 'x', roadCoord: 95, seed: 9302, cityTag: 'Ginza' },
@@ -2420,7 +2468,7 @@ export function buildHeroCity(
       tokyoClear
     );
 
-    finalRoads = populateExpandedUrbanDistrict(group, uniforms, textures, {
+    finalRoads = yield* populateExpandedUrbanDistrict(group, uniforms, textures, {
       seed: 303,
       cityLabel: 'Tokyo',
       buildingCount: 640,
@@ -2531,7 +2579,7 @@ export function buildHeroCity(
       { x: -162, z: -132, r: 26 },
     ];
 
-    placeVenues(
+    yield* placeVenues(
       [
         { kind: 'starbucks', x: 65, z: 256, rotY: Math.PI, roadAxis: 'x', roadCoord: 220, seed: 9401, cityTag: 'Seine' },
         { kind: 'shopping-centre', x: -45, z: 270, rotY: Math.PI, roadAxis: 'x', roadCoord: 220, seed: 9402, cityTag: 'Galeries' },
@@ -2545,7 +2593,7 @@ export function buildHeroCity(
       parisClear
     );
 
-    finalRoads = populateExpandedUrbanDistrict(group, uniforms, textures, {
+    finalRoads = yield* populateExpandedUrbanDistrict(group, uniforms, textures, {
       seed: 404,
       cityLabel: 'Paris',
       buildingCount: 580,
@@ -2637,7 +2685,7 @@ export function buildHeroCity(
       { x: 142, z: -362, r: 26 },
     ];
 
-    placeVenues(
+    yield* placeVenues(
       [
         { kind: 'costco', x: 260, z: -378, rotY: 0, roadAxis: 'x', roadCoord: -330, seed: 9501, cityTag: 'SoMa' },
         { kind: 'apple-store', x: 45, z: -368, rotY: 0, roadAxis: 'x', roadCoord: -330, seed: 9508, cityTag: 'Union Sq' },
@@ -2655,7 +2703,7 @@ export function buildHeroCity(
     // Baker Beach overlooking the Golden Gate Bridge!
     placeBeach({ x: -245, z: -170, length: 220, depth: 38, rotY: 0, tropical: false, seed: 9590 }, sfClear);
 
-    finalRoads = populateExpandedUrbanDistrict(group, uniforms, textures, {
+    finalRoads = yield* populateExpandedUrbanDistrict(group, uniforms, textures, {
       seed: 505,
       cityLabel: 'San Francisco',
       buildingCount: 520,
@@ -2692,7 +2740,7 @@ export function buildHeroCity(
     ];
     // Iconic Copacabana Sandy Beach & Boardwalk right along Rio's Atlantic shore!
     placeBeach({ x: 40, z: 145, length: 340, depth: 44, rotY: 0, tropical: true, seed: 9690 }, rioClear);
-    placeVenues(
+    yield* placeVenues(
       [
         { kind: 'starbucks', x: -120, z: 85, rotY: 0, roadAxis: 'x', roadCoord: 120, seed: 9601, cityTag: 'Copacabana' },
         { kind: 'shopping-centre', x: 220, z: 75, rotY: 0, roadAxis: 'x', roadCoord: 120, seed: 9602, cityTag: 'Rio' },
@@ -2701,7 +2749,7 @@ export function buildHeroCity(
       ],
       rioClear
     );
-    finalRoads = populateExpandedUrbanDistrict(group, uniforms, textures, {
+    finalRoads = yield* populateExpandedUrbanDistrict(group, uniforms, textures, {
       seed: 811,
       cityLabel: 'Rio',
       buildingCount: 440,
@@ -2732,7 +2780,7 @@ export function buildHeroCity(
       { x: 110, z: 80, r: 24 },
       { x: -110, z: 80, r: 26 },
     ];
-    placeVenues(
+    yield* placeVenues(
       [
         { kind: 'starbucks', x: 220, z: 68, rotY: 0, roadAxis: 'x', roadCoord: 105, seed: 9701, cityTag: 'Roma' },
         { kind: 'shopping-centre', x: 350, z: 58, rotY: 0, roadAxis: 'x', roadCoord: 105, seed: 9702, cityTag: 'Roma' },
@@ -2741,7 +2789,7 @@ export function buildHeroCity(
       ],
       romeClear
     );
-    finalRoads = populateExpandedUrbanDistrict(group, uniforms, textures, {
+    finalRoads = yield* populateExpandedUrbanDistrict(group, uniforms, textures, {
       seed: 822,
       cityLabel: 'Rome',
       buildingCount: 520,
@@ -2775,7 +2823,7 @@ export function buildHeroCity(
       { x: 195, z: 145, r: 24 },
       { x: -195, z: 145, r: 26 },
     ];
-    placeVenues(
+    yield* placeVenues(
       [
         { kind: 'starbucks', x: 80, z: 248, rotY: Math.PI, roadAxis: 'x', roadCoord: 210, seed: 9751, cityTag: 'Athens' },
         { kind: 'ikea', x: -340, z: 260, rotY: Math.PI, roadAxis: 'x', roadCoord: 210, seed: 9752, cityTag: 'Athens' },
@@ -2783,7 +2831,7 @@ export function buildHeroCity(
       ],
       athensClear
     );
-    finalRoads = populateExpandedUrbanDistrict(group, uniforms, textures, {
+    finalRoads = yield* populateExpandedUrbanDistrict(group, uniforms, textures, {
       seed: 833,
       cityLabel: 'Athens',
       buildingCount: 480,
@@ -2823,7 +2871,7 @@ export function buildHeroCity(
     ];
     // Jumeirah Beach & Boardwalk overlooking the Persian Gulf!
     placeBeach({ x: 226, z: -180, length: 240, depth: 42, rotY: Math.PI / 2, tropical: true, seed: 9890 }, dubaiClear);
-    placeVenues(
+    yield* placeVenues(
       [
         { kind: 'shopping-centre', x: -245, z: -190, rotY: 0, roadAxis: 'x', roadCoord: -140, seed: 9801, cityTag: 'Dubai Mall' },
         { kind: 'ikea', x: -420, z: 165, rotY: Math.PI, roadAxis: 'x', roadCoord: 115, seed: 9802, cityTag: 'Dubai' },
@@ -2833,7 +2881,7 @@ export function buildHeroCity(
       ],
       dubaiClear
     );
-    finalRoads = populateExpandedUrbanDistrict(group, uniforms, textures, {
+    finalRoads = yield* populateExpandedUrbanDistrict(group, uniforms, textures, {
       seed: 855,
       cityLabel: 'Dubai',
       buildingCount: 540,
@@ -2864,7 +2912,7 @@ export function buildHeroCity(
       { x: -85, z: 168, w: 120, d: 210 },
       { x: 85, z: 168, w: 120, d: 210 },
     ];
-    finalRoads = populateExpandedUrbanDistrict(group, uniforms, textures, {
+    finalRoads = yield* populateExpandedUrbanDistrict(group, uniforms, textures, {
       seed: 866,
       cityLabel: 'Agra',
       buildingCount: 420,
@@ -2915,7 +2963,7 @@ export function buildHeroCity(
     ];
     // Iconic Sydney Harbour Sandy Beach & Boardwalk!
     placeBeach({ x: -340, z: 138, length: 240, depth: 40, rotY: Math.PI, tropical: true, seed: 9990 }, sydneyClear);
-    placeVenues(
+    yield* placeVenues(
       [
         { kind: 'ikea', x: -240, z: 315, rotY: Math.PI, roadAxis: 'x', roadCoord: 265, seed: 9901, cityTag: 'Tempe' },
         { kind: 'costco', x: -395, z: 315, rotY: Math.PI, roadAxis: 'x', roadCoord: 265, seed: 9902, cityTag: 'Sydney' },
@@ -2927,7 +2975,7 @@ export function buildHeroCity(
       sydneyClear
     );
     // Continuous Sydney Harbour Bridge Expressway (main deck z=-195..145, smooth 96m ramps touch down at -291 & +241!)
-    finalRoads = populateExpandedUrbanDistrict(group, uniforms, textures, {
+    finalRoads = yield* populateExpandedUrbanDistrict(group, uniforms, textures, {
       seed: 877,
       cityLabel: 'Sydney',
       buildingCount: 490,
@@ -2961,7 +3009,7 @@ export function buildHeroCity(
   } else if (destinationId === 'reykjavik') {
     group.add(createReykjavikLandmarks(textures));
     activeParks = [{ x: -120, z: 120, w: 140, d: 140 }];
-    finalRoads = populateExpandedUrbanDistrict(group, uniforms, textures, {
+    finalRoads = yield* populateExpandedUrbanDistrict(group, uniforms, textures, {
       seed: 888,
       cityLabel: 'Reykjavik',
       buildingCount: 340,
@@ -3156,7 +3204,7 @@ export function buildHeroCity(
     const pickV = (offset: number): RealWorldVenueKind =>
       allVenuesPool[(cityHash + offset * 5) % allVenuesPool.length];
 
-    placeVenues(
+    yield* placeVenues(
       [
         { kind: pickV(0), x: 255, z: 108, rotY: Math.PI, roadAxis: 'x', roadCoord: 60, seed: citySeed + 1, cityTag: destCfg.name },
         { kind: pickV(1), x: -245, z: 105, rotY: Math.PI, roadAxis: 'x', roadCoord: 60, seed: citySeed + 2, cityTag: destCfg.name },
@@ -3192,7 +3240,7 @@ export function buildHeroCity(
     };
     const chosenPal = themePalettes[theme] ?? themePalettes['glass-metropolis'];
 
-    finalRoads = populateExpandedUrbanDistrict(group, uniforms, textures, {
+    finalRoads = yield* populateExpandedUrbanDistrict(group, uniforms, textures, {
       seed: citySeed,
       cityLabel: destCfg.name,
       buildingCount: 520,
@@ -3276,6 +3324,7 @@ export function buildHeroCity(
   const district = activeDistrict as CityDistrict | null;
   activeDistrict = null;
 
+  yield;
   livingCity = createLivingCity(destinationId, finalRoads, activeParks, {
     obstacles: cityObstacles,
     parkingSpots: cityParkingSpots,

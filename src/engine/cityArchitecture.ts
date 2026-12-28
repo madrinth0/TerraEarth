@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { detailBudget } from './qualityGovernor';
 import { BAY_WIDTH, FACADE, STOREY_HEIGHT, type FacadeLayer } from './facadeAtlas';
 
 /**
@@ -986,10 +987,18 @@ export class CityArchitecture {
   private readonly cellOf = new Map<BuildingSpec, CityCell>();
   private readonly proxies: THREE.InstancedMesh;
   private proxyVersion = 0;
-  nearDistance = 230;
+  private readonly nearDistance = 230;
 
-  constructor(private readonly specs: BuildingSpec[], private readonly material: THREE.Material, cellSize = 190) {
+  constructor(private readonly specs: BuildingSpec[], private readonly material: THREE.Material, private readonly cellSize = 190, deferred = false) {
     this.group.name = 'CityArchitecture';
+    this.proxies = createBuildingProxies(specs);
+    this.group.add(this.proxies);
+    if (!deferred) for (const _ of this.buildCells()) void _;
+  }
+
+  /** Builds the distant geometry one block group at a time. */
+  *buildCells(): Generator<void, void> {
+    const { specs, cellSize } = this;
     const buckets = new Map<string, BuildingSpec[]>();
     for (const spec of specs) {
       const key = `${Math.floor(spec.x / cellSize)},${Math.floor(spec.z / cellSize)}`;
@@ -1005,9 +1014,8 @@ export class CityArchitecture {
       const cell: CityCell = { specs: bucket, x: sphere.center.x, z: sphere.center.z, radius: cellSize * 0.72, far, near: null, hidden: new Set() };
       for (const spec of bucket) this.cellOf.set(spec, cell);
       this.cells.push(cell);
+      yield;
     }
-    this.proxies = createBuildingProxies(specs);
-    this.group.add(this.proxies);
   }
 
   private mesh(geometry: THREE.BufferGeometry): THREE.Mesh {
@@ -1025,19 +1033,20 @@ export class CityArchitecture {
   /** Streams ornamented geometry in around the viewer; at most one cell is built per call. */
   update(viewer: THREE.Vector3): void {
     if (this.proxies.instanceMatrix.version !== this.proxyVersion) this.syncDestruction();
+    const nearDistance = this.nearDistance * detailBudget.scale;
     let budget = 1;
     for (const cell of this.cells) {
       const distance = Math.hypot(cell.x - viewer.x, cell.z - viewer.z, Math.max(0, viewer.y - 60)) - cell.radius;
-      if (!cell.near && distance < this.nearDistance && budget > 0) {
+      if (!cell.near && distance < nearDistance && budget > 0) {
         const geometry = buildBuildingsGeometry(cell.specs, true, cell.hidden);
         if (geometry) cell.near = this.mesh(geometry);
         budget--;
-      } else if (cell.near && distance > this.nearDistance * 1.35) {
+      } else if (cell.near && distance > nearDistance * 1.35) {
         this.group.remove(cell.near);
         cell.near.geometry.dispose();
         cell.near = null;
       }
-      if (cell.near) cell.near.visible = distance < this.nearDistance * 1.15;
+      if (cell.near) cell.near.visible = distance < nearDistance * 1.15;
       cell.far.visible = !cell.near?.visible;
     }
   }

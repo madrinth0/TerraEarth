@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BUILDING_PROXY_LAYER } from './cityArchitecture';
+import { detailBudget } from './qualityGovernor';
 import { BATCH_SOURCE_LAYER } from './staticBatcher';
 
 /**
@@ -121,6 +122,7 @@ class ManagedInstances {
   private readonly radius: number;
   private version = -1;
   private lastCount = -1;
+  private lastScale = 1;
   private readonly lastViewer = new THREE.Vector3(Infinity, 0, 0);
   private readonly lastForward = new THREE.Vector3();
   private attached = false;
@@ -181,18 +183,20 @@ class ManagedInstances {
     if (
       version === this.version &&
       source.count === this.lastCount &&
+      detailBudget.scale === this.lastScale &&
       this.lastViewer.distanceToSquared(_viewer) < 9 &&
       this.lastForward.dot(_forward) > 0.97
     ) return true;
     this.version = version;
     this.lastCount = source.count;
+    this.lastScale = detailBudget.scale;
     this.lastViewer.copy(_viewer);
     this.lastForward.copy(_forward);
 
     const data = matrix.array as Float32Array;
     const colors = source.instanceColor?.array as Float32Array | undefined;
-    const max = this.options.maxDistance ?? 900;
-    const lod = this.options.lodDistance ?? Infinity;
+    const max = (this.options.maxDistance ?? 900) * detailBudget.scale;
+    const lod = (this.options.lodDistance ?? Infinity) * detailBudget.scale;
     const levels = this.levels;
     for (const level of levels) {
       level.used = 0;

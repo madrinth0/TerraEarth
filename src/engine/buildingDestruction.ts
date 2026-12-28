@@ -444,6 +444,15 @@ export class BuildingDestructionSystem {
     // Closed landmarks need both entry and exit intersections for parity sampling.
     // FrontSide raycasts miss back faces from inside the mesh, which made the
     // occupancy test fall back to a rectangular AABB and flatten pyramids/domes.
+    let boxInverse: THREE.Matrix4 | null = null;
+    if (mesh.geometry.type === 'BoxGeometry') {
+      boxInverse = this._mat4;
+      if (mesh instanceof THREE.InstancedMesh && instanceId !== undefined) {
+        mesh.getMatrixAt(instanceId, boxInverse);
+        boxInverse.premultiply(mesh.matrixWorld);
+      } else boxInverse.copy(mesh.matrixWorld);
+      boxInverse.invert();
+    }
     const sourceMaterials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     const originalSides = sourceMaterials.map((material) => material.side);
     for (const material of sourceMaterials) material.side = THREE.DoubleSide;
@@ -454,6 +463,13 @@ export class BuildingDestructionSystem {
             const px = bounds.minX + (ix + 0.5) * (w / nx);
             const py = bounds.minY + (iy + 0.5) * (h / ny);
             const pz = bounds.minZ + (iz + 0.5) * (d / nz);
+            if (boxInverse) {
+              // Most buildings are stand-in boxes, where being inside is a matter of arithmetic.
+              sampled++;
+              if (mesh.geometry.boundingBox!.containsPoint(this._rayOrigin.set(px, py, pz).applyMatrix4(boxInverse))) occupied++;
+              else cells[(iy * nz + iz) * nx + ix] = 0;
+              continue;
+            }
             this._rayOrigin.set(px, py, pz);
             this._rayDir.set(1, 0.00073, 0.00031).normalize();
             this._raycaster.set(this._rayOrigin, this._rayDir);

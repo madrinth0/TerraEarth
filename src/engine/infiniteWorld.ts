@@ -71,6 +71,7 @@ export interface ProceduralChunkPortal {
 }
 
 export interface InfiniteWorldHandle {
+  setGrassEnabled: (enabled: boolean) => void;
   group: THREE.Group;
   update: (
     worldX: number,
@@ -3954,6 +3955,8 @@ export function createInfiniteWorld(
 
   return {
     group,
+    // The layer, not `visible`: the field manages that itself.
+    setGrassEnabled: (enabled) => { if (enabled) grass.mesh.layers.enable(0); else grass.mesh.layers.disable(0); },
     update,
     updateTraffic,
     getGroundHeightAt: sampleInfiniteGroundHeight,

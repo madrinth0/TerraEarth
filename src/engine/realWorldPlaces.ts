@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { InteriorArchetype } from '../types';
 import { createLandmarkDoorPortal } from './architecture';
 import type { StreetPortal } from './interiors';
@@ -378,10 +379,150 @@ function liftDarkWalls(root: THREE.Group): void {
   });
 }
 
+/**
+ * Glazing with something behind it. Shopfronts show shelving, people-height clutter and ceiling
+ * lights between mullions; windows are dark by day and some of them are lit at night.
+ */
+function createVenueGlass(uniforms: UrbanShaderUniforms, kind: 'shopfront' | 'window'): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ color: '#2f3f4a', roughness: 0.12, metalness: 0.45 });
+  const shop = kind === 'shopfront';
+  material.customProgramCacheKey = () => `tf-venue-${kind}`;
+  material.userData.tfVariant = kind;
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uUfNightFactor = uniforms.uUfNightFactor;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vVenuePos;\nvarying vec3 vVenueNormal;')
+      .replace('#include <project_vertex>', `#include <project_vertex>
+        vVenuePos = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;
+        vVenueNormal = mat3( modelMatrix ) * objectNormal;`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform float uUfNightFactor;
+        varying vec3 vVenuePos;
+        varying vec3 vVenueNormal;
+        float venueHash( vec2 p ) { vec3 q = fract( vec3( p.xyx ) * 0.1031 ); q += dot( q, q.yzx + 33.33 ); return fract( ( q.x + q.y ) * q.z ); }`)
+      .replace('#include <emissivemap_fragment>', shop ? `
+        vec3 vn = normalize( vVenueNormal );
+        float along = dot( vVenuePos.xz, vec2( vn.z, -vn.x ) );
+        // Parallax: the display sits about a metre and a half behind the glass.
+        vec3 ray = normalize( vVenuePos - cameraPosition );
+        float slide = 1.5 / max( 0.35, abs( dot( ray, vn ) ) );
+        vec2 deep = vec2( along + dot( ray.xz, vec2( vn.z, -vn.x ) ) * slide, vVenuePos.y + ray.y * slide );
+        float soften = clamp( fwidth( along ) * 3.0, 0.0, 1.0 );
+        vec2 bay = floor( deep / vec2( 0.62, 0.52 ) );
+        vec2 inBay = fract( deep / vec2( 0.62, 0.52 ) );
+        float item = venueHash( bay );
+        float goods = step( 0.12, inBay.x ) * step( inBay.x, 0.35 + item * 0.6 ) * step( inBay.y, 0.35 + fract( item * 7.0 ) * 0.5 ) * step( deep.y, 2.3 ) * step( 0.25, item );
+        vec3 stock = 0.35 + 0.5 * cos( 6.283 * ( item + vec3( 0.0, 0.3, 0.6 ) ) );
+        float shelf = step( 0.92, inBay.y ) * step( deep.y, 2.3 );
+        vec3 room = mix( vec3( 0.55, 0.42, 0.28 ), vec3( 1.0, 0.86, 0.64 ), smoothstep( 0.0, 3.4, deep.y ) );
+        room = mix( room, stock * vec3( 0.9, 0.75, 0.55 ), goods * 0.8 * ( 1.0 - soften ) );
+        room *= 1.0 - shelf * 0.55 * ( 1.0 - soften );
+        room += vec3( 1.0, 0.9, 0.7 ) * smoothstep( 0.42, 0.5, abs( fract( deep.x / 2.4 ) - 0.5 ) ) * step( 3.0, deep.y ) * 0.9 * ( 1.0 - soften );
+        float frame = max( step( 0.955, fract( along / 1.9 ) ), step( abs( vVenuePos.y - 2.6 ), 0.05 ) );
+        if ( abs( vn.y ) > 0.5 ) { room = vec3( 0.0 ); frame = 0.0; }
+        diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.05 ), frame );
+        totalEmissiveRadiance += room * ( 1.0 - frame ) * mix( 0.22, 0.95, uUfNightFactor );` : `
+        vec3 vn = normalize( vVenueNormal );
+        vec2 cell = floor( vec2( dot( vVenuePos.xz, vec2( vn.z, -vn.x ) ) / 5.2, vVenuePos.y / 4.4 ) );
+        float lit = step( 0.5, venueHash( cell + 17.0 ) );
+        totalEmissiveRadiance += mix( vec3( 1.0, 0.74, 0.42 ), vec3( 0.85, 0.92, 1.0 ), step( 0.7, venueHash( cell + 3.0 ) ) ) * lit * uUfNightFactor * 0.75;`);
+  };
+  return material;
+}
+
+/** Box faces stretch their texture to fit by default; this lays it out at its real size instead. */
+function tileVenueBoxes(root: THREE.Group, textures: ProceduralTextureBundle, scale: number): void {
+  const library = new Set<unknown>(Object.values(textures));
+  const metresPerTile = 11;
+  for (const child of root.children) {
+    const mesh = child as THREE.Mesh<THREE.BoxGeometry>;
+    const map = (mesh.material as unknown as THREE.MeshStandardMaterial)?.map;
+    if (!mesh.isMesh || mesh.geometry.type !== 'BoxGeometry' || !map || !library.has(map) || mesh.geometry.userData.tiled) continue;
+    mesh.geometry.userData.tiled = true;
+    const { width, height, depth } = mesh.geometry.parameters;
+    const { uv, normal } = mesh.geometry.attributes;
+    for (let i = 0; i < uv.count; i++) {
+      const u = Math.abs(normal.getX(i)) > 0.5 ? depth : width;
+      const v = Math.abs(normal.getY(i)) > 0.5 ? depth : height;
+      uv.setXY(i, (uv.getX(i) * u * scale) / metresPerTile / map.repeat.x, (uv.getY(i) * v * scale) / metresPerTile / map.repeat.y);
+    }
+  }
+}
+
+/**
+ * Gives the plain boxes venues are made of a back-of-house: plinth, piers, coping, windows and a
+ * service door on the sides and rear. The front is left alone, that is where signs and glazing are.
+ */
+function dressVenueShells(root: THREE.Group, textures: ProceduralTextureBundle, uniforms: UrbanShaderUniforms, scale: number): void {
+  const trim: THREE.BufferGeometry[] = [];
+  const glass: THREE.BufferGeometry[] = [];
+  const steel: THREE.BufferGeometry[] = [];
+  const place = new THREE.Matrix4();
+  for (const child of [...root.children]) {
+    const mesh = child as THREE.Mesh<THREE.BoxGeometry>;
+    const material = mesh.material as unknown as THREE.MeshStandardMaterial;
+    if (!mesh.isMesh || mesh.geometry.type !== 'BoxGeometry' || material.transparent || material.emissiveMap) continue;
+    if (mesh.rotation.x || mesh.rotation.y || mesh.rotation.z) continue;
+    // Everything below is in real metres; the venue group is scaled up afterwards.
+    const w = mesh.geometry.parameters.width * scale;
+    const h = mesh.geometry.parameters.height * scale;
+    const d = mesh.geometry.parameters.depth * scale;
+    const base = mesh.position.y * scale - h / 2;
+    if (w < 12 || d < 10 || h < 5 || base > 1.5) continue;
+    const cx = mesh.position.x * scale, cz = mesh.position.z * scale;
+    const add = (list: THREE.BufferGeometry[], bw: number, bh: number, bd: number, x: number, y: number, z: number) =>
+      list.push(new THREE.BoxGeometry(bw, bh, bd).applyMatrix4(place.makeTranslation(cx + x, base + y, cz + z)));
+    // On a wall: `along` runs across it, `out` is depth from its face.
+    const wall = (side: number, list: THREE.BufferGeometry[], along: number, y: number, width: number, height: number, out: number) => {
+      if (side === 2) add(list, width, height, out * 2, along, y, -d / 2);
+      else add(list, out * 2, height, width, (side ? 1 : -1) * (w / 2), y, along);
+    };
+    for (const x of [-1, 1]) add(trim, 0.45, 0.9, d + 0.5, x * (w / 2), h + 0.3, 0);
+    for (const z of [-1, 1]) add(trim, w + 0.5, 0.9, 0.45, 0, h + 0.3, z * (d / 2));
+    const storeys = Math.max(1, Math.floor((h - 1) / 4.4));
+    for (let side = 0; side < 3; side++) {
+      const length = side === 2 ? w : d;
+      const bays = Math.max(2, Math.round(length / 5.2));
+      const bay = length / bays;
+      wall(side, trim, 0, 0.45, length + 0.3, 0.9, 0.14);
+      for (let b = 0; b <= bays; b++) wall(side, trim, -length / 2 + b * bay, h / 2, 0.55, h, 0.2);
+      for (let s = 1; s < storeys; s++) wall(side, trim, 0, 1 + (s * (h - 1)) / storeys, length, 0.3, 0.12);
+      for (let s = 0; s < storeys; s++) {
+        const tall = (h - 1) / storeys;
+        const middle = 1 + (s + 0.55) * tall;
+        for (let b = 0; b < bays; b++) {
+          const along = -length / 2 + (b + 0.5) * bay;
+          if (side === 2 && s === 0 && b === 0) {
+            wall(side, steel, along, 1.5, 2.8, 3, 0.08);
+            continue;
+          }
+          const height = tall * 0.44;
+          wall(side, glass, along, middle, bay * 0.6, height, 0.06);
+          wall(side, trim, along, middle - height / 2 - 0.08, bay * 0.66, 0.16, 0.2);
+          wall(side, steel, along, middle, 0.09, height, 0.1);
+        }
+      }
+    }
+  }
+  const finish = (parts: THREE.BufferGeometry[], material: THREE.Material) => {
+    if (!parts.length) return;
+    const merged = mergeGeometries(parts)!.scale(1 / scale, 1 / scale, 1 / scale);
+    parts.forEach((part) => part.dispose());
+    const mesh = new THREE.Mesh(merged, material);
+    mesh.receiveShadow = true;
+    mesh.userData.nonDestructibleBuilding = true;
+    root.add(mesh);
+  };
+  finish(trim, new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#c9c3b8', roughness: 0.85 }));
+  finish(glass, createVenueGlass(uniforms, 'window'));
+  finish(steel, new THREE.MeshStandardMaterial({ color: '#5d666d', roughness: 0.5, metalness: 0.5 }));
+}
+
 export function createRealWorldVenue(
   placement: RealWorldVenuePlacement,
   textures: ProceduralTextureBundle,
-  _uniforms: UrbanShaderUniforms
+  uniforms: UrbanShaderUniforms
 ): RealWorldPlaceOutput {
   const root = new THREE.Group();
   root.position.set(placement.x, 0, placement.z);
@@ -420,13 +561,7 @@ export function createRealWorldVenue(
     emissive: '#38bdf8',
     emissiveIntensity: 0.16,
   });
-  const warmGlassMat = new THREE.MeshPhysicalMaterial({
-    color: '#fef3c7',
-    roughness: 0.14,
-    metalness: 0.22,
-    emissive: '#fbbf24',
-    emissiveIntensity: 0.42,
-  });
+  const warmGlassMat = createVenueGlass(uniforms, 'shopfront');
   const metalMat = new THREE.MeshStandardMaterial({
     map: textures.concrete, normalMap: textures.concreteNormal, normalScale: new THREE.Vector2(0.22, 0.22),
     color: '#475569',
@@ -1938,6 +2073,8 @@ export function createRealWorldVenue(
   }
 
   liftDarkWalls(root);
+  tileVenueBoxes(root, textures, venueScale);
+  dressVenueShells(root, textures, uniforms, venueScale);
 
   return {
     group: root,
