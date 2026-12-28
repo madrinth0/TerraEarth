@@ -1,6 +1,7 @@
 import { setMoverLight } from './moverGround';
 import { streetLifeAt, type StreetLife } from './placement';
 import * as THREE from 'three';
+import { GeometryWarmup } from './geometryWarmup';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   DESTINATIONS,
@@ -229,7 +230,7 @@ function distinctMaterialObjects(root: THREE.Object3D): THREE.Object3D[] {
   return picked;
 }
 
-const AIRLESS_BODIES: ReadonlySet<string> = new Set(['moon', 'mercury', 'sun']);
+const AIRLESS_BODIES: ReadonlySet<string> = new Set(['moon', 'mercury', 'sun', 'phobos', 'deimos', 'io', 'europa', 'ganymede', 'callisto', 'enceladus', 'triton', 'pluto', 'charon']);
 
 export class TerraFlightEngine {
   private container: HTMLElement;
@@ -261,7 +262,8 @@ export class TerraFlightEngine {
   private infiniteWorld: InfiniteWorldHandle;
   private heroCity: HeroCityHandle | null = null;
   private loadedHubId: DestinationId | null = null;
-  private heroLoad: { dest: DestinationConfig; stages: Generator<void, HeroCityHandle>; city: HeroCityHandle | null; toCompile: THREE.Object3D[]; compiling: number } | null = null;
+  private heroLoad: { dest: DestinationConfig; stages: Generator<void, HeroCityHandle>; city: HeroCityHandle | null; toCompile: THREE.Object3D[]; toUpload: THREE.Mesh[]; compiling: number } | null = null;
+  private readonly warmup = new GeometryWarmup();
   private loadedHubOrigin: [number, number] | null = null;
   private heroRoot: THREE.Group;
 
@@ -1012,7 +1014,7 @@ export class TerraFlightEngine {
   private streamHeroHub(dest: DestinationConfig): void {
     if (this.heroLoad?.dest.id !== dest.id) {
       this.abandonHeroLoad();
-      this.heroLoad = { dest, stages: buildHeroCityInStages(dest.id, this.urbanUniforms, this.textures), city: null, toCompile: [], compiling: 0 };
+      this.heroLoad = { dest, stages: buildHeroCityInStages(dest.id, this.urbanUniforms, this.textures), city: null, toCompile: [], toUpload: [], compiling: 0 };
     }
     const load = this.heroLoad!;
     const deadline = performance.now() + HERO_LOAD_SLICE_MS;
@@ -1021,6 +1023,7 @@ export class TerraFlightEngine {
       if (step.done) {
         load.city = step.value;
         load.toCompile = distinctMaterialObjects(step.value.group);
+        load.toUpload = this.warmup.collect(step.value.group);
       }
       if (performance.now() >= deadline) return;
     }
@@ -1030,7 +1033,16 @@ export class TerraFlightEngine {
       this.post.compileAsync(this.renderer, load.toCompile.pop()!, this.camera, this.scene).then(done, done);
       if (performance.now() >= deadline) return;
     }
+    if (load.toUpload.length) {
+      this.warmup.upload(this.renderer, load.toUpload, deadline);
+      return;
+    }
     if (load.compiling > 0) return;
+    // The old city, already far behind, is cleared a frame before the new one appears.
+    if (this.heroCity) {
+      this.unmountHeroHub();
+      return;
+    }
     this.heroLoad = null;
     this.destination = dest;
     this.installHeroCity(dest, load.city);
@@ -1406,6 +1418,7 @@ export class TerraFlightEngine {
       fogColor: surface.fogColor,
       sunColor: surface.sunColor,
       hideSunDisk: surface.planetId === 'sun',
+      airless: AIRLESS_BODIES.has(surface.planetId),
       cloudCover: AIRLESS_BODIES.has(surface.planetId) ? 0 : surface.planetId === 'mars' ? 0.12 : undefined,
     });
 
@@ -4227,6 +4240,7 @@ export class TerraFlightEngine {
     });
     this.infiniteWorld.dispose();
     this.activePlanetSurface?.dispose();
+    this.warmup.dispose();
     this.cosmos.dispose();
     this.wildlife.dispose();
     this.worldEvents.dispose();

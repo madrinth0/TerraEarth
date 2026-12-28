@@ -2101,7 +2101,7 @@ ${LEGACY_OUTPUT_GLSL}
     // Earth's daytime/low-altitude sky — reveal them smoothly as you ascend into space or scale up!
     starMat.opacity = Math.max(
       THREE.MathUtils.smoothstep(y, 1200, 4800),
-      landedPlanet !== 'earth' ? THREE.MathUtils.smoothstep(spaceDistance, 900, 4200) : 0,
+      landedPlanet !== 'earth' ? (THICK_AIR.has(landedPlanet) ? THREE.MathUtils.smoothstep(spaceDistance, 900, 4200) : 0.8) : 0,
       THREE.MathUtils.smoothstep(scale, 3.5, 8)
     ) * 0.94;
     starField.visible = starMat.opacity > 0.01;
@@ -2110,7 +2110,8 @@ ${LEGACY_OUTPUT_GLSL}
       : spaceFactor > 0.25 || y > 2800 || scale > 6;
 
     // Only show orbital solar-system bodies when off-Earth, in high altitude / orbit, or scaled out.
-    const showOrbitalSpace = landedPlanet !== 'earth' || spaceFactor > 0.14 || y > 1200 || scale > 4;
+    // Standing on another world, only its own sky companions show until you climb away.
+    const showOrbitalSpace = (landedPlanet !== 'earth' && (y > 1500 || scale > 4)) || spaceFactor > 0.14 || y > 1200 || scale > 4;
     const showGalaxies = scaleState.showGalaxies;
     const showMultiverse = scaleState.showUniverses;
 
@@ -2394,6 +2395,25 @@ function addPlanetTerrainEdgeSkirts(geo: THREE.BufferGeometry, halfSize: number,
   geo.computeBoundingSphere();
 }
 
+/** Worlds whose air hides the stars by day. */
+const THICK_AIR: ReadonlySet<string> = new Set(['mars', 'venus', 'titan', 'kepler', 'jupiter', 'saturn', 'uranus', 'neptune', 'sun', 'procedural']);
+
+/** What really hangs in each sky: kind, radius and position relative to the visitor. */
+const SKY_COMPANIONS: Partial<Record<FixedPlanetId, ReadonlyArray<readonly [string, number, number, number, number]>>> = {
+  moon: [['earth', 95, 420, 640, -1900]],
+  mars: [['phobos', 13, 640, 1050, -1700], ['deimos', 5, -700, 1200, -1500]],
+  phobos: [['mars', 720, 300, 520, -2000]],
+  deimos: [['mars', 300, 420, 800, -1900]],
+  io: [['jupiter', 400, -500, 760, -1900]],
+  europa: [['jupiter', 260, -560, 820, -1850]],
+  ganymede: [['jupiter', 180, -500, 860, -1850]],
+  callisto: [['jupiter', 110, -420, 900, -1850]],
+  titan: [['saturn', 190, -700, 900, -1750]],
+  enceladus: [['saturn', 420, -500, 760, -1900]],
+  triton: [['neptune', 200, 460, 840, -1850]],
+  charon: [['pluto', 160, -380, 860, -1850]],
+};
+
 export function createPlanetarySurface(
   planetId: FixedPlanetId,
   textures: ProceduralTextureBundle
@@ -2421,13 +2441,13 @@ export function createPlanetarySurface(
     mars: {
       name: 'Mars · Jezero Outpost',
       seed: 401,
-      groundColor: '#b55233',
-      secondaryColor: '#7d3924',
+      groundColor: '#c98a66',
+      secondaryColor: '#94604a',
       accentColor: '#d97757',
-      skyZenith: '#421e14',
-      skyHorizon: '#d98a5b',
-      fogColor: '#c47b52',
-      sunColor: '#ffdcb8',
+      skyZenith: '#8a6a55',
+      skyHorizon: '#d9b692',
+      fogColor: '#cba585',
+      sunColor: '#fff0dc',
       tex: textures.planetRegolith,
       ridgeScale: 58,
     },
@@ -2748,29 +2768,29 @@ export function createPlanetarySurface(
 
   const createdTextures: THREE.Texture[] = [];
   if (solarSurfaceTexture) createdTextures.push(solarSurfaceTexture);
-  let skySaturn: THREE.Group | null = null;
-  if (planetId === 'titan') {
-    const saturnTex = createPlanetTexture('titan');
-    const ringTex = createPlanetaryRingTexture('#f6d899', 909);
-    createdTextures.push(saturnTex, ringTex);
-    skySaturn = new THREE.Group();
-    const sBall = new THREE.Mesh(new THREE.SphereGeometry(420, 30, 22), new THREE.MeshBasicMaterial({ map: saturnTex }));
-    const sRingGeo = new THREE.RingGeometry(560, 980, 56);
-    const pA = sRingGeo.attributes.position as THREE.BufferAttribute;
-    const uA = sRingGeo.attributes.uv as THREE.BufferAttribute;
-    for (let k = 0; k < pA.count; k++) {
-      const u = THREE.MathUtils.clamp((Math.hypot(pA.getX(k), pA.getY(k)) - 560) / 420, 0, 1);
-      uA.setXY(k, u, 0.5);
+  // Neighbours hang in the sky at a fixed bearing, however far you walk.
+  const skyBodies = new THREE.Group();
+  for (const [kind, radius, x, y, z] of SKY_COMPANIONS[planetId] ?? []) {
+    const tex = createPlanetTexture(kind);
+    createdTextures.push(tex);
+    const body = new THREE.Mesh(new THREE.SphereGeometry(radius, 40, 28), new THREE.MeshStandardMaterial({ map: tex, roughness: 1, fog: false }));
+    body.position.set(x, y, z);
+    body.rotation.set(0.3, 2.1, 0.2);
+    if (kind === 'phobos' || kind === 'deimos') body.scale.set(1.25, 0.85, 1);
+    skyBodies.add(body);
+    if (kind === 'saturn') {
+      const ringTex = createPlanetaryRingTexture('#f6d899', 909);
+      createdTextures.push(ringTex);
+      const inner = radius * 1.33, outer = radius * 2.33, ringGeo = new THREE.RingGeometry(inner, outer, 96);
+      const at = ringGeo.attributes.position, uv = ringGeo.attributes.uv;
+      for (let k = 0; k < at.count; k++) uv.setXY(k, THREE.MathUtils.clamp((Math.hypot(at.getX(k), at.getY(k)) - inner) / (outer - inner), 0, 1), 0.5);
+      const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ map: ringTex, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false, fog: false }));
+      ring.position.copy(body.position);
+      ring.rotation.set(Math.PI / 2 - 0.35, 0.18, 0);
+      skyBodies.add(ring);
     }
-    const sRing = new THREE.Mesh(
-      sRingGeo,
-      new THREE.MeshBasicMaterial({ map: ringTex, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false })
-    );
-    sRing.rotation.x = Math.PI / 2 - 0.35;
-    skySaturn.add(sBall, sRing);
-    skySaturn.position.set(-900, 950, -1800);
-    group.add(skySaturn);
   }
+  group.add(skyBodies);
 
   applyCosmicSurfaceNormals(group);
 
@@ -2791,9 +2811,8 @@ export function createPlanetarySurface(
       radar.rotation.y = elapsed * 0.45;
       if (playerPos) {
         syncChunks(playerPos.x, playerPos.z);
-        if (skySaturn) {
-          skySaturn.position.set(playerPos.x - 900, 950, playerPos.z - 1800);
-        }
+        skyBodies.position.set(playerPos.x, 0, playerPos.z);
+        skyBodies.visible = playerPos.y < 1500;
       }
     },
     dispose: () => {

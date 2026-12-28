@@ -895,18 +895,28 @@ export function createOrganicTreeGeometries(): {
 
   // 8. Desert Saguaro Cactus (ribbed 16-segment columns with rounded dome caps & curved elbows) + Curved Agave Rosette
   const cactusParts: THREE.BufferGeometry[] = [];
-  const mainStem = new THREE.CylinderGeometry(0.34, 0.40, 4.6, 16, 4);
+  // Pleated flesh: every other column of vertices is pulled in to make ribs.
+  const pleat = (g: THREE.BufferGeometry, columns: number, rows: number, depth: number, axis: (row: number) => THREE.Vector3) => {
+    const p = g.attributes.position, at = new THREE.Vector3();
+    for (let i = 0; i < p.count; i++) {
+      if ((i % (columns + 1)) % 2 === 0) continue;
+      at.fromBufferAttribute(p, i).lerp(axis(Math.floor(i / (columns + 1)) / rows), depth).toArray(p.array, i * 3);
+    }
+    return g;
+  };
+  const mainStem = pleat(new THREE.CylinderGeometry(0.34, 0.40, 4.6, 28, 4, true), 28, 4, 0.17, (t) => new THREE.Vector3(0, 2.3 - t * 4.6, 0));
   mainStem.translate(0, 2.3, 0);
   const mainCap = new THREE.SphereGeometry(0.34, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.55);
   mainCap.translate(0, 4.58, 0);
 
+  const pleatTube = (curve: THREE.CatmullRomCurve3, r: number) => pleat(new THREE.TubeGeometry(curve, 10, r, 20, false), 20, 10, 0.17, (t) => curve.getPointAt(Math.min(1, t)));
   const arm1Curve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0.22, 2.25, 0),
     new THREE.Vector3(0.95, 2.32, 0),
     new THREE.Vector3(1.15, 2.85, 0),
     new THREE.Vector3(1.15, 3.95, 0),
   ]);
-  const arm1 = new THREE.TubeGeometry(arm1Curve, 10, 0.24, 12, false);
+  const arm1 = pleatTube(arm1Curve, 0.24);
   const arm1Cap = new THREE.SphereGeometry(0.24, 12, 8);
   arm1Cap.translate(1.15, 3.95, 0);
 
@@ -916,7 +926,7 @@ export function createOrganicTreeGeometries(): {
     new THREE.Vector3(-1.04, 2.25, 0.15),
     new THREE.Vector3(-1.04, 3.22, 0.15),
   ]);
-  const arm2 = new THREE.TubeGeometry(arm2Curve, 10, 0.22, 12, false);
+  const arm2 = pleatTube(arm2Curve, 0.22);
   const arm2Cap = new THREE.SphereGeometry(0.22, 12, 8);
   arm2Cap.translate(-1.04, 3.22, 0.15);
   cactusParts.push(mainStem, mainCap, arm1, arm1Cap, arm2, arm2Cap);

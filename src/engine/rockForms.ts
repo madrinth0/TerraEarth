@@ -88,9 +88,22 @@ export function buildLandform({ radius, rings, sectors, height, cover, focus = 1
 }
 
 export function landformMaterial(textures: ProceduralTextureBundle, roughness = 0.94): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({
+  const rock = new THREE.MeshStandardMaterial({
     map: textures.mountainRock, normalMap: textures.mountainRockNormal, normalScale: new THREE.Vector2(0.55, 0.55), vertexColors: true, roughness, metalness: 0,
   });
+  // One texture at three unrelated scales, so its repeat never lines up into a grid.
+  rock.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
+      vec3 fineRock = texture2D( map, vMapUv ).rgb;
+      vec3 midRock = texture2D( map, mat2( 0.24, 0.13, -0.13, 0.24 ) * vMapUv + 0.31 ).rgb;
+      vec3 broadRock = texture2D( map, mat2( 0.05, -0.03, 0.03, 0.05 ) * vMapUv + 0.67 ).rgb;
+      vec3 stone = mix( midRock, fineRock, 0.34 ) * ( 0.62 + broadRock * 0.9 );
+      // Snow is painted brighter than any rock and hides the stone beneath it.
+      float snow = smoothstep( 0.95, 1.35, min( vColor.r, min( vColor.g, vColor.b ) ) );
+      diffuseColor.rgb *= mix( stone, vec3( 0.5 ) + midRock * 0.12, snow );`);
+  };
+  rock.customProgramCacheKey = () => 'landform-rock';
+  return rock;
 }
 
 export function landformMesh(geometry: THREE.BufferGeometry, material: THREE.Material): THREE.Mesh {

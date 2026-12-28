@@ -2096,9 +2096,9 @@ export function* buildHeroCityInStages(
     cityObstacles.push(...themeParkInstance.obstacles);
     // The resort sits inside Anaheim: hotels and shops on the boulevards, houses beyond.
     const resortLawns: ParkZoneRect[] = [
-      { x: -166, z: 0, w: 44, d: 300 },
-      { x: 166, z: 0, w: 44, d: 300 },
-      { x: 0, z: -166, w: 280, d: 44 },
+      { x: -166, z: 0, w: 64, d: 376 },
+      { x: 166, z: 0, w: 64, d: 376 },
+      { x: 0, z: -166, w: 260, d: 50 },
     ];
     finalRoads = yield* populateExpandedUrbanDistrict(group, uniforms, textures, {
       seed: 907,
@@ -2121,13 +2121,16 @@ export function* buildHeroCityInStages(
     activeParks = [{ x: 0, z: 0, w: 260, d: 270 }];
   } else if (destinationId === 'new-york') {
     const empire = createEmpireStateBuilding(uniforms, textures);
+    yield;
     const owtc = createOneWTC(uniforms, textures);
     // Give the hero skyline's large exposed surfaces actual deterministic relief,
     // rather than leaving every tower as a perfectly clean extrusion.
     // Positioned cleanly inside the West Midtown block (-262, 165) — 90m clear of Central Park West (x=-172)!
     owtc.position.set(-262, 0, 165);
+    yield;
     const chrysler = createChryslerBuilding(uniforms, textures);
     chrysler.position.set(150, 0, -130);
+    yield;
     const liberty = createStatueOfLiberty(textures);
     liberty.position.set(-345, -2, 415);
     liberty.rotation.y = 0.65;
@@ -2248,12 +2251,16 @@ export function* buildHeroCityInStages(
   } else if (destinationId === 'london') {
     const shard = createTheShard(uniforms, textures);
     shard.position.set(115, 0, -68);
+    yield;
     const gherkin = createGherkin(uniforms, textures);
     gherkin.position.set(20, 0, -210);
+    yield;
     const bigBen = createBigBen(uniforms, textures);
     bigBen.position.set(-265, 0, -135);
+    yield;
     const towerBridge = createTowerBridge(textures);
     towerBridge.position.set(-10, 0, 38);
+    yield;
     const eye = createLondonEye(textures);
     eye.group.position.set(-225, 0, 92);
     eye.group.rotation.y = 0.35;
@@ -2343,7 +2350,9 @@ export function* buildHeroCityInStages(
       createLandmarkDoorPortal('cafe', 'Nile Oasis Tea House', 325, getGizaDesertHeightAt(325, 145), 145, 3036, 0)
     );
   } else if (destinationId === 'tokyo') {
+    yield;
     const tokyoTower = createLatticeTower('tokyo', textures);
+    yield;
     const skytree = createLatticeTower('skytree', textures);
     skytree.position.set(-250, 0, -320);
 
@@ -2407,12 +2416,14 @@ export function* buildHeroCityInStages(
     );
   } else if (destinationId === 'paris') {
     const eiffel = createLatticeTower('eiffel', textures);
+    yield;
     const arc = createArcDeTriomphe(textures);
     arc.position.set(-215, 0, -275);
     arc.rotation.y = 0.4;
     // The Louvre entrance is a transparent square glass pyramid, not a solid cone.
     // Its 21m footprint and 21m apex preserve the real human-scale relationship
     // with the surrounding palace courtyard.
+    yield;
     const louvre = new THREE.Group();
     const louvreGlass = new THREE.MeshPhysicalMaterial({
       color: '#bfe0ff', roughness: 0.08, metalness: 0.12,
