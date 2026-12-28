@@ -158,7 +158,8 @@ void main() {
   vec3 H = normalize( uSunDir + V );
   float gloss = mix( 90.0, 700.0, fine );
   col += uSunColor * pow( max( dot( N, H ), 0.0 ), gloss ) * ( gloss + 8.0 ) * 0.0125 * day * step( 0.0, uSunDir.y );
-  float foam = smoothstep( 0.72, 0.94, texture2D( tfNoise, xz * 0.05 + uTime * 0.01 ).a ) * smoothstep( 1.1, 2.1, uWaveScale ) * mid;
+  // Two scales at different angles, so the specks never line up into a grid.
+  float foam = smoothstep( 0.36, 0.62, texture2D( tfNoise, xz * 0.05 + uTime * 0.01 ).a * texture2D( tfNoise, mat2( 0.8, 0.6, -0.6, 0.8 ) * xz * 0.0137 - uTime * 0.004 ).a ) * smoothstep( 1.1, 2.1, uWaveScale ) * mid;
   col = mix( col, vec3( 0.65, 0.70, 0.72 ) * ( 0.06 + 0.94 * day ), foam * 0.7 );
 
   gl_FragColor = vec4( tfApplyFog( col, vWorldPos ), mix( 0.90, 1.0, smoothstep( 15.0, 90.0, dist ) ) );

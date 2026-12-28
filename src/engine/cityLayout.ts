@@ -19,7 +19,7 @@ export interface CityPlanInput {
   palette: string[];
   roads: RoadLaneSpec[];
   parkZones: ParkZoneRect[];
-  clearCenters: ReadonlyArray<{ x: number; z: number; r: number }>;
+  clearCenters: ReadonlyArray<{ x: number; z: number; r: number; plaza?: boolean }>;
   clearCorridors?: ReadonlyArray<{ xMin: number; xMax: number; zMin: number; zMax: number }>;
   farmPos?: { x: number; z: number };
   riverChannel?: { axis: 'x' | 'z'; center: number; halfWidth: number };
@@ -122,6 +122,7 @@ export function planCity(input: CityPlanInput): CityPlan {
   }
   const venueHoles = input.clearCenters.map((c) => ({ x0: c.x - c.r * 0.86, x1: c.x + c.r * 0.86, z0: c.z - c.r * 0.86, z1: c.z + c.r * 0.86 }));
   const hits = (r: Rect, list: ReadonlyArray<Rect>) => list.some((h) => h.x0 < r.x1 && h.x1 > r.x0 && h.z0 < r.z1 && h.z1 > r.z0);
+  const onStreet = (r: Rect) => plan.strips.some((s) => (s.axis === 'x' ? r.z0 < s.center + s.half && r.z1 > s.center - s.half && r.x0 < s.max && r.x1 > s.min : r.x0 < s.center + s.half && r.x1 > s.center - s.half && r.z0 < s.max && r.z1 > s.min));
   const lotBlocked = (r: Rect) =>
     hits(r, holes) ||
     input.clearCenters.some((c) => Math.hypot(Math.max(r.x0 - c.x, 0, c.x - r.x1), Math.max(r.z0 - c.z, 0, c.z - r.z1)) < c.r * 0.9);
@@ -325,6 +326,28 @@ export function planCity(input: CityPlanInput): CityPlan {
           }
         }
       }
+    }
+  }
+  // 5. A line of trees round the open ground of each shop.
+  for (const c of input.clearCenters) {
+    if (!c.plaza || c.r < 34) continue;
+    const half = c.r * 0.8, count = Math.floor((half * 2) / 11);
+    for (let side = 0; side < 4; side++) for (let i = 0; i < count; i++) {
+      const along = -half + ((i + 0.5) / count) * half * 2, x = c.x + (side < 2 ? along : side === 2 ? half : -half), z = c.z + (side > 1 ? along : side === 0 ? half : -half);
+      const spot = { x0: x - 2.5, x1: x + 2.5, z0: z - 2.5, z1: z + 2.5 };
+      if (rand() < 0.12 || hits(spot, holes) || onStreet(spot) || input.clearCenters.some((o) => o !== c && Math.abs(o.x - x) < o.r * 0.75 && Math.abs(o.z - z) < o.r * 0.75)) continue;
+      plan.trees.push({ x, z, yaw: rand() * 6.28, scale: 0.7 + rand() * 0.3 });
+    }
+  }
+
+  // 6. Trees and copses thin out across the open land around the last blocks.
+  for (let i = 0; i < 1100; i++) {
+    const angle = rand() * Math.PI * 2, distance = radius * (0.68 + rand() * 0.34), copse = rand() < 0.5 ? 5 : 1;
+    for (let k = 0; k < copse; k++) {
+      const x = Math.cos(angle) * distance + (rand() - 0.5) * 26 * (copse - 1) * 0.3, z = Math.sin(angle) * distance + (rand() - 0.5) * 26 * (copse - 1) * 0.3;
+      const spot = { x0: x - 4, x1: x + 4, z0: z - 4, z1: z + 4 };
+      if (hits(spot, slabHoles) || onStreet(spot) || plan.buildings.some((b) => Math.abs(b.x - x) < (b.width + b.depth) / 2 + 3 && Math.abs(b.z - z) < (b.width + b.depth) / 2 + 3)) continue;
+      plan.trees.push({ x, z, yaw: rand() * 6.28, scale: 0.8 + rand() * 0.75 });
     }
   }
   return plan;

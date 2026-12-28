@@ -714,6 +714,7 @@ function highwayLandAt(worldX: number, worldZ: number): boolean {
 }
 
 // Continuous per-vertex biome surface color with smooth 5-tap spatial alpha-blended splat transitions across biome boundaries (ZERO overlapping coplanar biome meshes!)
+const _ruralCol = new THREE.Color('#86905a');
 const _tmpColA = new THREE.Color();
 const _tmpColB = new THREE.Color();
 const _splatTapCol = new THREE.Color();
@@ -762,7 +763,10 @@ const evalBiomeBaseColor = (b: InfiniteBiomeKind, gx: number, gz: number, y: num
     else target.set('#3d6b30');
     target.offsetHSL(0, 0, rowStripe);
   } else if (b === 'megacity') {
+    // Paving belongs to the built-up core; beyond it the same district is verges and fields.
+    const rural = THREE.MathUtils.smoothstep(findNearestWorldDestination(gx, gz).distance + (micro - 0.5) * 320, 820, 1260);
     target.set('#8d8c86').lerp(_tmpColA.set('#a3a097'), micro * 0.45);
+    if (rural > 0) target.lerp(_tmpColA.set('#5d7c48').lerp(_ruralCol, micro), rural);
   } else if (b === 'suburbs') {
     target.set('#4b7b3e').lerp(_tmpColA.set('#648c4a'), micro * 0.55);
   } else if (b === 'forest') {
@@ -1815,7 +1819,7 @@ export function createInfiniteWorld(
 
     const mat = biome === 'ocean'
       ? sharedMats.oceanFloor
-      : biome === 'canyon' || biome === 'badlands-mesa'
+      : biome === 'canyon'
         ? sharedMats.canyonTerrain
         : sharedMats.seamlessTerrain;
     const mesh = new THREE.Mesh(geo, mat);

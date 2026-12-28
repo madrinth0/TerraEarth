@@ -10,16 +10,17 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 type Finish = 'matte' | 'fabric' | 'polished' | 'metal' | 'glass' | 'glow' | 'sign';
 const FINISHES: readonly Finish[] = ['matte', 'fabric', 'polished', 'metal', 'glass', 'glow', 'sign'];
 
-const SIGNS = ['AURORA', 'NORTH & CO', 'BLOOM', 'PIXEL', 'SOLE STUDIO', 'KINFOLK BOOKS', 'LUMEN', 'TIDE', 'MAISON 9', 'VOLT', 'GREENHOUSE', 'ORBIT', 'RECEPTION', 'CHECK-IN', 'FRESH PRODUCE', 'CASHIER'];
+const SIGNS = ['AURORA', 'NORTH & CO', 'BLOOM', 'PIXEL', 'SOLE STUDIO', 'KINFOLK BOOKS', 'LUMEN', 'TIDE', 'MAISON 9', 'VOLT', 'GREENHOUSE', 'ORBIT', 'RECEPTION', 'CHECK-IN', 'FRESH PRODUCE', 'CASHIER',
+  'PHARMACY', 'PRESCRIPTIONS', 'BESTSELLERS', 'FITTING ROOMS', 'PAINT & TOOLS', 'TIMBER YARD', 'LIVING ROOM', 'BEDROOM', 'KITCHEN', 'DINING', 'HOME OFFICE', 'RESTAURANT', 'HOT DRINKS', 'POPCORN', 'FRESH MARKET', 'NEW IN'];
 const SIGN_INKS = ['#f8fafc', '#fde68a', '#fecdd3', '#a5f3fc', '#fed7aa', '#d9f99d', '#e9d5ff', '#bae6fd'];
 
 function signAtlas(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 1024;
-  canvas.height = 1024;
+  canvas.height = 2048;
   const ctx = canvas.getContext('2d')!;
   ctx.fillStyle = '#10151c';
-  ctx.fillRect(0, 0, 1024, 1024);
+  ctx.fillRect(0, 0, 1024, 2048);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   SIGNS.forEach((name, i) => {
@@ -81,7 +82,7 @@ export class Furnisher {
 
   sign(name: string, w: number, h: number, x: number, y: number, z: number): this {
     const i = Math.max(0, SIGNS.indexOf(name)), g = new THREE.PlaneGeometry(w, h).toNonIndexed(), uv = g.attributes.uv;
-    for (let k = 0; k < uv.count; k++) uv.setXY(k, (i % 2 + uv.getX(k)) / 2, 1 - (Math.floor(i / 2) + 1 - uv.getY(k)) / 8);
+    for (let k = 0; k < uv.count; k++) uv.setXY(k, (i % 2 + uv.getX(k)) / 2, 1 - (Math.floor(i / 2) + 1 - uv.getY(k)) / 16);
     return this.add(g.translate(x, y, z), '#ffffff', 'sign');
   }
 
@@ -272,6 +273,59 @@ export class Furnisher {
     return this.add(g.translate(0, height / 2 + 0.25, 0), color, 'fabric').add(back.translate(0, height / 2 + 0.25, -0.01), color, 'fabric').rod(0.014, 0.014, 0.01, 0, height + 0.27, 0, '#aeb8c0', 'metal', 6).box(width, 0.03, 0.03, 0, height + 0.27, 0, '#aeb8c0', 'metal');
   }
 
+  /** Double-sided shelving along Z, stocked by hand-sized packets. `size` scales the goods. */
+  aisle(run: number, packs: readonly string[], seed: number, header: string, levels = 4, size = 1): this {
+    const top = levels * 0.45 + 0.1;
+    this.box(0.06, top, run, 0, top / 2, 0, '#cfd5da').box(1.1, 0.16, run, 0, 0.08, 0, '#7d868e').box(1, 0.34, 0.06, 0, top + 0.3, run / 2 + 0.05, header);
+    for (const s of [-1, 1]) for (let row = 0; row < levels; row++) {
+      const y = 0.2 + row * 0.45;
+      this.box(0.46, 0.03, run, s * 0.27, y, 0, '#dfe4e8', 'metal').box(0.012, 0.05, run, s * 0.505, y, 0, '#f2c84b');
+      for (let z = -run / 2 + 0.12, k = row * 11 + seed * 5 + (s > 0 ? 3 : 0); z < run / 2 - 0.15; k++) {
+        // Facings repeat: a product fills several slots before the next begins.
+        const kind = Math.floor(k / 4), h = (0.17 + ((kind * 7) % 5) * 0.045) * Math.min(size, 1), d = (0.13 + ((kind * 3) % 4) * 0.035) * size, ink = packs[(kind + seed) % packs.length];
+        if ((k * 13) % 17) {
+          if (kind % 3 === 0) this.rod(d * 0.42, d * 0.42, h, s * 0.36, y + h / 2 + 0.015, z + d / 2, ink, 'polished', 7);
+          else this.box(0.24, h, d * 0.9, s * 0.36, y + h / 2 + 0.015, z + d / 2, ink).box(0.005, h * 0.4, d * 0.6, s * 0.482, y + h * 0.55, z + d / 2, '#fffaf0');
+        }
+        z += d;
+      }
+    }
+    return this;
+  }
+
+  /** Glass-door drinks fridge, 1.7 m wide. */
+  fridge(packs: readonly string[], seed: number): this {
+    this.box(1.66, 2.3, 0.7, 0, 1.15, -0.1, '#e9eef1').box(1.5, 1.95, 0.02, 0, 1.2, 0.26, '#dff3ff', 'glow').box(1.6, 2.1, 0.03, 0, 1.18, 0.42, '#cfe6ee', 'glass').box(0.04, 1.3, 0.05, 0.7, 1.2, 0.46, '#8a959d', 'metal');
+    for (let r = 0; r < 4; r++) for (let k = 0; k < 7; k++) this.rod(0.07, 0.07, 0.28, -0.62 + k * 0.2, 0.46 + r * 0.45, 0.33, packs[(seed + r) % packs.length], 'polished', 7);
+    return this;
+  }
+
+  /** Tilted crates heaped with fruit and vegetables. */
+  produce(seed: number): this {
+    const fruit = ['#d13b2e', '#e98b25', '#7fb23c', '#f0cf3c', '#7a3f8e', '#4d8a3a'];
+    this.box(2.6, 0.7, 1.5, 0, 0.35, 0, '#8a6a48');
+    for (let c = 0; c < 3; c++) {
+      this.add(new THREE.BoxGeometry(0.8, 0.14, 1.3).rotateX(0.22).translate((c - 1) * 0.85, 0.82, 0), '#b58d5e');
+      for (let n = 0; n < 35; n++) {
+        const z = Math.floor(n / 5) * 0.17 - 0.52;
+        this.add(new THREE.SphereGeometry(0.085, 7, 5).translate((c - 1) * 0.85 - 0.3 + (n % 5) * 0.15 + (Math.floor(n / 5) % 2) * 0.05, 0.95 - z * 0.22, z), fruit[(c + seed) % 6], 'polished');
+      }
+    }
+    return this;
+  }
+
+  /** Checkout with belt, screen and a lane light. */
+  till(color: string, packs: readonly string[], seed: number): this {
+    this.soft(0.8, 0.86, 3, 0, 0.43, 0, color, 'polished', 0.05).box(0.56, 0.03, 2, 0, 0.88, 0.45, '#23272c').box(0.8, 0.05, 0.9, 0, 0.89, -1, '#dfe4e8', 'metal').box(0.34, 0.26, 0.04, 0.28, 1.25, -0.75, '#171b20', 'polished').box(0.03, 0.3, 0.03, 0.28, 1, -0.75, '#171b20').rod(0.02, 0.02, 2.1, -0.36, 1.05, -1.4, '#aeb8c0', 'metal', 6).box(0.34, 0.34, 0.12, -0.36, 2.2, -1.4, seed % 2 ? '#48c774' : '#fff4d8', 'glow');
+    for (let k = 0; k < 5; k++) this.box(0.16, 0.12 + (k % 3) * 0.07, 0.14, -0.1 + (k % 2) * 0.2, 0.95 + (k % 3) * 0.035, 1.2 - k * 0.32, packs[(seed * 3 + k) % packs.length]);
+    return this;
+  }
+
+  mannequin(cloth: string, x: number, z: number): this {
+    this.turned([[0.01, 0.1], [0.05, 0.12], [0.085, 0.45], [0.1, 0.78], [0.17, 0.95]], x, 0, z, '#efe7da', 'polished', 14);
+    return this.turned([[0.23, 0.72], [0.165, 1.0], [0.14, 1.12], [0.19, 1.34], [0.175, 1.45], [0.06, 1.52], [0.045, 1.58]], x, 0, z, cloth, 'fabric', 16).add(new THREE.SphereGeometry(0.1, 12, 9).scale(0.85, 1.15, 1).translate(x, 1.68, z), '#efe7da', 'polished').rod(0.2, 0.22, 0.09, x, 0.09, z, '#c9c2b6', 'polished', 18);
+  }
+
   /** Lit shop unit, opening toward +Z. */
   shopfront(w: number, h: number, name: string, hue: string, seed: number): this {
     const depth = 1.7, goods = ['#d9d2c5', hue, '#2f3a48', '#c7743f', '#8fa58a', '#e8c8c0'];
@@ -286,8 +340,7 @@ export class Furnisher {
     }
     for (const x of [-w * 0.3, w * 0.3]) {
       const cloth = goods[(seed + (x > 0 ? 3 : 1)) % goods.length];
-      this.turned([[0.01, 0.1], [0.05, 0.12], [0.085, 0.45], [0.1, 0.78], [0.17, 0.95]], x, 0, -0.5, '#efe7da', 'polished', 14);
-      this.turned([[0.23, 0.72], [0.165, 1.0], [0.14, 1.12], [0.19, 1.34], [0.175, 1.45], [0.06, 1.52], [0.045, 1.58]], x, 0, -0.5, cloth, 'fabric', 16).add(new THREE.SphereGeometry(0.1, 12, 9).scale(0.85, 1.15, 1).translate(x, 1.68, -0.5), '#efe7da', 'polished').rod(0.2, 0.22, 0.09, x, 0.09, -0.5, '#c9c2b6', 'polished', 18);
+      this.mannequin(cloth, x, -0.5);
     }
     for (const s of [-1, 1]) {
       const pane = w / 2 - 0.95;
@@ -499,42 +552,19 @@ export function furnishVenue(f: Furnisher, venue: PublicVenue, hall: Hall, seed:
     const aisles = Math.floor((spanX - 6) / 3.3), run = D - 15;
     for (let a = 0; a < aisles; a++) {
       f.at(cx + (a - (aisles - 1) / 2) * 3.3, 0, back + 4.5 + run / 2);
-      f.box(0.06, 1.9, run, 0, 0.95, 0, '#cfd5da').box(1.1, 0.16, run, 0, 0.08, 0, '#7d868e').box(1, 0.34, 0.06, 0, 2.2, run / 2 + 0.05, ['#b93228', '#2d6a4d', '#2c5b8c', '#c27a1e'][a % 4]);
-      for (const s of [-1, 1]) for (let row = 0; row < 4; row++) {
-        const y = 0.2 + row * 0.45;
-        f.box(0.46, 0.03, run, s * 0.27, y, 0, '#dfe4e8', 'metal').box(0.012, 0.05, run, s * 0.505, y, 0, '#f2c84b');
-        for (let z = -run / 2 + 0.12, k = row * 11 + a * 5 + (s > 0 ? 3 : 0); z < run / 2 - 0.15; k++) {
-          // Facings repeat: a product fills several slots before the next begins.
-          const kind = Math.floor(k / 4), h = 0.17 + ((kind * 7) % 5) * 0.045, d = 0.13 + ((kind * 3) % 4) * 0.035;
-          if ((k * 13) % 17) {
-            if (kind % 3 === 0) f.rod(d * 0.42, d * 0.42, h, s * 0.36, y + h / 2 + 0.015, z + d / 2, packs[(kind + a) % 8], 'polished', 7);
-            else f.box(0.24, h, d * 0.9, s * 0.36, y + h / 2 + 0.015, z + d / 2, packs[(kind + a) % 8]).box(0.005, h * 0.4, d * 0.6, s * 0.482, y + h * 0.55, z + d / 2, '#fffaf0');
-          }
-          z += d;
-        }
-      }
+      f.aisle(run, packs, a, ['#b93228', '#2d6a4d', '#2c5b8c', '#c27a1e'][a % 4]);
     }
     // Fridges along the back, produce stands by the door, then the tills.
     for (let i = 0; i < Math.floor((spanX - 2) / 1.7); i++) {
-      f.at(cx - side + 1.9 + i * 1.7, 0, back + 0.75).box(1.66, 2.3, 0.7, 0, 1.15, -0.1, '#e9eef1').box(1.5, 1.95, 0.02, 0, 1.2, 0.26, '#dff3ff', 'glow').box(1.6, 2.1, 0.03, 0, 1.18, 0.42, '#cfe6ee', 'glass').box(0.04, 1.3, 0.05, 0.7, 1.2, 0.46, '#8a959d', 'metal');
-      for (let r = 0; r < 4; r++) for (let k = 0; k < 7; k++) f.rod(0.07, 0.07, 0.28, -0.62 + k * 0.2, 0.46 + r * 0.45, 0.33, packs[(i + r) % 8], 'polished', 7);
+      f.at(cx - side + 1.9 + i * 1.7, 0, back + 0.75).fridge(packs, i);
     }
-    const fruit = ['#d13b2e', '#e98b25', '#7fb23c', '#f0cf3c', '#7a3f8e', '#4d8a3a'];
     for (const s of [-1, 1]) for (let i = 0; i < 2; i++) {
-      f.at(cx + s * (side - 3.4), 0, D / 2 - 9.4 + i * 3.4).box(2.6, 0.7, 1.5, 0, 0.35, 0, '#8a6a48');
-      for (let c = 0; c < 3; c++) {
-        f.add(new THREE.BoxGeometry(0.8, 0.14, 1.3).rotateX(0.22).translate((c - 1) * 0.85, 0.82, 0), '#b58d5e');
-        for (let n = 0; n < 35; n++) {
-          const gz = Math.floor(n / 5) * 0.17 - 0.52;
-          f.add(new THREE.SphereGeometry(0.085, 7, 5).translate((c - 1) * 0.85 - 0.3 + (n % 5) * 0.15 + (Math.floor(n / 5) % 2) * 0.05, 0.95 - gz * 0.22, gz), fruit[(c + i * 3 + (s > 0 ? 2 : 0)) % 6], 'polished');
-        }
-      }
+      f.at(cx + s * (side - 3.4), 0, D / 2 - 9.4 + i * 3.4).produce(i * 3 + (s > 0 ? 2 : 0));
     }
     f.at(cx, 0, back + 0.36).sign('FRESH PRODUCE', 3.4, 0.85, 0, 3.4, 0);
     for (let i = 0; i < 4; i++) {
       const x = cx + (i - 1.5) * 3.1;
-      f.at(x, 0, D / 2 - 7.6).soft(0.8, 0.86, 3, 0, 0.43, 0, '#b93228', 'polished', 0.05).box(0.56, 0.03, 2, 0, 0.88, 0.45, '#23272c').box(0.8, 0.05, 0.9, 0, 0.89, -1, '#dfe4e8', 'metal').box(0.34, 0.26, 0.04, 0.28, 1.25, -0.75, '#171b20', 'polished').box(0.03, 0.3, 0.03, 0.28, 1, -0.75, '#171b20').rod(0.02, 0.02, 2.1, -0.36, 1.05, -1.4, '#aeb8c0', 'metal', 6).box(0.34, 0.34, 0.12, -0.36, 2.2, -1.4, i % 2 ? '#48c774' : '#fff4d8', 'glow');
-      for (let k = 0; k < 5; k++) f.box(0.16, 0.12 + (k % 3) * 0.07, 0.14, -0.1 + (k % 2) * 0.2, 0.95 + (k % 3) * 0.035, 1.2 - k * 0.32, packs[(i * 3 + k) % 8]);
+      f.at(x, 0, D / 2 - 7.6).till('#b93228', packs, i);
       if (i !== 2) person(x + 0.85, 0, D / 2 - 8.4, -Math.PI / 2, 'serve', false, '#b93228');
       if (i % 2) person(x - 0.75, 0, D / 2 - 7.2, Math.PI / 2, 'talk');
     }

@@ -5,7 +5,7 @@ import { createLandmarkDoorPortal } from './architecture';
 import type { StreetPortal } from './interiors';
 import type { ObstacleRect, ParkingSpotSpec } from './livingCity';
 import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
-import type { UrbanShaderUniforms } from './urbanShader';
+import { applyWeatherSurfaceShader, type UrbanShaderUniforms } from './urbanShader';
 
 export type RealWorldVenueKind =
   | 'ikea'
@@ -113,7 +113,8 @@ export interface RealWorldPlaceOutput {
   portals: StreetPortal[];
   parkingSpots: ParkingSpotSpec[];
   obstacles: ObstacleRect[];
-  clearCenter: { x: number; z: number; r: number };
+  /** `plaza` marks open ground around a shop that the city may plant. */
+  clearCenter: { x: number; z: number; r: number; plaza?: boolean };
 }
 
 const signTextureCache = new Map<string, THREE.CanvasTexture>();
@@ -268,13 +269,20 @@ function makeObstacleBox(
   return { minX, maxX, minZ, maxZ };
 }
 
+/** Metres from the middle of a road to the back of its pavement. */
+const ROAD_FRONTAGE = 13;
+
 /**
- * Adds a painted asphalt surface parking lot in front of a venue (+Z local) and emits real ParkingSpotSpec bays!
+ * Car park between a venue's frontage and its road, laid out in real metres. Where the road is too
+ * close for the forecourt, the whole venue moves back from it, so call this before anything reads
+ * the placement (doors, collision).
  */
 function addSurfaceParkingLot(
   parent: THREE.Group,
   placement: RealWorldVenuePlacement,
   textures: ProceduralTextureBundle,
+  uniforms: UrbanShaderUniforms,
+  scale: number,
   opts: {
     lotWidth: number;
     lotDepth: number;
@@ -284,77 +292,89 @@ function addSurfaceParkingLot(
     parkingOut: ParkingSpotSpec[];
   }
 ): void {
-  const asphaltTex = textures.asphalt.clone();
-  asphaltTex.needsUpdate = true;
-  asphaltTex.repeat.set(Math.max(2, Math.round(opts.lotWidth / 12)), Math.max(2, Math.round(opts.lotDepth / 12)));
-  const lotMat = new THREE.MeshStandardMaterial({
-    map: asphaltTex,
-    color: '#343b46',
-    roughness: 0.88,
-    metalness: 0.04,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-  });
-  const lineMat = new THREE.MeshStandardMaterial({
-    color: '#f8fafc',
-    roughness: 0.84,
-    polygonOffset: true,
-    polygonOffsetFactor: -5,
-    polygonOffsetUnits: -5,
-  });
-  const curbMat = new THREE.MeshStandardMaterial({
-    map: textures.concrete, normalMap: textures.concreteNormal, normalScale: new THREE.Vector2(0.22, 0.22),
-    color: '#cbd5e1',
-    roughness: 0.88,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-  });
-
-  // Layer 2: Parking lot asphalt pad top at y = 0.04m
-  const pad = new THREE.Mesh(new THREE.BoxGeometry(opts.lotWidth, 0.08, opts.lotDepth), lotMat);
-  pad.position.set(0, 0.0, opts.lotCenterZ);
-  pad.receiveShadow = true;
-  parent.add(pad);
-
-  // Layer 7: Side curbs top at y = 0.16m
-  for (const sx of [-opts.lotWidth * 0.5, opts.lotWidth * 0.5]) {
-    const curb = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.16, opts.lotDepth), curbMat);
-    curb.position.set(sx, 0.08, opts.lotCenterZ);
-    parent.add(curb);
+  const width = Math.min(opts.lotWidth * scale, 74);
+  // Everything built so far decides where the forecourt ends; signs at the lot's edge stand beside it.
+  let front = 0;
+  const box = new THREE.Box3();
+  parent.position.set(0, 0, 0);
+  parent.rotation.y = 0;
+  parent.updateMatrixWorld(true);
+  for (const child of parent.children) {
+    box.setFromObject(child);
+    if (Math.abs(box.min.x + box.max.x) * 0.5 * scale < width * 0.42) front = Math.max(front, box.max.z * scale);
   }
+  parent.rotation.y = placement.rotY;
 
-  // Layer 6: Painted parking stall lines top at y = 0.12m + live ParkingSpotSpec entries facing the building!
-  const stallSpacing = 3.6;
-  const maxStalls = Math.min(opts.stallCount, Math.floor((opts.lotWidth - 6) / stallSpacing));
-  const startX = -((maxStalls - 1) * stallSpacing) * 0.5;
-  const stallZ = opts.lotCenterZ - opts.lotDepth * 0.16;
-  const entryLocalZ = opts.lotCenterZ + opts.lotDepth * 0.5 + 3.0;
-  const [entryWx, entryWz] = toWorldXZ(placement.x, placement.z, placement.rotY, 0, entryLocalZ);
-
-  for (let i = 0; i <= maxStalls; i++) {
-    const lx = startX - stallSpacing * 0.5 + i * stallSpacing;
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.02, 5.2), lineMat);
-    stripe.position.set(lx, 0.11, stallZ);
-    parent.add(stripe);
+  const facing: [number, number] = [Math.sin(placement.rotY), Math.cos(placement.rotY)];
+  const toRoad = placement.roadAxis === 'x' ? (placement.roadCoord - placement.z) * facing[1] : (placement.roadCoord - placement.x) * facing[0];
+  const hasRoad = toRoad > 0 && toRoad < 120;
+  let depth = width > 50 ? 19 : 13.5;
+  if (hasRoad) {
+    const setback = THREE.MathUtils.clamp(front + 1 + depth + ROAD_FRONTAGE - toRoad, 0, 26);
+    placement.x -= facing[0] * setback;
+    placement.z -= facing[1] * setback;
+    depth = Math.min(depth, toRoad + setback - ROAD_FRONTAGE - front - 1);
   }
+  parent.position.set(placement.x, 0, placement.z);
+  if (depth < 11.5) return;
 
-  for (let i = 0; i < maxStalls; i++) {
-    const lx = startX + i * stallSpacing;
-    const [wx, wz] = toWorldXZ(placement.x, placement.z, placement.rotY, lx, stallZ);
-    // Parked car faces inward toward building (-Z local => rotY + Math.PI)
-    opts.parkingOut.push({
-      x: wx,
-      y: 0.09,
-      z: wz,
-      yaw: placement.rotY + Math.PI,
-      roadAxis: placement.roadAxis,
-      roadCoord: placement.roadCoord,
-      entryX: entryWx,
-      entryZ: entryWz,
-      venue: opts.venueName,
-    });
+  const near = front + 1, far = near + depth, middle = (near + far) / 2;
+  const slab = (w: number, h: number, d: number, x: number, y: number, z: number) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+  const finish = (parts: THREE.BufferGeometry[], material: THREE.Material) => {
+    const mesh = new THREE.Mesh(mergeGeometries(parts)!.scale(1 / scale, 1 / scale, 1 / scale), material);
+    parts.forEach((part) => part.dispose());
+    mesh.receiveShadow = true;
+    mesh.userData.nonDestructibleBuilding = true;
+    parent.add(mesh);
+  };
+  const surface = (color: string, roughness: number) =>
+    applyWeatherSurfaceShader(new THREE.MeshStandardMaterial({ map: textures.concrete, normalMap: textures.concreteNormal, color, roughness }), uniforms, { puddleBias: 0.3, terrain: false });
+
+  const tarmac = [slab(width, 0.08, depth, 0, 0.03, middle)];
+  if (hasRoad) tarmac.push(slab(7, 0.08, ROAD_FRONTAGE - 4, 0, 0.03, far + (ROAD_FRONTAGE - 4) / 2));
+  for (const part of tarmac) {
+    const { position, uv } = part.attributes;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, position.getX(i) / 54, position.getZ(i) / 54);
+  }
+  finish(tarmac, surface('#74777b', 0.93));
+
+  const kerbs = [-1, 1].map((side) => slab(0.3, 0.2, depth, (side * width) / 2, 0.08, middle));
+  for (const side of [-1, 1]) kerbs.push(slab((width - 7) / 2, 0.2, 0.3, side * (width + 7) * 0.25, 0.08, far));
+  finish(kerbs, surface('#c9c7c0', 0.88));
+
+  // One row noses in to the building; a deep lot has a second row along the road.
+  const paint: THREE.BufferGeometry[] = [];
+  const bays: Array<{ x: number; z: number; yaw: number }> = [];
+  const pitch = 2.8, count = Math.floor((width - 3) / pitch);
+  for (const [z, yaw] of depth > 17 ? [[near + 3, Math.PI], [far - 3, 0]] as const : [[near + 3, Math.PI]] as const) {
+    for (let i = 0; i <= count; i++) {
+      const x = (i - count / 2) * pitch;
+      if (yaw === 0 && Math.abs(x) < 4.5) continue;
+      paint.push(slab(0.11, 0.012, 5, x, 0.074, z));
+      const centre = x + pitch / 2;
+      if (i < count && !(yaw === 0 && Math.abs(centre) < 6)) bays.push({ x: centre, z, yaw });
+    }
+  }
+  for (const side of [-1, 1]) for (let x = 7; x < width / 2 - 4; x += 12) {
+    const z = depth > 17 ? middle : far - 4;
+    paint.push(slab(1.7, 0.012, 0.14, side * x, 0.074, z), new THREE.CylinderGeometry(0.42, 0.42, 0.012, 3).rotateY((side * Math.PI) / 2).translate(side * (x + 1.1), 0.074, z));
+  }
+  finish(paint, new THREE.MeshStandardMaterial({ color: '#e9ebea', roughness: 0.85 }));
+
+  const posts: THREE.BufferGeometry[] = [];
+  for (const side of [-1, 1]) {
+    const x = side * (width / 2 - 0.9);
+    posts.push(new THREE.CylinderGeometry(0.07, 0.1, 7, 8).translate(x, 3.5, middle), slab(1.5, 0.12, 0.34, x - side * 0.7, 7, middle), new THREE.CylinderGeometry(0.22, 0.24, 0.5, 10).translate(x, 0.3, middle));
+  }
+  finish(posts, new THREE.MeshStandardMaterial({ color: '#4b535a', roughness: 0.5, metalness: 0.4 }));
+
+  // Live bays are spread over the lot. Positions are local units: the venue is scaled afterwards.
+  const live = Math.min(opts.stallCount, bays.length);
+  const [entryX, entryZ] = toWorldXZ(placement.x, placement.z, placement.rotY, 0, (far + 3) / scale);
+  for (let i = 0; i < live; i++) {
+    const bay = bays[Math.floor(((i + 0.5) * bays.length) / live)];
+    const [x, z] = toWorldXZ(placement.x, placement.z, placement.rotY, bay.x / scale, bay.z / scale);
+    opts.parkingOut.push({ x, y: 0.09 / scale, z, yaw: placement.rotY + bay.yaw, roadAxis: placement.roadAxis, roadCoord: placement.roadCoord, entryX, entryZ, venue: opts.venueName });
   }
 }
 
@@ -374,7 +394,8 @@ function liftDarkWalls(root: THREE.Group): void {
     mesh.geometry.boundingBox!.getSize(size);
     if (size.y < 2.4 || size.x < 5 || size.z < 3) return;
     material.color.getHSL(hsl);
-    if (hsl.l < 0.36) material.color.setHSL(hsl.h, Math.min(hsl.s, 0.24), 0.36 + hsl.l * 0.4);
+    // Brand colours keep their saturation; dull dark walls are lightened.
+    if (hsl.l < 0.36 || (hsl.l < 0.4 && hsl.s > 0.8)) material.color.setHSL(hsl.h, hsl.s > 0.8 ? hsl.s * 0.85 : Math.min(hsl.s, 0.24), hsl.s > 0.8 ? 0.4 : 0.36 + hsl.l * 0.4);
     material.metalness = Math.min(material.metalness, 0.1);
   });
 }
@@ -409,7 +430,10 @@ function createVenueGlass(uniforms: UrbanShaderUniforms, kind: 'shopfront' | 'wi
         float slide = 1.5 / max( 0.35, abs( dot( ray, vn ) ) );
         vec2 deep = vec2( along + dot( ray.xz, vec2( vn.z, -vn.x ) ) * slide, vVenuePos.y + ray.y * slide );
         float soften = clamp( fwidth( along ) * 3.0, 0.0, 1.0 );
-        vec2 bay = floor( deep / vec2( 0.62, 0.52 ) );
+        // Tall glazing shows one floor above another.
+        float storey = floor( vVenuePos.y / 5.2 );
+        deep.y = clamp( deep.y - storey * 5.2, 0.0, 5.2 );
+        vec2 bay = floor( deep / vec2( 0.62, 0.52 ) ) + storey * 37.0;
         vec2 inBay = fract( deep / vec2( 0.62, 0.52 ) );
         float item = venueHash( bay );
         float goods = step( 0.12, inBay.x ) * step( inBay.x, 0.35 + item * 0.6 ) * step( inBay.y, 0.35 + fract( item * 7.0 ) * 0.5 ) * step( deep.y, 2.3 ) * step( 0.25, item );
@@ -419,7 +443,11 @@ function createVenueGlass(uniforms: UrbanShaderUniforms, kind: 'shopfront' | 'wi
         room = mix( room, stock * vec3( 0.9, 0.75, 0.55 ), goods * 0.8 * ( 1.0 - soften ) );
         room *= 1.0 - shelf * 0.55 * ( 1.0 - soften );
         room += vec3( 1.0, 0.9, 0.7 ) * smoothstep( 0.42, 0.5, abs( fract( deep.x / 2.4 ) - 0.5 ) ) * step( 3.0, deep.y ) * 0.9 * ( 1.0 - soften );
-        float frame = max( step( 0.955, fract( along / 1.9 ) ), step( abs( vVenuePos.y - 2.6 ), 0.05 ) );
+        // Mullions and transoms, never thinner than a pixel.
+        vec2 grid = abs( fract( vec2( along / 1.9, vVenuePos.y / 2.6 ) + 0.5 ) - 0.5 ) * vec2( 1.9, 2.6 );
+        vec2 blur = vec2( fwidth( along ), fwidth( vVenuePos.y ) );
+        vec2 bars = ( 1.0 - smoothstep( vec2( 0.05 ), vec2( 0.05 ) + blur * 1.4, grid ) ) / ( 1.0 + blur * 2.5 );
+        float frame = max( bars.x, bars.y );
         if ( abs( vn.y ) > 0.5 ) { room = vec3( 0.0 ); frame = 0.0; }
         diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.05 ), frame );
         totalEmissiveRadiance += room * ( 1.0 - frame ) * mix( 0.22, 0.95, uUfNightFactor );` : `
@@ -473,7 +501,7 @@ function dressVenueShells(root: THREE.Group, textures: ProceduralTextureBundle, 
     const base = mesh.position.y * scale - h / 2;
     // Brand colours belong on the fascia; seen from above, a roof is grey membrane.
     material.color.getHSL(hsl);
-    if (w > 8 && d > 5 && base + h > 3.5 && hsl.s > 0.4) {
+    if (w > 8 && d > 5 && base + h > 3.5 && (hsl.s > 0.4 || w > 40)) {
       roofs.push(new THREE.BoxGeometry(w - 0.5, 0.12, d - 0.5).translate(mesh.position.x * scale, base + h + 0.05, mesh.position.z * scale));
     }
     if (w < 12 || d < 10 || h < 5 || base > 1.5) continue;
@@ -528,10 +556,12 @@ function dressVenueShells(root: THREE.Group, textures: ProceduralTextureBundle, 
 }
 
 export function createRealWorldVenue(
-  placement: RealWorldVenuePlacement,
+  spec: RealWorldVenuePlacement,
   textures: ProceduralTextureBundle,
   uniforms: UrbanShaderUniforms
 ): RealWorldPlaceOutput {
+  // A copy: the car park may set the venue further back from its road.
+  const placement = { ...spec };
   const root = new THREE.Group();
   root.position.set(placement.x, 0, placement.z);
   root.rotation.y = placement.rotY;
@@ -542,7 +572,7 @@ export function createRealWorldVenue(
     // Keep exterior shell dimensions aligned with the metre-scale interior footprint.
     ikea: 2.8, tesco: 3.0, costco: 3.0, walmart: 3.0, target: 3.0,
     'apple-store': 2.4, uniqlo: 2.7, '7-eleven': 1.9,
-    starbucks: 1.8, 'shopping-centre': 4.0, gym: 2.5,
+    starbucks: 1.8, 'shopping-centre': 3.2, gym: 2.5,
     'parking-garage': 2.0, 'petrol-station': 2.0, cinema: 3.0,
     hospital: 4.0, mcdonalds: 1.9,
     'food-truck-meetup': 1.0, 'farmers-market': 1.3,
@@ -643,12 +673,12 @@ export function createRealWorldVenue(
 
     // Tall IKEA roadside totem pylon
     const totemPole = new THREE.Mesh(new THREE.BoxGeometry(2.4, 18, 1.2), blueMat);
-    totemPole.position.set(-16.5, 9, 14);
+    totemPole.position.set(-16.5, 9, 7);
     const totemSign = new THREE.Mesh(new THREE.BoxGeometry(5.6, 2.2, 1.4), signMat);
-    totemSign.position.set(-16.5, 16.5, 14);
+    totemSign.position.set(-16.5, 16.5, 7);
     root.add(totemPole, totemSign);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 34,
       lotDepth: 15,
       lotCenterZ: 15.5,
@@ -706,7 +736,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 9.6, 3.3);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 30,
       lotDepth: 14,
       lotCenterZ: 13.5,
@@ -765,7 +795,7 @@ export function createRealWorldVenue(
     signMesh.position.set(-2, 8.6, 4.35);
     root.add(signMesh);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 34,
       lotDepth: 15,
       lotCenterZ: 15.2,
@@ -822,7 +852,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 5.6, 2.8);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 16,
       lotDepth: 10,
       lotCenterZ: 12.2,
@@ -834,18 +864,43 @@ export function createRealWorldVenue(
     addPortal('cafe', `Starbucks Coffee House${placement.cityTag ? ` (${placement.cityTag})` : ''}`, 0, 4.2);
   } else if (placement.kind === 'shopping-centre') {
     clearR = 42;
-    const stoneMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#dfd6c7', roughness: 0.74 });
+    const stoneMat = new THREE.MeshStandardMaterial({ map: textures.concrete, normalMap: textures.concreteNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#e4ddcf', roughness: 0.78 });
     const leftWing = new THREE.Mesh(new THREE.BoxGeometry(14, 14, 22), stoneMat);
     leftWing.position.set(-14, 7, -8);
     const rightWing = new THREE.Mesh(new THREE.BoxGeometry(14, 14, 22), stoneMat);
     rightWing.position.set(14, 7, -8);
     const atrium = new THREE.Mesh(new THREE.BoxGeometry(16, 12.5, 20), warmGlassMat);
     atrium.position.set(0, 6.25, -7);
-    const vault = new THREE.Mesh(new THREE.CylinderGeometry(8.2, 8.2, 20, 14, 1, false, 0, Math.PI), glassMat);
-    vault.rotation.z = Math.PI / 2;
-    vault.rotation.y = Math.PI / 2;
+    // Barrel vault over the atrium: panes between steel ribs, with a glazed lunette at each end.
+    const vaultGlass = new THREE.MeshPhysicalMaterial({ color: '#c9dde4', roughness: 0.08, metalness: 0, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false });
+    const vaultSteel = new THREE.MeshStandardMaterial({ color: '#e4e7e8', roughness: 0.45, metalness: 0.3 });
+    const panes = new THREE.CylinderGeometry(8, 8, 20, 24, 1, true, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2).scale(1, 0.62, 1);
+    const ribs: THREE.BufferGeometry[] = [];
+    for (let i = 0; i <= 10; i++) ribs.push(new THREE.TorusGeometry(8, i % 5 ? 0.09 : 0.16, 5, 24, Math.PI).scale(1, 0.62, 1).translate(0, 0, -10 + i * 2));
+    for (let i = 0; i <= 12; i++) {
+      const angle = (i / 12) * Math.PI, x = Math.cos(angle) * 8, y = Math.sin(angle) * 4.96;
+      ribs.push(new THREE.BoxGeometry(0.1, 0.1, 20).translate(x, y, 0));
+      for (const z of [-10, 10]) if (i % 2 === 0 && i > 0 && i < 12) ribs.push(new THREE.BoxGeometry(0.09, y, 0.09).translate(x, y / 2, z));
+    }
+    const vault = new THREE.Group();
+    vault.add(new THREE.Mesh(panes, vaultGlass), new THREE.Mesh(mergeGeometries(ribs)!, vaultSteel));
+    ribs.forEach((rib) => rib.dispose());
+    for (const z of [-10, 10]) {
+      const lunette = new THREE.Mesh(new THREE.CircleGeometry(8, 24, 0, Math.PI).scale(1, 0.62, 1), vaultGlass);
+      lunette.position.z = z;
+      vault.add(lunette);
+    }
     vault.position.set(0, 12.5, -7);
     root.add(leftWing, rightWing, atrium, vault);
+    // Street front: display windows between stone piers, a string course and a coping.
+    const piers: THREE.BufferGeometry[] = [], displays: THREE.BufferGeometry[] = [];
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 5; i++) piers.push(new THREE.BoxGeometry(0.5, 13.6, 0.5).translate(side * (7.35 + i * 3.3), 6.8, 3.15));
+      for (const [y, h] of [[0.25, 0.5], [6.7, 0.6], [13.7, 0.7]]) piers.push(new THREE.BoxGeometry(14.2, h, 0.6).translate(side * 14, y, 3.15));
+      for (let i = 0; i < 4; i++) for (const [y, h] of [[3.45, 5.8], [10, 5]]) displays.push(new THREE.BoxGeometry(2.8, h, 0.16).translate(side * (9 + i * 3.3), y, 3.05));
+    }
+    root.add(new THREE.Mesh(mergeGeometries(piers)!, new THREE.MeshStandardMaterial({ color: '#d3cabb', roughness: 0.8 })), new THREE.Mesh(mergeGeometries(displays)!, warmGlassMat));
+    for (const part of [...piers, ...displays]) part.dispose();
 
     // Sculpted Multi-Tier Marble Entrance Plaza Fountain (textured stone rim, upper bowl, rippling water & central spray!)
     const fountainStone = new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#e2ddd4', roughness: 0.68 });
@@ -903,7 +958,7 @@ export function createRealWorldVenue(
     signMesh.position.set(0, 11.2, 3.4);
     root.add(signMesh);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 38,
       lotDepth: 14,
       lotCenterZ: 18.5,
@@ -945,7 +1000,7 @@ export function createRealWorldVenue(
     signMesh.position.set(0, 8.3, 3.35);
     root.add(signMesh);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 22,
       lotDepth: 12,
       lotCenterZ: 12.0,
@@ -1134,7 +1189,7 @@ export function createRealWorldVenue(
     priceTotem.position.set(-10.5, 4.75, 10);
     root.add(priceTotem);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 20,
       lotDepth: 11,
       lotCenterZ: 7.5,
@@ -1148,10 +1203,9 @@ export function createRealWorldVenue(
     clearR = 28;
     const decoMat = new THREE.MeshStandardMaterial({ map: textures.brick, normalMap: textures.brickNormal, normalScale: new THREE.Vector2(0.28, 0.28), color: '#312e81', roughness: 0.65 });
     const goldMat = new THREE.MeshStandardMaterial({
-      color: '#fbbf24',
-      emissive: '#f59e0b',
-      emissiveIntensity: 0.45,
-      metalness: 0.65,
+      color: '#a9782a',
+      roughness: 0.4,
+      metalness: 0.4,
     });
 
     const theater = new THREE.Mesh(new THREE.BoxGeometry(22, 12, 18), decoMat);
@@ -1159,6 +1213,14 @@ export function createRealWorldVenue(
     theater.castShadow = true;
     const marquee = new THREE.Mesh(new THREE.BoxGeometry(16, 2.8, 3.8), goldMat);
     marquee.position.set(0, 5.4, 5.2);
+    // Lit letter board inside the gold frame, edged with bulbs.
+    const boardTex = getVenueSignTexture('cinema-marquee', { bg: '#f7efd8', fg: '#20180f', title: 'TONIGHT 7:15 9:40', subtitle: 'NEW FILMS EVERY FRIDAY', accentBar: '#b91c1c', accentColor: '#7f1d1d' });
+    const letterBoard = new THREE.Mesh(new THREE.BoxGeometry(14.6, 1.9, 0.12), new THREE.MeshStandardMaterial({ map: boardTex, emissiveMap: boardTex, emissive: '#ffffff', emissiveIntensity: 0.35 }));
+    letterBoard.position.set(0, 5.4, 7.12);
+    const bulbs = Array.from({ length: 48 }, (_, i) => new THREE.SphereGeometry(0.1, 7, 5).translate(-7.6 + (i % 24) * 0.661, i < 24 ? 4.2 : 6.6, 7.14));
+    const bulbRow = new THREE.Mesh(mergeGeometries(bulbs)!, new THREE.MeshStandardMaterial({ color: '#fff3d6', emissive: '#ffdf9e', emissiveIntensity: 1.1 }));
+    bulbs.forEach((bulb) => bulb.dispose());
+    root.add(letterBoard, bulbRow);
     const foyer = new THREE.Mesh(new THREE.BoxGeometry(12, 4.0, 0.5), warmGlassMat);
     foyer.position.set(0, 2.0, 4.1);
     root.add(theater, marquee, foyer);
@@ -1181,7 +1243,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 9.6, 4.3);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 22,
       lotDepth: 11,
       lotCenterZ: 13.0,
@@ -1225,7 +1287,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 12.6, 3.35);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 26,
       lotDepth: 12,
       lotCenterZ: 14.5,
@@ -1281,7 +1343,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 4.6, 2.8);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 18,
       lotDepth: 11,
       lotCenterZ: 11.2,
@@ -1364,7 +1426,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 6.4, 4.15);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 20,
       lotDepth: 10,
       lotCenterZ: 13.0,
@@ -1406,7 +1468,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 8.8, 4.85);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 34,
       lotDepth: 14,
       lotCenterZ: 14.8,
@@ -1452,7 +1514,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 8.2, 4.55);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 28,
       lotDepth: 13,
       lotCenterZ: 14.0,
@@ -1499,7 +1561,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 5.7, 2.2);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 15,
       lotDepth: 9,
       lotCenterZ: 9.5,
@@ -1540,7 +1602,7 @@ export function createRealWorldVenue(
     signBoard.position.set(1.5, 11.2, 3.4);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 20,
       lotDepth: 10,
       lotCenterZ: 11.5,
@@ -1629,7 +1691,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 4.8, 6.8);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 22,
       lotDepth: 9,
       lotCenterZ: 12.8,
@@ -1691,7 +1753,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 4.5, 6.8);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 22,
       lotDepth: 9,
       lotCenterZ: 12.8,
@@ -1768,7 +1830,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 4.4, 7.5);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 22,
       lotDepth: 9,
       lotCenterZ: 13.0,
@@ -1834,7 +1896,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 8.45, -1.25);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 20,
       lotDepth: 9,
       lotCenterZ: 12.2,
@@ -1883,7 +1945,7 @@ export function createRealWorldVenue(
     signBoard.position.set(-3.5, 4.8, 1.2);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 18,
       lotDepth: 9,
       lotCenterZ: 10.5,
@@ -1999,7 +2061,7 @@ export function createRealWorldVenue(
     sign.position.set(0, profile.height - 1.15, depth * 0.1);
     root.add(sign);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: Math.min(24, width + 5),
       lotDepth: 9,
       lotCenterZ: depth * 0.9 + 6,
@@ -2039,7 +2101,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 6.2, 1.6);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 16,
       lotDepth: 10,
       lotCenterZ: 10.0,
@@ -2089,7 +2151,7 @@ export function createRealWorldVenue(
     portals,
     parkingSpots,
     obstacles,
-    clearCenter: { x: placement.x, z: placement.z, r: clearR * venueScale },
+    clearCenter: { x: placement.x, z: placement.z, r: clearR * venueScale, plaza: true },
   };
 }
 

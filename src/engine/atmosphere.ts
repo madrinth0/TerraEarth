@@ -413,7 +413,9 @@ export function createAtmosphereSystem(
       0,
       1
     );
-    const goldenFactor = THREE.MathUtils.clamp(1.0 - Math.abs(config.sunElevation - 10) / 18, 0, 1);
+    // Cloud hides the low sun, so grey weather keeps only a hint of the gold.
+    const overcast = ['rain', 'storm', 'fog', 'snow', 'overcast'].includes(effectiveWeather);
+    const goldenFactor = THREE.MathUtils.clamp(1.0 - Math.abs(config.sunElevation - 10) / 18, 0, 1) * (overcast ? 0.22 : 1);
 
     if (planetOverride) {
       _zenith.set(planetOverride.skyZenith);
@@ -427,7 +429,7 @@ export function createAtmosphereSystem(
       _zenith.lerp(_tmpCol.set('#0a1530'), nightFactor);
 
       _horizon.set('#a8d1f2');
-      _horizon.lerp(_tmpCol.set('#f49f5e'), goldenFactor * 0.92);
+      _horizon.lerp(_tmpCol.set('#e9b184'), goldenFactor * 0.85);
       _horizon.lerp(_tmpCol.set('#24344f'), nightFactor);
 
       _ground.set('#5c5850');

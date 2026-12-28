@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { dressHall, Furnisher, furnishVenue, type HallStyle, type PublicVenue } from './interiorKit';
+import { furnishShop, isShopKind } from './shopInteriors';
 import { BODY, buildPersonGeometries } from './people';
 import type { InteriorArchetype } from '../types';
 import {
@@ -814,7 +815,7 @@ function buildProceduralUniqueInterior(
       venueTheme === 'auto-showroom' || venueTheme === 'transit-hub' || venueTheme === 'market' || venueTheme === 'bank' || venueTheme === 'arcade' || venueTheme === 'airplane-cabin'
       ? 1
       : type === 'office' || venueTheme === 'mall' || venueTheme === 'department-store' ||
-        venueTheme === 'ikea' || venueTheme === 'hospital' || venueTheme === 'school' ||
+        venueTheme === 'hospital' || venueTheme === 'school' ||
         venueTheme === 'hotel' || venueTheme === 'office' || (type === 'penthouse' && rand() > 0.5)
         ? 3
         : 2;
@@ -836,7 +837,7 @@ function buildProceduralUniqueInterior(
   // Single-storey halls need height in proportion to their span.
   const venueHeight: Partial<Record<Exclude<SpecializedVenueTheme, null>, number>> = {
     'apple-store': 7.5, supermarket: 5, cinema: 9, electronics: 5.6, apparel: 4.8, bookstore: 4.8, hardware: 8, 'auto-showroom': 7.5,
-    'transit-hub': 11, market: 7.5, bank: 7.6, arcade: 5, airport: 12, mall: 5, hotel: 4.6, hospital: 4.2, school: 4, office: 4.2,
+    'transit-hub': 11, market: 7.5, bank: 7.6, arcade: 5, airport: 12, mall: 5, hotel: 4.6, ikea: 5.4, hospital: 4.2, school: 4, office: 4.2,
   };
   const W = venueTheme
     ? venueFootprint[venueTheme][0]
@@ -1067,6 +1068,7 @@ function buildProceduralUniqueInterior(
   const railX = stairSide * (W / 2 - stairZoneW);
   const fHeights: number[] = [0];
   const publicVenue: PublicVenue | null = venueTheme === 'hotel' || venueTheme === 'bank' || venueTheme === 'hospital' || venueTheme === 'school' || venueTheme === 'office' || venueTheme === 'mall' || venueTheme === 'supermarket' || venueTheme === 'airport' ? venueTheme : null;
+  const shopKind = isShopKind(venueTheme) ? venueTheme : null;
   const hasWell = publicVenue !== null && floorCount > 1;
   const wellX = hasWell ? mainSpanW * (venueTheme === 'mall' ? 0.36 : 0.32) : 0;
   const wellZ = hasWell ? D * (venueTheme === 'mall' ? 0.42 : 0.36) : 0;
@@ -1148,6 +1150,14 @@ function buildProceduralUniqueInterior(
     );
   }
 
+  if (shopKind && shopKind !== 'cinema' && shopKind !== 'ikea') {
+    // Shops have painted plaster walls, not the weathered cladding of the generic rooms.
+    wallMat.map = null;
+    accentWallMat.map = null;
+    accentWallMat.metalness = 0;
+    accentWallMat.roughness = 0.85;
+  }
+
   // Solid architectural ceiling tailored to coordinate-selected style (Hut thatch/vigas, Industrial trusses/HVAC, Minimalist coves)
   const ceilMat = venueTheme === 'apple-store'
     ? new THREE.MeshStandardMaterial({ color: '#f4f6f8', roughness: 0.86 })
@@ -1157,7 +1167,7 @@ function buildProceduralUniqueInterior(
         color: blueprint.palette.ceilingColor,
         roughness: blueprint.styleFamily === 'hut' ? 0.95 : 0.82,
       })
-    : new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: pal.ceilCol, roughness: 0.85 });
+    : new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: shopKind && shopKind !== 'cinema' ? '#b9bfc4' : pal.ceilCol, roughness: 0.85 });
   const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W, D), ceilMat);
   ceil.rotation.x = Math.PI / 2;
   ceil.position.y = totalH;
@@ -1190,7 +1200,7 @@ function buildProceduralUniqueInterior(
       spawnNpc: () => {},
       makeArtworkTexture,
     });
-  } else if ((venueTheme && !['apple-store', 'airplane-cabin', 'garage', 'cinema', 'desert-hut', 'ikea', 'arcade'].includes(venueTheme)) || type === 'museum' || type === 'library') {
+  } else if ((venueTheme && !['apple-store', 'airplane-cabin', 'garage', 'cinema', 'desert-hut', 'arcade'].includes(venueTheme)) || type === 'museum' || type === 'library') {
     const palettes: HallStyle[] = [
       { wall: '#f3efe6', trim: '#d9cfbd', column: '#ebe4d6', light: '#fff1d6', metal: '#b08a4e' },
       { wall: '#eef1f2', trim: '#cbd3d7', column: '#e3e8ea', light: '#f4faff', metal: '#8a959d' },
@@ -1198,14 +1208,14 @@ function buildProceduralUniqueInterior(
     ];
     const cool = venueTheme === 'hospital' || venueTheme === 'office' || venueTheme === 'supermarket' || venueTheme === 'electronics' || venueTheme === 'airport';
     dressHall(furnisher, { W, D, floorHeight: FH, floors: floorCount, centerX: mainCenterX, spanX: mainSpanW, wellX, wellZ, floorY: fHeights }, palettes[venueTheme === 'hotel' || type === 'library' ? 2 : cool ? 1 : 0], { roofLight: hasWell && venueTheme !== 'hotel', columns: publicVenue !== null && venueTheme !== 'supermarket' && venueTheme !== 'airport' });
-  } else if (layoutStyle === 2 || type === 'chalet' || type === 'barn' || venueTheme === 'ikea') {
-    const beamMat = venueTheme === 'ikea' || venueTheme === 'supermarket' ? metalMat : darkWoodMat;
+  } else if (layoutStyle === 2 || type === 'chalet' || type === 'barn') {
+    const beamMat = darkWoodMat;
     for (let bz = -D * 0.35; bz <= D * 0.35; bz += 3.8) {
       const beam = new THREE.Mesh(new THREE.BoxGeometry(W - 0.8, 0.34, 0.28), beamMat);
       beam.position.set(0, totalH - 0.18, bz);
       group.add(beam);
     }
-  } else if (layoutStyle === 3) {
+  } else if (layoutStyle === 3 && venueTheme !== 'cinema') {
     const skyMat = new THREE.MeshStandardMaterial({
       color: '#e0f2fe',
       emissive: '#bae6fd',
@@ -1339,7 +1349,7 @@ function buildProceduralUniqueInterior(
     );
     pt.position.set(isHutLit ? 0 : mainCenterX * 0.6, fi * FH + FH - 0.7, 0);
     group.add(pt);
-    if (venueTheme !== 'cinema' && !publicVenue && !isHutLit && type !== 'pyramid' && !(useGeoProceduralStyle && blueprint.styleFamily === 'minimalist')) {
+    if (venueTheme !== 'cinema' && !publicVenue && !shopKind && !isHutLit && type !== 'pyramid' && !(useGeoProceduralStyle && blueprint.styleFamily === 'minimalist')) {
       addCeilingPendant(group, mainCenterX * 0.6, (fi + 1) * FH, -D * 0.18, metalMat, lightHex, uniqueSeed + fi);
       addCeilingPendant(group, mainCenterX * 0.6, (fi + 1) * FH, D * 0.18, metalMat, lightHex, uniqueSeed + fi);
     }
@@ -1385,7 +1395,7 @@ function buildProceduralUniqueInterior(
   };
 
   // Header Signboard (skipped in vernacular huts so they have zero modern digital billboards!)
-  const hideBillboard = publicVenue !== null || ['house', 'apartment', 'penthouse', 'chalet', 'barn'].includes(type) || venueTheme === 'desert-hut' || (useGeoProceduralStyle && blueprint.isVernacularNoBillboard);
+  const hideBillboard = publicVenue !== null || shopKind !== null || ['house', 'apartment', 'penthouse', 'chalet', 'barn'].includes(type) || venueTheme === 'desert-hut' || (useGeoProceduralStyle && blueprint.isVernacularNoBillboard);
   if (!hideBillboard) {
     const mainTitle = (
       customLabel ||
@@ -1465,54 +1475,21 @@ function buildProceduralUniqueInterior(
       { x: lane, y: 0, z: -D / 2 + 5.4 + (publicVenue === 'bank' || publicVenue === 'airport' ? 2.4 : 0), task: 'service' },
       { x: lane, y: 0, z: D / 2 - 4, task: 'browse' },
     ]);
-  } else if (venueTheme === 'ikea') {
-    // Winding Showroom Room Pods (Living Room, Bedroom, Kitchen) + Warehouse Flat-Pack Racks!
-    const yellowMat = new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.4 });
-    const blueMat = new THREE.MeshStandardMaterial({ color: '#1d4ed8', roughness: 0.45 });
-    const birchMat = new THREE.MeshStandardMaterial({ map: textures.woodFloor, color: '#f5e6cc', roughness: 0.5 });
-
-    // Guided floor arrows
-    for (let a = 0; a < 4; a++) {
-      const arrow = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.02, 0.45), yellowMat);
-      arrow.position.set(mainCenterX - 4 + a * 2.6, 0.02, 2.5 - a * 1.4);
-      arrow.rotation.y = 0.4;
-      group.add(arrow);
+  } else if (shopKind) {
+    if (shopKind === 'cinema') {
+      const screenTex = makeArtworkTexture(uniqueSeed + 51, 'cinema');
+      disposableTextures.push(screenTex);
+      const screen = new THREE.Mesh(new THREE.PlaneGeometry(W - 14, FH - 2), new THREE.MeshBasicMaterial({ map: screenTex }));
+      screen.position.set(0, FH * 0.52, -D / 2 + 0.45);
+      group.add(screen);
     }
-    // Display Pod 1: Nordic Sofa & Rug Showroom
-    const podRug = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.03, 4.0), blueMat);
-    podRug.position.set(mainCenterX - 4.2, 0.02, -3.5);
-    const displaySofa = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.72, 1.05), new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.8 }));
-    displaySofa.position.set(mainCenterX - 4.2, 0.36, -4.6);
-    const displayTbl = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.42, 0.9), birchMat);
-    displayTbl.position.set(mainCenterX - 4.2, 0.21, -3.1);
-    group.add(podRug, displaySofa, displayTbl);
-
-    // Display Pod 2: Flat-pack Warehouse Racks with cardboard boxes
-    const boxMat = new THREE.MeshStandardMaterial({ map: textures.woodFloor, color: '#c49a6c', roughness: 0.85 });
-    for (const rx of [mainCenterX + 2.4, mainCenterX + 5.8]) {
-      const rack = new THREE.Mesh(new THREE.BoxGeometry(1.2, 3.6, 8.2), metalMat);
-      rack.position.set(rx, 1.8, -1.2);
-      group.add(rack);
-      for (let t = 0; t < 3; t++) {
-        for (let k = 0; k < 4; k++) {
-          const pack = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.55, 1.6), boxMat);
-          pack.position.set(rx, 0.6 + t * 1.1, -4.2 + k * 2.0);
-          group.add(pack);
-        }
-      }
-    }
-    // Floor 2: Swedish Meatball Café & Bedroom Displays
-    const bed = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.55, 3.0), birchMat);
-    bed.position.set(mainCenterX - 3.5, f2Y + 0.28, -3.0);
-    const duvet = new THREE.Mesh(new THREE.BoxGeometry(2.65, 0.22, 2.2), blueMat);
-    duvet.position.set(mainCenterX - 3.5, f2Y + 0.62, -2.6);
-    const bistroBar = new THREE.Mesh(new THREE.BoxGeometry(6.2, 1.05, 1.2), birchMat);
-    bistroBar.position.set(mainCenterX + 2.2, f2Y + 0.52, -4.5);
-    group.add(bed, duvet, bistroBar);
-
-    spawnNpc(mainCenterX - 3.5, 0, -1.8, 0.4, false, 'talk', '#facc15');
-    spawnNpc(mainCenterX + 0.4, 0, 1.2, -0.5, false, 'wave', '#1d4ed8');
-    spawnNpc(mainCenterX + 2.2, f2Y, -5.6, 0, false, 'wave', '#facc15');
+    const hall = { W, D, floorHeight: FH, floors: floorCount, centerX: mainCenterX, spanX: mainSpanW, wellX, wellZ, floorY: fHeights };
+    for (const o of furnishShop(furnisher, shopKind, hall, uniqueSeed % 997)) spawnNpc(o.x, o.y, o.z, o.yaw, o.seated, o.role, o.shirt);
+    // One visitor crosses the clear lane inside the entrance.
+    spawnNpc(mainCenterX - mainSpanW * 0.12, 0, D / 2 - 2.4, Math.PI / 2, false, 'venue-visitor', '#477b78', [
+      { x: mainCenterX + mainSpanW * 0.12, y: 0, z: D / 2 - 2.4, task: 'browse' },
+      { x: mainCenterX - mainSpanW * 0.12, y: 0, z: D / 2 - 2.4, task: 'browse' },
+    ]);
   } else if (venueTheme === 'gym') {
     // Cardio Treadmills, Squat Racks, Free Weight Benches & Mirrored Wall!
     const rubberMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.75 });
@@ -1559,35 +1536,6 @@ function buildProceduralUniqueInterior(
       const ym = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.04, 2.2), new THREE.MeshStandardMaterial({ color: matCols[m], roughness: 0.85 }));
       ym.position.set(mainCenterX - 4.5 + m * 2.8, f2Y + 0.02, -1.5);
       group.add(ym);
-    }
-  } else if (venueTheme === 'cinema') {
-    // Giant Glowing Cinema Screen + Tiered Stadium Crimson Velvet Seats!
-    const screenTex = makeArtworkTexture(uniqueSeed + 51, 'cinema');
-    disposableTextures.push(screenTex);
-    const screenMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(W - 4.5, FH - 0.8),
-      new THREE.MeshStandardMaterial({ map: screenTex, emissiveMap: screenTex, emissive: '#ffffff', emissiveIntensity: 0.95 })
-    );
-    screenMesh.position.set(0, FH * 0.52, -D / 2 + 0.45);
-    group.add(screenMesh);
-
-    const velvetMat = new THREE.MeshStandardMaterial({ color: '#991b1b', roughness: 0.88 });
-    const stepMat = new THREE.MeshStandardMaterial({ map: textures.officeCarpet, color: '#1e1b4b', roughness: 0.92 });
-    for (let row = 0; row < 4; row++) {
-      const rz = -1.2 + row * 2.2;
-      const ry = row * 0.32;
-      const riser = new THREE.Mesh(new THREE.BoxGeometry(W - 4.0, ry + 0.16, 2.1), stepMat);
-      riser.position.set(0, (ry + 0.16) * 0.5, rz);
-      group.add(riser);
-      for (let col = -4; col <= 4; col++) {
-        if (col === 0) continue; // Center aisle!
-        const seat = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.95, 0.72), velvetMat);
-        seat.position.set(col * 1.45, ry + 0.58, rz);
-        group.add(seat);
-        if ((row + col + uniqueSeed) % 5 === 0) {
-          spawnNpc(col * 1.45, ry + 0.16, rz - 0.12, Math.PI, true, 'read');
-        }
-      }
     }
   } else if (venueTheme === 'fast-food' || venueTheme === 'restaurant') {
     // Full quick-service restaurant: visible menu boards, order counter, kitchen pass,
@@ -1776,78 +1724,11 @@ function buildProceduralUniqueInterior(
     }
     spawnNpc(mainCenterX, 0, D * 0.32, Math.PI, false, 'talk', '#ec4899');
   }
-  else if (
-    venueTheme === 'electronics' || venueTheme === 'apparel' || venueTheme === 'bookstore' ||
-    venueTheme === 'pharmacy' || venueTheme === 'department-store' ||
-    venueTheme === 'convenience' || venueTheme === 'hardware' || venueTheme === 'auto-showroom' ||
-    venueTheme === 'transit-hub' || venueTheme === 'market'
-  ) {
-    // Category-correct retail floorplans: long aisles, realistic aisle widths,
-    // perimeter shelving, checkout/service counters and product-specific displays.
-    const isClothing = venueTheme === 'apparel';
-    const isBook = venueTheme === 'bookstore';
-    const isAuto = venueTheme === 'auto-showroom';
-    const isTech = venueTheme === 'electronics';
-    const isHome = venueTheme === 'hardware' || venueTheme === 'department-store';
-    const isTransit = venueTheme === 'transit-hub';
-    const isMarket = venueTheme === 'market';
-    const shelfMat = new THREE.MeshStandardMaterial({
-      color: isTech ? '#aeb8c2' : isClothing ? '#3b4149' : isBook ? '#76513a' : '#c4c8cc',
-      roughness: 0.72, metalness: isTech ? 0.42 : 0.12,
-    });
+  else if (venueTheme === 'auto-showroom' || venueTheme === 'transit-hub') {
+    const isAuto = venueTheme === 'auto-showroom', isTransit = !isAuto;
+    const shelfMat = new THREE.MeshStandardMaterial({ color: '#c4c8cc', roughness: 0.72, metalness: 0.12 });
     const productMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.68 });
-    const productColors = ['#d97706', '#2563eb', '#16a34a', '#dc6474', '#d6d3d1', '#7c3aed'];
-    const shelfGeo = new THREE.BoxGeometry(0.72, 0.12, 5.2);
-    const rackCount = isAuto || isTransit || isMarket ? 0 : Math.max(4, Math.floor(W / (isHome ? 10 : 8)));
-    const aisleCount = isAuto || isTransit || isMarket ? 0 : Math.max(3, Math.floor(D / 12));
-    const shelf = new THREE.InstancedMesh(shelfGeo, shelfMat, Math.max(1, rackCount * aisleCount * 5));
-    const productGeo = new THREE.BoxGeometry(isBook ? 0.18 : isTech ? 0.42 : 0.5, isBook ? 0.28 : 0.42, isBook ? 0.7 : 0.55);
-    const products = new THREE.InstancedMesh(productGeo, productMat, Math.max(1, rackCount * aisleCount * 18));
-    const dummy = new THREE.Object3D();
-    let shelfIndex = 0;
-    let productIndex = 0;
-    for (let aisle = 0; aisle < aisleCount; aisle++) {
-      const z = -D * 0.32 + aisle * Math.min(12, D * 0.64 / Math.max(1, aisleCount - 1));
-      for (let row = 0; row < rackCount; row++) {
-        const x = -W * 0.34 + row * (W * 0.68 / Math.max(1, rackCount - 1));
-        for (let level = 0; level < 5; level++) {
-          dummy.position.set(x, 0.45 + level * 0.5, z);
-          dummy.rotation.set(0, 0, 0);
-          dummy.scale.set(1, 1, 1);
-          dummy.updateMatrix();
-          shelf.setMatrixAt(shelfIndex++, dummy.matrix);
-        }
-        for (let item = 0; item < 18; item++) {
-          const col = item % 6;
-          const rowInShelf = Math.floor(item / 6);
-          dummy.position.set(x + (rowInShelf % 2 ? 0.5 : -0.5), 0.8 + rowInShelf * 0.66, z + (col - 2.5) * 0.58);
-          dummy.scale.setScalar(0.82 + (item % 4) * 0.08);
-          dummy.updateMatrix();
-          products.setMatrixAt(productIndex, dummy.matrix);
-          products.setColorAt(productIndex, new THREE.Color(productColors[item % productColors.length]));
-          productIndex++;
-        }
-      }
-    }
-    shelf.count = shelfIndex;
-    products.count = productIndex;
-    shelf.instanceMatrix.needsUpdate = true;
-    products.instanceMatrix.needsUpdate = true;
-    if (products.instanceColor) products.instanceColor.needsUpdate = true;
-    if (shelfIndex) group.add(shelf);
-    if (productIndex) group.add(products);
-
-    if (isClothing) {
-      const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, W * 0.58, 10), shelfMat);
-      rail.rotation.z = Math.PI / 2;
-      rail.position.set(0, 1.65, D * 0.36);
-      group.add(rail);
-      for (let i = 0; i < 14; i++) {
-        const garment = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.25, 0.12), new THREE.MeshStandardMaterial({ color: productColors[i % productColors.length], roughness: 0.82 }));
-        garment.position.set(-W * 0.26 + i * W * 0.52 / 13, 1.0, D * 0.36);
-        group.add(garment);
-      }
-    } else if (isAuto) {
+    if (isAuto) {
       const carPaints = ['#d7dde2', '#252a30', '#b3262d', '#244d76'].map(
         (color) => new THREE.MeshStandardMaterial({ color, metalness: 0.72, roughness: 0.22 })
       );
@@ -1889,36 +1770,7 @@ function buildProceduralUniqueInterior(
         group.add(kiosk);
       }
     }
-    if (isMarket) {
-      // Open market hall with vendor counters and instanced produce, not supermarket aisles.
-      const produceMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.82 });
-      const produceGeo = new THREE.BoxGeometry(0.55, 0.42, 0.55);
-      const produceInstances = new THREE.InstancedMesh(produceGeo, produceMat, 48);
-      const produceDummy = new THREE.Object3D();
-      let produceIndex = 0;
-      for (let stall = 0; stall < 8; stall++) {
-        const x = -W * 0.34 + (stall % 4) * W * 0.22;
-        const z = -D * 0.24 + Math.floor(stall / 4) * D * 0.46;
-        const counter = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.0, 3.2), shelfMat);
-        counter.position.set(x, 0.5, z);
-        group.add(counter);
-        for (let crate = 0; crate < 6; crate++) {
-          produceDummy.position.set(x - 1.8 + (crate % 3) * 1.8, 1.2, z - 0.65 + Math.floor(crate / 3) * 1.3);
-          produceDummy.rotation.set(0, 0, 0);
-          produceDummy.scale.setScalar(0.9 + (crate % 3) * 0.08);
-          produceDummy.updateMatrix();
-          produceInstances.setMatrixAt(produceIndex, produceDummy.matrix);
-          produceInstances.setColorAt(produceIndex, new THREE.Color(productColors[crate % productColors.length]));
-          produceIndex++;
-        }
-      }
-      produceInstances.count = produceIndex;
-      produceInstances.instanceMatrix.needsUpdate = true;
-      if (produceInstances.instanceColor) produceInstances.instanceColor.needsUpdate = true;
-      group.add(produceInstances);
-    }
-
-    if (!isTransit && !isMarket) {
+    if (isAuto) {
       const serviceCounter = new THREE.Mesh(new THREE.BoxGeometry(Math.min(18, W * 0.22), 1.12, 1.6), darkWoodMat);
       serviceCounter.position.set(mainCenterX, 0.56, D * 0.40);
       group.add(serviceCounter);
@@ -1938,24 +1790,11 @@ function buildProceduralUniqueInterior(
             { x: W * 0.28, y: 0, z: 1.8, task: 'browse' },
             { x: mainCenterX, y: 0, z: D * 0.40, task: 'service' },
           ]
-        : isTransit
-          ? [
+        : [
               { x: mainCenterX - 5, y: 0, z: -D * 0.12, task: 'checkout' },
               { x: mainCenterX + 5, y: 0, z: -D * 0.12, task: 'checkout' },
               { x: mainCenterX, y: 0, z: D * 0.38, task: 'service' },
-            ]
-          : isMarket
-            ? [
-                { x: -W * 0.34, y: 0, z: -D * 0.24 + 2, task: 'browse' },
-                { x: W * 0.10, y: 0, z: -D * 0.24 + 2, task: 'browse' },
-                { x: -W * 0.12, y: 0, z: D * 0.22 + 2, task: 'checkout' },
-              ]
-            : [
-                { x: -W * 0.30, y: 0, z: -D * 0.25, task: 'browse' },
-                { x: 0, y: 0, z: -D * 0.25, task: 'browse' },
-                { x: W * 0.30, y: 0, z: -D * 0.25, task: 'browse' },
-                { x: mainCenterX, y: 0, z: D * 0.40, task: 'checkout' },
-              ];
+            ];
     spawnNpc(mainCenterX - W * 0.18, 0, D / 2 - 2.8, Math.PI, false, 'venue-visitor', '#0f766e', retailTaskRoute);
   }
   else if (venueTheme === 'apple-store') {
