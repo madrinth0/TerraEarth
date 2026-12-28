@@ -1,6 +1,7 @@
 import { moverUniforms } from './moverGround';
 import * as THREE from 'three';
 import { aircraftMaterial, buildHelicopter, buildRotor, rotorBlurMaterial } from './aircraft';
+import { dye, join } from './skin';
 import { buildCargoShip, buildHarbourBoat, wakeMaterial } from './boats';
 import { REFLECTION_LAYER } from './planarReflection';
 import type { GoreLevel } from '../types';
@@ -117,6 +118,53 @@ interface ShockwaveRing {
   tiltX: number;
   tiltZ: number;
   color: THREE.Color;
+}
+
+const CRATER_MAX = 40;
+
+/** A crater one metre in radius: a burnt hollow, a torn lip, and slabs of the surface thrown up around it. */
+export function buildCraterGeo(): THREE.BufferGeometry {
+  const noise = (a: number, b: number) => {
+    const n = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
+    return n - Math.floor(n);
+  };
+  const ground = new THREE.RingGeometry(0.02, 1.3, 40, 9).rotateX(-Math.PI / 2);
+  const position = ground.attributes.position;
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), z = position.getZ(i), r = Math.hypot(x, z), a = Math.atan2(z, x);
+    const torn = Math.sin(a * 5 + 1) * 0.05 + Math.sin(a * 11) * 0.035;
+    const lip = Math.exp(-(((r - 0.82 - torn) / 0.16) ** 2)) * (0.1 + 0.05 * Math.sin(a * 7 + 2));
+    const jitter = (noise(Math.round(a * 6.36), Math.round(r * 9)) - 0.5) * 0.025;
+    position.setY(i, 0.012 + lip + (r > 0.3 && r < 1.1 ? jitter * 0.8 : 0) - THREE.MathUtils.smoothstep(r, 1.05, 1.3) * 0.08);
+  }
+  ground.computeVertexNormals();
+  const bowl = dye(ground, '#ffffff');
+  const at = bowl.attributes.position, color = bowl.attributes.color as THREE.BufferAttribute;
+  const burnt = new THREE.Color('#17140f'), dust = new THREE.Color('#7d776c'), mix = new THREE.Color();
+  for (let i = 0; i < at.count; i++) {
+    const r = Math.hypot(at.getX(i), at.getZ(i));
+    mix.lerpColors(burnt, dust, THREE.MathUtils.smoothstep(r, 0.25, 0.95)).multiplyScalar(0.82 + noise(i, 3) * 0.3);
+    color.setXYZ(i, mix.r, mix.g, mix.b);
+  }
+  const parts = [bowl];
+  for (let i = 0; i < 26; i++) {
+    const a = (i / 26) * Math.PI * 2 + noise(i, 1) * 0.3, r = 0.7 + noise(i, 2) * 0.42;
+    const size = 0.09 + noise(i, 4) * 0.15;
+    const slab = new THREE.IcosahedronGeometry(1, 0);
+    const p = slab.attributes.position;
+    for (let k = 0; k < p.count; k++) {
+      // Corners shared by neighbouring faces move together.
+      const key = Math.round(p.getX(k) * 50) + Math.round(p.getY(k) * 50) * 3 + Math.round(p.getZ(k) * 50) * 7;
+      p.setY(k, Math.sign(p.getY(k)) * (0.7 + noise(key, i) * 0.3));
+      p.setX(k, p.getX(k) * (0.7 + noise(key, i + 9) * 0.6));
+    }
+    slab.scale(size, size * 0.24, size * (0.6 + noise(i, 5) * 0.6));
+    slab.rotateZ(0.25 + noise(i, 6) * 0.75).rotateY(-a);
+    slab.translate(Math.cos(a) * r, 0.035 + noise(i, 7) * 0.04, Math.sin(a) * r);
+    slab.computeVertexNormals();
+    parts.push(dye(slab, ['#8b877e', '#a19c91', '#6f6b63'][i % 3]));
+  }
+  return join(parts);
 }
 
 interface SkyCraftAgent {
@@ -349,6 +397,8 @@ export class GodModeEffectsSystem {
   private bloodDecalDirty = false;
 
   private scorchDecalInst: THREE.InstancedMesh;
+  private craterInst: THREE.InstancedMesh;
+  private craterCursor = 0;
   private scorchDecalCursor = 0;
   private scorchDecalCount = 0;
   private scorchDecalDirty = false;
@@ -596,6 +646,9 @@ export class GodModeEffectsSystem {
     });
     this.scorchDecalInst = makeInst(scorchGeo, scorchMat, SCORCH_DECAL_MAX);
     this.scorchDecalInst.renderOrder = 2;
+    const craterMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96 });
+    this.craterInst = makeInst(buildCraterGeo(), craterMat, CRATER_MAX);
+    this.craterInst.receiveShadow = true;
 
     // 4. Feathered Radial Supersonic Shockwave Planes (realistic textured blast wave, NO flat blue ring!)
     const ringGeo = new THREE.PlaneGeometry(2.0, 2.0);
@@ -1440,6 +1493,19 @@ export class GodModeEffectsSystem {
     this.bloodStain.setXYZW(idx, this.bloodClock.value, STAIN[kind], Math.random() * 100, 0);
     this.bloodDecalInst.setMatrixAt(idx, this._dummy.matrix);
     this.bloodDecalDirty = true;
+  }
+
+  /** Heaved, broken ground round a hit: paving slabs in town, earth and stones outside. */
+  public stampCrater(x: number, y: number, z: number, radius: number, paved: boolean): void {
+    const at = this.craterCursor++ % CRATER_MAX;
+    this._dummy.position.set(x, y, z);
+    this._dummy.rotation.set(0, x * 7 + z * 13, 0);
+    this._dummy.scale.setScalar(radius);
+    this._dummy.updateMatrix();
+    this.craterInst.setMatrixAt(at, this._dummy.matrix);
+    this.craterInst.setColorAt(at, this._color.set(paved ? '#ffffff' : '#a88a66'));
+    this.craterInst.instanceMatrix.needsUpdate = true;
+    this.craterInst.instanceColor!.needsUpdate = true;
   }
 
   public stampScorchDecal(x: number, y: number, z: number, radius: number): void {
@@ -2321,6 +2387,8 @@ export class GodModeEffectsSystem {
     this.clearBlood();
 
     for (let i = 0; i < SCORCH_DECAL_MAX; i++) this.scorchDecalInst.setMatrixAt(i, this._zeroMatrix);
+    for (let i = 0; i < CRATER_MAX; i++) this.craterInst.setMatrixAt(i, this._zeroMatrix);
+    this.craterInst.instanceMatrix.needsUpdate = true;
     this.scorchDecalInst.instanceMatrix.needsUpdate = true;
     this.scorchDecalCursor = 0;
     this.scorchDecalCount = 0;

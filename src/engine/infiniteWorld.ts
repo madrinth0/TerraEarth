@@ -33,7 +33,7 @@ import {
 } from './urbanShader';
 import type { GrabbableEntityKind, GrabbableEntitySpec } from './godModeEffects';
 import { createWorldDetailKit } from './worldDetail';
-import { createTerrainCrater, getTerrainDamageOffset } from './terrainDamage';
+import { clearTerrainDamage, createTerrainCrater, getTerrainDamageOffset, type TerrainCrater } from './terrainDamage';
 import { DistantTerrain } from './distantTerrain';
 import { CITY_TEMPLATE_RADIUS, cityPad, createUrbanRegionSample, isCityTerrainChunkOwned, riverDepth, sampleUrbanRegion } from './worldRegions';
 
@@ -97,7 +97,9 @@ export interface InfiniteWorldHandle {
     volume?: number
   ) => void;
   getGroundHeightAt: (worldX: number, worldZ: number) => number;
-  damageTerrainAt: (worldX: number, worldZ: number, radius: number, depth: number, seed?: number) => void;
+  /** Digs a crater and returns the height the ground had there. */
+  damageTerrainAt: (worldX: number, worldZ: number, radius: number, depth: number) => number;
+  resetTerrainDamage: () => void;
   getActivePortals: () => ProceduralChunkPortal[];
   hijackNearestWorldProp: (
     worldOrigin: THREE.Vector3,
@@ -957,20 +959,22 @@ export function createInfiniteWorld(
 ): InfiniteWorldHandle {
   const group = new THREE.Group();
   group.name = 'InfiniteProceduralWorld';
-  const damageTerrainAt = (worldX: number, worldZ: number, radius: number, depth: number, seed = Math.floor(Math.abs(worldX * 31 + worldZ * 17))) => {
-    const baseY = sampleInfiniteGroundHeight(worldX, worldZ) - getTerrainDamageOffset(worldX, worldZ);
-    if (baseY < -1.0) return;
-    const crater = createTerrainCrater(worldX, worldZ, baseY + 0.12, radius, depth, seed);
-    group.add(crater);
-    const reach = Math.max(1, radius + CHUNK_SIZE * 0.72);
+  const refreshAround = (craters: TerrainCrater[]) => {
     for (const chunk of chunks.values()) {
-      const centerX = chunk.cx * CHUNK_SIZE;
-      const centerZ = chunk.cz * CHUNK_SIZE;
-      if (Math.abs(centerX - worldX) <= reach && Math.abs(centerZ - worldZ) <= reach) {
-        refreshTerrainChunk(chunk);
-      }
+      const touched = craters.some((c) =>
+        Math.max(Math.abs(chunk.cx * CHUNK_SIZE - c.x), Math.abs(chunk.cz * CHUNK_SIZE - c.z)) <= c.radius * 1.2 + CHUNK_SIZE * 0.6
+      );
+      if (touched) refreshTerrainChunk(chunk);
     }
   };
+  const damageTerrainAt = (worldX: number, worldZ: number, radius: number, depth: number) => {
+    const ground = sampleInfiniteGroundHeight(worldX, worldZ);
+    // Dry land stays dry: a pit must not open onto the sea plane underneath.
+    const dig = Math.min(depth, ground - 0.4);
+    if (dig > 0.3) refreshAround(createTerrainCrater(worldX, worldZ, radius, dig));
+    return ground;
+  };
+  const resetTerrainDamage = () => refreshAround(clearTerrainDamage());
 
   const archetypes = createImperfectBuildingArchetypes();
   const organicTrees = createOrganicTreeGeometries();
@@ -4103,6 +4107,7 @@ export function createInfiniteWorld(
     updateTraffic,
     getGroundHeightAt: sampleInfiniteGroundHeight,
     damageTerrainAt,
+    resetTerrainDamage,
     getActivePortals,
     hijackNearestWorldProp,
     restoreAllHijackedProps,

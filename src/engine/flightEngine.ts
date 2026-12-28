@@ -42,7 +42,7 @@ import { PostPipeline } from './postPipeline';
 import { applyWorldQualityPass } from './qualityOverhaul';
 import { installRenderCore } from './renderCore';
 import { StaticBatcher } from './staticBatcher';
-import { resetTerrainDamage } from './terrainDamage';
+import { clearTerrainDamage } from './terrainDamage';
 import { BuildingDestructionSystem } from './buildingDestruction';
 import { createPlanetarySurface, type LandableWorld, type PlanetarySurfaceHandle } from './planetSurface';
 import { createSpace, LANDABLE, LEAVE_EARTH_AT, REJOIN_EARTH_AT, type BodyId, type SpaceSystem } from './space';
@@ -642,8 +642,15 @@ export class TerraFlightEngine {
         ),
       hitTestVoxelizedBuilding: (x: number, y: number, z: number, radius: number) =>
         this.buildingDestruction.hitTestVoxelizedCell(x, y, z, radius),
-      damageTerrainAt: (x: number, z: number, radius: number, depth: number, seed?: number) =>
-        this.infiniteWorld.damageTerrainAt(x, z, radius, depth, seed),
+      damageTerrainAt: (x: number, z: number, radius: number, depth: number) => {
+        const y = this.getOutdoorGroundHeight(x, z);
+        // A city stands on a flat pavement, so there only the broken slabs show; open country is dug out as well.
+        const paved = this.onCityPad(x, z);
+        const under = paved ? y : this.infiniteWorld.damageTerrainAt(x, z, radius, depth);
+        if (under > -0.5) this.godPhysics.effects.stampCrater(x, under, z, paved ? Math.min(9, radius * 0.6) : radius * 0.92, paved);
+      },
+      wallAlongRay: (origin: THREE.Vector3, dir: THREE.Vector3, maxRange: number) =>
+        this.buildingDestruction.wallAlongRay(origin, dir, maxRange),
       damagePlanetAt: (x: number, y: number, z: number, impactRadius: number) =>
         this.space.damageAt(x, y, z, impactRadius),
       triggerCityPanic: (worldX: number, worldZ: number, radius: number) => {
@@ -663,7 +670,7 @@ export class TerraFlightEngine {
       },
       restoreAllWorldEntities: () => {
         this.buildingDestruction.resetAll();
-        resetTerrainDamage();
+        this.infiniteWorld.resetTerrainDamage();
         this.heroCity?.restoreAllHijacked();
         this.wildlife.restoreAllHijacked();
         this.infiniteWorld.restoreAllHijackedProps();
@@ -1869,21 +1876,21 @@ export class TerraFlightEngine {
     if (this.landedPlanet !== 'earth') {
       return this.activePlanetSurface?.getGroundHeightAt(worldX, worldZ) ?? 0;
     }
-    if (this.loadedHubOrigin && this.loadedHubId) {
-      const dHub = Math.hypot(worldX - this.loadedHubOrigin[0], worldZ - this.loadedHubOrigin[1]);
-      if (dHub < 1220) {
-        if (
-          this.loadedHubId === 'grand-canyon' ||
-          this.loadedHubId === 'giza' ||
-          this.loadedHubId === 'swiss-alps' ||
-          this.loadedHubId === 'great-wall'
-        ) {
-          return this.infiniteWorld.getGroundHeightAt(worldX, worldZ);
-        }
-        return 0.25;
-      }
-    }
-    return Math.max(0.25, this.infiniteWorld.getGroundHeightAt(worldX, worldZ));
+    if (this.onCityPad(worldX, worldZ)) return 0.25;
+    const ground = this.infiniteWorld.getGroundHeightAt(worldX, worldZ);
+    return this.loadedHubOrigin && Math.hypot(worldX - this.loadedHubOrigin[0], worldZ - this.loadedHubOrigin[1]) < 1220
+      ? ground
+      : Math.max(0.25, ground);
+  }
+
+  /** Inside a loaded city that is built on level ground rather than on the landscape itself. */
+  private onCityPad(worldX: number, worldZ: number): boolean {
+    return Boolean(
+      this.loadedHubOrigin &&
+      this.landedPlanet === 'earth' &&
+      !['grand-canyon', 'giza', 'swiss-alps', 'great-wall'].includes(this.loadedHubId ?? '') &&
+      Math.hypot(worldX - this.loadedHubOrigin[0], worldZ - this.loadedHubOrigin[1]) < 1220
+    );
   }
 
   private getEffectiveEyeHeight(inside: boolean): number {
@@ -2078,12 +2085,12 @@ export class TerraFlightEngine {
     const z = this.flightRig.position.z + this._forward.z * distance + this._right.z * lateralOffset;
     const ground = isPlanet ? y : y;
     const specs: Record<typeof kind, GrabbableEntitySpec> = {
-      pedestrian: { kind: 'pedestrian', label: 'Spawned Human', x, y: ground + 1.05, z, yaw: this.yaw, scaleX: 0.38, scaleY: 1.75, scaleZ: 0.38, colorHex: '#527c9b', accentHex: '#d7b49a', skinHex: '#d7b49a', pantsHex: '#263b52', hairHex: '#493a32', mass: 72, organic: true },
-      tree: { kind: 'tree', label: 'Spawned Tree', x, y: ground + 3.8, z, yaw: this.yaw, scaleX: 1.6, scaleY: 7.6, scaleZ: 1.6, colorHex: '#477b43', accentHex: '#6b5038', mass: 220, organic: true },
-      car: { kind: 'car', label: 'Spawned Car', x, y: ground + 0.8, z, yaw: this.yaw, scaleX: 2.1, scaleY: 1.55, scaleZ: 4.4, colorHex: '#477da8', accentHex: '#d8e2ea', mass: 1380, organic: false },
-      boulder: { kind: 'boulder', label: 'Spawned Meteorite', x, y: ground + 2.1, z, yaw: this.yaw, scaleX: 4.2, scaleY: 3.7, scaleZ: 4.0, colorHex: '#625b55', accentHex: '#b16a45', mass: 920, organic: true },
-      aircraft: { kind: 'aircraft', label: 'Spawned Aircraft', subKind: 'plane', x, y: ground + 5.2, z, yaw: this.yaw, scaleX: 1, scaleY: 1, scaleZ: 1, colorHex: '#d9e2eb', accentHex: '#64748b', mass: 4200, organic: false },
-      helicopter: { kind: 'aircraft', label: 'Spawned Helicopter', subKind: 'helicopter', x, y: ground + 5.2, z, yaw: this.yaw, scaleX: 1, scaleY: 1, scaleZ: 1, colorHex: '#647f91', accentHex: '#cbd5e1', mass: 3600, organic: false },
+      pedestrian: { kind: 'pedestrian', label: 'Spawned Human', x, y: ground + 1.05, z, yaw: this.yaw, scaleX: 0.38, scaleY: 1.75, scaleZ: 0.38, colorHex: '#527c9b', accentHex: '#d7b49a', skinHex: '#d7b49a', pantsHex: '#263b52', hairHex: '#493a32', mass: 0.65, organic: true },
+      tree: { kind: 'tree', label: 'Spawned Tree', x, y: ground + 3.8, z, yaw: this.yaw, scaleX: 1.6, scaleY: 7.6, scaleZ: 1.6, colorHex: '#477b43', accentHex: '#6b5038', mass: 3.4, organic: false },
+      car: { kind: 'car', label: 'Spawned Car', x, y: ground + 0.8, z, yaw: this.yaw, scaleX: 2.1, scaleY: 1.55, scaleZ: 4.4, colorHex: '#477da8', accentHex: '#d8e2ea', mass: 3, organic: false },
+      boulder: { kind: 'boulder', label: 'Spawned Meteorite', x, y: ground + 2.1, z, yaw: this.yaw, scaleX: 4.2, scaleY: 3.7, scaleZ: 4.0, colorHex: '#625b55', accentHex: '#b16a45', mass: 5, organic: false },
+      aircraft: { kind: 'aircraft', label: 'Spawned Aircraft', subKind: 'plane', x, y: ground + 5.2, z, yaw: this.yaw, scaleX: 1, scaleY: 1, scaleZ: 1, colorHex: '#d9e2eb', accentHex: '#64748b', mass: 3.2, organic: false },
+      helicopter: { kind: 'aircraft', label: 'Spawned Helicopter', subKind: 'helicopter', x, y: ground + 5.2, z, yaw: this.yaw, scaleX: 1, scaleY: 1, scaleZ: 1, colorHex: '#647f91', accentHex: '#cbd5e1', mass: 3.2, organic: false },
       planet: { kind: 'planet', label: 'Spawned Planet', subKind: 'terrestrial', x, y, z, yaw: this.yaw, scaleX: 92, scaleY: 92, scaleZ: 92, colorHex: '#7d9a8c', accentHex: '#b5d4df', mass: 100000000, organic: false },
     };
     this.godPhysics.spawnBodyFromSpec(specs[kind]);
@@ -2142,6 +2149,7 @@ export class TerraFlightEngine {
         this.rebuildWorld();
         return;
       }
+      if (/^F[1-7]$/.test(code)) e.preventDefault();
       if (code === 'F1') { this.spawnGodModeEntity('pedestrian'); return; }
       if (code === 'F2') { this.spawnGodModeEntity('tree'); return; }
       if (code === 'F3') { this.spawnGodModeEntity('car'); return; }
@@ -2988,7 +2996,7 @@ export class TerraFlightEngine {
     if (!activeEarthGod || menuPointing) {
       this.godPhysics.effects.setLightningBeam(0, false, 0, 0, 0, 0, 0, 0);
       this.godPhysics.effects.setLightningBeam(1, false, 0, 0, 0, 0, 0, 0);
-      this.godPhysics.updateTargetHighlight(false, this._worldPos, this._forward, this.godBridge, elapsed);
+      this.godPhysics.updateTargetHighlight(1, false, this._worldPos, this._forward, this.godBridge, elapsed);
       this.desktopGodJustPressed = false;
       return;
     }
@@ -3042,16 +3050,11 @@ export class TerraFlightEngine {
           }
           this.godPhysics.effects.setLightningBeam(idx, false, 0, 0, 0, 0, 0, 0);
         } else {
-          if (this.godConfig.power === 'lightning' && trigDown) {
-            this.godPhysics.triggerGodPower('lightning', idx, pos, dir, true, trigJustPressed, this.godConfig, this.godBridge);
-          } else {
-            this.godPhysics.effects.setLightningBeam(idx, false, 0, 0, 0, 0, 0, 0);
-            if ((this.godConfig.power === 'gravity-well' || this.godConfig.power === 'black-hole') && trigDown) {
-              anyGravityWellHeld = true;
-              this.godPhysics.triggerGodPower(this.godConfig.power, idx, pos, dir, true, trigJustPressed, this.godConfig, this.godBridge);
-            } else if ((this.godConfig.power === 'meteor' || this.godConfig.power === 'shockwave') && trigJustPressed) {
-              this.godPhysics.triggerGodPower(this.godConfig.power, idx, pos, dir, trigDown, true, this.godConfig, this.godBridge);
-            }
+          const { power } = this.godConfig;
+          if (power !== 'lightning' || !trigDown) this.godPhysics.effects.setLightningBeam(idx, false, 0, 0, 0, 0, 0, 0);
+          if (trigDown && power !== 'grab-throw') {
+            anyGravityWellHeld ||= power === 'gravity-well' || power === 'black-hole';
+            this.godPhysics.triggerGodPower(power, idx, pos, dir, true, trigJustPressed, this.godConfig, this.godBridge);
           }
         }
       }
@@ -3061,7 +3064,7 @@ export class TerraFlightEngine {
       }
 
       // Ground target highlight ring from Right VR hand
-      this.godPhysics.updateTargetHighlight(true, this._handPos1, this._handDir1, this.godBridge, elapsed);
+      this.godPhysics.updateTargetHighlight(1, true, this._handPos1, this._handDir1, this.godBridge, elapsed);
     } else {
       // Full Desktop God Mode Fallback: Mouse ray / camera aim, Left-click grab/throw or power, E crush, Scroll reel
       if (this._desktopAimDir.lengthSq() < 0.01) {
@@ -3092,7 +3095,7 @@ export class TerraFlightEngine {
         this.godPhysics.effects.setLightningBeam(0, false, 0, 0, 0, 0, 0, 0);
       }
       this.godPhysics.effects.setLightningBeam(1, false, 0, 0, 0, 0, 0, 0);
-      this.godPhysics.updateTargetHighlight(true, this._desktopAimPos, this._desktopAimDir, this.godBridge, elapsed);
+      this.godPhysics.updateTargetHighlight(2, true, this._desktopAimPos, this._desktopAimDir, this.godBridge, elapsed);
     }
 
     this.desktopGodJustPressed = false;
@@ -3915,7 +3918,7 @@ export class TerraFlightEngine {
     this.audio.dispose();
     this.wristTexture.dispose();
 
-    resetTerrainDamage();
+    clearTerrainDamage();
     this.scene.environment = null;
     this.skyEnvironment?.dispose();
     this.roomEnvironment.dispose();

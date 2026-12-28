@@ -25,6 +25,28 @@ const VEL_HISTORY_LEN = 8;
 const HASH_TABLE_SIZE = 512;
 const HASH_CELL_SIZE = 10.0;
 
+const TORNADO_SECONDS = 9;
+const ICE = new THREE.Color('#cfeeff');
+const BOXES = new Set<string>(['car', 'responder', 'building-chunk', 'rubble-chunk', 'prop']);
+
+const _push = { x: 0, z: 0, depth: 0 };
+/** Shortest way out of a building's footprint for a circle, or null when it is clear of the walls. The result is reused. */
+export function pushOut(block: BuildingFootprintMeta, x: number, z: number, radius: number): typeof _push | null {
+  const dx = x - block.x, dz = z - block.z;
+  const reach = (block.width + block.depth) * 0.5 + radius;
+  if (dx > reach || dx < -reach || dz > reach || dz < -reach) return null;
+  const c = Math.cos(block.rotation ?? 0), s = Math.sin(block.rotation ?? 0);
+  const u = dx * c - dz * s, v = dx * s + dz * c;
+  const pu = block.width * 0.5 + radius - Math.abs(u);
+  const pv = block.depth * 0.5 + radius - Math.abs(v);
+  if (pu <= 0 || pv <= 0) return null;
+  const nu = pu < pv ? Math.sign(u) || 1 : 0, nv = pu < pv ? 0 : Math.sign(v) || 1;
+  _push.x = nu * c + nv * s;
+  _push.z = -nu * s + nv * c;
+  _push.depth = Math.min(pu, pv);
+  return _push;
+}
+
 export interface GodModeWorldBridge {
   getGroundHeightAt: (x: number, z: number) => number;
   isUrban: () => boolean;
@@ -55,8 +77,11 @@ export interface GodModeWorldBridge {
     vz: number,
     maxEjectChunks?: number
   ) => BuildingCarveResult;
-  hitTestVoxelizedBuilding?: (x: number, y: number, z: number, radius: number) => boolean;
-  damageTerrainAt?: (x: number, z: number, radius: number, depth: number, seed?: number) => void;
+  /** True on standing masonry, false in a blasted hole, null where nothing has been broken yet. */
+  hitTestVoxelizedBuilding?: (x: number, y: number, z: number, radius: number) => boolean | null;
+  /** Distance to the first wall along a ray, if any. */
+  wallAlongRay?: (origin: THREE.Vector3, dir: THREE.Vector3, maxRange: number) => number | null;
+  damageTerrainAt?: (x: number, z: number, radius: number, depth: number) => void;
   damagePlanetAt?: (x: number, y: number, z: number, impactRadius: number, seed?: number) => boolean;
   triggerCityPanic: (worldX: number, worldZ: number, radius: number) => void;
   restoreAllWorldEntities: () => void;
@@ -102,6 +127,15 @@ interface DynamicBody {
   inWater: boolean;
   crushAmount: number;
   carveProbeTimer: number;
+  /** Only thrown things and whole vehicles break walls; rubble that did would eat the building it fell from. */
+  canCarve: boolean;
+  /** Seconds left as solid ice. */
+  frozen: number;
+  heat: number;
+  supported: boolean;
+  drawnAsleep: boolean;
+  /** Pose one physics step ago, blended with the current one when drawing. */
+  last: Float32Array;
   color: THREE.Color;
   accent: THREE.Color;
   ragdollIdx: number;
@@ -229,6 +263,12 @@ export class GodModePhysicsSystem {
   private targetRingMesh: THREE.Mesh;
 
   // Gravity Well state
+  private readonly aims = [0, 1, 2].map(() => ({ at: -1e9, point: new THREE.Vector3(), onWall: false }));
+  private readonly beamHeld: Array<'laser-beam' | 'freeze-ray' | null> = [null, null];
+  private readonly beamPulseAt = [0, 0];
+  private tornadoLeft = 0;
+  private readonly tornadoPos = new THREE.Vector3();
+  private readonly tornadoAim = new THREE.Vector3();
   private gravityWellActive = false;
   private blackHoleActive = false;
   private gravityWellPos = new THREE.Vector3();
@@ -594,6 +634,12 @@ export class GodModePhysicsSystem {
         inWater: false,
         crushAmount: 0,
         carveProbeTimer: 0,
+        canCarve: true,
+        frozen: 0,
+        heat: 0,
+        supported: false,
+        drawnAsleep: false,
+        last: new Float32Array(6),
         color: new THREE.Color('#ffffff'),
         accent: new THREE.Color('#38bdf8'),
         ragdollIdx: -1,
@@ -804,7 +850,7 @@ export class GodModePhysicsSystem {
     b.heldByHand = -1;
     // Clear only the instanced mesh(es) matching this body's kind AND mark needsUpdate
     // so releasing the last active body of a kind never leaves a frozen ghost mesh behind.
-    if (b.kind === 'car') {
+    if (b.kind === 'car' || b.kind === 'responder') {
       this.carBodyInst.setMatrixAt(idx, this._zeroMatrix);
       this.carCabinInst.setMatrixAt(idx, this._zeroMatrix);
       for (let w = 0; w < 4; w++) this.carWheelInst.setMatrixAt(idx * 4 + w, this._zeroMatrix);
@@ -846,12 +892,10 @@ export class GodModePhysicsSystem {
   }
 
   private hideRagdollSlot(rIdx: number): void {
-    this.ragTorsoInst.setMatrixAt(rIdx, this._zeroMatrix);
-    this.ragHeadInst.setMatrixAt(rIdx, this._zeroMatrix);
-    this.ragArmLInst.setMatrixAt(rIdx, this._zeroMatrix);
-    this.ragArmRInst.setMatrixAt(rIdx, this._zeroMatrix);
-    this.ragLegLInst.setMatrixAt(rIdx, this._zeroMatrix);
-    this.ragLegRInst.setMatrixAt(rIdx, this._zeroMatrix);
+    for (const part of [this.ragTorsoInst, this.ragHeadInst, this.ragArmLInst, this.ragArmRInst, this.ragLegLInst, this.ragLegRInst]) {
+      part.setMatrixAt(rIdx, this._zeroMatrix);
+      part.instanceMatrix.needsUpdate = true;
+    }
   }
 
   public spawnBodyFromSpec(spec: GrabbableEntitySpec): number {
@@ -864,7 +908,7 @@ export class GodModePhysicsSystem {
     b.kind = spec.kind;
     b.label = spec.label;
     b.subKind = spec.subKind ?? '';
-    b.organic = spec.organic;
+    b.organic = spec.kind === 'pedestrian' || spec.kind === 'animal';
     b.heldByHand = -1;
     b.x = spec.x;
     b.y = spec.y;
@@ -894,6 +938,10 @@ export class GodModePhysicsSystem {
     b.inWater = false;
     b.crushAmount = 0;
     b.carveProbeTimer = 0;
+    b.canCarve = spec.kind !== 'building-chunk';
+    b.frozen = b.heat = 0;
+    b.supported = b.drawnAsleep = false;
+    b.last.set([b.x, b.y, b.z, b.rx, b.ry, b.rz]);
     b.color.set(spec.colorHex);
     b.accent.set(spec.accentHex ?? '#38bdf8');
     b.ragdollIdx = -1;
@@ -901,52 +949,44 @@ export class GodModePhysicsSystem {
 
     if (spec.kind === 'pedestrian') {
       b.ragdollIdx = this.allocateRagdollSlot(idx);
-      this.ragTorsoInst.setColorAt(b.ragdollIdx, b.color);
-      this.ragArmLInst.setColorAt(b.ragdollIdx, b.color);
-      this.ragArmRInst.setColorAt(b.ragdollIdx, b.color);
-      if (this.ragTorsoInst.instanceColor) this.ragTorsoInst.instanceColor.needsUpdate = true;
-      if (this.ragArmLInst.instanceColor) this.ragArmLInst.instanceColor.needsUpdate = true;
-      if (this.ragArmRInst.instanceColor) this.ragArmRInst.instanceColor.needsUpdate = true;
     } else if (spec.kind === 'animal') {
       const species = spec.subKind || 'deer';
       const entry = this.getOrCreateAnimalGeo(species);
       b.animalMeshIdx = this.allocateAnimalMeshSlot(idx, species);
       b.halfHeight = Math.max(0.32, entry.halfHeight * spec.scaleY);
       b.radius = Math.max(0.45, entry.boundingRadius * Math.max(spec.scaleX, spec.scaleY, spec.scaleZ));
-    } else if (spec.kind === 'car' || spec.kind === 'responder') {
-      this.carBodyInst.setColorAt(idx, b.color);
-      if (this.carBodyInst.instanceColor) this.carBodyInst.instanceColor.needsUpdate = true;
-    } else if (spec.kind === 'tree') {
-      this.treeCanopyInst.setColorAt(idx, b.color);
-      if (this.treeCanopyInst.instanceColor) this.treeCanopyInst.instanceColor.needsUpdate = true;
     } else if (spec.kind === 'aircraft') {
       b.radius = b.subKind === 'plane' ? 4.8 : 3.6;
       b.halfHeight = b.subKind === 'plane' ? 1.36 : 1.48;
-      this.planeInst.setColorAt(idx, b.color);
-      this.heliInst.setColorAt(idx, b.color);
-      if (this.planeInst.instanceColor) this.planeInst.instanceColor.needsUpdate = true;
-      if (this.heliInst.instanceColor) this.heliInst.instanceColor.needsUpdate = true;
     } else if (spec.kind === 'boat') {
       b.radius = 4.2;
       b.halfHeight = 0.9;
-      this.boatHullInst.setColorAt(idx, b.color);
-      if (this.boatHullInst.instanceColor) this.boatHullInst.instanceColor.needsUpdate = true;
-    } else if (spec.kind === 'boulder') {
-      this.boulderInst.setColorAt(idx, b.color);
-      if (this.boulderInst.instanceColor) this.boulderInst.instanceColor.needsUpdate = true;
-    } else if (spec.kind === 'planet') {
-      this.planetInst.setColorAt(idx, b.color);
-      if (this.planetInst.instanceColor) this.planetInst.instanceColor.needsUpdate = true;
-    } else if (spec.kind === 'building-chunk') {
-      const variant = this.chunkBodyVariants[idx % this.chunkBodyVariants.length];
-      variant.setColorAt(idx, b.color);
-      if (variant.instanceColor) variant.instanceColor.needsUpdate = true;
-    } else {
-      this.propInst.setColorAt(idx, b.color);
-      if (this.propInst.instanceColor) this.propInst.instanceColor.needsUpdate = true;
     }
+    this.paintBody(idx);
 
     return idx;
+  }
+
+  private paintBody(idx: number): void {
+    const b = this.bodies[idx];
+    let at = idx;
+    let parts: THREE.InstancedMesh[];
+    if (b.ragdollIdx >= 0) {
+      at = b.ragdollIdx;
+      parts = [this.ragTorsoInst, this.ragArmLInst, this.ragArmRInst];
+    } else if (b.kind === 'animal') return;
+    else if (b.kind === 'car' || b.kind === 'responder') parts = [this.carBodyInst];
+    else if (b.kind === 'tree') parts = [this.treeCanopyInst];
+    else if (b.kind === 'aircraft') parts = [this.planeInst, this.heliInst];
+    else if (b.kind === 'boat') parts = [this.boatHullInst];
+    else if (b.kind === 'boulder') parts = [this.boulderInst];
+    else if (b.kind === 'planet') parts = [this.planetInst];
+    else if (b.kind === 'building-chunk') parts = [this.chunkBodyVariants[idx % this.chunkBodyVariants.length]];
+    else parts = [this.propInst];
+    for (const part of parts) {
+      part.setColorAt(at, b.color);
+      part.instanceColor!.needsUpdate = true;
+    }
   }
 
   private spawnCarvedBuildingChunks(
@@ -962,7 +1002,7 @@ export class GodModePhysicsSystem {
 
     this.effects.spawnConcreteDebris(res.hitX, res.hitY, res.hitZ, Math.min(26, 8 + totalAffected * 2), 16);
     this.effects.spawnGlassShatter(res.hitX, res.hitY + 1.0, res.hitZ, Math.min(24, 10 + totalAffected * 2));
-    this.effects.stampScorchDecal(res.hitX, gy, res.hitZ, Math.min(9.5, 3.8 + res.carvedCount * 0.45));
+    if (res.hitY - gy < 6) this.effects.stampScorchDecal(res.hitX, gy, res.hitZ, Math.min(9.5, 3.8 + res.carvedCount * 0.45));
     this.audio.playGlassShatter();
     this.audio.playMetalCrunch(Math.min(1.0, 0.65 + totalAffected * 0.06));
     if (res.collapsedCount > 0) {
@@ -988,7 +1028,6 @@ export class GodModePhysicsSystem {
       cb.vrx = (Math.random() - 0.5) * 5.5;
       cb.vry = (Math.random() - 0.5) * 5.5;
       cb.vrz = (Math.random() - 0.5) * 5.5;
-      cb.carveProbeTimer = 0.55; // prevent fresh chunk from immediately re-carving its own parent wall
     }
   }
 
@@ -1192,6 +1231,7 @@ export class GodModePhysicsSystem {
     b.vry = (Math.random() - 0.5) * 9;
     b.vrz = (Math.random() - 0.5) * 9;
 
+    b.canCarve = true;
     this.objectsThrown++;
     this.addChaos(25, b.x, b.z);
     if (handIdx === 0 || handIdx === 1) {
@@ -1302,48 +1342,173 @@ export class GodModePhysicsSystem {
     config: GodModeConfig,
     bridge: GodModeWorldBridge
   ): void {
-    // Raycast approximate target point along ray onto ground plane
-    const targetDist =
-      rayDir.y < -0.05
-        ? THREE.MathUtils.clamp(
-            (origin.y - bridge.getGroundHeightAt(origin.x + rayDir.x * 40, origin.z + rayDir.z * 40)) /
-              Math.max(0.08, -rayDir.y),
-            12,
-            260
-          )
-        : 95;
-    const tx = origin.x + rayDir.x * targetDist;
-    const tz = origin.z + rayDir.z * targetDist;
-    const ty = bridge.getGroundHeightAt(tx, tz);
+    const aim = this.aimPoint(handIdx, origin, rayDir, bridge);
+    const { x: tx, y: ty, z: tz } = aim;
+    const inHand = handIdx !== 2;
+    const beam = handIdx === 1 ? 1 : 0;
 
     if (power === 'meteor' && justPressed && this.meteorCooldown <= 0) {
       this.spawnMeteorStrike(tx, ty, tz);
       this.meteorCooldown = 0.55;
-      if (handIdx === 0 || handIdx === 1) bridge.pulseHaptic?.(handIdx, 0.75, 70);
+      if (inHand) bridge.pulseHaptic?.(handIdx, 0.75, 70);
     } else if (power === 'lightning' && holding) {
-      const hVisual = handIdx === 1 ? 1 : 0;
-      this.effects.setLightningBeam(hVisual, true, origin.x, origin.y, origin.z, tx, ty + 1.0, tz);
+      this.effects.setLightningBeam(beam, true, origin.x, origin.y, origin.z, tx, ty, tz);
       this.lightningSoundAccum += 0.016;
       if (this.lightningSoundAccum > 0.16) {
         this.lightningSoundAccum = 0;
         this.audio.playLightningCrack();
         this.applyLightningStrike(tx, ty + 0.5, tz, config, bridge);
-        if (handIdx === 0 || handIdx === 1) bridge.pulseHaptic?.(handIdx, 0.45, 35);
+        if (inHand) bridge.pulseHaptic?.(handIdx, 0.45, 35);
       }
+    } else if ((power === 'laser-beam' || power === 'freeze-ray') && holding) {
+      this.beamHeld[beam] = power;
+      const now = performance.now() / 1000;
+      const draw = power === 'laser-beam' ? 'setLaserBeam' : 'setFreezeBeam';
+      this.effects[draw](beam, true, origin.x, origin.y, origin.z, tx, ty, tz, now);
+      if (now - this.beamPulseAt[beam] < 0.12) return;
+      this.beamPulseAt[beam] = now;
+      if (power === 'laser-beam') this.burnAt(tx, ty, tz, rayDir, config, bridge);
+      else this.freezeAt(tx, ty, tz, bridge);
+      if (inHand) bridge.pulseHaptic?.(handIdx, 0.3, 40);
+    } else if (power === 'tornado' && holding) {
+      if (this.tornadoLeft <= 0) {
+        this.tornadoPos.set(tx, bridge.getGroundHeightAt(tx, tz), tz);
+        this.audio.playTornadoRoar();
+      }
+      this.tornadoAim.set(tx, ty, tz);
+      this.tornadoLeft = TORNADO_SECONDS;
     } else if (power === 'gravity-well' || power === 'black-hole') {
       if (holding) {
         this.gravityWellActive = true;
         this.blackHoleActive = power === 'black-hole';
-        this.gravityWellPos.set(
-          origin.x + rayDir.x * Math.min(75, targetDist * 0.7),
-          Math.max(ty + 14, origin.y + rayDir.y * Math.min(75, targetDist * 0.7)),
-          origin.z + rayDir.z * Math.min(75, targetDist * 0.7)
-        );
+        const reach = Math.min(75, aim.distanceTo(origin) * 0.7);
+        this.gravityWellPos.copy(origin).addScaledVector(rayDir, reach);
+        this.gravityWellPos.y = Math.max(this.gravityWellPos.y, bridge.getGroundHeightAt(this.gravityWellPos.x, this.gravityWellPos.z) + 14);
       }
     } else if (power === 'shockwave' && justPressed && this.shockwaveCooldown <= 0) {
       this.detonateShockwave(tx, ty + 0.5, tz, 72, 46, config, bridge);
       this.shockwaveCooldown = 0.85;
-      if (handIdx === 0 || handIdx === 1) bridge.pulseHaptic?.(handIdx, 1.0, 120);
+      if (inHand) bridge.pulseHaptic?.(handIdx, 1.0, 120);
+    }
+  }
+
+  /** Where a hand is pointing: the first wall, or the ground, up to 1.5 km out. */
+  private aimPoint(handIdx: 0 | 1 | 2, origin: THREE.Vector3, dir: THREE.Vector3, bridge: GodModeWorldBridge): THREE.Vector3 {
+    const now = performance.now();
+    const aim = this.aims[handIdx];
+    // The ring, the beam and the strike all ask within one frame; the wall test is not free.
+    if (now - aim.at < 30) return aim.point;
+    aim.at = now;
+    const reach = 1500;
+    let hit = 95;
+    aim.onWall = false;
+    if (dir.y < 0.2) {
+      let near = 0;
+      for (let i = 1; i <= 40; i++) {
+        const far = reach * (i / 40) ** 2;
+        if (origin.y + dir.y * far > bridge.getGroundHeightAt(origin.x + dir.x * far, origin.z + dir.z * far)) {
+          near = far;
+          continue;
+        }
+        let low = near, high = far;
+        for (let k = 0; k < 8; k++) {
+          const mid = (low + high) / 2;
+          if (origin.y + dir.y * mid > bridge.getGroundHeightAt(origin.x + dir.x * mid, origin.z + dir.z * mid)) low = mid;
+          else high = mid;
+        }
+        hit = high;
+        break;
+      }
+    }
+    const wall = bridge.wallAlongRay?.(origin, dir, dir.y < 0.2 ? Math.max(hit, 600) : 900);
+    if (wall != null && (wall < hit || hit === 95)) {
+      hit = wall;
+      aim.onWall = true;
+    }
+    aim.point.copy(origin).addScaledVector(dir, hit);
+    return aim.point;
+  }
+
+  /** Bodies within reach of a beam's end, after pulling one more out of the world if any stands there. */
+  private beamTargets(x: number, y: number, z: number, bridge: GodModeWorldBridge): number[] {
+    this._tmpVec2.set(x, y, z);
+    const spec = bridge.hijackNearestWorldEntity(this._tmpVec2, null, 3.2);
+    if (spec) this.spawnBodyFromSpec(spec);
+    const found: number[] = [];
+    this.bodies.forEach((b, i) => {
+      if (b.active && Math.hypot(b.x - x, b.y - y, b.z - z) < b.radius + 1.8) found.push(i);
+    });
+    return found;
+  }
+
+  private burnAt(x: number, y: number, z: number, dir: THREE.Vector3, config: GodModeConfig, bridge: GodModeWorldBridge): void {
+    const gy = bridge.getGroundHeightAt(x, z);
+    this.audio.playLaserPulse();
+    if (y - gy < 1.5) this.effects.stampScorchDecal(x, gy, z, 1.3);
+    const cut = bridge.carveBuildingAtImpact?.(x, y, z, 2.6, dir.x * 8, dir.y * 8, dir.z * 8, 1);
+    if (cut?.hit) this.spawnCarvedBuildingChunks(cut, dir.x * 6, 2, dir.z * 6, bridge);
+    for (const i of this.beamTargets(x, y, z, bridge)) {
+      const b = this.bodies[i];
+      b.sleeping = false;
+      b.vy += 3;
+      b.heat += 0.12;
+      if (b.heat < 0.7) continue;
+      b.heat = 0;
+      this.onHighImpulseImpact(b, 26, config, bridge, false);
+    }
+  }
+
+  private freezeAt(x: number, y: number, z: number, bridge: GodModeWorldBridge): void {
+    this.audio.playFreezeChime();
+    for (const i of this.beamTargets(x, y, z, bridge)) {
+      const b = this.bodies[i];
+      if (b.frozen <= 0) {
+        this.effects.spawnIceBurst(b.x, b.y, b.z, 8);
+        b.color.lerp(ICE, 0.75);
+        this.paintBody(i);
+        this.addChaos(40, b.x, b.z);
+      }
+      b.frozen = 12;
+      b.vx = b.vy = b.vz = b.vrx = b.vry = b.vrz = 0;
+    }
+  }
+
+  private stepTornado(dt: number, bridge: GodModeWorldBridge): void {
+    if (this.tornadoLeft <= 0) return;
+    const before = this.tornadoLeft;
+    this.tornadoLeft -= dt;
+    const at = this.tornadoPos;
+    const dx = this.tornadoAim.x - at.x, dz = this.tornadoAim.z - at.z;
+    const far = Math.hypot(dx, dz);
+    if (far > 1) {
+      const step = Math.min(far, 14 * dt) / far;
+      at.x += dx * step;
+      at.z += dz * step;
+    }
+    at.y = bridge.getGroundHeightAt(at.x, at.z);
+    if (Math.floor(before * 4) !== Math.floor(this.tornadoLeft * 4)) {
+      this._tmpVec2.set(at.x, at.y + 2, at.z);
+      const spec = bridge.hijackNearestWorldEntity(this._tmpVec2, null, 34);
+      if (spec) this.spawnBodyFromSpec(spec);
+      bridge.triggerCityPanic(at.x, at.z, 90);
+    }
+    for (const b of this.bodies) {
+      if (!b.active || b.heldByHand !== -1 || b.kind === 'planet') continue;
+      const x = at.x - b.x, z = at.z - b.z;
+      const d = Math.hypot(x, z) || 1;
+      const height = b.y - at.y;
+      if (d > 60 || height > 95) continue;
+      const pull = (1 - d / 60) * dt;
+      b.sleeping = false;
+      b.vx += ((x / d) * 60 - (z / d) * 95) * pull;
+      b.vz += ((z / d) * 60 + (x / d) * 95) * pull;
+      // Lift beats gravity near the funnel and fades with height, so things circle instead of leaving.
+      b.vy += (60 * (1 - height / 80)) * pull;
+      const speed = Math.hypot(b.vx, b.vz);
+      if (speed > 38) {
+        b.vx *= 38 / speed;
+        b.vz *= 38 / speed;
+      }
     }
   }
 
@@ -1406,8 +1571,8 @@ export class GodModePhysicsSystem {
     this.audio.playExplosion(1.1);
     bridge.triggerCityPanic(x, z, radius * 1.6);
     this.addChaos(220, x, z);
-    // Ground impacts leave a persistent crater and alter subsequent terrain-height queries.
-    bridge.damageTerrainAt?.(x, z, Math.max(7, radius * 0.56), Math.min(18, Math.max(1.2, radius * 0.13)), Math.floor(x * 13 + z * 7));
+    // Only a blast near the ground digs into it.
+    if (y - gy < 8) bridge.damageTerrainAt?.(x, z, Math.max(5, radius * 0.2), Math.max(1, radius * 0.045));
 
     // Procedurally carve huge jagged cavities out of any nearby buildings/landmarks!
     if (bridge.carveBuildingAtImpact) {
@@ -1509,6 +1674,7 @@ export class GodModePhysicsSystem {
   }
 
   public updateTargetHighlight(
+    handIdx: 1 | 2,
     active: boolean,
     origin: THREE.Vector3,
     rayDir: THREE.Vector3,
@@ -1519,15 +1685,10 @@ export class GodModePhysicsSystem {
       this.targetRingMesh.visible = false;
       return;
     }
-    const dist =
-      rayDir.y < -0.05
-        ? THREE.MathUtils.clamp((origin.y - bridge.getGroundHeightAt(origin.x, origin.z)) / -rayDir.y, 4, 140)
-        : 32;
-    const hx = origin.x + rayDir.x * dist;
-    const hz = origin.z + rayDir.z * dist;
-    const hy = bridge.getGroundHeightAt(hx, hz);
+    const aim = this.aimPoint(handIdx, origin, rayDir, bridge);
     this.targetRingMesh.visible = true;
-    this.targetRingMesh.position.set(hx, hy + 0.14, hz);
+    this.targetRingMesh.position.copy(aim);
+    if (!this.aims[handIdx].onWall) this.targetRingMesh.position.y += 0.14;
     const s = 2.6 + Math.sin(elapsed * 6) * 0.35;
     this.targetRingMesh.scale.set(s, 1, s);
   }
@@ -1555,6 +1716,13 @@ export class GodModePhysicsSystem {
     hitBuilding = false
   ): void {
     const gy = bridge.getGroundHeightAt(b.x, b.z);
+    if (b.frozen > 0 && impactSpeed > 8) {
+      this.effects.spawnIceBurst(b.x, b.y, b.z, 26);
+      this.audio.playGlassShatter();
+      this.addChaos(120, b.x, b.z);
+      this.releaseBodySlot(this.bodies.indexOf(b));
+      return;
+    }
     if (b.organic) {
       if (impactSpeed > 9) {
         this.effects.spawnBloodBurst(
@@ -1646,17 +1814,17 @@ export class GodModePhysicsSystem {
           sb.vz = (Math.random() - 0.5) * 14;
           sb.vrx = (Math.random() - 0.5) * 8;
           sb.vrz = (Math.random() - 0.5) * 8;
-          sb.carveProbeTimer = 0.4;
+          sb.canCarve = false;
         }
         return;
       }
     }
 
-    if (hitBuilding && impactSpeed > 12) {
+    if (hitBuilding && impactSpeed > 12 && b.canCarve) {
       // Localized structural facade damage: concrete rubble + shattering windows + dust + scorch!
       this.effects.spawnConcreteDebris(b.x, b.y, b.z, 14, 14);
       this.effects.spawnGlassShatter(b.x, b.y + 1.5, b.z, 18);
-      this.effects.stampScorchDecal(b.x, gy, b.z, 4.2);
+      if (b.y - gy < 6) this.effects.stampScorchDecal(b.x, gy, b.z, 4.2);
       this.audio.playGlassShatter();
       this.audio.playMetalCrunch(0.85);
       bridge.triggerCityPanic(b.x, b.z, 70);
@@ -1671,6 +1839,8 @@ export class GodModePhysicsSystem {
   ): void {
     const water = bridge.getWaterState();
     const bBounds = bridge.getBuildingBounds();
+
+    this.stepTornado(dt, bridge);
 
     // 1. Update Gravity Well suction on nearby bodies & hijack fresh ones!
     if (this.gravityWellActive) {
@@ -1710,6 +1880,7 @@ export class GodModePhysicsSystem {
       m.x += m.vx * dt;
       m.y += m.vy * dt;
       m.z += m.vz * dt;
+      if (Math.floor(m.age * 30) !== Math.floor((m.age - dt) * 30)) this.effects.spawnMeteorTrail(m.x, m.y, m.z, m.radius);
 
       // Check if blazing meteor strikes a tall skyscraper/landmark mid-air!
       let meteorHitBuilding = false;
@@ -1765,6 +1936,10 @@ export class GodModePhysicsSystem {
       if (!b.active) continue;
       b.age += dt;
       if (b.carveProbeTimer > 0) b.carveProbeTimer = Math.max(0, b.carveProbeTimer - dt);
+      b.last.set([b.x, b.y, b.z, b.rx, b.ry, b.rz]);
+      const supported = b.supported;
+      b.supported = false;
+      if (b.frozen > 0) b.frozen -= dt;
       if (b.heldByHand !== -1 || b.sleeping) continue;
 
       // Gravity
@@ -1801,7 +1976,7 @@ export class GodModePhysicsSystem {
           this.effects.spawnWaterSplash(b.x, water.waterLevel, b.z, Math.min(2.4, b.radius * 0.6));
         }
         const sub = Math.min(1.5, water.waterLevel - b.y + b.radius * 0.3);
-        b.vy += sub * 28 * dt;
+        b.vy += sub * (b.kind === 'boat' || b.kind === 'tree' ? 28 : b.organic ? 22 : 8) * dt;
         b.vx *= 0.94;
         b.vy *= 0.9;
         b.vz *= 0.94;
@@ -1810,7 +1985,13 @@ export class GodModePhysicsSystem {
       }
 
       // Terrain floor collision (uses exact halfHeight for animals/cars/chunks!)
-      const gy = bridge.getGroundHeightAt(b.x, b.z);
+      if (BOXES.has(b.kind)) {
+        // Half the height of the turned box, so it rests on whichever side is down.
+        const e = this._dummy.matrix.makeRotationFromEuler(this._tmpEuler.set(b.rx, b.ry, b.rz, 'YXZ')).elements;
+        b.halfHeight = (Math.abs(e[1]) * b.sx + Math.abs(e[5]) * b.sy + Math.abs(e[9]) * b.sz) * 0.5;
+      }
+      const roof = bBounds ? this.roofUnder(b, dt, bBounds, bridge) : -Infinity;
+      const gy = Math.max(roof, bridge.getGroundHeightAt(b.x, b.z));
       const minY = gy + b.halfHeight;
       if (b.y < minY) {
         const impactSpd = Math.hypot(b.vx, b.vy, b.vz);
@@ -1818,15 +1999,15 @@ export class GodModePhysicsSystem {
           (b.kind === 'boulder' || b.kind === 'asteroid' || b.kind === 'planet') &&
           impactSpd > 17 &&
           b.carveProbeTimer <= 0 &&
-          bridge.damageTerrainAt
+          bridge.damageTerrainAt &&
+          gy !== roof
         ) {
           const craterRadius = THREE.MathUtils.clamp(b.radius * 1.35 + impactSpd * 0.22, 6, 72);
           bridge.damageTerrainAt(
             b.x,
             b.z,
-            craterRadius,
-            THREE.MathUtils.clamp(craterRadius * 0.16, 1.4, 12),
-            Math.floor(b.x * 19 + b.z * 23 + b.age * 31)
+            craterRadius * 0.6,
+            THREE.MathUtils.clamp(craterRadius * 0.12, 1, 9)
           );
           b.carveProbeTimer = 0.85;
           this.effects.spawnExplosion(b.x, gy + 0.1, b.z, Math.min(3.8, craterRadius / 24), gy);
@@ -1862,11 +2043,26 @@ export class GodModePhysicsSystem {
           }
         } else {
           b.vy = 0;
-          b.vx *= 0.82;
-          b.vz *= 0.82;
-          b.vrx *= 0.72;
-          b.vry *= 0.72;
-          b.vrz *= 0.72;
+          const speed = Math.hypot(b.vx, b.vz);
+          const grip = b.kind === 'boulder' ? 0.3 : b.organic ? 0.9 : b.kind === 'car' && !b.crumpled ? 0.4 : 0.6;
+          const kept = Math.max(0, 1 - (grip * 21.5 * dt) / Math.max(speed, 1e-3));
+          b.vx *= kept;
+          b.vz *= kept;
+          if (b.kind === 'boulder') {
+            b.vrx = b.vz / b.radius;
+            b.vrz = -b.vx / b.radius;
+          } else {
+            b.vrx *= 0.72;
+            b.vry *= 0.72;
+            b.vrz *= 0.72;
+            if (BOXES.has(b.kind)) {
+              // Topple onto the nearest flat side; a vehicle prefers its wheels or its roof.
+              const flat = b.kind === 'building-chunk' ? Math.PI / 2 : Math.PI;
+              const settle = 1 - Math.exp(-dt * 6);
+              b.rx += (Math.round(b.rx / flat) * flat - b.rx) * settle;
+              b.rz += (Math.round(b.rz / flat) * flat - b.rz) * settle;
+            }
+          }
         }
       }
 
@@ -1877,6 +2073,7 @@ export class GodModePhysicsSystem {
       let carvedThisStep = false;
       if (
         bridge.carveBuildingAtImpact &&
+        b.canCarve &&
         b.carveProbeTimer <= 0 &&
         impSpd > 13 &&
         b.kind !== 'pedestrian'
@@ -1915,30 +2112,15 @@ export class GodModePhysicsSystem {
       if (!carvedThisStep && bBounds) {
         const lx = b.x - bBounds.originX;
         const lz = b.z - bBounds.originZ;
-        const obs = bBounds.obstacles;
         const r = b.radius;
-        for (let o = 0; o < obs.length; o++) {
-          const rect = obs[o];
-          if (
-            lx + r > rect.minX &&
-            lx - r < rect.maxX &&
-            lz + r > rect.minZ &&
-            lz - r < rect.maxZ
-          ) {
-            if (b.y > 75) continue;
-            // If this building was already voxelized, only collide if a surviving voxel cell is actually there!
-            const voxelSolid = bridge.hitTestVoxelizedBuilding?.(b.x, b.y, b.z, r * 0.85);
-            if (voxelSolid === false && b.carveProbeTimer > 0) {
-              // Flying through a freshly carved cavity!
-              continue;
-            }
-            const dl = Math.abs(lx - rect.minX);
-            const dr = Math.abs(rect.maxX - lx);
-            const dtz = Math.abs(lz - rect.minZ);
-            const dbz = Math.abs(rect.maxZ - lz);
-            const minPen = Math.min(dl, dr, dtz, dbz);
+        for (const block of bBounds.buildings) {
+          if (b.y - b.halfHeight > block.height - 0.4) continue;
+          const push = pushOut(block, lx, lz, r);
+          if (push) {
+            // Broken open here: only what still stands is solid.
+            if (bridge.hitTestVoxelizedBuilding?.(b.x, b.y, b.z, r * 0.85) === false) continue;
 
-            if (impSpd > 10 && bridge.carveBuildingAtImpact && b.carveProbeTimer <= 0) {
+            if (impSpd > 10 && b.canCarve && bridge.carveBuildingAtImpact && b.carveProbeTimer <= 0) {
               b.carveProbeTimer = 0.22;
               const blastR = Math.min(13, Math.max(4.2, b.radius * 1.75 + impSpd * 0.1));
               const carveRes = bridge.carveBuildingAtImpact(b.x, b.y, b.z, blastR, b.vx, b.vy, b.vz, 5);
@@ -1947,25 +2129,18 @@ export class GodModePhysicsSystem {
               }
             }
 
-            if (minPen === dl) {
-              b.x = bBounds.originX + rect.minX - r;
-              b.vx = -Math.abs(b.vx) * 0.45;
-            } else if (minPen === dr) {
-              b.x = bBounds.originX + rect.maxX + r;
-              b.vx = Math.abs(b.vx) * 0.45;
-            } else if (minPen === dtz) {
-              b.z = bBounds.originZ + rect.minZ - r;
-              b.vz = -Math.abs(b.vz) * 0.45;
-            } else {
-              b.z = bBounds.originZ + rect.maxZ + r;
-              b.vz = Math.abs(b.vz) * 0.45;
+            b.x += push.x * push.depth;
+            b.z += push.z * push.depth;
+            const into = b.vx * push.x + b.vz * push.z;
+            if (into < 0) {
+              b.vx -= push.x * into * 1.45;
+              b.vz -= push.z * into * 1.45;
             }
             if (impSpd > 11) {
               this.onHighImpulseImpact(b, impSpd, config, bridge, true);
               if (b.organic && config.goreLevel !== 'off') {
                 // It has just been turned back, so its velocity points away from the wall it struck.
-                const sideX = minPen === dl ? -1 : minPen === dr ? 1 : 0;
-                const sideZ = sideX !== 0 ? 0 : minPen === dtz ? -1 : 1;
+                const { x: sideX, z: sideZ } = push;
                 this.effects.stampBloodDecal(
                   b.x - sideX * r, b.y - 0.5, b.z - sideZ * r, config.goreLevel === 'max' ? 3.2 : 2.1, sideX, 0, sideZ, 'wall', 0, -1, 0
                 );
@@ -1978,7 +2153,7 @@ export class GodModePhysicsSystem {
 
       // Auto-sleep stationary bodies to save CPU
       const spdSq = b.vx * b.vx + b.vy * b.vy + b.vz * b.vz;
-      if (spdSq < 0.16 && b.y <= minY + 0.15) {
+      if (spdSq < 0.3 && (supported || b.y <= minY + 0.15)) {
         b.sleepTimer += dt;
         if (b.sleepTimer > 1.4) {
           b.sleeping = true;
@@ -2008,7 +2183,7 @@ export class GodModePhysicsSystem {
 
     for (let i = 0; i < BODY_POOL_MAX; i++) {
       const a = this.bodies[i];
-      if (!a.active || a.sleeping) continue;
+      if (!a.active) continue;
       const cx = Math.floor(a.x / HASH_CELL_SIZE);
       const cz = Math.floor(a.z / HASH_CELL_SIZE);
 
@@ -2020,7 +2195,7 @@ export class GodModePhysicsSystem {
           while (j !== -1) {
             if (j > i && a.active) {
               const b = this.bodies[j];
-              if (b.active) {
+              if (b.active && !(a.sleeping && b.sleeping)) {
                 const dx = b.x - a.x;
                 const dy = b.y - a.y;
                 const dz = b.z - a.z;
@@ -2028,34 +2203,55 @@ export class GodModePhysicsSystem {
                 const dSq = dx * dx + dy * dy + dz * dz;
                 if (dSq > 0.0001 && dSq < minR * minR) {
                   const d = Math.sqrt(dSq);
-                  const nx = dx / d;
-                  const ny = dy / d;
-                  const nz = dz / d;
-                  const pen = (minR - d) * 0.5;
-                  if (a.heldByHand === -1) {
-                    a.x -= nx * pen;
-                    a.y -= ny * pen;
-                    a.z -= nz * pen;
+                  let nx = dx / d;
+                  let ny = dy / d;
+                  let nz = dz / d;
+                  let pen = minR - d;
+                  if (BOXES.has(a.kind) && BOXES.has(b.kind)) {
+                    const over = a.halfHeight + b.halfHeight - Math.abs(dy);
+                    const flat = (Math.max(a.sx, a.sz) + Math.max(b.sx, b.sz)) * 0.45 - Math.hypot(dx, dz);
+                    if (over <= 0) {
+                      j = this.bodyNext[j];
+                      continue;
+                    }
+                    // One slab lying on another is held up by its underside, not pushed off sideways.
+                    if (over < flat) {
+                      nx = nz = 0;
+                      ny = Math.sign(dy) || 1;
+                      pen = over;
+                      if (dy > 0) b.supported = true;
+                      else a.supported = true;
+                    }
                   }
-                  if (b.heldByHand === -1) {
-                    b.x += nx * pen;
-                    b.y += ny * pen;
-                    b.z += nz * pen;
+                  const wa = a.heldByHand === -1 ? 1 / a.mass : 0;
+                  const wb = b.heldByHand === -1 ? 1 / b.mass : 0;
+                  if (wa + wb === 0) {
+                    j = this.bodyNext[j];
+                    continue;
                   }
+                  const moveA = (pen * wa) / (wa + wb);
+                  const moveB = (pen * wb) / (wa + wb);
+                  a.x -= nx * moveA;
+                  a.y -= ny * moveA;
+                  a.z -= nz * moveA;
+                  b.x += nx * moveB;
+                  b.y += ny * moveB;
+                  b.z += nz * moveB;
 
                   const rvx = b.vx - a.vx;
                   const rvy = b.vy - a.vy;
                   const rvz = b.vz - a.vz;
                   const vn = rvx * nx + rvy * ny + rvz * nz;
                   if (vn < 0) {
-                    const imp = -(1 + 0.35) * vn / (1 / a.mass + 1 / b.mass);
-                    if (a.heldByHand === -1) {
+                    const imp = -(vn < -2 ? 1.35 : 1) * vn / (wa + wb);
+                    const wakes = vn < -0.6;
+                    if (a.heldByHand === -1 && (wakes || !a.sleeping)) {
                       a.vx -= (imp / a.mass) * nx;
                       a.vy -= (imp / a.mass) * ny;
                       a.vz -= (imp / a.mass) * nz;
                       a.sleeping = false;
                     }
-                    if (b.heldByHand === -1) {
+                    if (b.heldByHand === -1 && (wakes || !b.sleeping)) {
                       b.vx += (imp / b.mass) * nx;
                       b.vy += (imp / b.mass) * ny;
                       b.vz += (imp / b.mass) * nz;
@@ -2077,6 +2273,19 @@ export class GodModePhysicsSystem {
     }
   }
 
+  /** Height of the roof a body is coming down on, if it was above it a step ago. */
+  private roofUnder(b: DynamicBody, dt: number, bounds: NonNullable<ReturnType<GodModeWorldBridge['getBuildingBounds']>>, bridge: GodModeWorldBridge): number {
+    const wasAt = b.y - b.vy * dt - b.halfHeight;
+    if (wasAt < 3) return -Infinity;
+    const x = b.x - bounds.originX, z = b.z - bounds.originZ;
+    for (const block of bounds.buildings) {
+      if (wasAt < block.height - 0.5 || wasAt > block.height + 6 + Math.abs(b.vy) * dt || !pushOut(block, x, z, 0)) continue;
+      if (bridge.hitTestVoxelizedBuilding?.(b.x, block.height - 1.5, b.z, 1) === false) continue;
+      return block.height;
+    }
+    return -Infinity;
+  }
+
   private syncInstancedVisuals(elapsed: number): void {
     let anyCar = false;
     this.busInst.count = this.lorryInst.count = 0;
@@ -2093,9 +2302,22 @@ export class GodModePhysicsSystem {
     for (let i = 0; i < BODY_POOL_MAX; i++) {
       const b = this.bodies[i];
       if (!b.active) continue;
+      // Asleep and already drawn at rest: its buffers need no upload.
+      const moved = !b.sleeping || !b.drawnAsleep;
+      b.drawnAsleep = b.sleeping;
+      const { x, y, z, rx, ry, rz } = b;
+      if (!b.sleeping && b.heldByHand === -1) {
+        const t = this.physicsAccum * 60, last = b.last;
+        b.x = last[0] + (x - last[0]) * t;
+        b.y = last[1] + (y - last[1]) * t;
+        b.z = last[2] + (z - last[2]) * t;
+        if (Math.abs(rx - last[3]) < 1) b.rx = last[3] + (rx - last[3]) * t;
+        if (Math.abs(ry - last[4]) < 1) b.ry = last[4] + (ry - last[4]) * t;
+        if (Math.abs(rz - last[5]) < 1) b.rz = last[5] + (rz - last[5]) * t;
+      }
 
       if (b.ragdollIdx >= 0) {
-        anyRag = true;
+        anyRag ||= moved;
         const r = this.ragdolls[b.ragdollIdx];
         const rIdx = b.ragdollIdx;
         const s = b.sy / 1.72;
@@ -2135,7 +2357,7 @@ export class GodModePhysicsSystem {
         mesh.rotation.set(b.rx, b.ry, b.rz, 'YXZ');
         mesh.scale.set(b.sx, b.sy, b.sz);
       } else if (b.kind === 'car' || b.kind === 'responder') {
-        anyCar = true;
+        anyCar ||= moved;
         this._tmpEuler.set(b.rx, b.ry, b.rz, 'YXZ');
         this._tmpQuat.setFromEuler(this._tmpEuler);
 
@@ -2201,7 +2423,7 @@ export class GodModePhysicsSystem {
           }
         }
       } else if (b.kind === 'tree') {
-        anyTree = true;
+        anyTree ||= moved;
         this._dummy.position.set(b.x, b.y, b.z);
         this._dummy.rotation.set(b.rx, b.ry, b.rz, 'YXZ');
         this._dummy.scale.set(b.sx, b.sy, b.sz);
@@ -2214,10 +2436,10 @@ export class GodModePhysicsSystem {
         this._dummy.scale.set(b.sx, b.sy, b.sz);
         this._dummy.updateMatrix();
         if (b.subKind === 'plane') {
-          anyPlane = true;
+          anyPlane ||= moved;
           this.planeInst.setMatrixAt(i, this._dummy.matrix);
         } else {
-          anyHeli = true;
+          anyHeli ||= moved;
           this.heliInst.setMatrixAt(i, this._dummy.matrix);
           this._tmpEuler.set(b.rx, b.ry, b.rz, 'YXZ');
           this._tmpQuat.setFromEuler(this._tmpEuler);
@@ -2233,28 +2455,28 @@ export class GodModePhysicsSystem {
           this.heliRotorInst.setMatrixAt(i, this._dummy.matrix);
         }
       } else if (b.kind === 'boat') {
-        anyBoat = true;
+        anyBoat ||= moved;
         this._dummy.position.set(b.x, b.y, b.z);
         this._dummy.rotation.set(b.rx, b.ry, b.rz, 'YXZ');
         this._dummy.scale.set(b.sx, b.sy, b.sz);
         this._dummy.updateMatrix();
         this.boatHullInst.setMatrixAt(i, this._dummy.matrix);
       } else if (b.kind === 'boulder') {
-        anyBoulder = true;
+        anyBoulder ||= moved;
         this._dummy.position.set(b.x, b.y, b.z);
         this._dummy.rotation.set(b.rx, b.ry, b.rz, 'YXZ');
         this._dummy.scale.set(b.sx, b.sy, b.sz);
         this._dummy.updateMatrix();
         this.boulderInst.setMatrixAt(i, this._dummy.matrix);
       } else if (b.kind === 'planet') {
-        anyPlanet = true;
+        anyPlanet ||= moved;
         this._dummy.position.set(b.x, b.y, b.z);
         this._dummy.rotation.set(b.rx, b.ry, b.rz, 'YXZ');
         this._dummy.scale.set(b.sx, b.sy, b.sz);
         this._dummy.updateMatrix();
         this.planetInst.setMatrixAt(i, this._dummy.matrix);
       } else if (b.kind === 'building-chunk' || b.kind === 'rubble-chunk') {
-        anyChunk = true;
+        anyChunk ||= moved;
         this._dummy.position.set(b.x, b.y, b.z);
         this._dummy.rotation.set(b.rx, b.ry, b.rz, 'YXZ');
         this._dummy.scale.set(b.sx, b.sy, b.sz);
@@ -2262,13 +2484,14 @@ export class GodModePhysicsSystem {
         this.chunkBodyVariants[i % this.chunkBodyVariants.length].setMatrixAt(i, this._dummy.matrix);
         this.chunkRebarInst.setMatrixAt(i, this._dummy.matrix);
       } else {
-        anyProp = true;
+        anyProp ||= moved;
         this._dummy.position.set(b.x, b.y, b.z);
         this._dummy.rotation.set(b.rx, b.ry, b.rz, 'YXZ');
         this._dummy.scale.set(b.sx, b.sy, b.sz);
         this._dummy.updateMatrix();
         this.propInst.setMatrixAt(i, this._dummy.matrix);
       }
+      Object.assign(b, { x, y, z, rx, ry, rz });
     }
 
     if (anyCar) {
@@ -2340,6 +2563,17 @@ export class GodModePhysicsSystem {
     this.audio.updateTelekineticHum(
       isGodMode && holdingAny,
       Math.max(this.hands[0].superCharge, this.hands[1].superCharge, this.hands[2].superCharge)
+    );
+
+    // A beam or the funnel goes out the moment nothing feeds it.
+    for (const hand of [0, 1] as const) {
+      const held = this.beamHeld[hand];
+      if (held !== 'laser-beam') this.effects.setLaserBeam(hand, false);
+      if (held !== 'freeze-ray') this.effects.setFreezeBeam(hand, false);
+      this.beamHeld[hand] = null;
+    }
+    this.effects.setTornadoVisual(
+      this.tornadoLeft > 0, this.tornadoPos.x, this.tornadoPos.y, this.tornadoPos.z, elapsed, Math.min(1, this.tornadoLeft, (TORNADO_SECONDS + 0.4 - this.tornadoLeft) * 2)
     );
 
     // Gravity well visual pulse
@@ -2442,6 +2676,7 @@ export class GodModePhysicsSystem {
     }
     this.gravityWellActive = false;
     this.blackHoleActive = false;
+    this.tornadoLeft = 0;
     this.chaosScore = 0;
     this.chaosCombo = 1;
     this.chaosLevel = 0;
@@ -2485,7 +2720,7 @@ export class GodModePhysicsSystem {
       b.vz = (Math.random() - 0.5) * 18;
       b.vrx = (Math.random() - 0.5) * 14;
       b.vrz = (Math.random() - 0.5) * 14;
-      if (spec.organic && config.goreLevel !== 'off') {
+      if (b.organic && config.goreLevel !== 'off') {
         this.effects.spawnBloodBurst(spec.x, spec.y, spec.z, config.goreLevel, 1.35, gy);
       }
     }

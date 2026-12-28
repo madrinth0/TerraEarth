@@ -576,9 +576,11 @@ export class BuildingDestructionSystem {
   private raycastBuildings(
     origin: THREE.Vector3,
     dir: THREE.Vector3,
-    maxDist: number
+    maxDist: number,
+    peek = false
   ): {
-    vb: VoxelBuilding;
+    /** Null when only looking at a building nothing has hit yet. */
+    vb: VoxelBuilding | null;
     hitX: number;
     hitY: number;
     hitZ: number;
@@ -648,10 +650,14 @@ export class BuildingDestructionSystem {
         if (hit.distance >= bestT) break;
         if (!(hit.object instanceof THREE.Mesh)) continue;
         if (this.isNonBuildingObject(hit.object)) continue;
+        const pt = hit.point;
+        if (peek) {
+          if (!this.computeHitWorldBounds(hit.object, hit.instanceId).valid) continue;
+          return { vb: null, hitX: pt.x, hitY: pt.y, hitZ: pt.z, cellIx: 0, cellIy: 0, cellIz: 0 };
+        }
         const vb = this.voxelizeHitMesh(hit.object, hit.instanceId);
         if (!vb) continue;
 
-        const pt = hit.point;
         const ix = THREE.MathUtils.clamp(Math.floor((pt.x - vb.minX) / vb.cellW), 0, vb.nx - 1);
         const iy = THREE.MathUtils.clamp(Math.floor((pt.y - vb.minY) / vb.cellH), 0, vb.ny - 1);
         const iz = THREE.MathUtils.clamp(Math.floor((pt.z - vb.minZ) / vb.cellD), 0, vb.nz - 1);
@@ -842,13 +848,19 @@ export class BuildingDestructionSystem {
    * Carve a real 3D chunk directly off ANY building/landmark along the player's VR/desktop aim ray
    * and return it as a GrabbableEntitySpec straight into their hand!
    */
+  /** Distance to the first wall along a ray, without breaking anything. */
+  public wallAlongRay(origin: THREE.Vector3, dir: THREE.Vector3, maxRange: number): number | null {
+    const hit = this.raycastBuildings(origin, dir, maxRange, true);
+    return hit && Math.hypot(hit.hitX - origin.x, hit.hitY - origin.y, hit.hitZ - origin.z);
+  }
+
   public grabChunkAlongRay(
     origin: THREE.Vector3,
     dir: THREE.Vector3,
     maxRange: number
   ): { chunk: GrabbableEntitySpec; collapsedChunks: GrabbableEntitySpec[] } | null {
     const hit = this.raycastBuildings(origin, dir, maxRange);
-    if (!hit) return null;
+    if (!hit?.vb) return null;
 
     const { vb, cellIx, cellIy, cellIz } = hit;
     const idx = this.cellIndex(vb, cellIx, cellIy, cellIz);
@@ -1078,10 +1090,10 @@ export class BuildingDestructionSystem {
    * Checks whether a dynamic point `(x, y, z)` overlaps a surviving cell of an already-voxelized
    * building (so debris & cars pass right THROUGH carved holes and bounce off intact walls!).
    */
-  public hitTestVoxelizedCell(x: number, y: number, z: number, radius: number): boolean {
+  public hitTestVoxelizedCell(x: number, y: number, z: number, radius: number): boolean | null {
+    let broken: false | null = null;
     for (let i = 0; i < this.buildings.length; i++) {
       const vb = this.buildings[i];
-      if (vb.aliveCells <= 0) continue;
       if (
         x + radius < vb.minX ||
         x - radius > vb.maxX ||
@@ -1092,6 +1104,7 @@ export class BuildingDestructionSystem {
       ) {
         continue;
       }
+      broken = false;
       const minIx = THREE.MathUtils.clamp(Math.floor((x - radius - vb.minX) / vb.cellW), 0, vb.nx - 1);
       const maxIx = THREE.MathUtils.clamp(Math.floor((x + radius - vb.minX) / vb.cellW), 0, vb.nx - 1);
       const minIy = THREE.MathUtils.clamp(Math.floor((y - radius - vb.minY) / vb.cellH), 0, vb.ny - 1);
@@ -1108,7 +1121,7 @@ export class BuildingDestructionSystem {
         }
       }
     }
-    return false;
+    return broken;
   }
 
   public syncIfDirty(): void {
