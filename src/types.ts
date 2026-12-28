@@ -76,75 +76,14 @@ export type CosmicRealm =
   | 'ocean'
   | 'orbit'
   | 'planets'
+  | 'asteroids'
   | 'galaxies'
-  | 'multiverse'
-  | 'hypercosmos';
+  | 'blackhole';
 export type PlanetId =
   | 'earth' | 'mercury' | 'venus' | 'mars' | 'jupiter' | 'saturn' | 'uranus' | 'neptune' | 'pluto'
   | 'moon' | 'phobos' | 'deimos' | 'io' | 'europa' | 'ganymede' | 'callisto' | 'titan' | 'enceladus' | 'triton' | 'charon'
-  | 'sun' | 'kepler' | 'procedural';
+  | 'sun';
 
-export type ProceduralPlanetBiome =
-  | 'terrestrial'
-  | 'oceanic'
-  | 'volcanic'
-  | 'cryo'
-  | 'desert'
-  | 'crystalline'
-  | 'bioluminescent'
-  | 'gas-moon'
-  | 'fungal'
-  | 'ammonia-ocean'
-  | 'tidally-locked'
-  | 'silicate-desert'
-  | 'methane-lakes'
-  | 'super-terrestrial'
-  | 'metallic-crust'
-  | 'aurora-ice'
-  | 'storm-world'
-  | 'iron-dunes'
-  | 'glass-desert'
-  | 'spore-canopy'
-  | 'archipelago'
-  | 'twilight-ocean'
-  | 'salt-ice'
-  | 'obsidian'
-  | 'cloud-giant'
-  | 'ember-steppe'
-  | 'prism-reef'
-  | 'fossil-basin';
-
-export interface ProceduralPlanetSpec {
-  id: string;
-  seed: number;
-  name: string;
-  galaxyName: string;
-  starSystemName: string;
-  biome: ProceduralPlanetBiome;
-  radius: number;
-  orbitRadius: number;
-  orbitAngle: number;
-  orbitSpeed: number;
-  hasRings: boolean;
-  ringColorHex: string;
-  hasWater: boolean;
-  waterLevel: number;
-  waterColorHex: string;
-  surfacePrimaryHex: string;
-  surfaceSecondaryHex: string;
-  surfaceAccentHex: string;
-  skyZenithHex: string;
-  skyHorizonHex: string;
-  fogColorHex: string;
-  sunColorHex: string;
-  starColorHex: string;
-  gravityScale: number;
-  terrainRoughness: number;
-  craterDensity: number;
-  floraDensity: number;
-  hasAliens?: boolean;
-  alienCivName?: string | null;
-}
 export type GameMode = 'free-flight' | 'ring-run' | 'god-mode';
 export type GodPowerMode =
   | 'grab-throw'
@@ -358,15 +297,9 @@ export interface FlightTelemetry {
   activeWeather: string;
   surfaceWetnessPct: number;
   planetTransitionText: string | null;
-  cosmicLayer: number;
   landedPlanet: PlanetId;
   landedPlanetName: string;
   nearPlanetName: string | null;
-  alienCivilizationName: string | null;
-  activeGalaxyName: string | null;
-  activeStarSystemName: string | null;
-  universeIndex: number;
-  universeName: string;
   oceanHeadingCountry: string | null;
   oceanProgress: number; // 0..1 when approaching next world region
   carCount: number;

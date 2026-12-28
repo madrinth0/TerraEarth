@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import { DESTINATIONS } from '../data/destinations';
 import { TIME_OF_DAY_PRESETS } from '../engine/atmosphere';
+import { SPACE_VIEWS, SPACE_WORLDS } from '../data/spacePlaces';
 import type {
   ActiveInterior,
   AtmosphereConfig,
@@ -145,7 +146,7 @@ interface FlightHUDProps {
   onExitInterior: () => void;
   onSelectFloor: (floor: number) => void;
   onJumpCosmicRealm: (realm: CosmicRealm) => void;
-  onLandPlanet: (planet: Exclude<PlanetId, 'earth' | 'procedural'>) => void;
+  onLandPlanet: (planet: Exclude<PlanetId, 'earth'>) => void;
   onReturnEarth: () => void;
   onChangeShaderConfig: (next: ShaderEnhancementConfig) => void;
   onChangeAtmosphereConfig: (next: AtmosphereConfig) => void;
@@ -159,10 +160,9 @@ interface FlightHUDProps {
 }
 
 function formatAltitude(m: number): string {
-  if (m >= 220000) return `${(m / 1000).toFixed(0)}k km · Hyper-Cosmos`;
-  if (m >= 100000) return `${(m / 1000).toFixed(0)}k km · Multiverse`;
-  if (m >= 45000) return `${(m / 1000).toFixed(1)}k km · Galaxies`;
-  if (m >= 8500) return `${(m / 1000).toFixed(1)}k km · Space`;
+  if (m >= 1e12) return `${(m / 1e12).toFixed(1)} billion km`;
+  if (m >= 1e9) return `${(m / 1e9).toFixed(1)} million km`;
+  if (m >= 8500) return `${Math.round(m / 1000).toLocaleString('en-US')} km`;
   if (m >= 1800) return `${(m / 1000).toFixed(1)} km · Orbit`;
   return `${m} m`;
 }
@@ -272,21 +272,9 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
           return `${bLabel} · ${fLabel}`;
         })()
       : telemetry.landedPlanet !== 'earth'
-        ? telemetry.alienCivilizationName
-          ? `${telemetry.landedPlanetName} · ${telemetry.alienCivilizationName}`
-          : `Landed: ${telemetry.landedPlanetName}`
-        : telemetry.activeStarSystemName
-          ? `${telemetry.activeGalaxyName ?? 'Deep Galaxy'} · ${telemetry.activeStarSystemName}`
-          : telemetry.realm === 'hypercosmos'
-            ? `Infinite Hyper-Cosmos · Layer ${telemetry.cosmicLayer}`
-            : telemetry.realm === 'multiverse'
-              ? telemetry.universeName
-              : telemetry.realm === 'galaxies'
-                ? 'Intergalactic Spiral Field (Fly into any Galaxy!)'
-                : telemetry.realm === 'planets'
-                  ? 'Solar System & Exoplanets'
-                  : telemetry.realm === 'orbit'
-                    ? 'Low Earth Orbit'
+        ? `Landed: ${telemetry.landedPlanetName}`
+        : telemetry.realm !== 'city' && telemetry.realm !== 'ocean'
+          ? telemetry.infiniteBiome
                     : telemetry.realm === 'ocean'
                       ? `${telemetry.infiniteBiome} → ${telemetry.oceanHeadingCountry ?? 'Endless Frontier'}`
                       : telemetry.infiniteBiome && telemetry.infiniteBiome !== destination.name
@@ -618,15 +606,6 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
           </div>
         )}
 
-        {activeInterior === 'none' && telemetry.alienCivilizationName && (
-          <div className="pointer-events-auto flex items-center gap-2.5 rounded-lg border border-cyan-400/70 bg-[#06131d]/95 px-4 py-2 text-xs font-medium text-cyan-100 shadow-xl">
-            <Sparkles className="h-4 w-4 text-cyan-300 shrink-0" />
-            <span>
-              Rare Discovery: <strong className="text-cyan-300">{telemetry.alienCivilizationName}</strong> detected on this exoplanet — bio-citadel, monolith network & patrolling craft active
-            </span>
-          </div>
-        )}
-
         {activeInterior === 'none' && gameMode === 'ring-run' && telemetry.realm === 'city' && (
           <div className="font-mono-tabular flex items-center gap-4 rounded-lg border border-amber-400/35 bg-[#070b14]/88 px-4 py-1.5 text-xs text-slate-100">
             <span className="flex items-center gap-1.5 font-sans font-semibold text-amber-400">
@@ -787,7 +766,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                 {(
                   [
                     { id: 'controls', label: 'Move, Size & World', icon: Globe },
-                    { id: 'cosmos', label: 'Space, Planets & Multiverse', icon: Orbit },
+                    { id: 'cosmos', label: 'Space & Planets', icon: Orbit },
                     { id: 'shader', label: 'Graphics', icon: Sparkles },
                     { id: 'atmosphere', label: 'Sky & Quest 3 VR', icon: Sun },
                   ] as const
@@ -1088,13 +1067,13 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                     {/* Player Size / God Scale Slider (Tiny Ant -> Human -> 35x Titan God!) */}
                     <label className="flex flex-col gap-1 lg:col-span-5">
                       <div className="flex items-center justify-between text-[11px]">
-                        <span className="text-slate-300">Your Size (Scale · selects cosmic layer)</span>
+                        <span className="text-slate-300">Your size</span>
                         <span className="font-mono-tabular text-sky-300">
                           {vrConfig.playerScale < 0.5
                             ? `${vrConfig.playerScale.toFixed(2)}x Tiny`
                             : vrConfig.playerScale <= 1.5
                               ? `${vrConfig.playerScale.toFixed(1)}x Human`
-                              : `${vrConfig.playerScale.toFixed(0)}x ${vrConfig.playerScale < 4 ? 'Planetary' : vrConfig.playerScale < 12 ? 'Galaxy' : vrConfig.playerScale < 24 ? 'Universe' : 'Hypercosmos'}`}
+                              : `${vrConfig.playerScale.toFixed(0)}x Giant`}
                         </span>
                       </div>
                       <input
@@ -1328,22 +1307,12 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                 </div>
               )}
 
-              {/* TAB 2: SEAMLESS OCEAN CROSSING, SPACE, LANDABLE PLANETS, GALAXIES & MULTIVERSE */}
+              {/* TAB 2: SPACE & PLANETS */}
               {activeTab === 'cosmos' && (
                 <div className="flex flex-col gap-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      {(
-                        [
-                          { id: 'city', label: 'Earth City' },
-                          { id: 'ocean', label: 'Infinite Biomes & Ocean' },
-                          { id: 'orbit', label: 'Low Earth Orbit' },
-                          { id: 'planets', label: 'Solar System' },
-                          { id: 'galaxies', label: 'Spiral Galaxies' },
-                          { id: 'multiverse', label: 'Multiverse' },
-                          { id: 'hypercosmos', label: 'Infinite Hyper-Cosmos' },
-                        ] as Array<{ id: CosmicRealm; label: string }>
-                      ).map((r) => (
+                      {SPACE_VIEWS.map((r) => (
                         <button
                           key={r.id}
                           type="button"
@@ -1360,21 +1329,14 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                     </div>
 
                     <span className="text-[11px] text-slate-400">
-                      Hold <strong className="text-slate-200">E</strong> to fly straight up forever: Space → Galaxies → Infinite Universes
+                      Hold <strong className="text-slate-200">E</strong> to climb out of the sky and on into space. Speed follows how far away things are.
                     </span>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2.5">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs text-slate-400">Land on Planet Surface:</span>
-                      {(
-                        [
-                          { id: 'mars', label: 'Mars (Red Canyon)' },
-                          { id: 'europa', label: 'Europa (Ice Spires)' },
-                          { id: 'titan', label: 'Titan (Saturn Rings)' },
-                          { id: 'kepler', label: 'Kepler-442b (Exoplanet)' },
-                        ] as Array<{ id: Exclude<PlanetId, 'earth' | 'procedural'>; label: string }>
-                      ).map((p) => (
+                      <span className="text-xs text-slate-400">Visit:</span>
+                      {SPACE_WORLDS.map((p) => (
                         <button
                           key={p.id}
                           type="button"
@@ -1385,14 +1347,11 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                               : 'border-white/15 bg-white/5 text-slate-200 hover:border-emerald-400/50'
                           }`}
                         >
-                          {p.label}
+                          {p.land ? `${p.label} · land` : p.label}
                         </button>
                       ))}
                     </div>
 
-                    <span className="font-mono-tabular text-[11px] text-sky-300">
-                      {telemetry.universeName}
-                    </span>
                   </div>
                 </div>
               )}

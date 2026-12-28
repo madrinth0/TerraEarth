@@ -96,14 +96,9 @@ const INITIAL_TELEMETRY: FlightTelemetry = {
   activeDialogue: null,
   realm: 'city',
   infiniteBiome: 'Manhattan Core',
-  cosmicLayer: 1,
   landedPlanet: 'earth',
   landedPlanetName: 'Earth',
   nearPlanetName: null,
-  activeGalaxyName: null,
-  activeStarSystemName: null,
-  universeIndex: 1,
-  universeName: 'Universe Prime (Alpha)',
   oceanHeadingCountry: null,
   oceanProgress: 0,
   carCount: 124,
@@ -118,7 +113,6 @@ const INITIAL_TELEMETRY: FlightTelemetry = {
   surfaceWetnessPct: 34,
   planetTransitionText: null,
   wildlifeCount: 230,
-  alienCivilizationName: null,
   godStats: {
     chaosScore: 0,
     chaosCombo: 1,
@@ -381,7 +375,7 @@ export default function App() {
     engineRef.current?.jumpToCosmicRealm(realm);
   }, []);
 
-  const handleLandPlanet = useCallback((planet: Exclude<PlanetId, 'earth' | 'procedural'>) => {
+  const handleLandPlanet = useCallback((planet: Exclude<PlanetId, 'earth'>) => {
     engineRef.current?.landOnPlanet(planet);
   }, []);
 

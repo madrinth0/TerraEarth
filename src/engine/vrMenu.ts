@@ -20,6 +20,7 @@ import type {
   VrPerformanceConfig,
   WeatherPreset,
 } from '../types';
+import { SPACE_VIEWS, SPACE_WORLDS } from '../data/spacePlaces';
 import { TIME_OF_DAY_PRESETS } from './atmosphere';
 
 type VrMenuTab = 'controls' | 'cosmos' | 'shader' | 'atmosphere' | 'settings' | 'experimental' | 'spawner';
@@ -38,7 +39,6 @@ export interface VrMenuStateSnapshot {
   godConfig: GodModeConfig;
   godStats: GodModeStats;
   biomeName: string;
-  alienCivilizationName?: string | null;
 }
 
 export interface VrMenuCallbacks {
@@ -51,7 +51,7 @@ export interface VrMenuCallbacks {
   onExitInterior: () => void;
   onSelectFloor: (floor: number) => void;
   onJumpCosmicRealm: (realm: CosmicRealm) => void;
-  onLandPlanet: (planet: Exclude<PlanetId, 'earth' | 'procedural'>) => void;
+  onLandPlanet: (planet: Exclude<PlanetId, 'earth'>) => void;
   onReturnEarth: () => void;
   onChangeShaderConfig: (next: ShaderEnhancementConfig) => void;
   onChangeAtmosphereConfig: (next: AtmosphereConfig) => void;
@@ -76,6 +76,8 @@ interface HitRegion {
 
 const CANVAS_W = 1024;
 const CANVAS_H = 640;
+/** Texture pixels per layout unit: text is drawn sharper than the grid it is laid out on. */
+const SHARPNESS = 2;
 const PANEL_W = 1.38;
 const PANEL_H = 0.86;
 
@@ -134,9 +136,10 @@ export class VrInteractiveMenu {
     this.group.visible = false;
 
     this.canvas = document.createElement('canvas');
-    this.canvas.width = CANVAS_W;
-    this.canvas.height = CANVAS_H;
+    this.canvas.width = CANVAS_W * SHARPNESS;
+    this.canvas.height = CANVAS_H * SHARPNESS;
     this.ctx = this.canvas.getContext('2d')!;
+    this.ctx.scale(SHARPNESS, SHARPNESS);
 
     this.texture = new THREE.CanvasTexture(this.canvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;
@@ -329,10 +332,10 @@ export class VrInteractiveMenu {
     ctx.fillRect(8, 8, CANVAS_W - 16, 68);
     ctx.fillStyle = '#f8fafc';
     ctx.font = '700 26px sans-serif';
-    ctx.fillText('TerraFlight VR · Interactive Control Deck', 26, 48);
+    ctx.fillText('TerraEarth', 26, 48);
     ctx.fillStyle = '#fbbf24';
-    ctx.font = '500 18px sans-serif';
-    ctx.fillText(`${snap.destination.name} · ${snap.biomeName}`, 525, 48);
+    ctx.font = '600 24px sans-serif';
+    ctx.fillText(snap.realm === 'city' || snap.realm === 'ocean' ? (snap.biomeName === snap.destination.name ? snap.biomeName : `${snap.destination.name} · ${snap.biomeName}`) : snap.biomeName, 210, 48);
 
     // Close button top-right
     this.drawButton('close_vr_menu', CANVAS_W - 122, 18, 100, 44, 'Close', false, '#ef4444', () => {
@@ -343,7 +346,7 @@ export class VrInteractiveMenu {
     const tabs: Array<{ id: VrMenuTab; label: string; accent: string }> = [
       { id: 'controls', label: '1. World', accent: '#f59e0b' },
       { id: 'spawner', label: '2. Spawn', accent: '#ef4444' },
-      { id: 'cosmos', label: '3. Cosmos', accent: '#f59e0b' },
+      { id: 'cosmos', label: '3. Space', accent: '#f59e0b' },
       { id: 'shader', label: '4. Graphics', accent: '#f59e0b' },
       { id: 'atmosphere', label: '5. Sky', accent: '#f59e0b' },
       { id: 'settings', label: '6. Settings', accent: '#38bdf8' },
@@ -731,83 +734,31 @@ export class VrInteractiveMenu {
         }
       }
     } else if (this.activeTab === 'cosmos') {
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '600 19px sans-serif';
-      ctx.fillText('Ascend continuously straight into Space, Galaxies & Infinite Hyper-Cosmos — or warp directly:', 24, contentY + 24);
-
-      const realms: Array<{ id: CosmicRealm; label: string }> = [
-        { id: 'city', label: 'Earth Surface' },
-        { id: 'ocean', label: 'Open Ocean' },
-        { id: 'orbit', label: 'Low Earth Orbit' },
-        { id: 'planets', label: 'Solar System' },
-        { id: 'galaxies', label: 'Spiral Galaxies' },
-        { id: 'multiverse', label: 'Multiverse Web' },
-        { id: 'hypercosmos', label: 'Infinite Hyper-Cosmos' },
-      ];
-      realms.forEach((r, idx) => {
-        const bx = 24 + (idx % 4) * 246;
-        const by = contentY + 46 + Math.floor(idx / 4) * 62;
-        this.drawButton(
-          `realm_${r.id}`,
-          bx,
-          by,
-          234,
-          50,
-          r.label,
-          snap.realm === r.id && snap.landedPlanet === 'earth',
-          '#f59e0b',
-          () => {
-            cb.onJumpCosmicRealm(r.id);
-            this.close();
-          }
-        );
-      });
-
-      ctx.fillStyle = '#34d399';
-      ctx.font = '600 19px sans-serif';
-      ctx.fillText('Landable Alien Worlds (or fly directly into any planet in Solar System space):', 24, contentY + 206);
-
-      const planets: Array<{ id: Exclude<PlanetId, 'earth' | 'procedural'>; label: string }> = [
-        { id: 'moon', label: 'The Moon (0.16g)' },
-        { id: 'mars', label: 'Mars (Red Canyon)' },
-        { id: 'europa', label: 'Europa (Ice Spires)' },
-        { id: 'titan', label: 'Titan (Saturn Rings)' },
-        { id: 'kepler', label: 'Kepler-442b (Emerald)' },
-      ];
-      planets.forEach((p, idx) => {
-        const bx = 24 + idx * 196;
-        this.drawButton(
-          `planet_${p.id}`,
-          bx,
-          contentY + 226,
-          188,
-          56,
-          p.label,
-          snap.landedPlanet === p.id,
-          '#10b981',
-          () => {
-            cb.onLandPlanet(p.id);
-            this.close();
-          }
-        );
-      });
-
-      if (snap.landedPlanet !== 'earth') {
-        this.drawButton('return_earth', 24, contentY + 312, 260, 52, 'Return to Earth', false, '#f59e0b', () => {
-          cb.onReturnEarth();
+      const heading = (text: string, y: number) => {
+        ctx.fillStyle = '#cbd5e1';
+        ctx.font = '600 24px sans-serif';
+        ctx.fillText(text, 24, y);
+      };
+      const grid = (key: string, idx: number, top: number, label: string, active: boolean, accent: string, go: () => void) =>
+        this.drawButton(key, 24 + (idx % 5) * 196, top + Math.floor(idx / 5) * 64, 186, 54, label, active, accent, () => {
+          go();
           this.close();
         });
-        if (snap.alienCivilizationName) {
-          ctx.fillStyle = '#062636';
-          ctx.fillRect(306, contentY + 312, 694, 52);
-          ctx.strokeStyle = '#22d3ee';
-          ctx.lineWidth = 2;
-          ctx.strokeRect(306, contentY + 312, 694, 52);
-          ctx.fillStyle = '#67e8f9';
-          ctx.font = '700 18px sans-serif';
-          ctx.fillText(`RARE DISCOVERY: ${snap.alienCivilizationName} · Bio-Citadel & Craft Active`, 324, contentY + 344);
-        }
-      }
+      heading('Views', contentY + 22);
+      SPACE_VIEWS.forEach((view, i) =>
+        grid(`realm_${view.id}`, i, contentY + 38, view.label, snap.realm === view.id && snap.landedPlanet === 'earth', '#f59e0b', () => cb.onJumpCosmicRealm(view.id))
+      );
+      heading('Land on', contentY + 196);
+      SPACE_WORLDS.filter((world) => world.land).forEach((world, i) =>
+        grid(`planet_${world.id}`, i, contentY + 212, world.label, snap.landedPlanet === world.id, '#10b981', () => cb.onLandPlanet(world.id))
+      );
+      heading('Fly to', contentY + 370);
+      SPACE_WORLDS.filter((world) => !world.land).forEach((world, i) =>
+        this.drawButton(`planet_${world.id}`, 24 + i * 163, contentY + 386, 154, 54, world.label, false, '#38bdf8', () => {
+          cb.onLandPlanet(world.id);
+          this.close();
+        })
+      );
     } else if (this.activeTab === 'shader') {
       (['cinematic', 'natural', 'vivid', 'off'] as const).forEach((look, idx) => {
         const active = snap.shaderConfig.look === look;

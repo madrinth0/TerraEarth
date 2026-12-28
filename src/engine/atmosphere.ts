@@ -38,8 +38,6 @@ export interface PlanetAtmosphereOverride {
   skyHorizon: string;
   fogColor: string;
   sunColor: string;
-  /** Suppress the atmospheric sun disk when the player is already on the Sun. */
-  hideSunDisk?: boolean;
   /** 0 for airless bodies; omitted uses the weather's own cover. */
   cloudCover?: number;
   /** No air to scatter light: the sky stays black right down to the horizon. */
@@ -51,6 +49,8 @@ export interface AtmosphereSystem {
   sunLight: THREE.DirectionalLight;
   /** Towards the sun by day, the moon by night. */
   keyLightDir: THREE.Vector3;
+  /** Towards the sun itself, wherever it stands. */
+  sunDir: THREE.Vector3;
   hemiLight: THREE.HemisphereLight;
   rimLight: THREE.DirectionalLight;
   waterMesh: THREE.Mesh;
@@ -75,6 +75,8 @@ export interface AtmosphereSystem {
     spaceFactor?: number,
     groundFloorY?: number
   ) => void;
+  /** Raw sunlight and nothing else, for objects beyond the air. Call after `updateFrame`. */
+  lightSpace: (eye: THREE.Vector3, toSun: THREE.Vector3) => void;
   setCloudCount: (count: number) => void;
   dispose: () => void;
 }
@@ -261,6 +263,7 @@ export function createAtmosphereSystem(
   let activeCloudCount = 40;
   let baseFogDensity = 0.00036;
   let baseSunIntensity = 2.4;
+  let baseRimIntensity = 0.34;
   let baseHemiIntensity = 1.05;
   let baseScatterStrength = 0.78;
   let planetOverride: PlanetAtmosphereOverride | null = null;
@@ -376,6 +379,11 @@ export function createAtmosphereSystem(
     cloudUniforms.uCloudBaseColor.value.lerp(_fogCol, 0.55);
     skyUniforms.uAirBlue.value = planetOverride ? 0 : 1;
     skyUniforms.uAir.value = planetOverride?.airless ? 0 : 1;
+    if (planetOverride) {
+      // Foreign clouds take the colour of the air they hang in.
+      cloudUniforms.uCloudTopColor.value.copy(_horizon).multiplyScalar(1.12);
+      cloudUniforms.uCloudBaseColor.value.copy(_horizon).lerp(_zenith, 0.6);
+    }
     skyUniforms.uCloudLit.value.copy(cloudUniforms.uCloudTopColor.value);
     skyUniforms.uCloudShade.value.copy(cloudUniforms.uCloudBaseColor.value);
     skyUniforms.uCloudCover.value = !currentCloudsEnabled ? 0 : planetOverride?.cloudCover !== undefined ? planetOverride.cloudCover : isClear ? 0.24 : isStorm || isRain || isOvercast || isSnow ? 0.86 : isFog || isSand ? 0.55 : 0.47;
@@ -398,8 +406,10 @@ export function createAtmosphereSystem(
     skyUniforms.uScatterStrength.value = scatter;
     urbanUniforms.uUfScatterStrength.value = scatter;
 
-    const elevRad = THREE.MathUtils.degToRad(config.sunElevation);
-    const azimRad = THREE.MathUtils.degToRad(config.sunAzimuth);
+    // Other worlds are always met in raking daylight, coming from behind the visitor's shoulder.
+    const elevation = planetOverride ? 27 : config.sunElevation;
+    const elevRad = THREE.MathUtils.degToRad(elevation);
+    const azimRad = THREE.MathUtils.degToRad(planetOverride ? 62 : config.sunAzimuth);
     _sunVec
       .set(
         Math.cos(elevRad) * Math.sin(azimRad),
@@ -409,13 +419,13 @@ export function createAtmosphereSystem(
       .normalize();
 
     const nightFactor = THREE.MathUtils.clamp(
-      THREE.MathUtils.mapLinear(config.sunElevation, 8, -4, 0, 1),
+      THREE.MathUtils.mapLinear(elevation, 8, -4, 0, 1),
       0,
       1
     );
     // Cloud hides the low sun, so grey weather keeps only a hint of the gold.
     const overcast = ['rain', 'storm', 'fog', 'snow', 'overcast'].includes(effectiveWeather);
-    const goldenFactor = THREE.MathUtils.clamp(1.0 - Math.abs(config.sunElevation - 10) / 18, 0, 1) * (overcast ? 0.22 : 1);
+    const goldenFactor = THREE.MathUtils.clamp(1.0 - Math.abs(elevation - 10) / 18, 0, 1) * (overcast ? 0.22 : 1);
 
     if (planetOverride) {
       _zenith.set(planetOverride.skyZenith);
@@ -456,11 +466,11 @@ export function createAtmosphereSystem(
     _hemiGnd.set('#8a7f70').lerp(_ground, 0.25).lerp(_tmpCol.set('#57493c'), nightFactor);
 
     skyUniforms.uSunDir.value.copy(_sunVec);
-    skyUniforms.uSunDiskMask.value = planetOverride?.hideSunDisk ? 0 : 1;
+    skyUniforms.uSunDiskMask.value = 1;
     skyUniforms.uZenithColor.value.copy(_zenith);
     skyUniforms.uHorizonColor.value.copy(_horizon);
     skyUniforms.uGroundColor.value.copy(_ground);
-    skyUniforms.uNightFactor.value = planetOverride ? 0 : nightFactor;
+    skyUniforms.uNightFactor.value = nightFactor;
 
     waterUniforms.uSunDir.value.copy(_sunVec);
     waterUniforms.uZenithColor.value.copy(_zenith);
@@ -507,15 +517,15 @@ export function createAtmosphereSystem(
     sunLight.position.copy(keyLightDir).multiplyScalar(750);
     sunLight.color.copy(_sunCol);
     baseSunIntensity =
-      THREE.MathUtils.lerp(3.0, 0.85, planetOverride ? 0.1 : nightFactor) * sunWeatherDim;
+      THREE.MathUtils.lerp(3.0, 0.85, nightFactor) * sunWeatherDim;
     sunLight.intensity = baseSunIntensity;
 
     hemiLight.color.copy(_hemiSky);
     hemiLight.groundColor.copy(_hemiGnd);
-    baseHemiIntensity = THREE.MathUtils.lerp(1.55, 3.2, planetOverride ? 0.15 : nightFactor);
+    baseHemiIntensity = planetOverride?.airless ? 0.16 : THREE.MathUtils.lerp(1.55, 3.2, nightFactor);
     hemiLight.intensity = baseHemiIntensity;
 
-    rimLight.intensity = THREE.MathUtils.lerp(0.36, 0.18, nightFactor);
+    baseRimIntensity = planetOverride?.airless ? 0 : THREE.MathUtils.lerp(0.36, 0.18, nightFactor);
 
     urbanUniforms.uUfSunDir.value.copy(_sunVec);
     urbanUniforms.uUfSkyHorizon.value.copy(_horizon);
@@ -573,13 +583,17 @@ export function createAtmosphereSystem(
     groundFloorY = 0
   ) => {
     // Continuous logarithmic altitude curve (0m ground -> 50,000m+ space)
-    const camAlt = Math.max(0, cameraPos.y);
+    const beyond = spaceFactor >= 1;
+    const camAlt = beyond ? 60_000 : Math.max(0, cameraPos.y);
     const logAltCurve = THREE.MathUtils.clamp(
       Math.log10(1 + camAlt / 180) / Math.log10(1 + 50000 / 180),
       0,
       1
     );
-    const smoothSpace = THREE.MathUtils.clamp(Math.max(spaceFactor, Math.pow(logAltCurve, 1.4)), 0, 1);
+    // The sky only turns black, and the stars only come out, just below the edge of space.
+    const smoothSpace = beyond ? 1 : planetOverride ? 0 : THREE.MathUtils.smoothstep(camAlt, 2280, 2580);
+    rimLight.intensity = baseRimIntensity;
+    sunLight.shadow.intensity = 1;
 
     skyMesh.position.copy(cameraPos);
     skyUniforms.uTime.value = elapsed;
@@ -691,6 +705,18 @@ export function createAtmosphereSystem(
     }
   };
 
+  const lightSpace = (eye: THREE.Vector3, toSun: THREE.Vector3) => {
+    sunLight.position.copy(eye).addScaledVector(toSun, 1000);
+    sunLight.target.position.copy(eye);
+    sunLight.target.updateMatrixWorld();
+    sunLight.color.set('#fff6ea');
+    sunLight.intensity = 3.4;
+    // The shadow map still belongs to the ground left behind.
+    sunLight.shadow.intensity = 0;
+    hemiLight.intensity = 0.07;
+    rimLight.intensity = 0;
+  };
+
   const setCloudCount = (count: number) => {
     activeCloudCount = Math.min(MAX_CLOUDS, Math.max(8, count));
   };
@@ -713,6 +739,8 @@ export function createAtmosphereSystem(
     group,
     sunLight,
     keyLightDir,
+    sunDir: _sunVec,
+    lightSpace,
     hemiLight,
     rimLight,
     waterMesh,
