@@ -6,6 +6,7 @@ import {
   perturbGeometryWatertight,
   safeMergeGeometries,
 } from './organicGeometry';
+import { buildAcropolis, buildBasaltRidge, buildMatterhorn, buildRioPeak, landformMaterial, landformMesh } from './rockForms';
 import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
 import { applyUrbanFidelityShader, type UrbanShaderUniforms } from './urbanShader';
 
@@ -54,11 +55,7 @@ export function createRioLandmarks(textures: ProceduralTextureBundle): THREE.Gro
     color: '#6b675e',
     roughness: 0.94,
   });
-  const jungleMat = new THREE.MeshStandardMaterial({
-    map: textures.grass, normalMap: getProceduralNormalMap(textures.grass), normalScale: new THREE.Vector2(0.24, 0.24),
-    color: '#255c2b',
-    roughness: 0.9,
-  });
+  const peakMat = landformMaterial(textures);
   const soapstoneMat = new THREE.MeshStandardMaterial({
     map: textures.concrete, normalMap: getProceduralNormalMap(textures.concrete), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#e5e0d5',
@@ -67,29 +64,7 @@ export function createRioLandmarks(textures: ProceduralTextureBundle): THREE.Gro
 
   // Corcovado Peak (jagged weathered granite dome + lush jungle skirt)
   const corcovado = new THREE.Group();
-  const peakGeo = perturbGeometryWatertight(new THREE.CylinderGeometry(24, 135, 205, 36, 16), {
-    amplitudeX: 16,
-    amplitudeY: 12,
-    amplitudeZ: 16,
-    seed: 111,
-    keepBottomFlat: true,
-    bottomThreshold: -98,
-  });
-  const peak = new THREE.Mesh(peakGeo, graniteMat);
-  peak.position.y = 98;
-  peak.castShadow = true;
-  peak.receiveShadow = true;
-  const skirtGeo = perturbGeometryWatertight(new THREE.ConeGeometry(195, 115, 36, 12), {
-    amplitudeX: 18,
-    amplitudeY: 10,
-    amplitudeZ: 18,
-    seed: 119,
-    keepBottomFlat: true,
-    bottomThreshold: -54,
-  });
-  const skirt = new THREE.Mesh(skirtGeo, jungleMat);
-  skirt.position.y = 52;
-  corcovado.add(peak, skirt);
+  corcovado.add(landformMesh(buildRioPeak({ height: 197, summit: 17, shoulder: 74, radius: 200, seed: 111 }), peakMat));
 
   // Compact summit plinth and viewing deck. The peak is truncated to a real rock plateau so the monument is structurally grounded, not balanced on a cone tip.
   const terraceBase = new THREE.Mesh(new THREE.CylinderGeometry(13, 17, 5, 20), graniteMat);
@@ -178,27 +153,25 @@ export function createRioLandmarks(textures: ProceduralTextureBundle): THREE.Gro
   corcovado.position.set(-90, 0, -85);
   g.add(corcovado);
 
-  // Sugarloaf Mountain monolith rising out of Guanabara Bay!
-  const sugarBaseGeo = new THREE.CylinderGeometry(32, 108, 165, 36, 16);
-  const sPos = sugarBaseGeo.getAttribute('position') as THREE.BufferAttribute;
-  for (let i = 0; i < sPos.count; i++) {
-    const yNorm = THREE.MathUtils.clamp((sPos.getY(i) + 82.5) / 165, 0, 1);
-    const domeFactor = Math.sin(yNorm * Math.PI * 0.88) * 0.35 + (1 - yNorm * 0.65);
-    sPos.setX(i, sPos.getX(i) * domeFactor);
-    sPos.setZ(i, sPos.getZ(i) * domeFactor * 1.12);
+  // Sugarloaf and Morro da Urca, joined by the cable car.
+  const sugarloaf = landformMesh(buildRioPeak({ height: 168, summit: 10, shoulder: 62, radius: 118, squash: 1.18, seed: 139, loaf: true }), peakMat);
+  sugarloaf.position.set(232, -2, -128);
+  const urca = landformMesh(buildRioPeak({ height: 74, summit: 10, shoulder: 52, radius: 78, squash: 0.8, seed: 147, loaf: true }), peakMat);
+  urca.position.set(112, -2, -190);
+  g.add(sugarloaf, urca);
+  const steel = new THREE.MeshStandardMaterial({ color: '#3b4148', roughness: 0.5, metalness: 0.6 });
+  const from = new THREE.Vector3(112, 80, -190), to = new THREE.Vector3(232, 172, -128), sag = from.clone().lerp(to, 0.5).setY(118);
+  const line = new THREE.QuadraticBezierCurve3(from, sag, to);
+  g.add(new THREE.Mesh(new THREE.TubeGeometry(line, 24, 0.22, 5), steel));
+  for (const [x, y, z] of [[112, 74, -190], [232, 167, -128]]) {
+    const station = new THREE.Mesh(new THREE.CylinderGeometry(7, 8, 7, 14), soapstoneMat);
+    station.position.set(x, y, z);
+    g.add(station);
   }
-  const sugarGeo = perturbGeometryWatertight(sugarBaseGeo, {
-    amplitudeX: 12,
-    amplitudeY: 9,
-    amplitudeZ: 12,
-    seed: 139,
-    keepBottomFlat: true,
-    bottomThreshold: -78,
-  });
-  const sugarloaf = new THREE.Mesh(sugarGeo, graniteMat);
-  sugarloaf.position.set(220, 78, -120);
-  sugarloaf.castShadow = true;
-  g.add(sugarloaf);
+  const gondola = new THREE.Mesh(new THREE.CapsuleGeometry(1.7, 3.4, 5, 14).rotateZ(Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#d9dde0', roughness: 0.25, metalness: 0.5 }));
+  gondola.position.copy(line.getPoint(0.55)).y -= 3.4;
+  gondola.rotation.y = -Math.atan2(62, 120);
+  g.add(gondola);
   return g;
 }
 
@@ -438,11 +411,6 @@ export function createRomeLandmarks(textures: ProceduralTextureBundle): THREE.Gr
  */
 export function createAthensLandmarks(textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
-  const rockMat = new THREE.MeshStandardMaterial({
-    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
-    color: '#9c9282',
-    roughness: 0.95,
-  });
   const marbleMat = new THREE.MeshStandardMaterial({
     map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
     color: '#ebe2cf',
@@ -450,17 +418,8 @@ export function createAthensLandmarks(textures: ProceduralTextureBundle): THREE.
   });
 
   // Rugged Steep Limestone Acropolis Mesa
-  const hillGeo = perturbGeometryWatertight(new THREE.CylinderGeometry(118, 185, 76, 36, 12), {
-    amplitudeX: 16,
-    amplitudeY: 7.5,
-    amplitudeZ: 16,
-    seed: 401,
-    keepBottomFlat: true,
-    bottomThreshold: -36,
-  });
-  const hill = new THREE.Mesh(hillGeo, rockMat);
-  hill.position.set(0, 36, -15);
-  hill.receiveShadow = true;
+  const hill = landformMesh(buildAcropolis(73.6, 92, 205), landformMaterial(textures));
+  hill.position.set(0, 0, -15);
   g.add(hill);
 
   // Ultra-Detailed Parthenon Temple: 3-tier stepped marble crepidoma, fluted Doric columns with echinus/abacus capitals,
@@ -595,51 +554,13 @@ export function createSwissAlpsTerrainAndLandmarks(textures: ProceduralTextureBu
   const g = new THREE.Group();
   // Continuous unified Alpine terrain is rendered seamlessly by infiniteWorld.ts (zero Z-fighting or seams!)
 
-  // Iconic Jagged Matterhorn Alpine Horn (high-resolution 36x22 mesh with sculpted 4-ridge harmonic profile)
-  const rawHorn = new THREE.ConeGeometry(245, 395, 36, 22);
-  const rawPos = rawHorn.getAttribute('position') as THREE.BufferAttribute;
-  for (let i = 0; i < rawPos.count; i++) {
-    const rx = rawPos.getX(i);
-    const ry = rawPos.getY(i);
-    const rz = rawPos.getZ(i);
-    const rad = Math.hypot(rx, rz);
-    if (rad > 0.01) {
-      const ang = Math.atan2(rz, rx);
-      const yFrac = THREE.MathUtils.clamp((ry + 197.5) / 395, 0, 1);
-      // 4 natural arête ridges (Hörnli, Furggen, Zmutt, Leone) with concave glacial faces between them
-      const arete = 1 + 0.16 * Math.cos(ang * 4 + 0.35) * (0.35 + 0.65 * yFrac);
-      rawPos.setX(i, rx * arete);
-      rawPos.setZ(i, rz * arete);
-    }
-  }
-  const hornGeo = perturbGeometryWatertight(rawHorn, {
-    amplitudeX: 22,
-    amplitudeY: 14,
-    amplitudeZ: 22,
-    seed: 615,
-    keepBottomFlat: true,
-    bottomThreshold: -190,
-  });
-  const hPos = hornGeo.getAttribute('position') as THREE.BufferAttribute;
-  const hCols = new Float32Array(hPos.count * 3);
-  for (let i = 0; i < hPos.count; i++) {
-    const y = hPos.getY(i) + 195;
-    // Slight iconic Matterhorn eastward summit hook
-    const hook = Math.pow(THREE.MathUtils.clamp(y / 395, 0, 1), 2.2) * 32;
-    hPos.setX(i, hPos.getX(i) + hook);
-    const snow = THREE.MathUtils.smoothstep(y, 110, 260) * 0.62 + 0.32;
-    hCols[i * 3] = snow;
-    hCols[i * 3 + 1] = snow * 0.99;
-    hCols[i * 3 + 2] = Math.min(1, snow * 1.04);
-  }
-  hornGeo.setAttribute('color', new THREE.BufferAttribute(hCols, 3));
-  hornGeo.computeVertexNormals();
-  const matterhorn = new THREE.Mesh(
-    hornGeo,
-    new THREE.MeshStandardMaterial({ map: textures.mountainRock, normalMap: getProceduralNormalMap(textures.mountainRock), normalScale: new THREE.Vector2(0.24, 0.24), vertexColors: true, roughness: 0.86 })
+  // The Matterhorn, its skirts blended into the terrain it stands on.
+  const [hornX, hornZ] = [-40, -240];
+  const matterhorn = landformMesh(
+    buildMatterhorn((x, z) => sampleInfiniteGroundHeight(ALPS_ORIGIN[0] + hornX + x, ALPS_ORIGIN[1] + hornZ + z)),
+    landformMaterial(textures, 0.88)
   );
-  matterhorn.position.set(-40, 195, -240);
-  matterhorn.castShadow = true;
+  matterhorn.position.set(hornX, 0, hornZ);
   g.add(matterhorn);
 
   // Cozy Gabled Swiss Timber Chalets in Zermatt Valley!
@@ -648,7 +569,7 @@ export function createSwissAlpsTerrainAndLandmarks(textures: ProceduralTextureBu
   const chalets = new THREE.InstancedMesh(arch.gabledTownhouse, chaletMat, 75);
   const dummy = new THREE.Object3D();
   const [originX, originZ] = ALPS_ORIGIN;
-  const onHorn = (x: number, z: number) => Math.hypot(x + 40, z + 240) < 275;
+  const onHorn = (x: number, z: number) => Math.hypot(x + 40, z + 240) < 290;
   const sites: Array<[number, number]> = [];
   const timber = ['#8f9a9c', '#b3bcba', '#6f7a7c', '#c3c8c2'];
   const tint = new THREE.Color();
@@ -1494,7 +1415,6 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
 export function createReykjavikLandmarks(textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
   const concreteMat = new THREE.MeshStandardMaterial({ map: textures.concrete, normalMap: getProceduralNormalMap(textures.concrete), normalScale: new THREE.Vector2(0.24, 0.24), color: '#dce1e8', roughness: 0.72 });
-  const basaltMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24), color: '#373b42', roughness: 0.94 });
   const lagoonMat = new THREE.MeshPhysicalMaterial({
     color: '#38bdf8',
     emissive: '#0ea5e9',
@@ -1502,7 +1422,7 @@ export function createReykjavikLandmarks(textures: ProceduralTextureBundle): THR
     roughness: 0.14,
     clearcoat: 1,
   });
-  const iceMat = new THREE.MeshPhysicalMaterial({ color: '#dbeafe', roughness: 0.2, clearcoat: 0.9 });
+
 
   // Hallgrimskirkja — Stepped Organ-Pipe Basalt Concrete Church Spire!
   const church = new THREE.Group();
@@ -1517,16 +1437,8 @@ export function createReykjavikLandmarks(textures: ProceduralTextureBundle): THR
   g.add(church);
 
   // Basalt Glacial Cliff Ridge overlooking the Fjord!
-  const cliffGeo = perturbGeometryWatertight(new THREE.CylinderGeometry(115, 195, 138, 32, 14), {
-    amplitudeX: 22,
-    amplitudeY: 14,
-    amplitudeZ: 22,
-    seed: 809,
-    keepBottomFlat: true,
-    bottomThreshold: -66,
-  });
-  const cliff = new THREE.Mesh(cliffGeo, basaltMat);
-  cliff.position.set(-250, 64, -220);
+  const cliff = landformMesh(buildBasaltRidge(142, 215), landformMaterial(textures));
+  cliff.position.set(-250, 0, -220);
   g.add(cliff);
 
   // Glowing Turquoise Geothermal Blue Lagoon!
@@ -1534,18 +1446,5 @@ export function createReykjavikLandmarks(textures: ProceduralTextureBundle): THR
   lagoon.position.set(210, 0.6, -180);
   g.add(lagoon);
 
-  // Floating Jagged Arctic Icebergs in the Fjord!
-  for (let i = 0; i < 9; i++) {
-    const bergGeo = perturbGeometryWatertight(new THREE.ConeGeometry(16 + (i % 4) * 6, 22 + (i % 3) * 10, 22, 8), {
-      amplitudeX: 3.8,
-      amplitudeY: 2.5,
-      amplitudeZ: 3.8,
-      seed: 840 + i,
-    });
-    const berg = new THREE.Mesh(bergGeo, iceMat);
-    berg.position.set(-320 + i * 95, 4, 210 + Math.sin(i * 1.4) * 65);
-    berg.rotation.y = i * 0.9;
-    g.add(berg);
-  }
   return g;
 }

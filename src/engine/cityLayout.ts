@@ -251,7 +251,8 @@ export function planCity(input: CityPlanInput): CityPlan {
         const lots: Array<{ start: number; width: number; tall: boolean; height: number; style: ArchStyle }> = [];
         while (cursor < long - 7) {
           const r = rand();
-          let height = 13 + Math.pow(r, 2.2) * input.maxHeight * (0.12 + 1.02 * core) + core * 26 * rand();
+          // Low skylines stay low: the centre only adds storeys where the city has towers.
+          let height = Math.min(13, 6 + input.maxHeight * 0.2) + Math.pow(r, 2.2) * input.maxHeight * (0.12 + 1.02 * core) + core * Math.min(26, input.maxHeight * 0.22) * rand();
           let style = pickStyle();
           if (suburb) {
             style = rand() < 0.8 ? 'house' : style;

@@ -1,5 +1,6 @@
 import { venuesForCity, type StreetLife } from './placement';
 import * as THREE from 'three';
+import { buildFuji, landformMaterial } from './rockForms';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { getDestinationById } from '../data/destinations';
 import type { CrowdMoodCounts, DestinationId, InteriorArchetype } from '../types';
@@ -2156,13 +2157,31 @@ export function* buildHeroCityInStages(
     group.add(themeParkInstance.group);
     portals.push(...themeParkInstance.portals);
     cityObstacles.push(...themeParkInstance.obstacles);
-    activeParks = [{ x: 0, z: 0, w: 260, d: 270 }];
-    finalRoads = [
-      { axis: 'x', center: 168, min: -520, max: 520 },
-      { axis: 'x', center: -178, min: -520, max: 520 },
-      { axis: 'z', center: 168, min: -520, max: 520 },
-      { axis: 'z', center: -178, min: -520, max: 520 },
+    // The resort sits inside Anaheim: hotels and shops on the boulevards, houses beyond.
+    const resortLawns: ParkZoneRect[] = [
+      { x: -166, z: 0, w: 44, d: 300 },
+      { x: 166, z: 0, w: 44, d: 300 },
+      { x: 0, z: -166, w: 280, d: 44 },
     ];
+    finalRoads = yield* populateExpandedUrbanDistrict(group, uniforms, textures, {
+      seed: 907,
+      cityLabel: 'Anaheim',
+      buildingCount: 420,
+      maxHeight: 40,
+      spreadRadius: 1080,
+      clearCenters: [{ x: 0, z: 0, r: 218 }],
+      parkZones: resortLawns,
+      roads: [
+        { axis: 'x', center: 214, min: -720, max: 720 },
+        { axis: 'x', center: -214, min: -720, max: 720 },
+        { axis: 'z', center: 214, min: -720, max: 720 },
+        { axis: 'z', center: -214, min: -720, max: 720 },
+      ],
+      baseColor: '#e6dac8',
+      palette: ['#efe4d2', '#dcc7a8', '#e9c9b0', '#c9d6d8', '#f1ece2'],
+      outPortals: portals,
+    });
+    activeParks = [{ x: 0, z: 0, w: 260, d: 270 }];
   } else if (destinationId === 'new-york') {
     const empire = createEmpireStateBuilding(uniforms, textures);
     const owtc = createOneWTC(uniforms, textures);
@@ -2392,49 +2411,7 @@ export function* buildHeroCityInStages(
     skytree.position.set(-250, 0, -320);
 
     const fujiGroup = new THREE.Group();
-    const fujiGeo = new THREE.CylinderGeometry(42, 540, 395, 36, 16);
-    const fPos = fujiGeo.attributes.position as THREE.BufferAttribute;
-    const fCols = new Float32Array(fPos.count * 3);
-    const fCol = new THREE.Color();
-    for (let i = 0; i < fPos.count; i++) {
-      const fx = fPos.getX(i);
-      const fy = fPos.getY(i) + 197.5;
-      const fz = fPos.getZ(i);
-      const ang = Math.atan2(fz, fx);
-      const t = fy / 395;
-      const concaveScale = Math.pow(1 - t * 0.78, 0.36);
-      const gully = Math.sin(ang * 14 + t * 2.2) * 14 * (1 - t) + Math.cos(ang * 23) * 7 * (1 - t * 0.5);
-      const rOrig = Math.hypot(fx, fz);
-      if (rOrig > 1) {
-        const newR = rOrig * concaveScale + gully * Math.sin(t * Math.PI);
-        fPos.setX(i, (fx / rOrig) * newR);
-        fPos.setZ(i, (fz / rOrig) * newR);
-      }
-      if (t > 0.97 && rOrig < 35) {
-        fPos.setY(i, fPos.getY(i) - 16);
-      }
-      const snowEdge = 258 + Math.sin(ang * 14) * 28 + Math.cos(ang * 7) * 16;
-      if (fy > snowEdge) {
-        fCol.set('#eef4fa');
-      } else if (fy > snowEdge - 36) {
-        fCol.set('#5e687a').lerp(new THREE.Color('#dce6f2'), (fy - (snowEdge - 36)) / 36);
-      } else if (fy < 92) {
-        fCol.set('#2f4a3c');
-      } else {
-        fCol.set('#3d495c');
-      }
-      fCols[i * 3] = fCol.r;
-      fCols[i * 3 + 1] = fCol.g;
-      fCols[i * 3 + 2] = fCol.b;
-    }
-    fujiGeo.setAttribute('color', new THREE.BufferAttribute(fCols, 3));
-    fujiGeo.computeVertexNormals();
-    const fujiMesh = new THREE.Mesh(
-      fujiGeo,
-      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 })
-    );
-    fujiMesh.position.y = 195;
-    fujiGroup.add(fujiMesh);
+    fujiGroup.add(new THREE.Mesh(buildFuji(430, 640), landformMaterial(textures)));
     fujiGroup.position.set(-980, -4, -920);
     group.add(tokyoTower, skytree, fujiGroup);
 
