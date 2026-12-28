@@ -1418,7 +1418,7 @@ export class TerraFlightEngine {
       fogColor: surface.fogColor,
       sunColor: surface.sunColor,
       hideSunDisk: surface.planetId === 'sun',
-      airless: AIRLESS_BODIES.has(surface.planetId),
+      airless: surface.planetId !== 'sun' && AIRLESS_BODIES.has(surface.planetId),
       cloudCover: AIRLESS_BODIES.has(surface.planetId) ? 0 : surface.planetId === 'mars' ? 0.12 : undefined,
     });
 

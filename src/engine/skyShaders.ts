@@ -55,6 +55,9 @@ void main() {
   float disk = smoothstep( 0.99985, 0.99995, mu ) * 38.0 + pow( max( mu, 0.0 ), 900.0 ) * 1.6;
   sky += sunTint * disk * clear * uSunDiskMask;
 
+  // Nothing overhead but space: only the sun, the stars and a faint lens glow remain.
+  sky = mix( ( sunTint * disk * day * uSunDiskMask + 0.0016 ), sky, uAir );
+
   float starVis = max( uNightFactor * ( 1.0 - uOvercast ), uSpaceFactor );
   if ( starVis > 0.05 && dir.y > -0.05 ) {
     vec3 sd = dir * 210.0, cell = floor( sd );
