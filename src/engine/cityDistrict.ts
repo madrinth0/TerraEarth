@@ -230,11 +230,13 @@ export interface CityDistrict {
   dispose: () => void;
 }
 
-export function buildCityDistrict(plan: CityPlan, textures: ProceduralTextureBundle, uniforms: UrbanShaderUniforms): CityDistrict {
+export function* buildCityDistrict(plan: CityPlan, textures: ProceduralTextureBundle, uniforms: UrbanShaderUniforms): Generator<void, CityDistrict> {
   const group = new THREE.Group();
   group.name = 'CityDistrict';
-  const architecture = new CityArchitecture(plan.buildings, createCityFacadeMaterial(uniforms));
+  const architecture = new CityArchitecture(plan.buildings, createCityFacadeMaterial(uniforms), 190, true);
+  yield* architecture.buildCells();
   group.add(architecture.group, buildStreetSurfaces(plan, textures, uniforms));
+  yield;
   addStreetFurniture(group, plan, textures, uniforms);
   return { group, update: (viewer) => architecture.update(viewer), dispose: () => architecture.dispose() };
 }

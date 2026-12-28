@@ -1,3 +1,5 @@
+import { GroundShadows } from './moverGround';
+import { biomesOf, continentOf, isSleepy, resolveCommunitySpecies } from './placement';
 import * as THREE from 'three';
 import { getSeasonalState } from './worldSystems';
 import type { DestinationConfig, DestinationId } from '../types';
@@ -404,6 +406,11 @@ export const WILDLIFE_HABITAT_RULES: Record<WildlifeSpeciesId, SpeciesHabitatRul
   },
 };
 
+// Land animals are allowed exactly where their communities are placed.
+for (const rule of Object.values(WILDLIFE_HABITAT_RULES)) {
+  if (rule.domain === 'land') rule.allowedBiomes = biomesOf(rule.species);
+}
+
 export interface WildlifeStats {
   activeTotal: number;
   sharks: number;
@@ -425,6 +432,8 @@ export interface WildlifeUpdateContext {
   waterLevel: number;
   hasWater: boolean;
   visible: boolean;
+  /** 0 in daylight, 1 after dark. */
+  readonly nightFactor: number;
   sampleBiomeAt: (x: number, z: number) => InfiniteBiomeKind;
   getGroundHeightAt: (x: number, z: number) => number;
   getNearestHubAt: (x: number, z: number) => { dest: DestinationConfig; distance: number };
@@ -1543,37 +1552,6 @@ function buildSculptedLegGeometry(): THREE.BufferGeometry {
 
 // ==================== MULTI-SPECIES ECOSYSTEM RESOLUTION ====================
 
-const BIOME_LAND_POOLS: Partial<Record<InfiniteBiomeKind, readonly LandSpecies[]>> = {
-  savanna: ['giraffe', 'elephant', 'zebra', 'lion', 'rhino', 'kangaroo', 'flamingo', 'bison', 'crocodile'],
-  forest: ['deer', 'wolf', 'bear', 'moose', 'fox', 'horse', 'rabbit', 'squirrel', 'boar', 'lynx', 'raccoon'],
-  wetlands: ['otter', 'boar', 'deer', 'raccoon', 'rabbit'],
-  mangrove: ['otter', 'crocodile', 'flamingo', 'seal'],
-  steppe: ['bison', 'horse', 'rabbit', 'meerkat', 'fox'],
-  'salt-flat': ['camel', 'meerkat', 'fox'],
-  'cloud-forest': ['lynx', 'deer', 'bear', 'squirrel', 'boar'],
-  fjord: ['seal', 'otter', 'bear', 'moose', 'fox'],
-  'cherry-blossom': ['panda', 'deer', 'fox', 'tiger'],
-  'redwood-forest': ['moose', 'bear', 'deer', 'fox', 'wolf'],
-  mediterranean: ['deer', 'horse', 'fox', 'flamingo', 'kangaroo'],
-  'coral-atoll': ['flamingo', 'seal', 'crocodile'],
-  'alpine-meadow': ['bison', 'moose', 'deer', 'horse', 'bear', 'fox'],
-  'badlands-mesa': ['bison', 'camel', 'kangaroo', 'horse', 'lion', 'wolf', 'meerkat', 'bighorn-sheep'],
-  rainforest: ['gorilla', 'tiger', 'panda', 'flamingo', 'crocodile', 'elephant', 'deer'],
-  farmland: ['cow', 'horse', 'deer', 'bison', 'fox'],
-  desert: ['camel', 'kangaroo', 'wolf', 'deer'],
-  mountains: ['bear', 'moose', 'wolf', 'bison', 'deer', 'horse'],
-  tundra: ['penguin', 'seal', 'bear', 'moose', 'wolf', 'fox'],
-  canyon: ['deer', 'wolf', 'lion', 'horse', 'bighorn-sheep'],
-  suburbs: ['rabbit', 'squirrel', 'raccoon', 'fox', 'deer'],
-  volcanic: ['lynx', 'bighorn-sheep'],
-};
-
-function resolveLandSpeciesForBiome(biome: InfiniteBiomeKind, seedIdx: number): LandSpecies | null {
-  const pool = BIOME_LAND_POOLS[biome];
-  if (!pool || pool.length === 0) return null;
-  return pool[Math.abs(seedIdx) % pool.length];
-}
-
 function resolveCoatColor(species: LandSpecies, biome: InfiniteBiomeKind, seedIdx: number): string {
   const vary = seedIdx % 4;
   switch (species) {
@@ -1617,7 +1595,7 @@ function resolveCoatColor(species: LandSpecies, biome: InfiniteBiomeKind, seedId
     case 'wolf':
       if (biome === 'tundra') return ['#e5ebf0', '#d8e0e8', '#f1f5f9', '#cbd5e1'][vary];
       if (biome === 'desert') return ['#d4a46a', '#c49258', '#deb47e', '#b8864c'][vary];
-      return ['#646b72', '#52575e', '#786e64', '#484d52'][vary];
+      return ['#a39c90', '#8f8a82', '#b5a893', '#837e77'][vary];
     case 'cow':
       return ['#ffffff', '#e6d8c8', '#c9a684', '#f2efe9'][vary];
     case 'horse':
@@ -1822,6 +1800,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
   private readonly FISH_PER_SCHOOL = 22;
   private readonly FISH_COUNT = 308;
   private readonly LAND_COUNT = 280;
+  private readonly shadows = new GroundShadows(this.LAND_COUNT);
 
   private birdGeos: { body: THREE.BufferGeometry; leftWing: THREE.BufferGeometry; rightWing: THREE.BufferGeometry };
   private birdMat: THREE.MeshStandardMaterial;
@@ -1875,8 +1854,9 @@ export class WildlifeManager implements WildlifeSystemHandle {
   private legInst: THREE.InstancedMesh;
   private landAnimals: LandAnimalAgent[] = [];
   private predatorScanTimer = 0;
-  private readonly herds = new Map<string, { x: number; z: number; members: LandAnimalAgent[] }>();
+  private readonly herds = new Map<string, { x: number; z: number; members: LandAnimalAgent[]; night: boolean }>();
   private herdScanTimer = 0;
+  private isNight = false;
 
   // Reusable zero-GC math helpers
   private readonly _dummy = new THREE.Object3D();
@@ -1912,6 +1892,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
       this.FISH_COUNT +
       this.LAND_COUNT;
 
+    this.group.add(this.shadows.mesh);
     const hideMap = textures?.animalHide ?? null;
 
     // 1. Sky Birds (148 biome-adapted birds)
@@ -2281,6 +2262,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
     }
 
     if (rule.domain === 'land') {
+      if (biomeHere !== 'suburbs') {
       const buf = 52;
       for (const [ox, oz] of [
         [buf, 0],
@@ -2290,6 +2272,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
       ] as const) {
         const nb = ctx.sampleBiomeAt(x + ox, z + oz);
         if (nb === 'suburbs' || nb === 'megacity') return false;
+      }
       }
 
       const h = ctx.getGroundHeightAt(x, z);
@@ -2318,7 +2301,9 @@ export class WildlifeManager implements WildlifeSystemHandle {
     const px = ctx.playerPos.x;
     const pz = ctx.playerPos.z;
     for (const [key, herd] of this.herds) {
-      if (Math.hypot(herd.x - px, herd.z - pz) < HERD_RANGE + 110) continue;
+      const herdDistance = Math.hypot(herd.x - px, herd.z - pz);
+      // When day turns to night the herds out of sight are dealt again for the new hours.
+      if (herdDistance < (herd.night === this.isNight ? HERD_RANGE + 110 : 130)) continue;
       for (const member of herd.members) {
         member.active = false;
         member.herd = [];
@@ -2342,11 +2327,22 @@ export class WildlifeManager implements WildlifeSystemHandle {
       const random = cellRandom(ix, iz);
       const homeX = (ix + 0.12 + random() * 0.76) * HERD_CELL;
       const homeZ = (iz + 0.12 + random() * 0.76) * HERD_CELL;
-      const herd = { x: homeX, z: homeZ, members: [] as LandAnimalAgent[] };
+      const herd = { x: homeX, z: homeZ, members: [] as LandAnimalAgent[], night: this.isNight };
       this.herds.set(`${ix},${iz}`, herd);
       if (random() > 0.72) continue;
       const biome = ctx.sampleBiomeAt(homeX, homeZ);
-      const species = resolveLandSpeciesForBiome(biome, Math.floor(random() * 997));
+      const roll = random();
+      const besideWater = () => {
+        for (const reach of [30, 70, 120]) {
+          for (let k = 0; k < 6; k++) {
+            const angle = (k / 6) * Math.PI * 2 + reach;
+            if (ctx.getGroundHeightAt(homeX + Math.cos(angle) * reach, homeZ + Math.sin(angle) * reach) < ctx.waterLevel - 0.2) return true;
+          }
+        }
+        return false;
+      };
+      const continent = continentOf(ctx.getNearestHubAt(homeX, homeZ).dest);
+      const species = resolveCommunitySpecies(biome, continent, roll, this.isNight, besideWater) as LandSpecies | null;
       if (!species) continue;
       const [fewest, most] = HERD_SIZE[species] ?? [1, 2];
       const size = Math.min(free.length, fewest + Math.floor(random() * (most - fewest + 1)));
@@ -2377,7 +2373,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
         a.huntTimer = 0;
         a.active = true;
         a.herd = herd.members;
-        a.coatTint.set(resolveCoatColor(species, biome, Math.floor(random() * 97))).multiplyScalar(0.86 + random() * 0.26);
+        a.coatTint.set(resolveCoatColor(species, biome, Math.floor(random() * 97))).multiplyScalar(1.08 + random() * 0.26);
         a.legTint.copy(a.coatTint).multiplyScalar(species === 'zebra' ? 0.55 : 0.76);
         herd.members.push(a);
       }
@@ -2546,7 +2542,8 @@ export class WildlifeManager implements WildlifeSystemHandle {
         birdColorsDirty = true;
       }
 
-      if (b.hijacked) {
+      // Birds roost after dark; one flock in eight is out hunting.
+      if (b.hijacked || (ctx.nightFactor > 0.6 && Math.floor(i / 8) % 8 !== 0)) {
         this._dummy.scale.setScalar(0.0001);
         this._dummy.position.set(0, -500, 0);
         this._dummy.updateMatrix();
@@ -2825,6 +2822,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
       this.herdScanTimer -= dt;
       if (this.herdScanTimer <= 0) {
         this.herdScanTimer = 0.3;
+        this.isNight = ctx.nightFactor > 0.6;
         this.streamHerds(ctx);
       }
 
@@ -2894,6 +2892,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
         }
       }
 
+      this.shadows.begin();
       for (let i = 0; i < this.LAND_COUNT; i++) {
         const a = this.landAnimals[i];
 
@@ -2932,8 +2931,10 @@ export class WildlifeManager implements WildlifeSystemHandle {
         const stalking = a.huntTimer > 0 && (a.species === 'wolf' || a.species === 'lion' || a.species === 'tiger' || a.species === 'lynx' || a.species === 'bear');
         a.restTimer -= dt;
         if (a.restTimer <= 0 && !fleeing && a.restDuration <= 0) {
-          a.restDuration = 2.8 + (i % 5) * 1.15;
-          a.restTimer = 25 + (i % 9) * 3.4;
+          // Out of hours an animal mostly lies up and only shifts now and then.
+          const sleepy = isSleepy(a.species, this.isNight);
+          a.restDuration = (sleepy ? 45 : 2.8) + (i % 5) * (sleepy ? 12 : 1.15);
+          a.restTimer = a.restDuration + (sleepy ? 6 + (i % 5) : 25 + (i % 9) * 3.4);
         }
         a.drinkTimer -= dt;
         if (a.drinkTimer <= 0 && !fleeing && a.drinkDuration <= 0) {
@@ -3063,6 +3064,9 @@ export class WildlifeManager implements WildlifeSystemHandle {
 
         mesh.setMatrixAt(wIdx, this._dummy.matrix);
         mesh.setColorAt(wIdx, a.coatTint);
+        const build = SPECIES_RIG_SPEC[a.species];
+        const length = Math.max(0.3, (Math.abs(build.frontZOff) + Math.abs(build.rearZOff)) * 0.62) * a.scale;
+        this.shadows.add(a.x, gy, a.z, a.heading, Math.max(0.16, build.legXOff * 1.5) * a.scale, length, Math.max(0.5, build.hipY * 1.35) * a.scale);
         this.speciesActiveWriteIdx[a.species] = wIdx + 1;
 
         if (a.species === 'deer') deerCount++;
@@ -3105,6 +3109,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
         }
       }
 
+      this.shadows.end();
       for (const sp of ALL_LAND_SPECIES) {
         const mesh = this.landMeshes[sp];
         mesh.count = this.speciesActiveWriteIdx[sp];
@@ -3329,6 +3334,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
   }
 
   public dispose(): void {
+    this.shadows.dispose();
     this.birdGeos.body.dispose();
     this.birdGeos.leftWing.dispose();
     this.birdGeos.rightWing.dispose();

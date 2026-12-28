@@ -38,6 +38,7 @@ export class StaticBatcher {
   private readonly sources: Source[] = [];
   private batches: Batch[] = [];
   private settle = 0;
+  private phase = 0;
   private built = false;
   private readonly origin = new THREE.Matrix4();
   private readonly group = new THREE.Group();
@@ -92,11 +93,11 @@ export class StaticBatcher {
       return;
     }
     const dirty = new Set<Batch>();
-    const checkMaterial = this.settle > 0.2;
-    if (checkMaterial) this.settle = 0;
+    // Comparing materials is the slow part, so each source gets it once every 16 frames.
+    this.phase = (this.phase + 1) & 15;
     for (let i = this.sources.length - 1; i >= 0; i--) {
       const source = this.sources[i];
-      if (!source.batch || !this.changed(source, checkMaterial)) continue;
+      if (!source.batch || !this.changed(source, (i & 15) === this.phase)) continue;
       dirty.add(source.batch);
       source.batch.sources.splice(source.batch.sources.indexOf(source), 1);
       this.release(source);

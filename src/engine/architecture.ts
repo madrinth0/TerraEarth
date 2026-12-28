@@ -154,13 +154,13 @@ export function createEngineeredSuspensionBridge(opts: {
         roughness: 0.78,
         metalness: 0.08,
         windows: false,
-        map: opts.textures.sandstone,
+        map: opts.textures.concrete,
       })
     : makeBrushedMetal(opts.textures, opts.towerColor, 0.36, 0.65);
 
   const concreteMat = new THREE.MeshStandardMaterial({
-    map: opts.textures.sandstone,
-    color: '#9ca3af',
+    map: opts.textures.concrete,
+    color: '#b4b0a6',
     roughness: 0.88,
     metalness: 0.06,
   });

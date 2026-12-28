@@ -79,6 +79,15 @@ export class PostPipeline {
     renderer.setRenderTarget(null);
   }
 
+  /** Compiles an object's shaders in the background, against the lights of the scene it is about to join. */
+  compileAsync(renderer: THREE.WebGLRenderer, object: THREE.Object3D, camera: THREE.Camera, scene: THREE.Scene): Promise<unknown> {
+    const target = renderer.getRenderTarget();
+    if (this.enabled && !renderer.xr.isPresenting) renderer.setRenderTarget(this.hdr);
+    const ready = renderer.compileAsync(object, camera, scene);
+    renderer.setRenderTarget(target);
+    return ready;
+  }
+
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): void {
     if (!this.enabled || renderer.xr.isPresenting) {
       renderer.render(scene, camera);

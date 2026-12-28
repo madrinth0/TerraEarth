@@ -504,7 +504,7 @@ export function createAtmosphereSystem(
 
     hemiLight.color.copy(_hemiSky);
     hemiLight.groundColor.copy(_hemiGnd);
-    baseHemiIntensity = THREE.MathUtils.lerp(1.55, 2.3, planetOverride ? 0.15 : nightFactor);
+    baseHemiIntensity = THREE.MathUtils.lerp(1.55, 3.2, planetOverride ? 0.15 : nightFactor);
     hemiLight.intensity = baseHemiIntensity;
 
     rimLight.intensity = THREE.MathUtils.lerp(0.36, 0.18, nightFactor);

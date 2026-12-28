@@ -7,7 +7,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
  */
 const PAINT = 1;
 const TRIM = 0.05;
-const GLASS = 0.045;
+const GLASS = 0.1;
 
 const smooth = THREE.MathUtils.smoothstep;
 
@@ -131,4 +131,105 @@ export function buildCarCabin(): THREE.BufferGeometry {
     parts.push(block(0.07, 0.03, 0.03, side * 0.49, 0.15, 0.345, TRIM));
   }
   return finish(parts);
+}
+
+/** A tall box with rounded corners and one shade per panel, for buses and lorries. */
+function tallShell(
+  levels: Array<[y: number, inset: number]>,
+  side: number[],
+  rear: number,
+  front: number,
+  shade: (level: number, panel: 'front' | 'rear' | 'side', index: number) => number
+): THREE.BufferGeometry {
+  // Down the right-hand side from the nose, across the tail and back up the left.
+  const right: Array<[number, number]> = [[0.2, 0], [0.42, 0.002], [0.49, 0.012], [0.5, 0.03], ...side.map((z) => [0.5, z] as [number, number]), [0.5, 0.97], [0.49, 0.988], [0.42, 0.998], [0.2, 1]];
+  const outline = [...right, ...right.slice().reverse().map(([x, z]) => [-x, z] as [number, number])];
+  const rows = levels.map(([y, inset]) => outline.map(([x, z]) => {
+    const along = THREE.MathUtils.lerp(front, rear, z);
+    return [x * (1 - inset * 2), y, along - Math.sign(z - 0.5) * -inset * (front - rear) * -0.12];
+  }));
+  const n = right.length;
+  const flat = skin(rows, (r, c) => {
+    if (c === n - 1) return shade(r, 'rear', 0);
+    if (c === outline.length - 1) return shade(r, 'front', 0);
+    const s = c < n ? c : outline.length - 2 - c;
+    if (s < 2) return shade(r, 'front', 1);
+    if (s > n - 4) return shade(r, 'rear', 1);
+    return s < 4 || s > n - 6 ? shade(r, 'side', -1) : shade(r, 'side', s - 4);
+  }, true);
+  return flat;
+}
+
+/** Dark half-discs over the wheels, sized in the body's own unit box. */
+const wheelArch = (z: number, reach: number, rise: number): THREE.BufferGeometry[] =>
+  [-1, 1].map((side) => {
+    const disc = new THREE.CircleGeometry(1, 12, 0, Math.PI).rotateY((side * Math.PI) / 2).scale(1, rise, reach).translate(side * 0.503, -0.02, z).toNonIndexed();
+    disc.deleteAttribute('uv');
+    disc.setAttribute('color', new THREE.BufferAttribute(new Float32Array(disc.attributes.position.count * 3).fill(TRIM), 3));
+    return disc;
+  });
+
+/** Single- or double-deck city bus in the same unit box as the cars. */
+export function buildBusBody(decks: 1 | 2): THREE.BufferGeometry {
+  // Windows alternate with narrow pillars along the side.
+  const side: number[] = [];
+  for (let i = 0; i < 6; i++) side.push(0.075 + i * 0.145, 0.075 + i * 0.145 + 0.128);
+  side.push(0.945);
+  const glazed = decks === 1 ? [2] : [2, 5];
+  const levels: Array<[number, number]> = decks === 1
+    ? [[-0.02, 0.012], [0.08, 0], [0.36, 0], [0.8, 0.008], [0.93, 0.012], [0.985, 0.05], [1, 0.16], [1.001, 0.49]]
+    : [[-0.02, 0.012], [0.05, 0], [0.22, 0], [0.44, 0], [0.5, 0], [0.58, 0], [0.86, 0.008], [0.95, 0.014], [0.99, 0.06], [1, 0.49]];
+  const shell = tallShell(levels, side, -0.5, 0.5, (level, panel, index) => {
+    if (level === 0) return TRIM;
+    if (panel === 'front') return glazed.includes(level) || (decks === 1 && level === 3) ? GLASS : PAINT;
+    if (panel === 'rear') return glazed[glazed.length - 1] === level && index === 0 ? GLASS : PAINT;
+    if (glazed.includes(level)) return index >= 0 && index % 2 === 0 ? GLASS : PAINT;
+    return PAINT;
+  });
+  const parts = [shell, block(0.96, 0.1, 0.94, 0, 0, 0, TRIM), ...wheelArch(0.31, 0.048, 0.2 / decks ** 0.45), ...wheelArch(-0.31, 0.048, 0.2 / decks ** 0.45)];
+  // Destination sign, doors on the kerb side, bumpers, mirrors and roof units.
+  const signY = decks === 1 ? 0.87 : 0.47;
+  parts.push(block(0.56, decks === 1 ? 0.075 : 0.05, 0.006, 0, signY, 0.5, 0.02), block(0.36, decks === 1 ? 0.035 : 0.024, 0.008, 0, signY, 0.501, 2.4));
+  const doorTop = decks === 1 ? 0.8 : 0.43;
+  for (const z of [0.43, 0.02]) {
+    parts.push(block(0.012, doorTop - 0.02, 0.085, 0.497, doorTop / 2 + 0.02, z, GLASS));
+    parts.push(block(0.016, doorTop - 0.02, 0.004, 0.499, doorTop / 2 + 0.02, z, 0.5));
+  }
+  parts.push(block(0.94, 0.09, 0.014, 0, 0.05, 0.502, TRIM), block(0.94, 0.09, 0.014, 0, 0.05, -0.502, TRIM));
+  for (const s of [-1, 1]) parts.push(block(0.05, 0.13 / decks, 0.012, s * 0.56, 0.72 / decks, 0.5, TRIM));
+  if (decks === 1) parts.push(block(0.62, 0.07, 0.2, 0, 1.02, -0.22, 0.7), block(0.5, 0.05, 0.12, 0, 1.01, 0.2, 0.7));
+  return finish(parts);
+}
+
+/** Rigid box lorry: glazed cab, load box, chassis rails, tail-lift and underrun bars. */
+export function buildLorryBody(): THREE.BufferGeometry {
+  const cab = tallShell(
+    [[-0.02, 0.01], [0.1, 0], [0.38, 0], [0.66, 0.03], [0.74, 0.06], [0.76, 0.49]],
+    [0.12, 0.55, 0.62], 0.235, 0.5,
+    (level, panel, index) => (level === 0 ? TRIM : level === 2 && (panel === 'front' || (panel === 'side' && index === 0)) ? GLASS : PAINT)
+  );
+  const parts = [cab];
+  // The load box is always a pale panel van body, whatever colour the cab is.
+  parts.push(block(1, 0.86, 0.715, 0, 0.57, -0.1425, 0.92));
+  for (const s of [-1, 1]) {
+    parts.push(block(0.012, 0.05, 0.72, s * 0.5, 0.985, -0.1425, 0.45), block(0.012, 0.05, 0.72, s * 0.5, 0.15, -0.1425, 0.45));
+    for (const z of [-0.5, 0.215]) parts.push(block(0.03, 0.88, 0.006, s * 0.49, 0.57, z, 0.45));
+    parts.push(block(0.02, 0.11, 0.3, s * 0.47, 0.03, -0.03, 0.3), block(0.07, 0.14, 0.014, s * 0.56, 0.52, 0.47, TRIM));
+  }
+  parts.push(block(0.008, 0.8, 0.004, 0, 0.57, -0.502, TRIM), block(0.5, 0.12, 0.92, 0, 0.06, 0, TRIM));
+  parts.push(block(0.96, 0.06, 0.012, 0, 0.02, -0.495, 0.3), block(0.6, 0.11, 0.008, 0, 0.2, 0.5, TRIM), block(0.96, 0.08, 0.016, 0, 0.04, 0.5, 0.25));
+  parts.push(...wheelArch(0.31, 0.066, 0.21), ...wheelArch(-0.31, 0.066, 0.21));
+  return finish(parts);
+}
+
+/** Greenhouse length and set-back that turn one saloon body into several models. */
+export function cabinStyle(kind: string, index: number): { length: number; shift: number; height: number } {
+  if (kind === 'suv') return index % 2 ? { length: 0.66, shift: -0.1, height: 0.62 } : { length: 0.6, shift: -0.08, height: 0.58 };
+  const styles = [
+    { length: 0.54, shift: -0.05, height: 0.64 },
+    { length: 0.62, shift: -0.105, height: 0.66 },
+    { length: 0.55, shift: -0.055, height: 0.6 },
+    { length: 0.68, shift: -0.12, height: 0.63 },
+  ];
+  return styles[index % styles.length];
 }

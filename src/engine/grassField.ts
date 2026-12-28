@@ -85,7 +85,7 @@ export class GrassField {
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
-          diffuseColor.rgb *= mix( 0.72, 1.18, vTip );
+          diffuseColor.rgb *= mix( 0.4, 0.74, vTip );
           diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.86, 0.9, 0.95 ), uUfSnowCover * 0.75 * vTip );`
         )
         // Blades are one-sided cards; flipping their normal would make half of them black.

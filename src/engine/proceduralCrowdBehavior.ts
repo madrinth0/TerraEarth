@@ -70,6 +70,7 @@ export interface CrowdAgentView {
   crowdLookZ?: number;
   crowdSpeaking?: boolean;
   crowdDensityPace?: number;
+  panicTimer?: number;
 }
 
 export interface CrowdBehaviorStats {
@@ -497,6 +498,8 @@ export class ProceduralCrowdBehavior {
     this.agents = [];
     this.agentStates = [];
     this.navNodes = [];
+    this.rejoined = 0;
+    this.walkersSettled = false;
     this.moodCountsRef = null;
     this.onMoodChanged = null;
     this.spatialGrid.clear();
@@ -641,6 +644,22 @@ export class ProceduralCrowdBehavior {
     this.navNodes = nodes;
   }
 
+  /** Whether the segment touches the carriageway of a street, widened by `half` either side of its centre line. */
+  private crossesRoad(ax: number, az: number, bx: number, bz: number, half: number): boolean {
+    const roads = this.metadata?.roads;
+    if (!roads) return false;
+    for (let i = 0; i < roads.length; i++) {
+      const r = roads[i];
+      if ((r.y ?? 0) > 1.2) continue;
+      const alongX = r.axis === 'x';
+      const a = (alongX ? az : ax) - r.center, b = (alongX ? bz : bx) - r.center;
+      if (Math.min(a, b) > half || Math.max(a, b) < -half) continue;
+      const mid = alongX ? (ax + bx) / 2 : (az + bz) / 2;
+      if (mid > r.min && mid < r.max) return true;
+    }
+    return false;
+  }
+
   private connectToNearest(nodes: NavNode[], nodeId: number, maxLinks: number, maxDist: number): void {
     const src = nodes[nodeId];
     const maxDistSq = maxDist * maxDist;
@@ -659,7 +678,8 @@ export class ProceduralCrowdBehavior {
     for (let k = 0; k < candidates.length && linked < maxLinks; k++) {
       const to = candidates[k].id;
       const dst = nodes[to];
-      if (this.isBlocked((src.x + dst.x) * 0.5, (src.z + dst.z) * 0.5, 0.8)) continue;
+      // Roads are crossed at the junction crossings only.
+      if (this.isBlocked((src.x + dst.x) * 0.5, (src.z + dst.z) * 0.5, 0.8) || this.crossesRoad(src.x, src.z, dst.x, dst.z, 0)) continue;
       const dist = Math.sqrt(candidates[k].dSq);
       if (!src.neighbors.some((e) => e.to === to)) src.neighbors.push({ to, cost: dist });
       if (!dst.neighbors.some((e) => e.to === nodeId)) dst.neighbors.push({ to: nodeId, cost: dist });
@@ -819,6 +839,32 @@ export class ProceduralCrowdBehavior {
     return false;
   }
 
+  private rejoinNearby(agentIdx: number, agent: CrowdAgentView, st: AgentPathState, player: THREE.Vector3): void {
+    // On arrival people are already there; afterwards they walk in from out of sight.
+    const closest = this.walkersSettled ? 75 : 6;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const node = this.navNodes[Math.floor(this.rand() * this.navNodes.length)];
+      if (Math.abs(node.x - player.x) > 230 || Math.abs(node.z - player.z) > 230 || !node.neighbors.length) continue;
+      const next = this.navNodes[node.neighbors[Math.floor(this.rand() * node.neighbors.length)].to];
+      const t = this.rand() * 0.9;
+      const x = node.x + (next.x - node.x) * t + (this.rand() - 0.5) * 1.6;
+      const z = node.z + (next.z - node.z) * t + (this.rand() - 0.5) * 1.6;
+      const distance = Math.hypot(x - player.x, z - player.z);
+      if (distance < closest || distance > 190 || this.isBlocked(x, z, 0.95) || this.crossesRoad(x, z, x, z, 7.4)) continue;
+      agent.x = x;
+      agent.z = z;
+      st.vx = st.vz = 0;
+      st.currentNodeId = node.id;
+      this.assignNextPath(agentIdx, agent, st);
+      this.rejoined++;
+      if (this.rejoined > this.agents.length) this.walkersSettled = true;
+      return;
+    }
+  }
+
+  private rejoined = 0;
+  private walkersSettled = false;
+
   private assignNextPath(agentIdx: number, agent: CrowdAgentView, st: AgentPathState): void {
     const startId = st.currentNodeId >= 0 ? st.currentNodeId : this.findNearestNodeId(agent.x, agent.z);
     if (startId < 0) {
@@ -933,7 +979,8 @@ export class ProceduralCrowdBehavior {
 
     const cx = (agA.x + agB.x) * 0.5;
     const cz = (agA.z + agB.z) * 0.5;
-    if (this.isBlocked(cx, cz, 1.45)) return false;
+    // Nobody stops for a chat in the carriageway.
+    if (this.isBlocked(cx, cz, 1.45) || this.crossesRoad(agA.x, agA.z, agB.x, agB.z, 7.6)) return false;
 
     const density = this.densityMap
       ? this.densityMap.sample(cx, cz, this._tmpSample)
@@ -1227,6 +1274,11 @@ export class ProceduralCrowdBehavior {
         ag.crowdMoving = ag.mode === 'walking-to-car';
         ag.crowdSpeaking = false;
         continue;
+      }
+
+      // The pavements around the player stay busy: walkers who are far away rejoin one nearby.
+      if (playerLocalPos && st.groupId < 0 && (ag.panicTimer ?? 0) <= 0 && Math.hypot(ag.x - playerLocalPos.x, ag.z - playerLocalPos.z) > 215) {
+        this.rejoinNearby(i, ag, st, playerLocalPos);
       }
 
       if (st.socialCooldown > 0) st.socialCooldown -= safeDt;

@@ -43,7 +43,7 @@ const rows = {};
 for (const name of names) {
   const view = VIEWS[name];
   if (!view) throw new Error(`Unknown view "${name}". Try: ${Object.keys(VIEWS).join(', ')}`);
-  const result = await page.evaluate(({ at, look, sky }) => {
+  const result = await page.evaluate(async ({ at, look, sky }) => {
     const engine = window.__terra;
     // Take over the loop so every run sees the same number of identical steps.
     engine.disposedLoop = true;
@@ -69,12 +69,19 @@ for (const name of names) {
     };
     const draw = engine.post.render;
     engine.post.render = () => {};
-    const times = Array.from({ length: 180 }, step);
+    const times = [];
+    // Cities stream in, with shaders compiled in the background between frames.
+    while (times.length < 90 || (engine.heroLoad && times.length < 1200)) {
+      times.push(step());
+      if (engine.heroLoad) await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+    const settledFrom = times.length;
+    while (times.length < settledFrom + 90) times.push(step());
     engine.post.render = draw;
     step();
     step();
     const { calls, triangles } = engine.renderer.info.render;
-    const settled = times.slice(90).sort((a, b) => a - b);
+    const settled = times.slice(settledFrom).sort((a, b) => a - b);
     return {
       calls,
       triangles,

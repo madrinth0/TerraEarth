@@ -1,3 +1,5 @@
+import { setMoverLight } from './moverGround';
+import { streetLifeAt, type StreetLife } from './placement';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
@@ -50,7 +52,8 @@ import {
   type FixedPlanetId,
   type PlanetarySurfaceHandle,
 } from './cosmos';
-import { buildHeroCity, type HeroCityHandle } from './heroCities';
+import { detailBudget, QUALITY_STEPS, QualityGovernor } from './qualityGovernor';
+import { buildHeroCity, buildHeroCityInStages, type HeroCityHandle } from './heroCities';
 import type { GrabbableEntitySpec } from './godModeEffects';
 import { GodModePhysicsSystem, type GodModeWorldBridge } from './godModePhysics';
 import { clampMovementVector, getSpaceTravelSpeed } from './planetaryNavigation';
@@ -205,6 +208,27 @@ function detectSoftwareWebGL(): boolean {
   }
 }
 
+/** Time per frame spent building an approaching city. */
+const HERO_LOAD_SLICE_MS = 3;
+
+/** One stand-in per material and mesh type: compiling the rest would only repeat the same programs. */
+function distinctMaterialObjects(root: THREE.Object3D): THREE.Object3D[] {
+  const seen = new Set<string>();
+  const picked: THREE.Object3D[] = [];
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (!mesh.material) return;
+    for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+      const key = `${material.uuid}|${mesh.type}|${(mesh as THREE.InstancedMesh).instanceColor ? 1 : 0}|${mesh.receiveShadow}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      picked.push(object);
+      break;
+    }
+  });
+  return picked;
+}
+
 const AIRLESS_BODIES: ReadonlySet<string> = new Set(['moon', 'mercury', 'sun']);
 
 export class TerraFlightEngine {
@@ -229,7 +253,6 @@ export class TerraFlightEngine {
   private environmentVersion = -1;
   private environmentCooldown = 0;
   private readonly shadowKey = { x: NaN, z: NaN, reach: 0, sun: -1, age: 0 };
-  private xrFrameRateDropped = false;
   private heroBatcher: StaticBatcher | null = null;
   private textures: ProceduralTextureBundle;
   private audio: FlightAudioEngine;
@@ -238,6 +261,7 @@ export class TerraFlightEngine {
   private infiniteWorld: InfiniteWorldHandle;
   private heroCity: HeroCityHandle | null = null;
   private loadedHubId: DestinationId | null = null;
+  private heroLoad: { dest: DestinationConfig; stages: Generator<void, HeroCityHandle>; city: HeroCityHandle | null; toCompile: THREE.Object3D[]; compiling: number } | null = null;
   private loadedHubOrigin: [number, number] | null = null;
   private heroRoot: THREE.Group;
 
@@ -259,10 +283,12 @@ export class TerraFlightEngine {
   private npcScanAccumulator = 0;
   private cachedNearPortal: NearPortalInfo | null = null;
   private cachedPortalDistance = 65;
-  private adaptiveQualityAccumulator = 0;
+  private readonly quality = new QualityGovernor();
+  private xrRefreshRate = 0;
   private readonly sampleGroundHeightBound = (x: number, z: number) =>
     this.infiniteWorld.getGroundHeightAt(x, z);
-  private readonly wildlifeCtx: WildlifeUpdateContext = {
+  private readonly wildlifeCtx: WildlifeUpdateContext = ((engine: TerraFlightEngine) => ({
+    get nightFactor() { return engine.urbanUniforms.uUfNightFactor.value; },
     elapsed: 0,
     dt: 0,
     playerPos: new THREE.Vector3(),
@@ -273,7 +299,8 @@ export class TerraFlightEngine {
     sampleBiomeAt: sampleInfiniteBiome,
     getGroundHeightAt: this.sampleGroundHeightBound,
     getNearestHubAt: findNearestWorldDestination,
-  };
+  }))(this);
+  private streetLife: StreetLife = streetLifeAt('crisp-noon', 0);
   private planetTransition: PlanetTransitionState | null = null;
   private activeWeatherLabel = 'Partly Cloudy';
 
@@ -518,6 +545,8 @@ export class TerraFlightEngine {
       alpha: false,
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    // Reading link logs back stalls the page until the driver has finished every program.
+    this.renderer.debug.checkShaderErrors = import.meta.env.DEV;
     this.renderer.toneMapping = THREE.CustomToneMapping;
     this.renderer.toneMappingExposure = this.atmosphereConfig.exposure ?? 1.0;
     const cap = PROFILE_SETTINGS[initialVr.profile].pixelRatioCap;
@@ -970,8 +999,48 @@ export class TerraFlightEngine {
   private mountHeroHubAtWorldOrigin(dest: DestinationConfig): void {
     if (this.heroCity && this.loadedHubId === dest.id) return;
 
+    this.abandonHeroLoad();
+    this.installHeroCity(dest, buildHeroCity(dest.id, this.urbanUniforms, this.textures));
+  }
+
+  private abandonHeroLoad(): void {
+    this.heroLoad?.city?.dispose();
+    this.heroLoad = null;
+  }
+
+  /** Streams a city in while the player approaches: build in slices, compile in the background, then show it. */
+  private streamHeroHub(dest: DestinationConfig): void {
+    if (this.heroLoad?.dest.id !== dest.id) {
+      this.abandonHeroLoad();
+      this.heroLoad = { dest, stages: buildHeroCityInStages(dest.id, this.urbanUniforms, this.textures), city: null, toCompile: [], compiling: 0 };
+    }
+    const load = this.heroLoad!;
+    const deadline = performance.now() + HERO_LOAD_SLICE_MS;
+    while (!load.city) {
+      const step = load.stages.next();
+      if (step.done) {
+        load.city = step.value;
+        load.toCompile = distinctMaterialObjects(step.value.group);
+      }
+      if (performance.now() >= deadline) return;
+    }
+    while (load.toCompile.length) {
+      load.compiling++;
+      const done = () => { load.compiling--; };
+      this.post.compileAsync(this.renderer, load.toCompile.pop()!, this.camera, this.scene).then(done, done);
+      if (performance.now() >= deadline) return;
+    }
+    if (load.compiling > 0) return;
+    this.heroLoad = null;
+    this.destination = dest;
+    this.installHeroCity(dest, load.city);
+    this.buildCourseRings(dest);
+    this.callbacks.onDestinationAutoChange(dest);
+  }
+
+  private installHeroCity(dest: DestinationConfig, city: HeroCityHandle): void {
     this.unmountHeroHub();
-    this.heroCity = buildHeroCity(dest.id, this.urbanUniforms, this.textures);
+    this.heroCity = city;
     applyWorldQualityPass(this.heroCity.group, { maxAnisotropy: this.renderer.capabilities.getMaxAnisotropy(), castShadows: false });
     this.loadedHubId = dest.id;
     this.loadedHubOrigin = [dest.worldOrigin[0], dest.worldOrigin[1]];
@@ -2013,14 +2082,9 @@ export class TerraFlightEngine {
     }
 
     if (prevProfile !== config.profile) {
-      const prof = PROFILE_SETTINGS[config.profile];
-      if (!this.isSoftwareGl) {
-        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, prof.pixelRatioCap));
-      }
-      this.atmosphere.setCloudCount(prof.cloudCount);
-      if (this.xrSession && typeof this.renderer.xr.setFoveation === 'function') {
-        this.renderer.xr.setFoveation(prof.foveation);
-      }
+      this.atmosphere.setCloudCount(PROFILE_SETTINGS[config.profile].cloudCount);
+      this.quality.reset();
+      this.applyQualityLevel();
     }
 
     this.flightRig.scale.setScalar(THREE.MathUtils.clamp(this.vrConfig.playerScale, 0.15, 35));
@@ -2091,6 +2155,7 @@ export class TerraFlightEngine {
   }
 
   public updateGodConfig(config: GodModeConfig): void {
+    if (config.goreLevel === 'off' && this.godConfig.goreLevel !== 'off') this.godPhysics.effects.clearBlood();
     this.godConfig = { ...config };
     if (this.gameMode === 'god-mode') {
       this.audio.setTimeScale(this.godConfig.timeScale);
@@ -2149,18 +2214,16 @@ export class TerraFlightEngine {
         this.vrDialoguePanel.close();
         this.flightRig.scale.setScalar(1);
         this.renderer.setAnimationLoop(null);
+        this.quality.reset();
+        this.applyQualityLevel();
         if (!this.disposed) this.startDesktopLoop();
       });
 
       const prof = PROFILE_SETTINGS[this.vrConfig.profile];
-      if (typeof this.renderer.xr.setFoveation === 'function') {
-        this.renderer.xr.setFoveation(prof.foveation);
-      }
       this.renderer.xr.setFramebufferScaleFactor(prof.xrScale);
       await this.renderer.xr.setSession(session);
-      this.xrFrameRateDropped = false;
-      this.reflection.interval = 2;
-      void session.updateTargetFrameRate?.(prof.refreshRate).catch(() => {});
+      this.quality.reset();
+      this.applyQualityLevel();
       this.renderer.setAnimationLoop(() => this.tick());
       return null;
     } catch (err) {
@@ -2591,6 +2654,28 @@ export class TerraFlightEngine {
       contextLost: lost,
       gamepadConnected: this.gamepadConnected,
     });
+  }
+
+  /** Resolution is fixed for the life of an XR session, so headsets shed detail, foveation and refresh rate instead. */
+  private applyQualityLevel(): void {
+    const step = QUALITY_STEPS[this.quality.level];
+    const profile = PROFILE_SETTINGS[this.vrConfig.profile];
+    detailBudget.scale = step.detail;
+    this.reflection.interval = step.reflectionInterval;
+    this.infiniteWorld.setGrassEnabled(step.grass);
+    if (this.xrSession) {
+      this.renderer.xr.setFoveation(THREE.MathUtils.lerp(profile.foveation, 1, step.foveation));
+      const refreshRate = step.lowRefresh ? 72 : profile.refreshRate;
+      if (this.xrRefreshRate !== refreshRate) {
+        this.xrRefreshRate = refreshRate;
+        void this.xrSession.updateTargetFrameRate?.(refreshRate).catch(() => {});
+      }
+      return;
+    }
+    this.xrRefreshRate = 0;
+    const full = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, profile.pixelRatioCap);
+    const ratio = full * step.pixelRatio;
+    if (Math.abs(this.renderer.getPixelRatio() - ratio) > 1e-3) this.renderer.setPixelRatio(ratio);
   }
 
   private startDesktopLoop(): void {
@@ -3532,14 +3617,11 @@ export class TerraFlightEngine {
         if (!inSpace) {
           const nearest = findNearestWorldDestination(this._worldPos.x, this._worldPos.z);
           if (nearest.distance < 1950) {
-            if (this.loadedHubId !== nearest.dest.id) {
-              this.destination = nearest.dest;
-              this.mountHeroHubAtWorldOrigin(nearest.dest);
-              this.buildCourseRings(nearest.dest);
-              this.callbacks.onDestinationAutoChange(nearest.dest);
-            }
-          } else if (this.loadedHubId !== null && nearest.distance > 2350) {
-            this.unmountHeroHub();
+            if (this.loadedHubId !== nearest.dest.id) this.streamHeroHub(nearest.dest);
+            else if (this.heroLoad) this.abandonHeroLoad();
+          } else if (nearest.distance > 2350) {
+            this.abandonHeroLoad();
+            if (this.loadedHubId !== null) this.unmountHeroHub();
           }
 
           const chunkInfo = this.infiniteWorld.update(
@@ -3550,6 +3632,8 @@ export class TerraFlightEngine {
             this.heroCity?.roadSpecs,
             this._worldPos.y
           );
+          setMoverLight(this.atmosphere.keyLightDir, this.urbanUniforms.uUfWetness.value * 1.4, this.urbanUniforms.uUfNightFactor.value);
+          this.streetLife = streetLifeAt(this.atmosphereConfig.preset, this.urbanUniforms.uUfWetness.value);
           this.trafficUpdateAccumulator += simDt;
           if (this.trafficUpdateAccumulator >= 1 / 12) {
             const trafficDt = Math.min(this.trafficUpdateAccumulator, 0.12);
@@ -3560,7 +3644,8 @@ export class TerraFlightEngine {
               this._worldPos.x,
               this._worldPos.z,
               this.loadedHubId,
-              this.loadedHubOrigin
+              this.loadedHubOrigin,
+              this.streetLife.traffic
             );
           }
           const inHeroCore = nearest.distance < 1280;
@@ -3596,7 +3681,7 @@ export class TerraFlightEngine {
             if (this.heroCityUpdateAccumulator >= 1 / 30) {
               const cityDt = Math.min(this.heroCityUpdateAccumulator, 0.05);
               this.heroCityUpdateAccumulator = 0;
-              this.heroCity.update(elapsed, cityDt, this._localHeroPos, true);
+              this.heroCity.update(elapsed, cityDt, this._localHeroPos, true, this.streetLife);
             }
 
             // NPC proximity and dialogue queries are spatial scans; 10Hz is ample
@@ -3928,40 +4013,8 @@ export class TerraFlightEngine {
       this.fpsAccum = 0;
     }
 
-    // Automatic quality governor: trade resolution and shadow cost before the city
-    // becomes unplayable. It changes quality slowly to avoid visible oscillation.
-    this.adaptiveQualityAccumulator += dt;
-    if (this.adaptiveQualityAccumulator >= 1.5) {
-      this.adaptiveQualityAccumulator = 0;
-      const profile = PROFILE_SETTINGS[this.vrConfig.profile];
-      const isVrFrame = Boolean(this.xrSession);
-      const frameBudgetMs = isVrFrame ? 1000 / 72 : 1000 / 27;
-      const recoveryBudgetMs = isVrFrame ? 1000 / 84 : 1000 / 48;
-      const lowFrameRate =
-        (isVrFrame ? this.currentFps < 72 : this.currentFps < 27) ||
-        (this.frameTimeP95Ms > 0 && this.frameTimeP95Ms > frameBudgetMs);
-      const recoveryFrameRate =
-        (isVrFrame ? this.currentFps > 84 : this.currentFps > 48) &&
-        (this.frameTimeP95Ms <= 0 || this.frameTimeP95Ms < recoveryBudgetMs);
-      if (isVrFrame) {
-        // Resolution is fixed for the life of an XR session, so shed fragment work through
-        // foveation first and then ask the compositor for a lower refresh rate.
-        if (lowFrameRate) {
-          this.renderer.xr.setFoveation?.(1);
-          this.reflection.interval = 3;
-          if (this.currentFps < 68 && !this.xrFrameRateDropped) {
-            this.xrFrameRateDropped = true;
-            void this.xrSession?.updateTargetFrameRate?.(72).catch(() => {});
-          }
-        } else if (recoveryFrameRate) {
-          this.renderer.xr.setFoveation?.(profile.foveation);
-          this.reflection.interval = 2;
-        }
-      } else if (lowFrameRate && this.currentFps < 24) {
-        const ratio = this.renderer.getPixelRatio();
-        if (ratio > 0.8) this.renderer.setPixelRatio(Math.max(0.75, ratio * 0.88));
-      }
-    }
+    const targetFps = this.xrSession ? this.xrSession.frameRate ?? 72 : this.isSoftwareGl ? 24 : 60;
+    if (this.quality.update(rawFrameDelta, targetFps)) this.applyQualityLevel();
 
     if (this.xrSession && this.vrConfig.comfortVignette) {
       const safeDt = Math.max(1 / 120, Math.min(dt, 0.05));

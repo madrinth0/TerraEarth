@@ -47,9 +47,8 @@ export interface CityScheduleState {
   nightlife: number;
 }
 
-/** A full 24-hour city day lasts 24 simulated minutes. */
-export function getCitySchedule(elapsedSeconds: number): CityScheduleState {
-  const hour = (((elapsedSeconds / 60) % 24) + 24) % 24;
+/** City rhythm at a clock hour, which callers take from the sky on show. */
+export function getCitySchedule(hour: number): CityScheduleState {
   const bell = (center: number, width: number) => {
     const d = Math.abs(hour - center);
     return Math.max(0, 1 - Math.min(d, 24 - d) / width);

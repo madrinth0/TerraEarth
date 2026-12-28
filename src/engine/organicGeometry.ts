@@ -936,46 +936,42 @@ export function createOrganicTreeGeometries(): {
   const desertCactusAgave = safeMergeGeometries(cactusParts);
   cactusParts.forEach((c) => c.dispose());
 
-  // 9. Meadow Wildflower & Botanical Blossom Patch (organic leafy cushion + 8 cupped multi-petal flower corollas)
+  // 9. Wildflower clump: grass blades, thin stems and small open blooms.
+  // Blooms sit one whole tile along in U: the texture repeats, and the shader can tell them from the green.
   const flowerParts: THREE.BufferGeometry[] = [];
-  const leafPad = new THREE.IcosahedronGeometry(1.38, 2);
-  leafPad.scale(1.05, 0.22, 1.05);
-  leafPad.translate(0, 0.16, 0);
-  perturbGeometryWatertight(leafPad, { amplitudeX: 0.14, amplitudeY: 0.05, amplitudeZ: 0.14, seed: 1033 });
-  flowerParts.push(leafPad);
-
-  const blossomOffsets: Array<[number, number, number, number]> = [
-    [0.0, 0.62, 0.0, 0.34],
-    [-0.68, 0.52, 0.44, 0.29],
-    [0.72, 0.56, -0.38, 0.31],
-    [-0.45, 0.48, -0.66, 0.27],
-    [0.54, 0.50, 0.62, 0.28],
-    [0.12, 0.58, -0.78, 0.25],
-    [-0.76, 0.54, -0.14, 0.26],
-    [0.24, 0.55, 0.82, 0.27],
-  ];
-  for (const [bx, by, bz, br] of blossomOffsets) {
-    const stem = new THREE.CylinderGeometry(0.035, 0.045, by, 8);
-    stem.translate(bx, by * 0.5, bz);
-    const corolla = new THREE.SphereGeometry(br * 0.42, 10, 7);
-    corolla.scale(1.18, 0.72, 1.18);
-    corolla.translate(bx, by + 0.015, bz);
-    flowerParts.push(stem, corolla);
-
-    // Five cupped petals radiate around each flower centre. Keeping the
-    // corolla separate gives the blossom a layered, readable profile.
-    for (let petalIndex = 0; petalIndex < 5; petalIndex++) {
-      const angle = (petalIndex / 5) * Math.PI * 2 + 0.18;
-      const petal = new THREE.SphereGeometry(1, 7, 5);
-      petal.scale(br * 0.24, br * 0.66, br * 0.15);
-      const direction = new THREE.Vector3(Math.cos(angle), 0.12, Math.sin(angle)).normalize();
-      petal.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction));
-      petal.translate(
-        bx + Math.cos(angle) * br * 0.38,
-        by + 0.025,
-        bz + Math.sin(angle) * br * 0.38
-      );
-      flowerParts.push(petal);
+  const scatter = (i: number, reach: number) => {
+    const angle = i * 2.39996, r = Math.sqrt((i + 0.5) / 30) * reach;
+    return [Math.cos(angle) * r, Math.sin(angle) * r] as const;
+  };
+  for (let i = 0; i < 30; i++) {
+    const [x, z] = scatter(i, 0.95);
+    const tall = 0.2 + ((i * 37) % 11) * 0.021;
+    flowerParts.push(new THREE.ConeGeometry(0.022, tall, 3, 1, true).translate(0, tall / 2, 0).rotateX(0.35 * Math.sin(i * 4.1)).rotateZ(0.35 * Math.cos(i * 2.7)).translate(x, 0, z));
+  }
+  for (let i = 0; i < 16; i++) {
+    const [x, z] = scatter(i * 1.8 + 0.6, 0.86);
+    const tall = 0.3 + ((i * 29) % 13) * 0.02;
+    flowerParts.push(new THREE.CylinderGeometry(0.006, 0.009, tall, 3, 1, true).translate(x, tall / 2, z));
+    const bloom = new THREE.ConeGeometry(0.075, 0.03, 10, 1, true).rotateX(Math.PI);
+    const at = bloom.attributes.position;
+    // Alternate rim points pull in to make five petals.
+    for (let v = 0; v < at.count; v++) {
+      const rim = Math.hypot(at.getX(v), at.getZ(v)) > 0.03;
+      const pull = rim && Math.round((Math.atan2(at.getX(v), at.getZ(v)) / Math.PI) * 5 + 10) % 2 ? 0.55 : 1;
+      at.setXYZ(v, at.getX(v) * pull, at.getY(v), at.getZ(v) * pull);
+    }
+    const underside = bloom.clone();
+    const order = underside.index!;
+    for (let k = 0; k < order.count; k += 3) {
+      const swap = order.getX(k);
+      order.setX(k, order.getX(k + 1));
+      order.setX(k + 1, swap);
+    }
+    const tilt = 0.3 + (i % 4) * 0.12;
+    for (const part of [bloom, underside, new THREE.IcosahedronGeometry(0.02, 0)]) {
+      const uv = part.attributes.uv;
+      for (let v = 0; v < uv.count; v++) uv.setX(v, uv.getX(v) + 8);
+      flowerParts.push(part.rotateX(tilt).rotateY(i * 1.9).translate(x, tall, z));
     }
   }
   const wildflowerPatch = safeMergeGeometries(flowerParts);
@@ -1405,3 +1401,18 @@ export function createFireHydrantGeo(): THREE.BufferGeometry {
   return merged;
 }
 
+/** Instance colour tints the blooms only; leaves and stems stay green. */
+export function createWildflowerMaterial(): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ roughness: 0.82 });
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <color_vertex>',
+      `#include <color_vertex>
+      #ifdef USE_INSTANCING_COLOR
+        vColor.rgb = mix( vec3( 0.045, 0.11, 0.02 ) * ( 0.6 + position.y * 1.6 ), vColor.rgb, step( 6.0, uv.x ) );
+      #endif`
+    );
+  };
+  material.customProgramCacheKey = () => 'wildflower';
+  return material;
+}
