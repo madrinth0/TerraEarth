@@ -881,7 +881,7 @@ class Builder {
     if (h > 18 && this.rand() < 0.3) {
       // Rooftop billboard on a steel frame.
       const bw = w * 0.85, by = y + 1.8, bh = Math.min(6, bw * 0.45), t = NEON[Math.floor(this.rand() * NEON.length)];
-      this.w.wall([-bw / 2, d / 2 - 0.4], [bw / 2, d / 2 - 0.4], by, by + bh, FACADE.TRIM, 0, Math.round(bw / 1.4), 0, 3, t, 1, 1, 130);
+      this.w.wall([-bw / 2, d / 2 - 0.4], [bw / 2, d / 2 - 0.4], by, by + bh, FACADE.TRIM, 0, Math.max(3, Math.round(bw / (bh * 0.62))), 0, 1, t, 1, 1, 130);
       this.w.wall([bw / 2, d / 2 - 0.7], [-bw / 2, d / 2 - 0.7], by, by + bh, FACADE.METAL, 0, bw / 4, 0, bh / 4, STEEL);
       for (const s of [-0.4, 0, 0.4]) this.w.box(bw * s, d / 2 - 0.6, y, 0.2, 0.2, 1.9, FACADE.METAL, IRON);
     }

@@ -307,14 +307,25 @@ function injectFacade(shader: THREE.WebGLProgramParametersWithUniforms, uniforms
     )
     .replace('#include <emissivemap_fragment>', `totalEmissiveRadiance += tfGlow * tfGlass;
       ${perVertex ? `if ( vFacade.z > 0.5 ) {
-        // Lit signage: a tube border with rows of blocky glyphs. The highest values are beacons.
-        vec2 sg = vFacadeUv * vec2( 9.0, 9.0 );
-        vec2 cell = fract( sg );
-        float glyph = step( 0.36, tfHash4( floor( sg * vec2( 1.0, 1.0 ) ) + vFacade.y ).x ) * step( 0.16, cell.x ) * step( 0.16, cell.y );
-        float lit = mix( 0.35, 1.0, glyph );
+        // Lit signage: one character per UV unit, drawn from strokes on a coloured light box.
+        // The highest values are beacons.
+        vec2 cell = ( fract( vFacadeUv ) - vec2( 0.2, 0.16 ) ) / vec2( 0.6, 0.68 );
+        vec2 stroke = fwidth( vFacadeUv ) / vec2( 0.6, 0.68 );
+        float blur = max( stroke.x, stroke.y );
+        vec4 pickA = tfHash4( floor( vFacadeUv ) + vFacade.y );
+        vec4 pickB = tfHash4( floor( vFacadeUv ) * 1.7 + vFacade.y + 31.0 );
+        vec2 inside = smoothstep( vec2( -0.02 ) - blur, vec2( -0.02 ) + blur, cell ) * smoothstep( vec2( -0.02 ) - blur, vec2( -0.02 ) + blur, 1.0 - cell );
+        vec3 rows = 1.0 - smoothstep( vec3( 0.075 - blur ), vec3( 0.075 + blur ), abs( cell.yyy - vec3( 0.07, 0.5, 0.93 ) ) );
+        vec3 cols = 1.0 - smoothstep( vec3( 0.1 - blur ), vec3( 0.1 + blur ), abs( cell.xxx - vec3( 0.09, 0.5, 0.91 ) ) );
+        rows *= vec3( step( 0.45, pickA.x ), step( 0.35, pickA.y ), step( 0.3, pickA.z ) );
+        cols *= vec3( step( 0.12, pickA.w ), step( 0.78, pickB.x ), step( cell.y, 0.5 ) * step( 0.3, pickB.y ) + step( 0.5, cell.y ) * step( 0.3, pickB.z ) );
+        float glyph = min( 1.0, max( max( max( rows.x, rows.y ), rows.z ), max( max( cols.x, cols.y ), cols.z ) ) ) * inside.x * inside.y;
+        // Too small to read from here: settle on the average instead of sparkling.
+        glyph = mix( glyph, 0.3, smoothstep( 0.35, 0.9, blur ) );
+        vec3 lit = mix( vTfTint.rgb * vTfTint.rgb * 0.5, mix( vTfTint.rgb, vec3( 1.0 ), 0.72 ), glyph );
         float flicker = 0.94 + 0.06 * sin( uUfTime * 9.0 + vFacade.y );
         float power = vFacade.z / 100.0 * mix( 0.55, 1.9, uUfNightFactor ) * flicker;
-        totalEmissiveRadiance += vTfTint.rgb * ( vFacade.z > 180.0 ? 3.0 : lit ) * power;
+        totalEmissiveRadiance += ( vFacade.z > 180.0 ? vTfTint.rgb * 3.0 : lit ) * power;
       }` : ''}`)
     .replace(
       '#include <lights_physical_fragment>',
