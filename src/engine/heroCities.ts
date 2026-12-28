@@ -14,8 +14,8 @@ import {
   createStrutBetween,
   evaluateBridgeElevation,
 } from './architecture';
-import { getGizaDesertHeightAt, getGrandCanyonHeightAt, getGreatWallHeightAt, HERO_CITY_CORE_RADIUS, INFINITE_WORLD_CHUNK_SIZE, sampleInfiniteGroundHeight } from './infiniteWorld';
-import { isCityTerrainChunkOwned } from './worldRegions';
+import { getGizaDesertHeightAt, getGrandCanyonHeightAt, getGreatWallHeightAt, HERO_CITY_CORE_RADIUS, INFINITE_WORLD_CHUNK_SIZE, sampleInfiniteGroundHeight, sampleSeamlessTerrainColor } from './infiniteWorld';
+import { cityRiver, isCityTerrainChunkOwned } from './worldRegions';
 import type { StreetPortal } from './interiors';
 import {
   clipRoadSpecsOutsideParks,
@@ -61,8 +61,8 @@ import {
 
 import { applyFoliageShader } from './foliage';
 import type { GrabbableEntitySpec } from './godModeEffects';
-import { buildCityDistrict, buildStreetSurfaces, THEME_STYLES, type CityDistrict } from './cityDistrict';
-import { groundRoadSegments, planCity } from './cityLayout';
+import { buildCityDistrict, THEME_STYLES, type CityDistrict } from './cityDistrict';
+import { planCity } from './cityLayout';
 import type { BuildingSpec } from './cityArchitecture';
 import { createUrbanRegionSample, sampleUrbanRegion } from './worldRegions';
 import type {
@@ -120,10 +120,7 @@ function sampleCityOwnedGroundHeight(
   localX: number,
   localZ: number
 ): number {
-  const distance = Math.hypot(localX, localZ);
-  const terrainBlend = THREE.MathUtils.smoothstep(distance, HERO_CITY_CORE_RADIUS - 100, HERO_CITY_CORE_RADIUS);
-  const sampledHeight = sampleInfiniteGroundHeight(worldOrigin[0] + localX, worldOrigin[1] + localZ);
-  return THREE.MathUtils.lerp(0, sampledHeight, terrainBlend);
+  return sampleInfiniteGroundHeight(worldOrigin[0] + localX, worldOrigin[1] + localZ);
 }
 
 function createCityOwnedTerrainGeometry(
@@ -162,7 +159,10 @@ function createCityOwnedTerrainGeometry(
   const segmentsZ = chunkCountZ * segmentsPerChunk;
   const positions: number[] = [];
   const uvs: number[] = [];
+  const colors: number[] = [];
   const indices: number[] = [];
+  const tint = new THREE.Color();
+  const paving = [0.51, 0.5, 0.46];
 
   // One continuous indexed grid shares vertices across chunk boundaries. This
   // avoids per-tile normal seams while retaining the streamer's exact ownership.
@@ -170,10 +170,25 @@ function createCityOwnedTerrainGeometry(
     for (let x = 0; x <= segmentsX; x++) {
       const worldX = (minCx + x / segmentsPerChunk) * size - half;
       const worldZ = (minCz + z / segmentsPerChunk) * size - half;
-      const localX = worldX - worldOrigin[0];
-      const localZ = worldZ - worldOrigin[1];
-      positions.push(localX, sampleCityOwnedGroundHeight(worldOrigin, localX, localZ), localZ);
-      uvs.push(worldX / 24, worldZ / 24);
+      let localX = worldX - worldOrigin[0];
+      let localZ = worldZ - worldOrigin[1];
+      // Rows beside the river slide onto its wall, so the ground meets the quay in a clean line.
+      if (riverChannel) {
+        const across = (riverChannel.axis === 'z' ? localX : localZ) - riverChannel.center;
+        if (Math.abs(Math.abs(across) - riverChannel.halfWidth) <= size / segmentsPerChunk / 2) {
+          const edge = riverChannel.center + Math.sign(across) * riverChannel.halfWidth;
+          if (riverChannel.axis === 'z') localX = edge;
+          else localZ = edge;
+        }
+      }
+      const inTown = Math.hypot(localX, localZ) < 1120;
+      const height = inTown ? 0 : sampleCityOwnedGroundHeight(worldOrigin, localX, localZ);
+      positions.push(localX, height, localZ);
+      uvs.push((localX + worldOrigin[0]) / 24, (localZ + worldOrigin[1]) / 24);
+      // Paving gives way to the countryside's own colours before the plate ends.
+      const country = THREE.MathUtils.smoothstep(Math.hypot(localX, localZ), 960, 1180);
+      if (country > 0) sampleSeamlessTerrainColor(localX + worldOrigin[0], localZ + worldOrigin[1], height, 0, tint);
+      colors.push(...[tint.r, tint.g, tint.b].map((c, i) => THREE.MathUtils.lerp(paving[i], c, country)));
     }
   }
 
@@ -183,14 +198,14 @@ function createCityOwnedTerrainGeometry(
       const chunkZ = Math.floor(z / segmentsPerChunk);
       if (!ownedChunks[chunkX * chunkCountZ + chunkZ]) continue;
 
+      const a = z * (segmentsX + 1) + x;
       if (riverChannel) {
-        const localX = (minCx + (x + 0.5) / segmentsPerChunk) * size - half - worldOrigin[0];
-        const localZ = (minCz + (z + 0.5) / segmentsPerChunk) * size - half - worldOrigin[1];
-        const crossAxis = riverChannel.axis === 'z' ? localX : localZ;
-        if (Math.abs(crossAxis - riverChannel.center) < riverChannel.halfWidth + 4) continue;
+        const axis = riverChannel.axis === 'z' ? 0 : 2, opposite = a + segmentsX + 2;
+        const middle = (positions[a * 3 + axis] + positions[opposite * 3 + axis]) / 2;
+        const along = positions[a * 3 + 2 - axis];
+        if (Math.abs(middle - riverChannel.center) < riverChannel.halfWidth && Math.abs(along) < 1120) continue;
       }
 
-      const a = z * (segmentsX + 1) + x;
       const b = a + 1;
       const c = a + segmentsX + 1;
       const d = c + 1;
@@ -201,6 +216,7 @@ function createCityOwnedTerrainGeometry(
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   geometry.computeBoundingBox();
@@ -1626,6 +1642,11 @@ function createArcDeTriomphe(textures: ProceduralTextureBundle): THREE.Group {
   return g;
 }
 
+const GIZA_FOOTPATHS: RoadLaneSpec[] = [
+  { axis: 'x', center: 128, min: -230, max: 125 },
+  { axis: 'z', center: 206, min: -170, max: 110 },
+];
+
 /**
  * Great Pyramids of Giza, Great Sphinx, Sahara Dunes, Bounded Nile Oasis & Dry Elevated Cairo District
  * Uses shared getGizaDesertHeightAt() so dunes stitch seamlessly forever AND water NEVER floods Cairo!
@@ -1633,8 +1654,7 @@ function createArcDeTriomphe(textures: ProceduralTextureBundle): THREE.Group {
 function buildGizaPlateau(
   parent: THREE.Group,
   textures: ProceduralTextureBundle,
-  uniforms: UrbanShaderUniforms,
-  roadSpecs: RoadLaneSpec[]
+  uniforms: UrbanShaderUniforms
 ): void {
   // Continuous unified Giza desert heightfield is rendered by infiniteWorld.ts (zero edge cliffs or Z-fighting!)
 
@@ -1685,9 +1705,9 @@ function buildGizaPlateau(
 
   // Bounded Nile Palm Oasis elevated cleanly on the desert plateau (self-contained blue pond, ZERO overflow!)
   const oasisGroup = new THREE.Group();
-  oasisGroup.position.y = getGizaDesertHeightAt(340, -140);
+  oasisGroup.position.y = getGizaDesertHeightAt(408, -140);
   addGrassPark(oasisGroup, uniforms, textures, {
-    x: 340,
+    x: 408,
     z: -140,
     width: 190,
     depth: 520,
@@ -1700,8 +1720,8 @@ function buildGizaPlateau(
 
   // Nile Valley Hay Farm beside the Oasis (grounded on dry desert terrain!)
   const farmG = new THREE.Group();
-  farmG.position.y = getGizaDesertHeightAt(360, 265);
-  addOutskirtFarmAndHay(farmG, textures, 360, 265, 611);
+  farmG.position.y = getGizaDesertHeightAt(400, 265);
+  addOutskirtFarmAndHay(farmG, textures, 400, 265, 611);
   parent.add(farmG);
 
   // Dry, elevated Cairo District using Imperfect Stucco Vernacular Architecture (ZERO sterile cubes or flooding!)
@@ -1713,7 +1733,7 @@ function buildGizaPlateau(
   const dummy = new THREE.Object3D();
   const cCol = new THREE.Color();
   for (let i = 0; i < cairoCount; i++) {
-    const cx = 465 + rand() * 440;
+    const cx = 525 + rand() * 420;
     const cz = -580 + rand() * 940;
     const gy = getGizaDesertHeightAt(cx, cz);
     const h = 14 + rand() * 42;
@@ -1729,19 +1749,6 @@ function buildGizaPlateau(
   if (cairoBlocks.instanceColor) cairoBlocks.instanceColor.needsUpdate = true;
   cairoBlocks.computeBoundingSphere();
   parent.add(cairoBlocks);
-
-  const roadBaseY = getGizaDesertHeightAt(245, 0);
-  roadSpecs.push(
-    { axis: 'z', center: 245, min: -460, max: 460 },
-    { axis: 'x', center: 215, min: -160, max: 460 }
-  );
-  const streets = buildStreetSurfaces(
-    { buildings: [], strips: groundRoadSegments(roadSpecs), junctions: [], crossings: [], slabs: [], gardens: [], trees: [], lamps: [], furniture: [] },
-    textures,
-    uniforms
-  );
-  streets.position.y = roadBaseY;
-  parent.add(streets);
 }
 
 /** Turns a spread of ordinary buildings into enterable ones, doors on the street front. */
@@ -1797,16 +1804,18 @@ function* populateExpandedUrbanDistrict(
   // this authored district. They sample the same continuous heightfield as streamed
   // chunks, so the city is no longer a flat 2.7km square island.
   // Paved ground between the streets: plazas, forecourts and parking.
-  const landMat = makeUrbanMat('#8e8c87', uniforms, {
-    roughness: 0.92,
-    metalness: 0.02,
-    style: 0.0,
-    facadeWindows: false,
-    map: textures.concrete,
-    normalMap: textures.concreteNormal,
-    normalScale: new THREE.Vector2(0.22, 0.22),
-  });
-  landMat.color.multiplyScalar(1.9);
+  const landMat = applyWeatherSurfaceShader(
+    new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.92,
+      metalness: 0.02,
+      map: textures.concrete,
+      normalMap: textures.concreteNormal,
+      normalScale: new THREE.Vector2(0.22, 0.22),
+    }),
+    uniforms,
+    { puddleBias: 0.2, terrain: false }
+  );
   landMat.polygonOffset = true;
   landMat.polygonOffsetFactor = 1;
   landMat.polygonOffsetUnits = 1;
@@ -2233,7 +2242,7 @@ export function* buildHeroCityInStages(
       clearCorridors: [{ xMin: 162, xMax: 618, zMin: 46, zMax: 94 }],
       parkZones: activeParks,
       farmPos: { x: 840, z: -560 },
-      riverChannel: { axis: 'z', center: 390, halfWidth: 120 },
+      riverChannel: cityRiver(destinationId),
       roads: rawRoads,
       baseColor: '#a8b0ba',
       palette: ['#b8c1cb', '#9ea8b4', '#cfc7b9', '#8a9aad', '#7e8e9f'],
@@ -2322,7 +2331,7 @@ export function* buildHeroCityInStages(
       clearCorridors: [{ xMin: -36, xMax: 16, zMin: -135, zMax: 212 }],
       parkZones: activeParks,
       farmPos: { x: -780, z: 540 },
-      riverChannel: { axis: 'x', center: 38, halfWidth: 82 },
+      riverChannel: cityRiver(destinationId),
       roads: rawRoads,
       baseColor: '#b5afa4',
       palette: ['#c2bcb0', '#a9a295', '#8f9fad', '#99a8b5', '#b8ab9a'],
@@ -2336,7 +2345,7 @@ export function* buildHeroCityInStages(
       createLandmarkDoorPortal('observatory', 'The Shard Skyview Observatory', 115, 0, -40, 2024, 0)
     );
   } else if (destinationId === 'giza') {
-    buildGizaPlateau(group, textures, uniforms, finalRoads);
+    buildGizaPlateau(group, textures, uniforms);
     const shopY = getGizaDesertHeightAt(235, 175);
     const offY = getGizaDesertHeightAt(255, 95);
     const khufuDoorY = getGizaDesertHeightAt(0, 114);
@@ -2402,7 +2411,7 @@ export function* buildHeroCityInStages(
       clearCenters: tokyoClear,
       parkZones: activeParks,
       farmPos: { x: 820, z: 540 },
-      riverChannel: { axis: 'z', center: 420, halfWidth: 130 },
+      riverChannel: cityRiver(destinationId),
       roads: rawRoads,
       baseColor: '#9ca8b8',
       palette: ['#a4b0bf', '#8d9cb0', '#bfc7d1', '#7d8fa6', '#b8b6b0'],
@@ -2534,7 +2543,7 @@ export function* buildHeroCityInStages(
       ],
       parkZones: activeParks,
       farmPos: { x: 760, z: -580 },
-      riverChannel: { axis: 'x', center: 112, halfWidth: 54 },
+      riverChannel: cityRiver(destinationId),
       roads: rawRoads,
       baseColor: '#d4cbb8',
       palette: ['#dbd3c2', '#cfc5b0', '#c7bda8', '#dfd7c8', '#b8b0a0'],
@@ -2640,7 +2649,7 @@ export function* buildHeroCityInStages(
       clearCorridors: [{ xMin: -36, xMax: 36, zMin: -315, zMax: 345 }],
       parkZones: activeParks,
       farmPos: { x: -640, z: 540 },
-      riverChannel: { axis: 'x', center: 15, halfWidth: 165 },
+      riverChannel: cityRiver(destinationId),
       roads: rawRoads,
       baseColor: '#c4c9cf',
       palette: ['#ced3d9', '#b5bcc4', '#9aa9b8', '#cfc5b6', '#a8b5c2'],
@@ -2684,7 +2693,7 @@ export function* buildHeroCityInStages(
       spreadRadius: 1080,
       clearCenters: rioClear,
       parkZones: activeParks,
-      riverChannel: { axis: 'x', center: 270, halfWidth: 110 },
+      riverChannel: cityRiver(destinationId),
       roads: [
         { axis: 'x', center: 120, min: -680, max: 680 },
         { axis: 'z', center: 115, min: -560, max: 120 },
@@ -2726,7 +2735,7 @@ export function* buildHeroCityInStages(
       clearCenters: romeClear,
       parkZones: activeParks,
       farmPos: { x: 680, z: -540 },
-      riverChannel: { axis: 'z', center: -360, halfWidth: 58 },
+      riverChannel: cityRiver(destinationId),
       roads: [
         { axis: 'x', center: 105, min: -280, max: 760 },
         { axis: 'z', center: 125, min: -680, max: 680 },
@@ -2816,7 +2825,7 @@ export function* buildHeroCityInStages(
       spreadRadius: 1120,
       clearCenters: dubaiClear,
       parkZones: activeParks,
-      riverChannel: { axis: 'z', center: 390, halfWidth: 145 },
+      riverChannel: cityRiver(destinationId),
       roads: [
         { axis: 'z', center: 110, min: -780, max: 780 },
         { axis: 'z', center: -120, min: -780, max: 780 },
@@ -2855,7 +2864,7 @@ export function* buildHeroCityInStages(
       ],
       parkZones: activeParks,
       farmPos: { x: 640, z: -480 },
-      riverChannel: { axis: 'x', center: -155, halfWidth: 72 },
+      riverChannel: cityRiver(destinationId),
       roads: [
         { axis: 'x', center: 350, min: -720, max: 720 },
         { axis: 'z', center: 185, min: -60, max: 740 },
@@ -2911,7 +2920,7 @@ export function* buildHeroCityInStages(
       clearCenters: sydneyClear,
       clearCorridors: [{ xMin: -110, xMax: -40, zMin: -305, zMax: 255 }],
       parkZones: activeParks,
-      riverChannel: { axis: 'x', center: -25, halfWidth: 145 },
+      riverChannel: cityRiver(destinationId),
       roads: [
         { axis: 'x', center: 265, min: -740, max: 740 },
         { axis: 'x', center: -315, min: -740, max: 740 },
@@ -2951,7 +2960,7 @@ export function* buildHeroCityInStages(
         { x: -55, z: 75, r: 26 },
       ],
       parkZones: activeParks,
-      riverChannel: { axis: 'x', center: 255, halfWidth: 120 },
+      riverChannel: cityRiver(destinationId),
       roads: [
         { axis: 'x', center: 85, min: -680, max: 680 },
         { axis: 'z', center: 85, min: -580, max: 125 },
@@ -3061,7 +3070,7 @@ export function* buildHeroCityInStages(
     let riverChannelSpec: { axis: 'x' | 'z'; center: number; halfWidth: number } | undefined;
     const clearCorridors: Array<{ xMin: number; xMax: number; zMin: number; zMax: number }> = [];
     if (destCfg.hasWater) {
-      riverChannelSpec = { axis: 'x', center: 225, halfWidth: 64 };
+      riverChannelSpec = cityRiver(destinationId);
       const harborBridge = createStoneArchBridge({
         spanLength: 136,
         width: 19,
@@ -3230,7 +3239,9 @@ export function* buildHeroCityInStages(
   activeDistrict = null;
 
   yield;
-  livingCity = createLivingCity(destinationId, finalRoads, activeParks, {
+  // Giza's traffic keeps to the highway; its visitors walk between the monuments.
+  const walkways = destinationId === 'giza' ? GIZA_FOOTPATHS : finalRoads;
+  livingCity = createLivingCity(destinationId, walkways, activeParks, {
     obstacles: cityObstacles,
     parkingSpots: cityParkingSpots,
     beachZones: cityBeachZones,

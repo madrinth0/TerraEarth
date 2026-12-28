@@ -1,0 +1,122 @@
+import * as THREE from 'three';
+
+/** Chunks from the viewer to the far edge of the ring. */
+const REACH = 9;
+const SPAN = REACH * 2 + 1;
+const QUADS = 4;
+const SIDE = QUADS + 1;
+const VERTS = SIDE * SIDE;
+const INDICES = QUADS * QUADS * 6;
+
+export interface DistantTerrainOptions {
+  chunkSize: number;
+  material: THREE.Material;
+  sampleHeight: (x: number, z: number) => number;
+  sampleColor: (x: number, z: number, y: number, slope: number, out: THREE.Color) => void;
+}
+
+/**
+ * Low-detail land out to the horizon, in one draw call. Tiles live in a toroidal grid that is
+ * refilled a few at a time as the viewer moves; a tile disappears once detailed ground covers it.
+ */
+export class DistantTerrain {
+  readonly mesh: THREE.Mesh;
+  private readonly position: THREE.BufferAttribute;
+  private readonly normal: THREE.BufferAttribute;
+  private readonly color: THREE.BufferAttribute;
+  private readonly uv: THREE.BufferAttribute;
+  private readonly index: THREE.BufferAttribute;
+  private readonly built = new Array<string>(SPAN * SPAN).fill('');
+  private readonly shown = new Uint8Array(SPAN * SPAN);
+  private readonly heights = new Float32Array((SIDE + 2) * (SIDE + 2));
+  private readonly tint = new THREE.Color();
+  private readonly order: Array<[number, number]> = [];
+
+  constructor(private readonly options: DistantTerrainOptions) {
+    const slots = SPAN * SPAN;
+    const make = (size: number) => new THREE.BufferAttribute(new Float32Array(slots * VERTS * size), size).setUsage(THREE.DynamicDrawUsage);
+    this.position = make(3);
+    this.normal = make(3);
+    this.color = make(3);
+    this.uv = make(2);
+    this.index = new THREE.BufferAttribute(new Uint16Array(slots * INDICES), 1).setUsage(THREE.DynamicDrawUsage);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', this.position);
+    geometry.setAttribute('normal', this.normal);
+    geometry.setAttribute('color', this.color);
+    geometry.setAttribute('uv', this.uv);
+    geometry.setIndex(this.index);
+    this.mesh = new THREE.Mesh(geometry, options.material);
+    this.mesh.name = 'DistantTerrain';
+    this.mesh.frustumCulled = false;
+    for (let x = -REACH; x <= REACH; x++) for (let z = -REACH; z <= REACH; z++) if (Math.hypot(x, z) <= REACH + 0.5) this.order.push([x, z]);
+    this.order.sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
+  }
+
+  private slot(cx: number, cz: number): number {
+    return ((cx % SPAN) + SPAN) % SPAN * SPAN + ((cz % SPAN) + SPAN) % SPAN;
+  }
+
+  update(pcx: number, pcz: number, isCovered: (cx: number, cz: number) => boolean, budgetMs: number): void {
+    const deadline = performance.now() + budgetMs;
+    let working = true;
+    for (const [ox, oz] of this.order) {
+      const cx = pcx + ox, cz = pcz + oz, slot = this.slot(cx, cz);
+      const key = `${cx},${cz}`;
+      const covered = isCovered(cx, cz);
+      if (this.built[slot] !== key && !covered && working) {
+        this.fill(slot, cx, cz);
+        this.built[slot] = key;
+        working = performance.now() < deadline;
+      }
+      this.show(slot, !covered && this.built[slot] === key);
+    }
+  }
+
+  private show(slot: number, visible: boolean): void {
+    if (this.shown[slot] === Number(visible)) return;
+    this.shown[slot] = Number(visible);
+    const array = this.index.array as Uint16Array;
+    let at = slot * INDICES;
+    array.fill(0, at, at + INDICES);
+    this.index.addUpdateRange(at, INDICES);
+    this.index.needsUpdate = true;
+    if (!visible) return;
+    for (let z = 0; z < QUADS; z++) {
+      for (let x = 0; x < QUADS; x++) {
+        const a = slot * VERTS + z * SIDE + x, c = a + SIDE;
+        for (const v of [a, c, a + 1, a + 1, c, c + 1]) array[at++] = v;
+      }
+    }
+  }
+
+  private fill(slot: number, cx: number, cz: number): void {
+    const { chunkSize, sampleHeight, sampleColor } = this.options;
+    const step = chunkSize / QUADS, wide = SIDE + 2;
+    const x0 = cx * chunkSize - chunkSize / 2, z0 = cz * chunkSize - chunkSize / 2;
+    for (let z = 0; z < wide; z++) for (let x = 0; x < wide; x++) this.heights[z * wide + x] = sampleHeight(x0 + (x - 1) * step, z0 + (z - 1) * step);
+    for (let z = 0; z < SIDE; z++) {
+      for (let x = 0; x < SIDE; x++) {
+        const v = slot * VERTS + z * SIDE + x, h = (z + 1) * wide + x + 1;
+        const wx = x0 + x * step, wz = z0 + z * step, y = this.heights[h];
+        const nx = (this.heights[h - 1] - this.heights[h + 1]) / (2 * step);
+        const nz = (this.heights[h - wide] - this.heights[h + wide]) / (2 * step);
+        const ny = 1 / Math.hypot(nx, 1, nz);
+        // A little low, so detailed ground always wins where the two meet.
+        this.position.setXYZ(v, wx, y - 1, wz);
+        this.normal.setXYZ(v, nx * ny, ny, nz * ny);
+        this.uv.setXY(v, wx / 42, wz / 42);
+        sampleColor(wx, wz, y, 1 - ny, this.tint);
+        this.color.setXYZ(v, this.tint.r, this.tint.g, this.tint.b);
+      }
+    }
+    for (const attribute of [this.position, this.normal, this.color, this.uv]) {
+      attribute.addUpdateRange(slot * VERTS * attribute.itemSize, VERTS * attribute.itemSize);
+      attribute.needsUpdate = true;
+    }
+  }
+
+  dispose(): void {
+    this.mesh.geometry.dispose();
+  }
+}

@@ -516,6 +516,10 @@ export function applyWeatherSurfaceShader(
         #endif
         if ( tfWet > 0.02 ) {
           float bias = 0.86 - TF_PUDDLE * 0.42 - uUfWetness * 0.20;
+          #ifdef TF_TERRAIN
+            tfFlat *= smoothstep( 0.990, 0.9985, tfN.y ); // water runs off slopes and soaks into soil
+            bias += 0.10;
+          #endif
           tfPool = tfFlat * smoothstep( bias, bias + 0.13, tfMid.a * 0.7 + tfLow.g * 0.3 ) * smoothstep( 0.10, 0.45, uUfWetness ) * smoothstep( 0.18, 0.40, TF_PUDDLE );
           diffuseColor.rgb *= mix( 1.0, 0.55, tfWet );
           diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * 0.35, tfPool );

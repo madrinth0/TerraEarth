@@ -15,8 +15,10 @@ uniform vec3 uSunDir, uZenithColor, uHorizonColor, uGroundColor;
 uniform float uSunDiskMask, uNightFactor, uSpaceFactor, uOvercast, uTurbidity, uScatterStrength, uCameraAltitude, uLightning, uTime, uCloudCover, uAirBlue, uAir;
 uniform vec3 uCloudLit, uCloudShade;
 uniform sampler2D uNoise;
+uniform float uCapture;
 varying vec3 vWorldDir;
 
+${CORE_FOG_GLSL}
 float cloudShape( vec2 p, float cover ) {
   vec4 a = texture2D( uNoise, p * 0.11 );
   vec4 b = texture2D( uNoise, p * 0.43 + 0.37 );
@@ -88,7 +90,9 @@ void main() {
     }
   }
   sky += vec3( 0.55, 0.7, 1.0 ) * uLightning * 0.35 * smoothstep( -0.05, 0.4, dir.y );
-  sky = mix( sky, uGroundColor, smoothstep( 0.0, -0.10, dir.y ) );
+  // Past the last land there is only more air; reflections and airless worlds see ground instead.
+  vec3 under = mix( uGroundColor, tfHazeColor( dir ), uAir * ( 1.0 - uCapture ) );
+  sky = mix( sky, under, uAir * ( 1.0 - uCapture ) > 0.5 ? smoothstep( 0.035, -0.012, dir.y ) : smoothstep( 0.0, -0.10, dir.y ) );
   sky = mix( sky, vec3( 0.0015, 0.002, 0.005 ) + max( sky - 0.05, 0.0 ) * 0.02, uSpaceFactor );
 
   gl_FragColor = vec4( max( sky, 0.0 ), 1.0 );

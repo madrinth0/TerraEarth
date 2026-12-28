@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { drawOverWorld } from './vrMenu';
 import type { NpcDialogueSession } from '../types';
 
 interface DialogueHitRegion {
@@ -141,6 +142,7 @@ export class VrDialoguePanel {
     );
     this.hitDot.visible = false;
 
+    drawOverWorld(frame, this.panelMesh, new THREE.Object3D(), this.hitDot);
     this.group.add(frame, this.panelMesh, this.hitDot);
   }
 

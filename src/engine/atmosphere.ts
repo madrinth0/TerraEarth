@@ -107,6 +107,8 @@ export function createAtmosphereSystem(
     uCloudLit: { value: new THREE.Color('#ffffff') },
     uCloudShade: { value: new THREE.Color('#8194ad') },
     uNoise: urban.tfNoise,
+    uCapture: { value: 0 },
+    ...coreUniforms,
   };
   const skyGeo = new THREE.SphereGeometry(95000, 32, 20);
   const skyMat = new THREE.ShaderMaterial({
@@ -456,7 +458,7 @@ export function createAtmosphereSystem(
     skyUniforms.uZenithColor.value.copy(_zenith);
     skyUniforms.uHorizonColor.value.copy(_horizon);
     skyUniforms.uGroundColor.value.copy(_ground);
-    skyUniforms.uNightFactor.value = planetOverride ? 0.25 : nightFactor;
+    skyUniforms.uNightFactor.value = planetOverride ? 0 : nightFactor;
 
     waterUniforms.uSunDir.value.copy(_sunVec);
     waterUniforms.uZenithColor.value.copy(_zenith);
@@ -642,6 +644,9 @@ export function createAtmosphereSystem(
       w: (0.00002 + hazeStrength * 0.00009 + pooled * 0.0003 + lastLiveWeather.rain * 0.00025 + lastLiveWeather.snow * 0.0004) * thinning,
     });
 
+    coreUniforms.tfHazeLow.value.w = planetOverride ? (planetOverride.airless ? 0 : 1140) : 2880;
+    coreUniforms.tfHazeHigh.value.w = 1 - THREE.MathUtils.smoothstep(camAlt, 2500, 6000);
+
     if (lastUniforms) {
       lastUniforms.uUfWetness.value = lastLiveWeather.wetness;
       lastUniforms.uUfRainIntensity.value = lastLiveWeather.rain;
@@ -725,9 +730,11 @@ export function createAtmosphereSystem(
       // The directional light already supplies the sun; a captured disk would double it.
       skyUniforms.uSunDiskMask.value = 0;
       skyUniforms.uLightning.value = 0;
+      skyUniforms.uCapture.value = 1;
       const target = pmrem.fromScene(scene, 0, 1, 100);
       skyUniforms.uSunDiskMask.value = mask;
       skyUniforms.uLightning.value = lightning;
+      skyUniforms.uCapture.value = 0;
       return target;
     },
     setPlanetOverride,

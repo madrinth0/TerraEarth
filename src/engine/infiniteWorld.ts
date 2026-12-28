@@ -34,7 +34,8 @@ import {
 import type { GrabbableEntityKind, GrabbableEntitySpec } from './godModeEffects';
 import { createWorldDetailKit } from './worldDetail';
 import { createTerrainCrater, getTerrainDamageOffset } from './terrainDamage';
-import { CITY_TEMPLATE_RADIUS, createUrbanRegionSample, isCityTerrainChunkOwned, sampleUrbanRegion } from './worldRegions';
+import { DistantTerrain } from './distantTerrain';
+import { CITY_TEMPLATE_RADIUS, cityPad, createUrbanRegionSample, isCityTerrainChunkOwned, riverDepth, sampleUrbanRegion } from './worldRegions';
 
 export type InfiniteBiomeKind =
   | 'suburbs'
@@ -522,11 +523,17 @@ function sampleNaturalGroundHeight(worldX: number, worldZ: number): number {
 
   // The same continuous land-use field used by city and chunk generation shapes the city pad
   // and its dry suburban terrace. No separate destination-radius loop can disagree with biome sampling.
-  h = THREE.MathUtils.lerp(h, 0, urbanRegion.coreDensity);
-  const shelfBlend = urbanRegion.suburbDensity * (1 - urbanRegion.coreDensity);
+  const pad = cityPad(urbanRegion.distance);
+  // Big cities sit on plains; hills only build up again beyond the suburbs.
+  if (h > 2.45) h = 2.45 + (h - 2.45) * (1 - urbanRegion.suburbDensity * 0.88);
+  h = THREE.MathUtils.lerp(h, 0, pad);
+  const shelfBlend = urbanRegion.suburbDensity * (1 - pad);
   if (shelfBlend > 0.001) {
     const dryShelfH = Math.max(h, 2.45);
     h = THREE.MathUtils.lerp(h, dryShelfH, shelfBlend);
+  }
+  if (urbanRegion.nearestDestinationId && urbanRegion.distance > 1100) {
+    h = THREE.MathUtils.lerp(h, -7, riverDepth(urbanRegion.nearestDestinationId, worldX, worldZ));
   }
 
   return h;
@@ -609,7 +616,7 @@ function sampleRoadProfile(axis: 'x' | 'z', corridorIdx: number, along: number):
 
 /** Highways leave authored landscapes and city cores alone. */
 function roadAuthority(worldX: number, worldZ: number): number {
-  let authority = 1 - sampleUrbanRegion(worldX, worldZ, roadRegionScratch).coreDensity;
+  let authority = 1 - cityPad(sampleUrbanRegion(worldX, worldZ, roadRegionScratch).distance);
   for (const origin of [CANYON_ORIGIN, GIZA_ORIGIN, ALPS_ORIGIN, WALL_ORIGIN]) {
     const distance = Math.hypot(worldX - origin[0], worldZ - origin[1]);
     if (distance < 2450) authority *= THREE.MathUtils.smoothstep(distance, 1900, 2450);
@@ -684,13 +691,190 @@ function sampleHighwayDeck(worldX: number, worldZ: number): number {
 }
 
 /** Highways end at the open sea and at the rim of the canyon, and nowhere else. */
-function highwayExistsAt(worldX: number, worldZ: number): boolean {
+function highwayExistsAt(worldX: number, worldZ: number, axis: 'x' | 'z'): boolean {
+  if (!highwayLandAt(worldX, worldZ)) return false;
+  if (sampleNaturalGroundHeight(worldX, worldZ) > -0.5) return true;
+  // A bridge is only worth building if it reaches dry land both ways.
+  return [-1, 1].every((way) => {
+    for (let ahead = 40; ahead <= 400; ahead += 40) {
+      const x = axis === 'x' ? worldX + way * ahead : worldX, z = axis === 'z' ? worldZ + way * ahead : worldZ;
+      if (!highwayLandAt(x, z)) return false;
+      if (sampleNaturalGroundHeight(x, z) > -0.5) return true;
+    }
+    return false;
+  });
+}
+
+function highwayLandAt(worldX: number, worldZ: number): boolean {
   const biome = sampleInfiniteBiome(worldX, worldZ);
   if (biome === 'ocean' || biome === 'coral-atoll') return false;
   if (sampleNaturalGroundHeight(worldX, worldZ) < -6.5) return false;
   if (Math.hypot(worldX - CANYON_ORIGIN[0], worldZ - CANYON_ORIGIN[1]) < 2200) return sampleNaturalGroundHeight(worldX, worldZ) > 162;
   return true;
 }
+
+// Continuous per-vertex biome surface color with smooth 5-tap spatial alpha-blended splat transitions across biome boundaries (ZERO overlapping coplanar biome meshes!)
+const _tmpColA = new THREE.Color();
+const _tmpColB = new THREE.Color();
+const _splatTapCol = new THREE.Color();
+const evalBiomeBaseColor = (b: InfiniteBiomeKind, gx: number, gz: number, y: number, micro: number, target: THREE.Color) => {
+  if (b === 'canyon' || b === 'badlands-mesa') {
+    if (y < 26) target.set(b === 'badlands-mesa' ? '#7d5443' : '#6e5344');
+    else if (y < 78) target.set(b === 'badlands-mesa' ? '#a86e52' : '#a3624a');
+    else if (y < 140) target.set(b === 'badlands-mesa' ? '#bd8a68' : '#bf8460');
+    else if (y < 188) target.set('#dfb078');
+    else target.set('#a8845c');
+  } else if (b === 'volcanic') {
+    if (y < 32) target.set('#3f4248');
+    else if (y < 98) target.set('#303238');
+    else if (y < 152) target.set('#543f36');
+    else target.set('#803d26');
+  } else if (b === 'mountains') {
+    if (y < 24) target.set('#4c7d44');
+    else if (y < 84) target.set('#6b7565');
+    else if (y < 148) target.set('#868a90');
+    else target.set('#edf2f7');
+  } else if (b === 'alpine-meadow') {
+    target.set('#36592a').lerp(_tmpColA.set('#557338'), micro * 0.65);
+  } else if (b === 'cherry-blossom') {
+    target.set('#558b46').lerp(_tmpColA.set('#78a65a'), micro * 0.58);
+  } else if (b === 'redwood-forest') {
+    target.set('#2c5230').lerp(_tmpColA.set('#4a5436'), micro * 0.62);
+  } else if (b === 'mediterranean') {
+    target.set('#8f9652').lerp(_tmpColA.set('#b8a468'), micro * 0.6);
+  } else if (b === 'coral-atoll') {
+    target.set('#e8d5a5').lerp(_tmpColA.set('#7ad6c8'), micro * 0.55);
+  } else if (b === 'desert') {
+    target.set('#e5c58e').lerp(_tmpColA.set('#cfa162'), micro * 0.65);
+  } else if (b === 'rainforest') {
+    target.set('#286430').lerp(_tmpColA.set('#3c7d36'), micro * 0.6);
+  } else if (b === 'savanna') {
+    target.set('#b8a454').lerp(_tmpColA.set('#8f8b42'), micro * 0.55);
+  } else if (b === 'tundra') {
+    target.set('#dce7f2').lerp(_tmpColA.set('#b8c7d8'), micro * 0.55);
+  } else if (b === 'farmland') {
+    const plotHash = hash2(Math.floor(gx / 86), Math.floor(gz / 86));
+    const rowStripe = Math.sin((plotHash > 0.5 ? gx : gz) * 0.34) * 0.055;
+    if (plotHash < 0.26) target.set('#4c7c34');
+    else if (plotHash < 0.52) target.set('#668c3e');
+    else if (plotHash < 0.74) target.set('#b89a48');
+    else if (plotHash < 0.88) target.set('#6e553b');
+    else target.set('#3d6b30');
+    target.offsetHSL(0, 0, rowStripe);
+  } else if (b === 'megacity') {
+    target.set('#8d8c86').lerp(_tmpColA.set('#a3a097'), micro * 0.45);
+  } else if (b === 'suburbs') {
+    target.set('#4b7b3e').lerp(_tmpColA.set('#648c4a'), micro * 0.55);
+  } else if (b === 'forest') {
+    target.set('#356832').lerp(_tmpColA.set('#4b7e3c'), micro * 0.65);
+  } else if (b === 'wetlands' || b === 'mangrove') {
+    target.set('#3b5d3f').lerp(_tmpColA.set('#4d6b47'), micro * 0.6);
+  } else if (b === 'steppe') {
+    target.set('#7a8c50').lerp(_tmpColA.set('#969c60'), micro * 0.55);
+  } else if (b === 'salt-flat') {
+    target.set('#d5d8dc').lerp(_tmpColA.set('#e6e8ec'), micro * 0.45);
+  } else if (b === 'cloud-forest') {
+    target.set('#2c5d3a').lerp(_tmpColA.set('#3d7448'), micro * 0.6);
+  } else if (b === 'fjord') {
+    target.set('#4f646e').lerp(_tmpColA.set('#627780'), micro * 0.55);
+  } else if (b === 'ocean') {
+    target.set('#4b6578').lerp(_tmpColA.set('#5e7a8e'), micro * 0.4);
+  } else {
+    target.set('#5c6f4b').lerp(_tmpColA.set('#717e58'), micro * 0.5);
+  }
+};
+
+export const sampleSeamlessTerrainColor = (gx: number, gz: number, y: number, slope: number, out: THREE.Color) => {
+  const bCenter = sampleInfiniteBiome(gx, gz);
+  const micro = fbm2D(gx * 0.0085 + 13.7, gz * 0.0085 - 8.2);
+  const fine = fbm2D(gx * 0.032 - 5.1, gz * 0.032 + 19.4);
+
+  // 5-tap spatial splat blending across biome borders (78m blend kernel) so adjacent biomes dissolve smoothly into one another
+  evalBiomeBaseColor(bCenter, gx, gz, y, micro, out);
+  const splatR = 78.0;
+  const bN = sampleInfiniteBiome(gx, gz - splatR);
+  const bS = sampleInfiniteBiome(gx, gz + splatR);
+  const bE = sampleInfiniteBiome(gx + splatR, gz);
+  const bW = sampleInfiniteBiome(gx - splatR, gz);
+
+  if (bN !== bCenter || bS !== bCenter || bE !== bCenter || bW !== bCenter) {
+    let accR = out.r * 2.0;
+    let accG = out.g * 2.0;
+    let accB = out.b * 2.0;
+    for (const nb of [bN, bS, bE, bW]) {
+      evalBiomeBaseColor(nb, gx, gz, y, micro, _splatTapCol);
+      accR += _splatTapCol.r;
+      accG += _splatTapCol.g;
+      accB += _splatTapCol.b;
+    }
+    out.setRGB(accR / 6.0, accG / 6.0, accB / 6.0);
+  }
+
+  // Geological surface strata: exposed rock on steep/high terrain, mineral bands in arid
+  // badlands, and damp alluvial sediment around the generated drainage network.
+  const rockField = 1 - Math.abs(valueNoise2D(gx * 0.00105 + 22.4, gz * 0.00105 - 41.8) * 2 - 1);
+  const mineralField = valueNoise2D(gx * 0.0031 - 9.2, gz * 0.0031 + 17.6);
+  const elevationExposure = THREE.MathUtils.smoothstep(y, 42, 138);
+  const ridgeExposure = THREE.MathUtils.smoothstep(rockField, 0.54, 0.84);
+  const dryRock = THREE.MathUtils.clamp(elevationExposure * 0.62 + ridgeExposure * 0.48, 0, 0.82);
+  if (bCenter === 'mountains' || bCenter === 'alpine-meadow' || bCenter === 'fjord' || bCenter === 'badlands-mesa' || bCenter === 'canyon') {
+    const rockTint = bCenter === 'canyon' || bCenter === 'badlands-mesa'
+      ? _tmpColB.set('#98745a')
+      : _tmpColB.set('#777b7b');
+    out.lerp(rockTint, dryRock * (bCenter === 'canyon' || bCenter === 'badlands-mesa' ? 0.48 : bCenter === 'alpine-meadow' ? 0.16 : 0.58));
+    out.offsetHSL((mineralField - 0.5) * 0.018, 0, (rockField - 0.5) * 0.12);
+  }
+  const alluvial = (1 - THREE.MathUtils.smoothstep(Math.abs(y - 1.4), 0.4, 5.5)) * THREE.MathUtils.smoothstep(micro, 0.38, 0.68);
+  if (bCenter !== 'megacity' && bCenter !== 'suburbs' && bCenter !== 'farmland') {
+    out.lerp(_tmpColB.set('#9a8969'), alluvial * 0.16);
+  }
+
+  // Exposed bedrock follows actual mesh slope, not just arbitrary height bands.
+  // Satellite imagery shows bare rock on ridges and shaded slopes cutting through vegetation.
+  const steepness = THREE.MathUtils.clamp(slope, 0, 1);
+  const slopeExposure = THREE.MathUtils.smoothstep(steepness, 0.16, 0.62) *
+    THREE.MathUtils.smoothstep(y, 8, 48);
+  if (slopeExposure > 0.015) {
+    const exposedRock = bCenter === 'canyon' || bCenter === 'badlands-mesa'
+      ? _tmpColB.set('#8b624c')
+      : bCenter === 'volcanic'
+        ? _tmpColB.set('#39383a')
+        : _tmpColB.set('#777a78');
+    out.lerp(exposedRock, slopeExposure * (bCenter === 'mountains' || bCenter === 'fjord' ? 0.62 : 0.34));
+  }
+
+  // Moisture and drainage leave darker, richer soil along river corridors and in low basins.
+  const localMoisture = fbm2D(gx * 0.00019 + 47.9, gz * 0.00019 - 28.6, 2);
+  const drainage = sampleDrainageField(gx, gz, localMoisture);
+  const wetBank = THREE.MathUtils.smoothstep(localMoisture, 0.42, 0.78) *
+    THREE.MathUtils.smoothstep(drainage.network, 0.36, 0.82);
+  if (bCenter === 'forest' || bCenter === 'rainforest' || bCenter === 'redwood-forest' ||
+      bCenter === 'cloud-forest' || bCenter === 'wetlands' || bCenter === 'mangrove') {
+    out.lerp(_tmpColB.set('#304d37'), wetBank * 0.16);
+  } else if (bCenter === 'farmland' || bCenter === 'savanna' || bCenter === 'steppe') {
+    out.lerp(_tmpColB.set('#66583b'), wetBank * 0.12);
+  }
+
+  // Wind-shaped mineral bands break up uniform desert colour without stamping a grid.
+  if (bCenter === 'desert' || bCenter === 'salt-flat' || bCenter === 'badlands-mesa' || bCenter === 'steppe') {
+    const windWarp = valueNoise2D(gx * 0.00042 + 18.3, gz * 0.00042 - 27.1);
+    const duneBand = Math.sin((gx * 0.00125 + windWarp * 2.4) * 6.283 + gz * 0.00021);
+    const mineral = valueNoise2D(gx * 0.0028 - 9.7, gz * 0.0028 + 31.4);
+    out.lerp(_tmpColB.set(bCenter === 'salt-flat' ? '#c6bfae' : '#b58b58'),
+      THREE.MathUtils.clamp((duneBand * 0.5 + 0.5) * 0.10 + (mineral - 0.5) * 0.12, 0, 0.18));
+  }
+
+  // True coastal beach sand ONLY right at ocean shoreline (y < 0.55m, NEVER over dry inland plains or farmland!)
+  if (y < 0.55 && bCenter !== 'megacity' && bCenter !== 'tundra' && bCenter !== 'farmland' && bCenter !== 'suburbs') {
+    const sandT = THREE.MathUtils.clamp((0.55 - y) / 1.45, 0, 1);
+    out.lerp(_tmpColB.set('#d8c294'), sandT * 0.72);
+  } else if (y < -0.5 && bCenter !== 'tundra') {
+    const shoalT = THREE.MathUtils.clamp((-0.5 - y) / 1.2, 0, 1);
+    out.lerp(_tmpColB.set('#c4b082'), shoalT * 0.8);
+  }
+  // Natural multi-scale aerial variation so NO flat solid-color patches exist anywhere!
+  out.offsetHSL((fine - 0.5) * 0.025, (micro - 0.5) * 0.08, (fine - 0.5) * 0.14);
+};
 
 interface ChunkGrabbableItem {
   kind: GrabbableEntityKind;
@@ -1064,7 +1248,7 @@ export function createInfiniteWorld(
       const czWorld = axis === 'z' ? wz0 + alongLocal : wz0 + lat;
 
       const hCenterRaw = sampleInfiniteGroundHeight(cxWorld, czWorld);
-      if (isUrban ? hCenterRaw < -1.25 : !highwayExistsAt(cxWorld, czWorld)) {
+      if (isUrban ? hCenterRaw < -1.25 : !highwayExistsAt(cxWorld, czWorld, axis)) {
         validRunVerts = 0;
         continue;
       }
@@ -1487,168 +1671,13 @@ export function createInfiniteWorld(
   const wildBeams = createHeadlightBeams(WILD_CAR_COUNT);
   group.add(wChassisInst, wCabinInst, wHeadInst, wTailInst, wWheelInst, wildShadows.mesh, wildBeams);
 
-  // Continuous per-vertex biome surface color with smooth 5-tap spatial alpha-blended splat transitions across biome boundaries (ZERO overlapping coplanar biome meshes!)
-  const _tmpColA = new THREE.Color();
-  const _tmpColB = new THREE.Color();
-  const _splatTapCol = new THREE.Color();
-  const evalBiomeBaseColor = (b: InfiniteBiomeKind, gx: number, gz: number, y: number, micro: number, target: THREE.Color) => {
-    if (b === 'canyon' || b === 'badlands-mesa') {
-      if (y < 26) target.set(b === 'badlands-mesa' ? '#8c4a32' : '#6e5344');
-      else if (y < 78) target.set(b === 'badlands-mesa' ? '#c8643c' : '#b45838');
-      else if (y < 140) target.set(b === 'badlands-mesa' ? '#df8a54' : '#d27b4b');
-      else if (y < 188) target.set('#dfb078');
-      else target.set('#a8845c');
-    } else if (b === 'volcanic') {
-      if (y < 32) target.set('#3f4248');
-      else if (y < 98) target.set('#303238');
-      else if (y < 152) target.set('#543f36');
-      else target.set('#803d26');
-    } else if (b === 'mountains') {
-      if (y < 24) target.set('#4c7d44');
-      else if (y < 84) target.set('#6b7565');
-      else if (y < 148) target.set('#868a90');
-      else target.set('#edf2f7');
-    } else if (b === 'alpine-meadow') {
-      target.set('#36592a').lerp(_tmpColA.set('#557338'), micro * 0.65);
-    } else if (b === 'cherry-blossom') {
-      target.set('#558b46').lerp(_tmpColA.set('#78a65a'), micro * 0.58);
-    } else if (b === 'redwood-forest') {
-      target.set('#2c5230').lerp(_tmpColA.set('#4a5436'), micro * 0.62);
-    } else if (b === 'mediterranean') {
-      target.set('#8f9652').lerp(_tmpColA.set('#b8a468'), micro * 0.6);
-    } else if (b === 'coral-atoll') {
-      target.set('#e8d5a5').lerp(_tmpColA.set('#7ad6c8'), micro * 0.55);
-    } else if (b === 'desert') {
-      target.set('#e5c58e').lerp(_tmpColA.set('#cfa162'), micro * 0.65);
-    } else if (b === 'rainforest') {
-      target.set('#286430').lerp(_tmpColA.set('#3c7d36'), micro * 0.6);
-    } else if (b === 'savanna') {
-      target.set('#b8a454').lerp(_tmpColA.set('#8f8b42'), micro * 0.55);
-    } else if (b === 'tundra') {
-      target.set('#dce7f2').lerp(_tmpColA.set('#b8c7d8'), micro * 0.55);
-    } else if (b === 'farmland') {
-      const plotHash = hash2(Math.floor(gx / 86), Math.floor(gz / 86));
-      const rowStripe = Math.sin((plotHash > 0.5 ? gx : gz) * 0.34) * 0.055;
-      if (plotHash < 0.26) target.set('#4c7c34');
-      else if (plotHash < 0.52) target.set('#668c3e');
-      else if (plotHash < 0.74) target.set('#b89a48');
-      else if (plotHash < 0.88) target.set('#6e553b');
-      else target.set('#3d6b30');
-      target.offsetHSL(0, 0, rowStripe);
-    } else if (b === 'megacity') {
-      target.set('#535d6a').lerp(_tmpColA.set('#667280'), micro * 0.45);
-    } else if (b === 'suburbs') {
-      target.set('#4b7b3e').lerp(_tmpColA.set('#648c4a'), micro * 0.55);
-    } else if (b === 'forest') {
-      target.set('#356832').lerp(_tmpColA.set('#4b7e3c'), micro * 0.65);
-    } else if (b === 'wetlands' || b === 'mangrove') {
-      target.set('#3b5d3f').lerp(_tmpColA.set('#4d6b47'), micro * 0.6);
-    } else if (b === 'steppe') {
-      target.set('#7a8c50').lerp(_tmpColA.set('#969c60'), micro * 0.55);
-    } else if (b === 'salt-flat') {
-      target.set('#d5d8dc').lerp(_tmpColA.set('#e6e8ec'), micro * 0.45);
-    } else if (b === 'cloud-forest') {
-      target.set('#2c5d3a').lerp(_tmpColA.set('#3d7448'), micro * 0.6);
-    } else if (b === 'fjord') {
-      target.set('#4f646e').lerp(_tmpColA.set('#627780'), micro * 0.55);
-    } else if (b === 'ocean') {
-      target.set('#4b6578').lerp(_tmpColA.set('#5e7a8e'), micro * 0.4);
-    } else {
-      target.set('#5c6f4b').lerp(_tmpColA.set('#717e58'), micro * 0.5);
-    }
-  };
-
-  const sampleSeamlessTerrainColor = (gx: number, gz: number, y: number, slope: number, out: THREE.Color) => {
-    const bCenter = sampleInfiniteBiome(gx, gz);
-    const micro = fbm2D(gx * 0.0085 + 13.7, gz * 0.0085 - 8.2);
-    const fine = fbm2D(gx * 0.032 - 5.1, gz * 0.032 + 19.4);
-
-    // 5-tap spatial splat blending across biome borders (78m blend kernel) so adjacent biomes dissolve smoothly into one another
-    evalBiomeBaseColor(bCenter, gx, gz, y, micro, out);
-    const splatR = 78.0;
-    const bN = sampleInfiniteBiome(gx, gz - splatR);
-    const bS = sampleInfiniteBiome(gx, gz + splatR);
-    const bE = sampleInfiniteBiome(gx + splatR, gz);
-    const bW = sampleInfiniteBiome(gx - splatR, gz);
-
-    if (bN !== bCenter || bS !== bCenter || bE !== bCenter || bW !== bCenter) {
-      let accR = out.r * 2.0;
-      let accG = out.g * 2.0;
-      let accB = out.b * 2.0;
-      for (const nb of [bN, bS, bE, bW]) {
-        evalBiomeBaseColor(nb, gx, gz, y, micro, _splatTapCol);
-        accR += _splatTapCol.r;
-        accG += _splatTapCol.g;
-        accB += _splatTapCol.b;
-      }
-      out.setRGB(accR / 6.0, accG / 6.0, accB / 6.0);
-    }
-
-    // Geological surface strata: exposed rock on steep/high terrain, mineral bands in arid
-    // badlands, and damp alluvial sediment around the generated drainage network.
-    const rockField = 1 - Math.abs(valueNoise2D(gx * 0.00105 + 22.4, gz * 0.00105 - 41.8) * 2 - 1);
-    const mineralField = valueNoise2D(gx * 0.0031 - 9.2, gz * 0.0031 + 17.6);
-    const elevationExposure = THREE.MathUtils.smoothstep(y, 42, 138);
-    const ridgeExposure = THREE.MathUtils.smoothstep(rockField, 0.54, 0.84);
-    const dryRock = THREE.MathUtils.clamp(elevationExposure * 0.62 + ridgeExposure * 0.48, 0, 0.82);
-    if (bCenter === 'mountains' || bCenter === 'alpine-meadow' || bCenter === 'fjord' || bCenter === 'badlands-mesa' || bCenter === 'canyon') {
-      const rockTint = bCenter === 'canyon' || bCenter === 'badlands-mesa'
-        ? _tmpColB.set('#98745a')
-        : _tmpColB.set('#777b7b');
-      out.lerp(rockTint, dryRock * (bCenter === 'canyon' || bCenter === 'badlands-mesa' ? 0.48 : bCenter === 'alpine-meadow' ? 0.16 : 0.58));
-      out.offsetHSL((mineralField - 0.5) * 0.018, 0, (rockField - 0.5) * 0.12);
-    }
-    const alluvial = (1 - THREE.MathUtils.smoothstep(Math.abs(y - 1.4), 0.4, 5.5)) * THREE.MathUtils.smoothstep(micro, 0.38, 0.68);
-    if (bCenter !== 'megacity' && bCenter !== 'suburbs' && bCenter !== 'farmland') {
-      out.lerp(_tmpColB.set('#9a8969'), alluvial * 0.16);
-    }
-
-    // Exposed bedrock follows actual mesh slope, not just arbitrary height bands.
-    // Satellite imagery shows bare rock on ridges and shaded slopes cutting through vegetation.
-    const steepness = THREE.MathUtils.clamp(slope, 0, 1);
-    const slopeExposure = THREE.MathUtils.smoothstep(steepness, 0.16, 0.62) *
-      THREE.MathUtils.smoothstep(y, 8, 48);
-    if (slopeExposure > 0.015) {
-      const exposedRock = bCenter === 'canyon' || bCenter === 'badlands-mesa'
-        ? _tmpColB.set('#8b624c')
-        : bCenter === 'volcanic'
-          ? _tmpColB.set('#39383a')
-          : _tmpColB.set('#777a78');
-      out.lerp(exposedRock, slopeExposure * (bCenter === 'mountains' || bCenter === 'fjord' ? 0.62 : 0.34));
-    }
-
-    // Moisture and drainage leave darker, richer soil along river corridors and in low basins.
-    const localMoisture = fbm2D(gx * 0.00019 + 47.9, gz * 0.00019 - 28.6, 2);
-    const drainage = sampleDrainageField(gx, gz, localMoisture);
-    const wetBank = THREE.MathUtils.smoothstep(localMoisture, 0.42, 0.78) *
-      THREE.MathUtils.smoothstep(drainage.network, 0.36, 0.82);
-    if (bCenter === 'forest' || bCenter === 'rainforest' || bCenter === 'redwood-forest' ||
-        bCenter === 'cloud-forest' || bCenter === 'wetlands' || bCenter === 'mangrove') {
-      out.lerp(_tmpColB.set('#304d37'), wetBank * 0.16);
-    } else if (bCenter === 'farmland' || bCenter === 'savanna' || bCenter === 'steppe') {
-      out.lerp(_tmpColB.set('#66583b'), wetBank * 0.12);
-    }
-
-    // Wind-shaped mineral bands break up uniform desert colour without stamping a grid.
-    if (bCenter === 'desert' || bCenter === 'salt-flat' || bCenter === 'badlands-mesa' || bCenter === 'steppe') {
-      const windWarp = valueNoise2D(gx * 0.00042 + 18.3, gz * 0.00042 - 27.1);
-      const duneBand = Math.sin((gx * 0.00125 + windWarp * 2.4) * 6.283 + gz * 0.00021);
-      const mineral = valueNoise2D(gx * 0.0028 - 9.7, gz * 0.0028 + 31.4);
-      out.lerp(_tmpColB.set(bCenter === 'salt-flat' ? '#c6bfae' : '#b58b58'),
-        THREE.MathUtils.clamp((duneBand * 0.5 + 0.5) * 0.10 + (mineral - 0.5) * 0.12, 0, 0.18));
-    }
-
-    // True coastal beach sand ONLY right at ocean shoreline (y < 0.55m, NEVER over dry inland plains or farmland!)
-    if (y < 0.55 && bCenter !== 'megacity' && bCenter !== 'tundra' && bCenter !== 'farmland' && bCenter !== 'suburbs') {
-      const sandT = THREE.MathUtils.clamp((0.55 - y) / 1.45, 0, 1);
-      out.lerp(_tmpColB.set('#d8c294'), sandT * 0.72);
-    } else if (y < -0.5 && bCenter !== 'tundra') {
-      const shoalT = THREE.MathUtils.clamp((-0.5 - y) / 1.2, 0, 1);
-      out.lerp(_tmpColB.set('#c4b082'), shoalT * 0.8);
-    }
-    // Natural multi-scale aerial variation so NO flat solid-color patches exist anywhere!
-    out.offsetHSL((fine - 0.5) * 0.025, (micro - 0.5) * 0.08, (fine - 0.5) * 0.14);
-  };
+  const distantTerrain = new DistantTerrain({
+    chunkSize: CHUNK_SIZE,
+    material: sharedMats.seamlessTerrain,
+    sampleHeight: sampleInfiniteGroundHeight,
+    sampleColor: sampleSeamlessTerrainColor,
+  });
+  group.add(distantTerrain.mesh);
 
   function buildHeightfieldMesh(
     wx0: number,
@@ -3611,6 +3640,14 @@ export function createInfiniteWorld(
       initialSpawnBuilt = true;
     }
 
+    // Nearby chunks come first; the horizon fills in with whatever time is left.
+    distantTerrain.update(
+      pcx,
+      pcz,
+      (cx, cz) => chunks.has(`${cx},${cz}`) || isChunkOwnedByHeroCity(cx, cz),
+      pendingChunks.length > 12 ? 0.6 : 1.5
+    );
+
     // Spend a few milliseconds per frame on streaming, resuming part-built chunks.
     const deadline = performance.now() + 3;
     do {
@@ -3697,7 +3734,7 @@ export function createInfiniteWorld(
         activeHubOrigin !== null &&
         trafficRegion.coreDensity > 0.96;
 
-      const offRoad = !highwayExistsAt(wx, wz);
+      const offRoad = !highwayExistsAt(wx, wz, c.axis);
       const garaged = (i * 0.618034) % 1 >= volume;
       if (c.hijacked || inHeroFlatCore || offRoad || garaged) {
         // Hide hijacked, off-road/ocean or inside hero core and gently turn around if hitting shoreline!
@@ -3726,7 +3763,7 @@ export function createInfiniteWorld(
       const lookLat = getGlobalCorridorOffset(lookAlong, c.corridorIdx);
       const lookX = c.axis === 'z' ? activeRoadLine + lookLat + laneOff : lookAlong;
       const lookZ = c.axis === 'z' ? lookAlong : activeRoadLine + lookLat + laneOff;
-      if (!highwayExistsAt(lookX, lookZ)) {
+      if (!highwayExistsAt(lookX, lookZ, c.axis)) {
         c.dir = c.dir === 1 ? -1 : 1;
         c.speed = 3.0;
       }
@@ -3854,6 +3891,7 @@ export function createInfiniteWorld(
   };
 
   const dispose = () => {
+    distantTerrain.dispose();
     worldDetails.dispose();
     for (const ch of chunks.values()) {
       disposeChunk(ch);

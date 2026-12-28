@@ -84,6 +84,20 @@ const PANEL_H = 0.86;
  * Open/close anytime inside Quest 3 VR (Left X/Y button, Left Grip, or click Wrist Menu badge)
  * and interact with laser-pointer raycasting + trigger clicks/slider drags.
  */
+/** Panels and pointers held in front of the wearer must never be sliced by stairs, walls or rocks. */
+export function drawOverWorld(...objects: THREE.Object3D[]): void {
+  objects.forEach((object, layer) =>
+    object.traverse((child) => {
+      const material = (child as THREE.Mesh).material as THREE.Material | undefined;
+      if (!material) return;
+      material.depthTest = false;
+      material.depthWrite = false;
+      material.transparent = true; // drawn after every opaque surface
+      child.renderOrder = 9000 + layer;
+    })
+  );
+}
+
 export class VrInteractiveMenu {
   public readonly group: THREE.Group;
   public readonly panelMesh: THREE.Mesh;
@@ -153,6 +167,7 @@ export class VrInteractiveMenu {
     );
     this.hitDot.visible = false;
 
+    drawOverWorld(frame, this.panelMesh, new THREE.Object3D(), this.hitDot);
     this.group.add(frame, this.panelMesh, this.hitDot);
   }
 

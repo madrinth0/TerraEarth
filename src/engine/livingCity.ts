@@ -437,7 +437,7 @@ export function createLivingCity(
   };
 
   // 1A. Spawn Active Road Traffic (including dedicated bridge-climbing traffic!)
-  const targetRoadCars = destinationId === 'giza' ? 42 : 112;
+  const targetRoadCars = destinationId === 'giza' ? 0 : 112;
   for (let i = 0; i < targetRoadCars; i++) {
     const road = roadSpecs[i % roadSpecs.length];
     const dir: 1 | -1 = Math.floor(i / roadSpecs.length) % 2 === 0 ? 1 : -1;

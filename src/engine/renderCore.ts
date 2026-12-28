@@ -19,9 +19,9 @@ export const coreUniforms = {
   tfSun: { value: v4(0.6, 0.35, 0.7, 0.6) },
   /** rgb: linear sunlight colour in haze */
   tfSunColor: { value: v4(1, 0.8, 0.6, 0) },
-  /** rgb: haze colour toward the horizon */
+  /** rgb: haze colour toward the horizon, w: distance at which streamed land ends (0: never) */
   tfHazeLow: { value: v4(0.55, 0.62, 0.72, 0) },
-  /** rgb: haze colour looking up/down through the air column */
+  /** rgb: haze colour looking up/down through the air column, w: how fully haze hides that edge */
   tfHazeHigh: { value: v4(0.25, 0.4, 0.68, 0) },
   /** x: ground fog density, y: height falloff, z: ground level, w: uniform aerial density */
   tfFog: { value: v4(0.0004, 0.012, 0, 0.0001) },
@@ -57,6 +57,8 @@ vec3 tfApplyFog( vec3 color, vec3 worldPos ) {
   float column = abs( slope ) > 1e-3 ? ( 1.0 - exp( -clamp( slope, -30.0, 30.0 ) ) ) / slope : 1.0;
   float ground = tfFog.x * exp( -clamp( ( cameraPosition.y - tfFog.z ) * tfFog.y, -1.0, 40.0 ) );
   float transmittance = exp( -min( len * ( ground * column + tfFog.w ), 40.0 ) );
+  // Land is only streamed so far; let the air close over it before it runs out.
+  if ( tfHazeLow.w > 0.0 ) transmittance *= 1.0 - tfHazeHigh.w * smoothstep( tfHazeLow.w * 0.62, tfHazeLow.w * 0.97, length( ray.xz ) );
   return mix( tfHazeColor( dir ), color, transmittance );
 }
 #endif
@@ -126,6 +128,14 @@ export function installRenderCore(): void {
   if (!chunk.tonemapping_pars_fragment.includes('tfGrade')) {
     throw new Error('renderCore: three.js tone-mapping chunk changed; colour grading could not be installed');
   }
+  // Shadows cover a moving box around the viewer; fade them out before its edge.
+  const lit = 'return mix( 1.0, shadow, shadowIntensity );';
+  if (!chunk.shadowmap_pars_fragment.includes(lit)) throw new Error('renderCore: three.js shadow chunk changed');
+  chunk.shadowmap_pars_fragment = chunk.shadowmap_pars_fragment.replace(
+    lit,
+    `vec2 tfEdge = min( shadowCoord.xy, 1.0 - shadowCoord.xy );
+    return mix( 1.0, shadow, shadowIntensity * clamp( min( tfEdge.x, tfEdge.y ) * 9.0, 0.0, 1.0 ) );`
+  );
   chunk.project_vertex = chunk.project_vertex.replace(
     'gl_Position = projectionMatrix * mvPosition;',
     `${CURVATURE_GLSL}\ngl_Position = projectionMatrix * mvPosition;`

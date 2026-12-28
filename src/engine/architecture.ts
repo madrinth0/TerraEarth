@@ -545,7 +545,7 @@ export function addWaterfrontSeawalls(
     metalness: 0.15,
   });
 
-  const length = 2400;
+  const length = 2270;
   for (const side of [-1, 1]) {
     const pos = channel.center + side * channel.halfWidth;
     const wall = new THREE.Mesh(

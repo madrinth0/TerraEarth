@@ -89,7 +89,7 @@ import {
   type UrbanShaderUniforms,
 } from './urbanShader';
 import { VrDialoguePanel } from './vrDialoguePanel';
-import { VrInteractiveMenu } from './vrMenu';
+import { drawOverWorld, VrInteractiveMenu } from './vrMenu';
 import {
   createWildlifeSystem,
   type WildlifeStats,
@@ -812,6 +812,7 @@ export class TerraFlightEngine {
     this.wristTexture = wrist.texture;
     this.wristPanel = wrist.mesh;
     this.updateWristHudCanvas(0, 0, 0);
+    drawOverWorld(this.wristPanel);
     this.controller0.add(this.wristPanel);
 
     this.mountHeroHubAtWorldOrigin(this.destination);
@@ -854,6 +855,8 @@ export class TerraFlightEngine {
       rayGeo,
       new THREE.LineBasicMaterial({ color: accentHex, transparent: true, opacity: 0.58 })
     );
+    drawOverWorld(ray);
+    ray.renderOrder = 9002;
     visual.add(handle, ring, ray);
     ctrl.add(visual);
     return ctrl;
