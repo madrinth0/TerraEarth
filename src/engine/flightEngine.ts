@@ -3897,6 +3897,7 @@ export class TerraFlightEngine {
       this.renderer, this.scene, this.camera, wetStreets ? 0.06 : mirrorHeight,
       !isInside && this.landedPlanet === 'earth' && mirrorVisible && this.shaderConfig.reflections > 0.01
     );
+    this.urbanUniforms.uUfLampHalo.value = this.renderer.xr.isPresenting ? 1 : 0;
     this.post.render(this.renderer, this.scene, this.camera);
 
     const speedKmh = this.velocity.length() * 3.6;

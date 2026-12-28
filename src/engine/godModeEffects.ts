@@ -186,41 +186,6 @@ export function buildSculptedBlimpGeo(): THREE.BufferGeometry {
 }
 
 /**
- * Sculpted Hot Air Balloon envelope (teardrop bulb + lower throat skirt).
- */
-export function buildSculptedHotAirBalloonGeo(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const bulb = new THREE.SphereGeometry(5.6, 16, 12);
-  bulb.scale(1.0, 1.18, 1.0);
-  bulb.translate(0, 4.2, 0);
-  parts.push(bulb);
-  const skirt = new THREE.CylinderGeometry(3.6, 1.65, 4.2, 12);
-  skirt.translate(0, -1.2, 0);
-  parts.push(skirt);
-  const merged = safeMergeGeometries(parts);
-  for (const p of parts) p.dispose();
-  return merged;
-}
-
-/**
- * Sculpted Hot Air Balloon wicker basket + suspension cables + burner.
- */
-export function buildHotAirBalloonBasketGeo(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const basket = new THREE.BoxGeometry(2.2, 1.8, 2.2);
-  basket.translate(0, -5.2, 0);
-  parts.push(basket);
-  for (const [rx, rz] of [[-0.9, -0.9], [0.9, -0.9], [-0.9, 0.9], [0.9, 0.9]]) {
-    const cable = new THREE.CylinderGeometry(0.055, 0.055, 3.2, 5);
-    cable.translate(rx, -3.1, rz);
-    parts.push(cable);
-  }
-  const merged = safeMergeGeometries(parts);
-  for (const p of parts) p.dispose();
-  return merged;
-}
-
-/**
  * Sculpted V-bow marine vessel hull normalized to ~10m long x 3.2m wide (facing +Z).
  */
 export function buildSculptedBoatHullGeo(): THREE.BufferGeometry {

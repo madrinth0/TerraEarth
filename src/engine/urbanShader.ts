@@ -17,6 +17,8 @@ export interface UrbanShaderUniforms {
   uUfMicroDetail: { value: number };
   uUfWindowGlow: { value: number };
   uUfNightFactor: { value: number };
+  /** 1 while presenting in a headset, where glow sprites stand in for the bloom pass. */
+  uUfLampHalo: { value: number };
   uUfSunDir: { value: THREE.Vector3 };
   uUfSkyHorizon: { value: THREE.Color };
   uUfSkyZenith: { value: THREE.Color };
@@ -92,6 +94,7 @@ export function createUrbanShaderUniforms(config: ShaderEnhancementConfig): Urba
     uUfMicroDetail: { value: 0 },
     uUfWindowGlow: { value: 0 },
     uUfNightFactor: { value: 0.15 },
+    uUfLampHalo: { value: 0 },
     uUfSunDir: { value: new THREE.Vector3(0.6, 0.35, 0.7).normalize() },
     uUfSkyHorizon: { value: new THREE.Color('#f6b97a') },
     uUfSkyZenith: { value: new THREE.Color('#1d4b8f') },
@@ -556,29 +559,3 @@ export function applyWeatherSurfaceShader(
   return material;
 }
 
-/** Google Photorealistic Tiles already carry captured lighting; they only need sane PBR inputs. */
-export function enhancePhotogrammetryTileScene(tileScene: THREE.Object3D, _uniforms: UrbanShaderUniforms, maxAnisotropy: number): void {
-  tileScene.traverse((object) => {
-    const mesh = object as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    mesh.castShadow = false;
-    mesh.receiveShadow = false;
-    const upgrade = (source: THREE.Material): THREE.Material => {
-      const map = (source as THREE.MeshBasicMaterial).map ?? null;
-      if (map) {
-        map.anisotropy = Math.min(4, maxAnisotropy);
-        map.needsUpdate = true;
-      }
-      if ((source as THREE.MeshLambertMaterial).isMeshLambertMaterial) return source;
-      const lit = new THREE.MeshLambertMaterial({
-        map,
-        color: (source as THREE.MeshBasicMaterial).color ?? new THREE.Color(0xffffff),
-        vertexColors: source.vertexColors,
-      });
-      source.dispose();
-      return lit;
-    };
-    mesh.material = Array.isArray(mesh.material) ? mesh.material.map(upgrade) : upgrade(mesh.material);
-    if (!mesh.geometry.attributes.normal) mesh.geometry.computeVertexNormals();
-  });
-}

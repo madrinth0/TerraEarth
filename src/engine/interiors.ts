@@ -3348,18 +3348,3 @@ export function createInteriorScene(
   return buildProceduralUniqueInterior(type, textures, seed, customLabel, geoContext);
 }
 
-/**
- * Legacy helper kept for compatibility; architecture.ts createGroundedPortalBuilding is preferred.
- */
-export function createStreetEntrancePortal(
-  id: InteriorArchetype,
-  label: string,
-  x: number,
-  y: number,
-  z: number,
-  seed = 1
-): StreetPortal {
-  const mesh = new THREE.Group();
-  mesh.position.set(x, y, z);
-  return { id, label, position: new THREE.Vector3(x, y, z), mesh, seed };
-}

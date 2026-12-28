@@ -42,6 +42,17 @@ npm run preview
 
 Open your Vercel deployment in a WebXR-compatible browser on your headset. VR needs HTTPS and browser/device support.
 
+## Performance check
+
+`npm run perf` renders eight fixed views and prints draw calls, triangles and simulation time for each. It fails if a view goes over the Quest 3 budget. Setup notes are at the top of [`scripts/perf-probe.mjs`](scripts/perf-probe.mjs).
+
+How the renderer stays inside that budget:
+
+- City buildings are merged per district, with windows, frames and room interiors drawn by one shared façade shader (`cityArchitecture.ts`, `facadeAtlas.ts`, `urbanShader.ts`).
+- Instances are culled and swapped to simpler models by distance (`instanceLod.ts`), and static props are batched (`staticBatcher.ts`).
+- Fog and colour grading are part of every material (`renderCore.ts`), so they cost no extra pass and look the same in VR.
+- Bloom is a desktop post pass (`postPipeline.ts`). Headsets skip it and use glow sprites on street lamps instead.
+
 ## Source
 
 [GitHub repository](https://github.com/madrinth0/TerraEarth)

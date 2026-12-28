@@ -278,10 +278,6 @@ export function updateManagedInstances(camera: THREE.Camera): void {
 const _worldViewer = new THREE.Vector3();
 const _worldForward = new THREE.Vector3();
 
-export function managedInstanceCount(): number {
-  return managed.size;
-}
-
 /** Raycaster that also sees the undrawn sources behind managed instances and batched buildings. */
 export function createWorldRaycaster(): THREE.Raycaster {
   const raycaster = new THREE.Raycaster();

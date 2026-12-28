@@ -193,6 +193,26 @@ function addStreetFurniture(group: THREE.Group, plan: CityPlan, textures: Proced
   });
   instanced('StreetLightPools', pool, poolMaterial, plan.lamps, 280);
 
+  // Headsets skip the bloom pass, so lamps bring their own camera-facing glow there.
+  const halo = new THREE.PlaneGeometry(1, 1).translate(0, 7.05, -1.85);
+  const haloMaterial = new THREE.ShaderMaterial({
+    uniforms: { uUfNightFactor: uniforms.uUfNightFactor, uUfLampHalo: uniforms.uUfLampHalo },
+    vertexShader: `varying vec2 vUv; uniform float uUfLampHalo;
+      void main() {
+        vUv = uv * 2.0 - 1.0;
+        vec4 lamp = modelViewMatrix * instanceMatrix * vec4( 0.0, 7.05, -1.85, 1.0 );
+        lamp.xy += vUv * uUfLampHalo * 1.9;
+        lamp.z += uUfLampHalo * 0.6;
+        gl_Position = projectionMatrix * lamp;
+      }`,
+    fragmentShader: `varying vec2 vUv; uniform float uUfNightFactor;
+      void main() { float f = max( 0.0, 1.0 - length( vUv ) ); float a = ( f * f * 0.22 + pow( f, 7.0 ) * 0.7 ) * smoothstep( 0.25, 0.75, uUfNightFactor ); if ( a < 0.003 ) discard; gl_FragColor = vec4( vec3( 1.0, 0.72, 0.42 ) * a, 1.0 ); }`,
+    blending: THREE.AdditiveBlending,
+    transparent: true,
+    depthWrite: false,
+  });
+  instanced('StreetLampHalos', halo, haloMaterial, plan.lamps, 420);
+
   const bin = safeMergeGeometries([
     new THREE.CylinderGeometry(0.3, 0.26, 0.95, 10).translate(-0.9, 0.48, 0),
     new THREE.CylinderGeometry(0.33, 0.33, 0.06, 10).translate(-0.9, 0.98, 0),
