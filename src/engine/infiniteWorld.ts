@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { composeWatershedNetwork, getWorldSimulationInterval } from './worldSystems';
-import { DESTINATIONS } from '../data/destinations';
+import { DESTINATIONS, findNearestWorldDestination } from '../data/destinations';
 import type { DestinationId } from '../types';
-import { buildCarBody, buildCarCabin } from './carBody';
+import { buildCarBody, buildCarCabin, cabinStyle } from './carBody';
+import { createHeadlightBeams, GroundShadows, isMoverNight } from './moverGround';
 import { GrassField } from './grassField';
 import { StaticBatcher } from './staticBatcher';
 import { applyFoliageShader, createBroadCrown } from './foliage';
@@ -13,7 +14,7 @@ import {
   buildDualLampGeo,
   type RoadLaneSpec,
 } from './livingCity';
-import {
+import { createWildflowerMaterial,
   createFireHydrantGeo,
   createImperfectBuildingArchetypes,
   createOrganicTreeGeometries,
@@ -22,7 +23,8 @@ import {
 } from './organicGeometry';
 import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
 import { applyWorldQualityPass } from './qualityOverhaul';
-import { createRealWorldVenue, type RealWorldVenueKind } from './realWorldPlaces';
+import { createRealWorldVenue } from './realWorldPlaces';
+import { venueForDistrict } from './placement';
 import {
   applyUrbanFidelityShader,
   applyWeatherSurfaceShader,
@@ -89,7 +91,9 @@ export interface InfiniteWorldHandle {
     worldX: number,
     worldZ: number,
     activeHubId: DestinationId | null,
-    activeHubOrigin: [number, number] | null
+    activeHubOrigin: [number, number] | null,
+    /** Share of the cars that are on the road, 0..1. */
+    volume?: number
   ) => void;
   getGroundHeightAt: (worldX: number, worldZ: number) => number;
   damageTerrainAt: (worldX: number, worldZ: number, radius: number, depth: number, seed?: number) => void;
@@ -930,7 +934,7 @@ export function createInfiniteWorld(
     willowFoliage: applyFoliageShader(new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#5fa348', roughness: 0.85 }), uniforms),
     fernFoliage: applyFoliageShader(new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#3b823e', roughness: 0.86 }), uniforms),
     cactusFoliage: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#3d7844', roughness: 0.84 }),
-    wildflowerMat: new THREE.MeshStandardMaterial({ map: textures.foliage, color: '#ffffff', roughness: 0.82 }),
+    wildflowerMat: createWildflowerMaterial(),
     fungiMat: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.7 }),
     adobeHut: new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#c89d70', roughness: 0.93, metalness: 0.02 }),
     beaconLight: new THREE.MeshBasicMaterial({
@@ -1461,7 +1465,9 @@ export function createInfiniteWorld(
     wCabinInst.setColorAt(i, col);
   }
   if (wChassisInst.instanceColor) wChassisInst.instanceColor.needsUpdate = true;
-  group.add(wChassisInst, wCabinInst, wHeadInst, wTailInst, wWheelInst);
+  const wildShadows = new GroundShadows(WILD_CAR_COUNT);
+  const wildBeams = createHeadlightBeams(WILD_CAR_COUNT);
+  group.add(wChassisInst, wCabinInst, wHeadInst, wTailInst, wWheelInst, wildShadows.mesh, wildBeams);
 
   // Continuous per-vertex biome surface color with smooth 5-tap spatial alpha-blended splat transitions across biome boundaries (ZERO overlapping coplanar biome meshes!)
   const _tmpColA = new THREE.Color();
@@ -1784,76 +1790,52 @@ export function createInfiniteWorld(
 
     // A coarse, world-anchored drainage overlay keeps water aligned across chunk borders.
     // Cell-centre classification avoids emitting thousands of tiny isolated water particles.
+    // The surface sits above the bed mid-channel and dives under the banks, so the shoreline is
+    // wherever it meets the ground: a smooth curve, not the edge of a cell.
     const divisions = 40;
     const step = CHUNK_SIZE / divisions;
-    const cellHeights = new Float32Array(divisions * divisions);
-    const active = new Uint8Array(divisions * divisions);
-    let activeCount = 0;
-
-    for (let z = 0; z < divisions; z++) {
-      for (let x = 0; x < divisions; x++) {
-        const worldX = wx0 - CHUNK_SIZE * 0.5 + (x + 0.5) * step;
-        const worldZ = wz0 - CHUNK_SIZE * 0.5 + (z + 0.5) * step;
-        const moisture = fbm2D(worldX * 0.00019 + 47.9, worldZ * 0.00019 - 28.6, 2);
-        if (moisture < 0.24) continue;
-        const field = sampleDrainageField(worldX, worldZ, moisture);
-        if (field.network < 0.42) continue;
-        const bedHeight = sampleInfiniteGroundHeight(worldX, worldZ);
-        if (bedHeight < 1.25) continue;
-        // Standing water cannot lie on a hillside.
-        const grade = Math.max(
-          Math.abs(sampleInfiniteGroundHeight(worldX + step, worldZ) - bedHeight),
-          Math.abs(sampleInfiniteGroundHeight(worldX, worldZ + step) - bedHeight)
-        ) / step;
-        if (grade > 0.14) continue;
-        const index = z * divisions + x;
-        active[index] = 1;
-        // Deepest mid-channel; the margins dip under the bank instead of ending in a stepped edge.
-        cellHeights[index] = bedHeight - 0.35 + Math.min(1, (field.network - 0.42) / 0.3) * 1.0;
-        activeCount++;
-      }
+    const side = divisions + 1;
+    const depth = new Float32Array(side * side).fill(-1);
+    const bed = new Float32Array(side * side).fill(NaN);
+    const at = (i: number) => wx0 - CHUNK_SIZE * 0.5 + (i % side) * step;
+    const down = (i: number) => wz0 - CHUNK_SIZE * 0.5 + Math.floor(i / side) * step;
+    let wet = 0;
+    for (let i = 0; i < side * side; i++) {
+      const worldX = at(i), worldZ = down(i);
+      const moisture = fbm2D(worldX * 0.00019 + 47.9, worldZ * 0.00019 - 28.6, 2);
+      if (moisture < 0.24) continue;
+      let f = Math.min((moisture - 0.26) / 0.04, (sampleDrainageField(worldX, worldZ, moisture).network - 0.5) / 0.22);
+      if (f <= -1) continue;
+      const height = (bed[i] = sampleInfiniteGroundHeight(worldX, worldZ));
+      // Standing water cannot lie on a hillside, nor below the tide line.
+      const grade = Math.max(
+        Math.abs(sampleInfiniteGroundHeight(worldX + step, worldZ) - height),
+        Math.abs(sampleInfiniteGroundHeight(worldX, worldZ + step) - height)
+      ) / step;
+      f = Math.min(f, (0.075 - grade) / 0.04, (height - 1.4) / 0.4);
+      depth[i] = THREE.MathUtils.clamp(f, -1, 1);
+      if (f > 0.25) wet++;
     }
+    if (wet < 8) return null;
 
-    if (activeCount < 3) return null;
-
-    const vertexCount = (divisions + 1) * (divisions + 1);
-    const positions = new Float32Array(vertexCount * 3);
-    const uvs = new Float32Array(vertexCount * 2);
-    const sums = new Float32Array(vertexCount);
-    const counts = new Uint8Array(vertexCount);
+    const positions = new Float32Array(side * side * 3);
+    const uvs = new Float32Array(side * side * 2);
     const indices: number[] = [];
-    const vertexIndex = (x: number, z: number) => z * (divisions + 1) + x;
-
-    // Average adjacent channel samples at shared corners so neighbouring cells form one ribbon.
+    for (let i = 0; i < side * side; i++) {
+      positions[i * 3] = at(i) - wx0;
+      positions[i * 3 + 2] = down(i) - wz0;
+      uvs[i * 2] = positions[i * 3] / 18;
+      uvs[i * 2 + 1] = positions[i * 3 + 2] / 18;
+    }
     for (let z = 0; z < divisions; z++) {
       for (let x = 0; x < divisions; x++) {
-        const cell = z * divisions + x;
-        if (!active[cell]) continue;
-        const y = cellHeights[cell];
-        for (const [vx, vz] of [[x, z], [x + 1, z], [x, z + 1], [x + 1, z + 1]] as const) {
-          const vi = vertexIndex(vx, vz);
-          sums[vi] += y;
-          counts[vi]++;
+        const a = z * side + x, b = a + 1, c = a + side, d = c + 1;
+        if (Math.max(depth[a], depth[b], depth[c], depth[d]) <= 0) continue;
+        for (const v of [a, b, c, d]) {
+          if (Number.isNaN(bed[v])) bed[v] = sampleInfiniteGroundHeight(at(v), down(v));
+          positions[v * 3 + 1] = bed[v] + depth[v] * 0.6;
         }
-        const a = vertexIndex(x, z);
-        const b = vertexIndex(x + 1, z);
-        const c = vertexIndex(x, z + 1);
-        const d = vertexIndex(x + 1, z + 1);
-        // Up-facing winding in Three.js Y-up coordinates.
         indices.push(a, c, b, b, c, d);
-      }
-    }
-
-    for (let z = 0; z <= divisions; z++) {
-      for (let x = 0; x <= divisions; x++) {
-        const vi = vertexIndex(x, z);
-        const px = -CHUNK_SIZE * 0.5 + x * step;
-        const pz = -CHUNK_SIZE * 0.5 + z * step;
-        positions[vi * 3] = px;
-        positions[vi * 3 + 1] = counts[vi] ? sums[vi] / counts[vi] : 0;
-        positions[vi * 3 + 2] = pz;
-        uvs[vi * 2] = px / 18;
-        uvs[vi * 2 + 1] = pz / 18;
       }
     }
 
@@ -2280,23 +2262,30 @@ export function createInfiniteWorld(
             biome === 'mediterranean' ||
             biome === 'savanna'
           ) {
-            const flowerTarget = biome === 'alpine-meadow' || biome === 'cherry-blossom' ? 42 : 26;
+            const flowerTarget = biome === 'alpine-meadow' || biome === 'cherry-blossom' ? 90 : 54;
             const flowers = new THREE.InstancedMesh(organicTrees.wildflowerPatch, sharedMats.wildflowerMat, flowerTarget);
-            const bloomPalette = ['#f472b6', '#facc15', '#c084fc', '#fb7185', '#60a5fa', '#fb923c', '#a3e635'];
+            const bloomPalette = ['#f3efe4', '#e8c33a', '#8d6bc4', '#d9486a', '#5b83d6', '#f3efe4', '#e07a2f'];
             let flPlaced = 0;
+            let driftX = 0, driftZ = 0, bloom = 0;
             for (let f = 0; f < flowerTarget * 2 && flPlaced < flowerTarget; f++) {
-              const fx = wx0 + (rand() - 0.5) * (CHUNK_SIZE - 24);
-              const fz = wz0 + (rand() - 0.5) * (CHUNK_SIZE - 24);
+              // Flowers grow in drifts of one kind.
+              if (f % 9 === 0) {
+                driftX = wx0 + (rand() - 0.5) * (CHUNK_SIZE - 40);
+                driftZ = wz0 + (rand() - 0.5) * (CHUNK_SIZE - 40);
+                bloom = Math.floor(rand() * bloomPalette.length);
+              }
+              const fx = driftX + (rand() - 0.5) * 13;
+              const fz = driftZ + (rand() - 0.5) * 13;
               if (isNearGlobalHighway(fx, fz, 15)) continue;
               const fy = sampleInfiniteGroundHeight(fx, fz);
               if (fy < 0.9) continue;
-              const fs = 0.8 + rand() * 0.9;
+              const fs = 1.0 + rand() * 0.8;
               dummy.position.set(fx, fy - 0.04, fz);
               dummy.rotation.set(0, rand() * Math.PI * 2, 0);
               dummy.scale.setScalar(fs);
               dummy.updateMatrix();
               flowers.setMatrixAt(flPlaced, dummy.matrix);
-              col.set(bloomPalette[f % bloomPalette.length]).offsetHSL((rand() - 0.5) * 0.04, 0, (rand() - 0.5) * 0.1);
+              col.set(bloomPalette[bloom]).offsetHSL((rand() - 0.5) * 0.04, 0, (rand() - 0.5) * 0.1);
               flowers.setColorAt(flPlaced, col);
               flPlaced++;
             }
@@ -2800,8 +2789,8 @@ export function createInfiniteWorld(
       // Deterministic recognizable roadside Real-World Venues & Social Meetups in infinite suburbs & megacities!
       let venueClear: { x: number; z: number; r: number } | null = null;
       const venueOpportunity = THREE.MathUtils.clamp(
-        0.28 + chunkRegion.commercialDensity * 0.34 + chunkRegion.civicDensity * 0.22,
-        0.28,
+        0.1 + chunkRegion.urbanDensity * 0.3 + chunkRegion.commercialDensity * 0.34 + chunkRegion.civicDensity * 0.22,
+        0.1,
         0.78
       );
       if (centerY > 1.2 && hash2(cx * 3 + 11, cz * 5 + 17) > 1 - venueOpportunity) {
@@ -2820,31 +2809,19 @@ export function createInfiniteWorld(
           const vyA = sampleInfiniteGroundHeight(vx + 18, vz + 18);
           const vyB = sampleInfiniteGroundHeight(vx - 18, vz - 18);
           if (vy > 1.8 && Math.abs(vyA - vy) < 2.2 && Math.abs(vyB - vy) < 2.2) {
-            const commercialVenues: RealWorldVenueKind[] = [
-              'starbucks', 'mcdonalds', 'apple-store', 'tesco', 'ikea', 'costco',
-              'walmart', 'target', '7-eleven', 'uniqlo', 'shopping-centre', 'diner',
-              'cinema', 'bakery', 'bookshop', 'florist', 'hardware-store', 'toy-store',
-              'electronics-store', 'pharmacy', 'pet-store', 'restaurant',
-            ];
-            const civicVenues: RealWorldVenueKind[] = [
-              'library', 'museum', 'hotel', 'university', 'fire-station', 'police-station',
-              'aquarium', 'post-office', 'sports-centre', 'art-gallery', 'community-centre',
-              'train-station', 'observatory', 'theatre', 'hospital',
-            ];
-            const communityVenues: RealWorldVenueKind[] = [
-              'food-truck-meetup', 'farmers-market', 'skatepark-meetup', 'street-concert',
-              'transit-hub', 'gym', 'garden-centre', 'petrol-station', 'parking-garage',
-            ];
-            const districtRoll = rand();
-            const commercialShare = chunkRegion.commercialDensity / Math.max(0.001, chunkRegion.buildingDensity);
-            const civicShare = chunkRegion.civicDensity / Math.max(0.001, chunkRegion.buildingDensity);
-            const venueKinds =
-              districtRoll < commercialShare
-                ? commercialVenues
-                : districtRoll < commercialShare + civicShare
-                  ? civicVenues
-                  : communityVenues;
-            const chosen = venueKinds[Math.floor(rand() * venueKinds.length)];
+            const nearestPlace = findNearestWorldDestination(vx, vz);
+            const chosen = venueForDistrict(
+              {
+                nearestId: nearestPlace.dest.id,
+                nearestDistance: nearestPlace.distance,
+                country: nearestPlace.dest.country,
+                density: chunkRegion.urbanDensity,
+                commercialShare: chunkRegion.commercialDensity / Math.max(0.001, chunkRegion.buildingDensity),
+                civicShare: chunkRegion.civicDensity / Math.max(0.001, chunkRegion.buildingDensity),
+              },
+              rand
+            );
+            if (!chosen) break;
             const venue = createRealWorldVenue(
               {
                 kind: chosen,
@@ -3656,7 +3633,8 @@ export function createInfiniteWorld(
     worldX: number,
     worldZ: number,
     activeHubId: DestinationId | null,
-    activeHubOrigin: [number, number] | null
+    activeHubOrigin: [number, number] | null,
+    volume = 1
   ) => {
     const safeDt = Math.min(dt, 0.05);
     const isNaturalHub =
@@ -3669,6 +3647,7 @@ export function createInfiniteWorld(
     const baseCx = nearestEvenChunk(worldX);
     const baseCz = nearestEvenChunk(worldZ);
 
+    wildShadows.begin();
     for (let i = 0; i < WILD_CAR_COUNT; i++) {
       const c = wildCars[i];
       const roadLine = c.corridorIdx * CHUNK_SIZE;
@@ -3703,9 +3682,10 @@ export function createInfiniteWorld(
         trafficRegion.coreDensity > 0.96;
 
       const offRoad = !highwayExistsAt(wx, wz);
-      if (c.hijacked || inHeroFlatCore || offRoad) {
+      const garaged = (i * 0.618034) % 1 >= volume;
+      if (c.hijacked || inHeroFlatCore || offRoad || garaged) {
         // Hide hijacked, off-road/ocean or inside hero core and gently turn around if hitting shoreline!
-        if (!c.hijacked && !inHeroFlatCore) {
+        if (offRoad && !c.hijacked && !inHeroFlatCore) {
           c.dir = c.dir === 1 ? -1 : 1;
           c.pos += c.dir * 22;
         }
@@ -3716,6 +3696,7 @@ export function createInfiniteWorld(
         wCabinInst.setMatrixAt(i, dummy.matrix);
         wHeadInst.setMatrixAt(i, dummy.matrix);
         wTailInst.setMatrixAt(i, dummy.matrix);
+        wildBeams.setMatrixAt(i, dummy.matrix);
         for (let k = 0; k < 4; k++) wWheelInst.setMatrixAt(i * 4 + k, dummy.matrix);
         continue;
       }
@@ -3789,23 +3770,24 @@ export function createInfiniteWorld(
       const rightZ = -sinY;
 
       // Exact flush-seated chassis & greenhouse cabin (chassis profile Y: 0..1, cabin Y: -0.04..0.96 -> ZERO gap!)
-      const chassisBaseY = 0.24;
+      const chassisBaseY = 0.17;
       dummy.position.set(wx + upX * chassisBaseY, cy + upY * chassisBaseY, wz + upZ * chassisBaseY);
       dummy.rotation.set(pitch, yaw, 0, 'YXZ');
       dummy.scale.set(c.width, c.height, c.length);
       dummy.updateMatrix();
       wChassisInst.setMatrixAt(i, dummy.matrix);
 
-      const cabH = c.height * 0.64;
+      const style = cabinStyle('sedan', i);
+      const cabH = c.height * style.height;
       const cabBaseY = chassisBaseY + c.height * 0.72;
-      const cabBack = -c.length * 0.05;
+      const cabBack = c.length * style.shift;
       dummy.position.set(
         wx + upX * cabBaseY + fwdX * cabBack,
         cy + upY * cabBaseY + fwdY * cabBack,
         wz + upZ * cabBaseY + fwdZ * cabBack
       );
       dummy.rotation.set(pitch, yaw, 0, 'YXZ');
-      dummy.scale.set(c.width * 0.86, cabH, c.length * 0.54);
+      dummy.scale.set(c.width * 0.88, cabH, c.length * style.length);
       dummy.updateMatrix();
       wCabinInst.setMatrixAt(i, dummy.matrix);
 
@@ -3821,9 +3803,14 @@ export function createInfiniteWorld(
       dummy.scale.set(c.width, 1, 1);
       dummy.updateMatrix();
       wTailInst.setMatrixAt(i, dummy.matrix);
+      wildShadows.add(wx, cy, wz, yaw, c.width * 0.5, c.length * 0.49, c.height * 1.25);
+      dummy.position.set(wx + fwdX * halfL, cy + fwdY * halfL, wz + fwdZ * halfL);
+      dummy.scale.set(5.6, 1, 17);
+      dummy.updateMatrix();
+      wildBeams.setMatrixAt(i, dummy.matrix);
 
       const wb = c.length * 0.31;
-      const th = c.width * 0.42;
+      const th = c.width * 0.41;
       let wi = i * 4;
       for (const lz of [-wb, wb]) {
         for (const lx of [-th, th]) {
@@ -3845,6 +3832,9 @@ export function createInfiniteWorld(
     wHeadInst.instanceMatrix.needsUpdate = true;
     wTailInst.instanceMatrix.needsUpdate = true;
     wWheelInst.instanceMatrix.needsUpdate = true;
+    wildShadows.end();
+    wildBeams.visible = isMoverNight();
+    wildBeams.instanceMatrix.needsUpdate = true;
   };
 
   const dispose = () => {
@@ -3882,6 +3872,9 @@ export function createInfiniteWorld(
     wHeadMat.dispose();
     wTailMat.dispose();
     wWheelMat.dispose();
+    wildShadows.dispose();
+    wildBeams.geometry.dispose();
+    (wildBeams.material as THREE.Material).dispose();
     parkBenchGeo.dispose();
     hydrantGeo.dispose();
     lampPoleGeo.dispose();

@@ -1,3 +1,4 @@
+import { venuesForCity, type StreetLife } from './placement';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { getDestinationById } from '../data/destinations';
@@ -30,7 +31,7 @@ import {
   type RealWorldVenueKind,
   type RealWorldVenuePlacement,
 } from './realWorldPlaces';
-import {
+import { createWildflowerMaterial,
   createDetailedWeatheredPyramid,
   createImperfectBuildingArchetypes,
   createOrganicTreeGeometries,
@@ -83,7 +84,8 @@ export interface HeroCityHandle {
     elapsed: number,
     dt: number,
     playerLocalPos?: THREE.Vector3,
-    crowdDriven?: boolean
+    crowdDriven?: boolean,
+    streetLife?: StreetLife
   ) => void;
   getNearestNpc: (playerLocalPos: THREE.Vector3, maxDist?: number) => NearestNpcSnapshot | null;
   setConversingNpc: (npcId: number | null, playerLocalPos?: THREE.Vector3) => void;
@@ -536,7 +538,7 @@ function addGrassPark(
   );
   const flowers = new THREE.InstancedMesh(
     orgTrees.wildflowerPatch,
-    new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.2, 0.2), color: '#ffffff', roughness: 0.82 }),
+    createWildflowerMaterial(),
     shrubCount
   );
   const fungiCount = Math.max(12, Math.round(opts.treeCount * 0.25));
@@ -545,7 +547,7 @@ function addGrassPark(
     new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#ffffff', roughness: 0.78 }),
     fungiCount
   );
-  const bloomColors = ['#f472b6', '#facc15', '#c084fc', '#fb7185', '#60a5fa', '#fb923c'];
+  const bloomColors = ['#f3efe4', '#e8c33a', '#8d6bc4', '#d9486a', '#5b83d6', '#e07a2f'];
   const fungiColors = ['#d93829', '#e59e24', '#9c623c', '#a855f7', '#e07a5f'];
 
   let sPlaced = 0;
@@ -3178,31 +3180,9 @@ export function* buildHeroCityInStages(
     }
 
     // Deterministically select 8 diverse real-world brand stores, supermarkets, & social meetup plazas for this city!
-    const allVenuesPool: RealWorldVenueKind[] = [
-      'apple-store',
-      'mcdonalds',
-      'starbucks',
-      'ikea',
-      'costco',
-      'tesco',
-      'walmart',
-      'target',
-      '7-eleven',
-      'uniqlo',
-      'food-truck-meetup',
-      'farmers-market',
-      'skatepark-meetup',
-      'street-concert',
-      'transit-hub',
-      'shopping-centre',
-      'gym',
-      'cinema',
-      'hospital',
-      'diner',
-      'petrol-station',
-    ];
-    const pickV = (offset: number): RealWorldVenueKind =>
-      allVenuesPool[(cityHash + offset * 5) % allVenuesPool.length];
+    const cityVenues = venuesForCity(destinationId, destCfg.country, theme);
+    // Neighbouring slots step through the list, so nothing repeats until it is used up.
+    const pickV = (slot: number): RealWorldVenueKind => cityVenues[(cityHash + slot) % cityVenues.length];
 
     yield* placeVenues(
       [
@@ -3360,14 +3340,15 @@ export function* buildHeroCityInStages(
     elapsed: number,
     dt: number,
     playerLocalPos?: THREE.Vector3,
-    crowdDriven = false
+    crowdDriven = false,
+    streetLife?: StreetLife
   ) => {
     if (londonEyeWheel) {
       londonEyeWheel.rotation.z = elapsed * 0.08;
     }
     themeParkInstance?.update(elapsed, dt);
     if (playerLocalPos) district?.update(playerLocalPos);
-    livingCity?.update(elapsed, dt, playerLocalPos, crowdDriven);
+    livingCity?.update(elapsed, dt, playerLocalPos, crowdDriven, streetLife);
   };
 
   const dispose = () => {

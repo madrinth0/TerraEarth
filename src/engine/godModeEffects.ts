@@ -1,3 +1,4 @@
+import { moverUniforms } from './moverGround';
 import * as THREE from 'three';
 import { REFLECTION_LAYER } from './planarReflection';
 import type { GoreLevel } from '../types';
@@ -400,7 +401,7 @@ const FLASH_MAX = 24;
 const SPARK_MAX = 260;
 const SMOKE_MAX = 140;
 const SPLASH_MAX = 96;
-const BLOOD_PARTICLE_MAX = 240;
+const BLOOD_PARTICLE_MAX = 320;
 const BLOOD_DECAL_MAX = 384;
 const SCORCH_DECAL_MAX = 160;
 const SHOCKWAVE_MAX = 20;
@@ -438,6 +439,87 @@ function createDebrisPool(count: number): DebrisParticle[] {
     });
   }
   return arr;
+}
+
+const STAIN = { spatter: 0, pool: 1, smear: 2, wall: 3 } as const;
+
+/** Every stain is drawn from its own seed: no texture, no repeats. It spreads or runs, then dries dark. */
+function createBloodStainMaterial(clock: { value: number }): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { uTime: clock, uNight: moverUniforms.uNight },
+    vertexShader: /* glsl */ `
+      attribute vec4 aStain;
+      varying vec2 vAt; varying vec4 vStain; varying vec3 vWorld; varying vec3 vUp; varying float vFar;
+      void main() {
+        vAt = position.xz * 2.0;
+        vStain = aStain;
+        vec4 world = modelMatrix * instanceMatrix * vec4( position, 1.0 );
+        vWorld = world.xyz;
+        vUp = normalize( mat3( modelMatrix ) * instanceMatrix[1].xyz );
+        vec4 view = viewMatrix * world;
+        vFar = 1.0 - smoothstep( 90.0, 150.0, - view.z );
+        gl_Position = projectionMatrix * view;
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform float uTime; uniform float uNight;
+      varying vec2 vAt; varying vec4 vStain; varying vec3 vWorld; varying vec3 vUp; varying float vFar;
+      float hash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) + vStain.z ) * 43758.5453 ); }
+      float noise( float x ) { float i = floor( x ), f = fract( x ); f = f * f * ( 3.0 - 2.0 * f ); return mix( hash( vec2( i, 3.0 ) ), hash( vec2( i + 1.0, 3.0 ) ), f ); }
+      float blob( vec2 p, float size, float rough ) {
+        float a = atan( p.y, p.x ), s = vStain.z;
+        float edge = size * ( 1.0 + rough * ( 0.42 * sin( a * 2.0 + s ) + 0.3 * sin( a * 3.0 - s * 1.7 ) + 0.16 * sin( a * 7.0 + s * 3.1 ) + 0.1 * sin( a * 17.0 - s * 2.3 ) ) );
+        return edge - length( p );
+      }
+      float drops( vec2 p, float cells, float reach ) {
+        vec2 q = p * cells, id = floor( q );
+        vec2 c = id + 0.25 + 0.5 * vec2( hash( id ), hash( id + 17.0 ) );
+        float r = length( c / cells );
+        if ( r > reach || hash( id + 5.0 ) < 0.25 + r * 0.6 ) return -1.0;
+        vec2 out_ = normalize( c + 0.001 ), d = q - c;
+        // Outlying drops are drawn out away from the middle.
+        d = vec2( dot( d, out_ ) * 0.6, dot( d, vec2( -out_.y, out_.x ) ) );
+        return ( ( 0.08 + 0.2 * hash( id + 9.0 ) ) * ( 1.15 - r ) - length( d ) ) / cells;
+      }
+      void main() {
+        float age = uTime - vStain.x, kind = vStain.y, depth;
+        if ( kind < 0.5 ) {
+          depth = max( blob( vAt, 0.3, 0.38 ), max( drops( vAt, 6.0, 0.95 ), drops( vAt + 0.37, 11.0, 0.9 ) ) );
+        } else if ( kind < 1.5 ) {
+          depth = blob( vAt, 0.74 * ( 0.22 + 0.78 * ( 1.0 - exp( - age * 0.28 ) ) ), 0.2 );
+        } else if ( kind < 2.5 ) {
+          float streak = noise( vAt.x * 9.0 ) * 0.6 + noise( vAt.x * 23.0 + 7.0 ) * 0.4;
+          depth = ( streak - 0.25 - 0.55 * abs( vAt.y ) - 0.5 * vAt.x * vAt.x ) * 0.35;
+          depth = min( depth, 0.9 - abs( vAt.x ) );
+        } else {
+          vec2 q = vAt + vec2( 0.0, 0.42 );
+          depth = max( blob( q, 0.27, 0.4 ), drops( q, 7.0, 0.55 ) );
+          float lane = floor( vAt.x * 9.0 ), k = hash( vec2( lane, 21.0 ) );
+          float run = -0.42 + ( 0.25 + 1.05 * k ) * ( 1.0 - exp( - age * 0.4 * ( 0.4 + k ) ) );
+          float x = ( fract( vAt.x * 9.0 ) - 0.5 ) / 9.0;
+          if ( abs( vAt.x ) < 0.24 && k > 0.35 && vAt.y > -0.42 ) depth = max( depth, min( 0.014 + 0.006 * smoothstep( run - 0.1, run, vAt.y ) - abs( x ), run - vAt.y ) );
+        }
+        float aa = max( fwidth( depth ), 0.004 );
+        float cover = smoothstep( - aa, aa, depth ) * vFar;
+        if ( cover < 0.01 ) discard;
+        float thick = smoothstep( 0.0, 0.12, depth );
+        float wet = 1.0 - smoothstep( 12.0, 70.0, age );
+        vec3 color = mix( mix( vec3( 0.045, 0.012, 0.008 ), vec3( 0.02, 0.006, 0.004 ), thick ), mix( vec3( 0.105, 0.003, 0.003 ), vec3( 0.036, 0.001, 0.0015 ), thick ), wet );
+        // The rim of a wet stain bulges, which is where it catches the light.
+        vec3 normal = normalize( vUp + vec3( dFdx( depth ), 0.0, dFdy( depth ) ) * ( 1.0 - thick ) * 6.0 );
+        vec3 toEye = normalize( cameraPosition - vWorld );
+        float sky = pow( 1.0 - max( dot( normal, toEye ), 0.0 ), 4.0 );
+        float sun = pow( max( dot( normal, normalize( toEye + vec3( 0.4, 0.8, 0.3 ) ) ), 0.0 ), 90.0 );
+        color += wet * thick * ( sky * vec3( 0.07, 0.085, 0.1 ) + sun * 0.4 );
+        gl_FragColor = vec4( color * mix( 1.0, 0.2, uNight ), cover * mix( 0.86, 0.97, thick ) );
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+  });
 }
 
 /**
@@ -487,10 +569,14 @@ export class GodModeEffectsSystem {
 
   // Ring-buffered decals (zero memory leaks, polygonOffset prevents z-fighting)
   private bloodDecalInst: THREE.InstancedMesh;
+  private bloodStain: THREE.InstancedBufferAttribute;
+  private readonly bloodClock = { value: 0 };
+  private readonly _basisX = new THREE.Vector3();
+  private readonly _basisZ = new THREE.Vector3();
+  private readonly _basis = new THREE.Matrix4();
   private bloodDecalCursor = 0;
   private bloodDecalCount = 0;
   private bloodDecalDirty = false;
-  private readonly _bloodTint = new THREE.Color();
 
   private scorchDecalInst: THREE.InstancedMesh;
   private scorchDecalCursor = 0;
@@ -550,10 +636,7 @@ export class GodModeEffectsSystem {
   private readonly _dummy = new THREE.Object3D();
   private readonly _color = new THREE.Color();
   private readonly _zeroMatrix = new THREE.Matrix4().makeScale(0.0001, 0.0001, 0.0001);
-  private readonly _up = new THREE.Vector3(0, 1, 0);
   private readonly _normal = new THREE.Vector3();
-  private readonly _quat = new THREE.Quaternion();
-  private readonly _spinQuat = new THREE.Quaternion();
 
   private readonly disposables: Array<{ dispose: () => void }> = [];
   private frameCounter = 0;
@@ -725,17 +808,12 @@ export class GodModeEffectsSystem {
     // 3. Ring-Buffered Surface Blood & Scorch Decals (polygonOffset eliminates z-fighting!)
     const decalGeo = new THREE.PlaneGeometry(1, 1);
     decalGeo.rotateX(-Math.PI / 2);
-    const bloodDecalMat = new THREE.MeshBasicMaterial({
-      map: textures.bloodSplatter,
-      transparent: true,
-      opacity: 0.9,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    });
-    this.bloodDecalInst = makeInst(decalGeo, bloodDecalMat, BLOOD_DECAL_MAX);
+    this.bloodStain = new THREE.InstancedBufferAttribute(new Float32Array(BLOOD_DECAL_MAX * 4), 4).setUsage(THREE.DynamicDrawUsage);
+    const stainGeo = decalGeo.clone().setAttribute('aStain', this.bloodStain);
+    this.bloodDecalInst = makeInst(stainGeo, createBloodStainMaterial(this.bloodClock), BLOOD_DECAL_MAX);
     this.bloodDecalInst.renderOrder = 3;
+    // Stains carry per-instance data that must stay lined up with their matrices.
+    this.bloodDecalInst.userData.placesItself = true;
 
     const scorchGeo = new THREE.PlaneGeometry(1, 1);
     scorchGeo.rotateX(-Math.PI / 2);
@@ -1586,13 +1664,17 @@ export class GodModeEffectsSystem {
     }
   }
 
+  /** Sprays along `push`, the velocity carried through the impact; without one it bursts evenly. */
   public spawnBloodBurst(
     x: number,
     y: number,
     z: number,
     goreLevel: GoreLevel,
     intensity = 1.0,
-    groundY?: number
+    groundY?: number,
+    pushX = 0,
+    pushY = 0,
+    pushZ = 0
   ): void {
     if (goreLevel === 'off') {
       // Clean arcade-safe impact sparks instead of gore
@@ -1600,80 +1682,81 @@ export class GodModeEffectsSystem {
       return;
     }
     const isMax = goreLevel === 'max';
-    const mult = isMax ? 2.4 : 0.85;
-    const count = Math.min(46, Math.max(5, Math.round(11 * intensity * mult)));
+    const force = Math.min(2.2, intensity);
+    const count = Math.min(90, Math.max(8, Math.round((isMax ? 38 : 14) * force)));
+    const speed = Math.hypot(pushX, pushY, pushZ);
+    const carry = speed > 1 ? Math.min(1, 14 / speed) * 0.62 : 0;
 
     for (let i = 0; i < count; i++) {
+      // A few heavy drops travel far; most are fine and fall short.
+      const fine = Math.random();
       const a = Math.random() * Math.PI * 2;
-      const spd = (2.8 + Math.random() * (isMax ? 13.5 : 7.2)) * Math.min(2.2, intensity);
-      const sz = (0.52 + Math.random() * (isMax ? 1.35 : 0.72)) * (isMax ? 1.28 : 0.85);
+      const spread = (1.2 + Math.random() * (isMax ? 5.4 : 3.4)) * force;
+      const along = carry * (0.35 + Math.random() * 1.1);
+      const size = (0.12 + (1 - fine) ** 3 * 0.42) * (isMax ? 1.2 : 0.9);
       this.bloodCursor = this.spawnFromPool(
         this.bloodPool,
         this.bloodCursor,
-        x + (Math.random() - 0.5) * 0.5,
-        y + (Math.random() - 0.15) * 0.75,
-        z + (Math.random() - 0.5) * 0.5,
-        Math.cos(a) * spd,
-        2.8 + Math.random() * (isMax ? 10.5 : 5.5),
-        Math.sin(a) * spd,
-        sz,
-        sz * (isMax ? 1.35 : 1.0),
-        sz,
-        (isMax ? 1.55 : 0.95) + Math.random() * 0.9,
-        21,
-        0.985,
-        0.08,
+        x + (Math.random() - 0.5) * 0.3,
+        y + (Math.random() - 0.3) * 0.5,
+        z + (Math.random() - 0.5) * 0.3,
+        Math.cos(a) * spread + pushX * along,
+        1.4 + Math.random() * (isMax ? 5.6 : 3.4) + Math.max(0, pushY) * along,
+        Math.sin(a) * spread + pushZ * along,
+        size,
+        size,
+        size,
+        2.6,
+        15,
+        fine > 0.6 ? 0.955 : 0.985,
         0,
-        isMax ? i % 2 === 0 : i % 3 === 0
+        0,
+        fine < 0.72
       );
     }
 
-    if (groundY !== undefined) {
-      // Layered, irregular surface splashes make impacts read clearly at a distance
-      // without adding unbounded meshes: every mark reuses the fixed instanced decal pool.
-      const decalCount = isMax ? 7 : 3;
-      for (let d = 0; d < decalCount; d++) {
-        const spread = (isMax ? 4.6 : 2.4) * Math.min(1.8, intensity);
-        const ox = d === 0 ? 0 : (Math.random() - 0.5) * spread;
-        const oz = d === 0 ? 0 : (Math.random() - 0.5) * spread;
-        const size = (0.7 + Math.random() * (isMax ? 2.2 : 1.15)) *
-          Math.min(1.9, intensity) * (isMax ? 1.16 : 0.8);
-        this.stampBloodDecal(x + ox, groundY, z + oz, size);
-      }
+    if (groundY !== undefined && y - groundY < 4) {
+      const flat = Math.hypot(pushX, pushZ);
+      this.stampBloodDecal(x, groundY, z, (isMax ? 1.9 : 1.2) * force, 0, 1, 0, 'spatter', pushX, 0, pushZ, 1 + Math.min(1.1, flat * 0.06));
+      if (isMax) this.stampBloodDecal(x, groundY, z, 1.1 * force, 0, 1, 0, 'pool');
     }
   }
 
+  /** Marks a surface with normal `n`. The stain points along `d`: spatter flies that way, smears drag, wall blood runs down it. */
   public stampBloodDecal(
     x: number,
     y: number,
     z: number,
-    radius: number,
+    size: number,
     nx = 0,
     ny = 1,
-    nz = 0
+    nz = 0,
+    kind: keyof typeof STAIN = 'spatter',
+    dx = 0,
+    dy = 0,
+    dz = 0,
+    stretch = 1
   ): void {
     const idx = this.bloodDecalCursor % BLOOD_DECAL_MAX;
     this.bloodDecalCursor = (idx + 1) % BLOOD_DECAL_MAX;
     this.bloodDecalCount = Math.min(BLOOD_DECAL_MAX, this.bloodDecalCount + 1);
 
-    this._normal.set(nx, ny, nz).normalize();
-    this._quat.setFromUnitVectors(this._up, this._normal);
-    this._spinQuat.setFromAxisAngle(this._up, Math.random() * Math.PI * 2);
-    this._quat.multiply(this._spinQuat);
+    const normal = this._normal.set(nx, ny, nz).normalize();
+    const forward = this._basisZ.set(dx, dy, dz);
+    forward.addScaledVector(normal, -forward.dot(normal));
+    if (forward.lengthSq() < 0.01) {
+      const a = Math.random() * Math.PI * 2;
+      forward.set(Math.cos(a), 0, Math.sin(a));
+      forward.addScaledVector(normal, -forward.dot(normal));
+    }
+    forward.normalize();
+    this._basis.makeBasis(this._basisX.crossVectors(normal, forward), normal, forward);
 
-    this._dummy.position.set(
-      x + this._normal.x * 0.04,
-      y + this._normal.y * 0.04,
-      z + this._normal.z * 0.04
-    );
-    this._dummy.quaternion.copy(this._quat);
-    this._dummy.scale.set(radius * (0.72 + Math.random() * 0.56), 1, radius * (0.58 + Math.random() * 0.88));
+    this._dummy.position.set(x, y, z).addScaledVector(normal, 0.03 + (idx % 8) * 0.002);
+    this._dummy.quaternion.setFromRotationMatrix(this._basis);
+    this._dummy.scale.set(size, 1, size * stretch);
     this._dummy.updateMatrix();
-    // Per-instance burgundy variation and uneven elliptical marks keep the pooled decals
-    // from reading as repeated stamps. The effect stays stylised rather than graphic.
-    const tintPalette = [0x641e1e, 0x7f1d1d, 0x991b1b, 0xb4232b];
-    this._bloodTint.setHex(tintPalette[Math.floor(Math.random() * tintPalette.length)]);
-    this.bloodDecalInst.setColorAt(idx, this._bloodTint);
+    this.bloodStain.setXYZW(idx, this.bloodClock.value, STAIN[kind], Math.random() * 100, 0);
     this.bloodDecalInst.setMatrixAt(idx, this._dummy.matrix);
     this.bloodDecalDirty = true;
   }
@@ -2163,7 +2246,11 @@ export class GodModeEffectsSystem {
         if (p.y < gy + 0.14) {
           p.y = gy + 0.14;
           if (p.splatOnGround && goreLevel !== 'off') {
-            this.stampBloodDecal(p.x, gy, p.z, 0.75 + Math.random() * 0.95);
+            // Drops landing at a slant leave long marks; the slope tilts them.
+            const flat = Math.hypot(p.vx, p.vz);
+            const sx = gy - getGroundHeightAt(p.x + 0.5, p.z), sz = gy - getGroundHeightAt(p.x, p.z + 0.5);
+            const steep = Math.abs(sx) + Math.abs(sz) > 1.2;
+            this.stampBloodDecal(p.x, gy, p.z, 0.1 + p.sx * 1.15, steep ? 0 : sx * 2, 1, steep ? 0 : sz * 2, 'spatter', p.vx, 0, p.vz, 1 + Math.min(2.2, flat * 0.28));
             p.active = false;
             inst.setMatrixAt(i, this._zeroMatrix);
             continue;
@@ -2200,6 +2287,12 @@ export class GodModeEffectsSystem {
       this._dummy.position.set(p.x, p.y, p.z);
       this._dummy.rotation.set(p.rx, p.ry, p.rz);
       this._dummy.scale.set(p.sx * grow * fade, p.sy * grow * fade, p.sz * grow * fade);
+      if (pool === this.bloodPool) {
+        // Drops in flight stretch along their path.
+        const pace = Math.hypot(p.vx, p.vy, p.vz);
+        this._dummy.lookAt(p.x + p.vx, p.y + p.vy, p.z + p.vz);
+        this._dummy.scale.z *= 1 + Math.min(4, pace * 0.32);
+      }
       this._dummy.updateMatrix();
       inst.setMatrixAt(i, this._dummy.matrix);
     }
@@ -2210,6 +2303,7 @@ export class GodModeEffectsSystem {
   public update(ctx: GodModeEffectsContext): void {
     const dt = Math.min(ctx.dt, 0.05);
     this.frameCounter++;
+    this.bloodClock.value += dt;
     const gScale = ctx.gravityScale ?? 1.0;
     const bouncy = Boolean(ctx.bouncyPhysics);
     const isSpace = Boolean(ctx.isSpace);
@@ -2259,7 +2353,7 @@ export class GodModeEffectsSystem {
     // 3. Flush dirty decal pools
     if (this.bloodDecalDirty) {
       this.bloodDecalInst.instanceMatrix.needsUpdate = true;
-      if (this.bloodDecalInst.instanceColor) this.bloodDecalInst.instanceColor.needsUpdate = true;
+      this.bloodStain.needsUpdate = true;
       this.bloodDecalDirty = false;
     }
     if (this.scorchDecalDirty) {

@@ -1,3 +1,4 @@
+import { buildRagdollParts } from './people';
 import * as THREE from 'three';
 import type { GodModeConfig, GodModeStats } from '../types';
 import type { FlightAudioEngine } from './audio';
@@ -13,7 +14,7 @@ import {
   type GrabbableEntityKind,
   type GrabbableEntitySpec,
 } from './godModeEffects';
-import { buildCarBody, buildCarCabin } from './carBody';
+import { buildBusBody, buildCarBody, buildCarCabin, buildLorryBody } from './carBody';
 import { type ObstacleRect } from './livingCity';
 import { perturbGeometryWatertight, safeMergeGeometries } from './organicGeometry';
 import type { BuildingFootprintMeta } from './proceduralCrowdBehavior';
@@ -66,6 +67,9 @@ export interface GodModeWorldBridge {
 }
 
 interface DynamicBody {
+  /** Still bleeding: leaves trails until it comes to rest. */
+  bloodied?: boolean;
+  trail?: number;
   active: boolean;
   sleeping: boolean;
   sleepTimer: number;
@@ -217,6 +221,8 @@ export class GodModePhysicsSystem {
   private animalSharedMat: THREE.MeshStandardMaterial;
 
   // Articulated 6-part ragdoll InstancedMeshes (torso, head, 2 arms, 2 legs)
+  private busInst: THREE.InstancedMesh;
+  private lorryInst: THREE.InstancedMesh;
   private ragTorsoInst: THREE.InstancedMesh;
   private ragHeadInst: THREE.InstancedMesh;
   private ragArmLInst: THREE.InstancedMesh;
@@ -295,6 +301,9 @@ export class GodModePhysicsSystem {
       }),
       BODY_POOL_MAX
     );
+    const coachMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.3 });
+    this.busInst = makeInst(buildBusBody(1), coachMat, BODY_POOL_MAX);
+    this.lorryInst = makeInst(buildLorryBody(), coachMat, BODY_POOL_MAX);
     this.carCabinInst = makeInst(
       buildCarCabin(),
       new THREE.MeshStandardMaterial({
@@ -553,19 +562,14 @@ export class GodModePhysicsSystem {
     );
 
     // 8. Articulated 6-Part Ragdoll InstancedMeshes
-    const skinMat = new THREE.MeshStandardMaterial({ color: '#e6b89c', roughness: 0.78 });
-    const shirtMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.84 });
-    const pantsMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.88 });
-    const torsoGeo = new THREE.BoxGeometry(0.42, 0.64, 0.24);
-    const headGeo = new THREE.SphereGeometry(0.16, 8, 7);
-    const limbGeo = new THREE.CapsuleGeometry(0.075, 0.44, 3, 6);
-
-    this.ragTorsoInst = makeInst(torsoGeo, shirtMat, RAGDOLL_POOL_MAX);
-    this.ragHeadInst = makeInst(headGeo, skinMat, RAGDOLL_POOL_MAX);
-    this.ragArmLInst = makeInst(limbGeo, shirtMat, RAGDOLL_POOL_MAX);
-    this.ragArmRInst = makeInst(limbGeo, shirtMat, RAGDOLL_POOL_MAX);
-    this.ragLegLInst = makeInst(limbGeo, pantsMat, RAGDOLL_POOL_MAX);
-    this.ragLegRInst = makeInst(limbGeo, pantsMat, RAGDOLL_POOL_MAX);
+    const person = buildRagdollParts();
+    const bodyMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 });
+    this.ragTorsoInst = makeInst(person.torso, bodyMat, RAGDOLL_POOL_MAX);
+    this.ragHeadInst = makeInst(person.head, bodyMat, RAGDOLL_POOL_MAX);
+    this.ragArmLInst = makeInst(person.arm, bodyMat, RAGDOLL_POOL_MAX);
+    this.ragArmRInst = makeInst(person.arm, bodyMat, RAGDOLL_POOL_MAX);
+    this.ragLegLInst = makeInst(person.leg, bodyMat, RAGDOLL_POOL_MAX);
+    this.ragLegRInst = makeInst(person.leg, bodyMat, RAGDOLL_POOL_MAX);
 
     // 9. Targeting Highlight Ring (shows grabbable/power focus point)
     const ringGeo = new THREE.RingGeometry(0.75, 1.0, 28);
@@ -826,6 +830,7 @@ export class GodModePhysicsSystem {
       b.animalMeshIdx = -1;
     }
     b.active = false;
+    b.bloodied = false;
     b.heldByHand = -1;
     // Clear only the instanced mesh(es) matching this body's kind AND mark needsUpdate
     // so releasing the last active body of a kind never leaves a frozen ghost mesh behind.
@@ -1477,7 +1482,8 @@ export class GodModePhysicsSystem {
       b.vrx = (Math.random() - 0.5) * 12;
       b.vrz = (Math.random() - 0.5) * 12;
       if (b.organic && config.goreLevel !== 'off') {
-        this.effects.spawnBloodBurst(b.x, b.y, b.z, config.goreLevel, 1.1, gy);
+        this.effects.spawnBloodBurst(b.x, b.y, b.z, config.goreLevel, 1.1, gy, b.vx, b.vy, b.vz);
+        b.bloodied = true;
       }
     }
 
@@ -1565,6 +1571,21 @@ export class GodModePhysicsSystem {
     this.targetRingMesh.scale.set(s, 1, s);
   }
 
+  /** A bleeding body leaves a smear while it slides and a spreading pool where it stops. */
+  private trailBlood(b: DynamicBody, dt: number, goreLevel: 'arcade' | 'max', bridge: GodModeWorldBridge): void {
+    const speed = Math.hypot(b.vx, b.vz);
+    const gy = bridge.getGroundHeightAt(b.x, b.z);
+    b.trail = (b.trail ?? 0) + speed * dt;
+    if (speed > 0.9) {
+      if (b.trail < 0.75) return;
+      b.trail = 0;
+      this.effects.stampBloodDecal(b.x, gy, b.z, goreLevel === 'max' ? 0.95 : 0.6, 0, 1, 0, 'smear', b.vx, 0, b.vz, 1.7);
+    } else {
+      b.bloodied = false;
+      this.effects.stampBloodDecal(b.x, gy, b.z, goreLevel === 'max' ? 2.3 : 1.4, 0, 1, 0, 'pool');
+    }
+  }
+
   private onHighImpulseImpact(
     b: DynamicBody,
     impactSpeed: number,
@@ -1581,8 +1602,12 @@ export class GodModePhysicsSystem {
           b.z,
           config.goreLevel,
           Math.min(2.2, impactSpeed / 16),
-          gy
+          gy,
+          b.vx,
+          b.vy,
+          b.vz
         );
+        b.bloodied = true;
         this.audio.playWetSplat(Math.min(1, impactSpeed / 22));
         this.addChaos(45, b.x, b.z);
       }
@@ -1851,6 +1876,19 @@ export class GodModePhysicsSystem {
           }
         }
         b.y = minY;
+        if (b.ragdollIdx >= 0) {
+          // People who hit the ground end up lying on it, not standing.
+          const settle = 1 - Math.exp(-dt * 7);
+          const full = Math.PI * 2;
+          const pitch = ((b.rx % full) + full) % full;
+          b.rx = pitch + ((pitch < Math.PI ? Math.PI / 2 : Math.PI * 1.5) - pitch) * settle;
+          b.rz += (Math.round(b.rz / full) * full - b.rz) * settle;
+          b.halfHeight += (0.15 * (b.sy / 1.72) - b.halfHeight) * settle;
+          b.vrx *= 0.5;
+          b.vrz *= 0.5;
+          this.ragdolls[b.ragdollIdx].limbSpread *= 1 - settle * 0.3;
+        }
+        if (b.bloodied && config.goreLevel !== 'off') this.trailBlood(b, dt, config.goreLevel, bridge);
         if (Math.abs(b.vy) > 3.2) {
           b.vy = -b.vy * (b.organic ? 0.22 : 0.34);
           b.vx *= 0.76;
@@ -1963,6 +2001,14 @@ export class GodModePhysicsSystem {
             }
             if (impSpd > 11) {
               this.onHighImpulseImpact(b, impSpd, config, bridge, true);
+              if (b.organic && config.goreLevel !== 'off') {
+                // It has just been turned back, so its velocity points away from the wall it struck.
+                const sideX = minPen === dl ? -1 : minPen === dr ? 1 : 0;
+                const sideZ = sideX !== 0 ? 0 : minPen === dtz ? -1 : 1;
+                this.effects.stampBloodDecal(
+                  b.x - sideX * r, b.y - 0.5, b.z - sideZ * r, config.goreLevel === 'max' ? 3.2 : 2.1, sideX, 0, sideZ, 'wall', 0, -1, 0
+                );
+              }
             }
             break;
           }
@@ -2072,6 +2118,7 @@ export class GodModePhysicsSystem {
 
   private syncInstancedVisuals(elapsed: number): void {
     let anyCar = false;
+    this.busInst.count = this.lorryInst.count = 0;
     let anyTree = false;
     let anyPlane = false;
     let anyHeli = false;
@@ -2114,12 +2161,12 @@ export class GodModePhysicsSystem {
           inst.setMatrixAt(rIdx, this._dummy.matrix);
         };
 
-        placePart(this.ragTorsoInst, 0, 0.05, 0, 0, 0);
-        placePart(this.ragHeadInst, 0, 0.52, 0, flail * 0.25, 0);
-        placePart(this.ragArmLInst, -0.32, 0.16, 0, flail, 0.45 + flail2 * 0.4);
-        placePart(this.ragArmRInst, 0.32, 0.16, 0, -flail, -0.45 - flail2 * 0.4);
-        placePart(this.ragLegLInst, -0.14, -0.5, 0, -flail2 * 0.7, 0.12);
-        placePart(this.ragLegRInst, 0.14, -0.5, 0, flail2 * 0.7, -0.12);
+        placePart(this.ragTorsoInst, 0, 0.07, 0, 0, 0);
+        placePart(this.ragHeadInst, 0, 0.78, 0.01, flail * 0.25, 0);
+        placePart(this.ragArmLInst, -0.18, 0.545, 0, flail, -0.45 - flail2 * 0.4);
+        placePart(this.ragArmRInst, 0.18, 0.545, 0, -flail, 0.45 + flail2 * 0.4);
+        placePart(this.ragLegLInst, -0.088, 0.07, 0, -flail2 * 0.7, -0.1);
+        placePart(this.ragLegRInst, 0.088, 0.07, 0, flail2 * 0.7, 0.1);
       } else if (b.kind === 'animal' && b.animalMeshIdx >= 0) {
         // Exact 1:1 true-scale sculpted species mesh (never shrunk, never a grey cube!)
         const mesh = this.animalPoolMeshes[b.animalMeshIdx];
@@ -2145,6 +2192,19 @@ export class GodModePhysicsSystem {
         this._dummy.rotation.set(b.rx, b.ry, b.rz, 'YXZ');
         this._dummy.scale.set(b.sx, bodyH, b.sz);
         this._dummy.updateMatrix();
+        if (isBus || b.subKind === 'truck') {
+          const heavy = isBus ? this.busInst : this.lorryInst;
+          const slot = heavy.count++;
+          this._localOff.set(0, -b.sy * 0.34, 0).applyQuaternion(this._tmpQuat);
+          this._dummy.position.set(b.x + this._localOff.x, b.y + this._localOff.y, b.z + this._localOff.z);
+          this._dummy.scale.set(b.sx, b.sy * 0.86, b.sz);
+          this._dummy.updateMatrix();
+          heavy.setMatrixAt(slot, this._dummy.matrix);
+          heavy.setColorAt(slot, b.color);
+          heavy.instanceMatrix.needsUpdate = true;
+          heavy.instanceColor!.needsUpdate = true;
+          this._dummy.matrix.copy(this._zeroMatrix);
+        }
         this.carBodyInst.setMatrixAt(i, this._dummy.matrix);
 
         // Sculpted greenhouse cabin tucked flush into beltline
@@ -2153,7 +2213,7 @@ export class GodModePhysicsSystem {
         this._dummy.rotation.set(b.rx, b.ry, b.rz, 'YXZ');
         this._dummy.scale.set(b.sx * 0.88, cabH, cabLen);
         this._dummy.updateMatrix();
-        this.carCabinInst.setMatrixAt(i, this._dummy.matrix);
+        this.carCabinInst.setMatrixAt(i, isBus || b.subKind === 'truck' ? this._zeroMatrix : this._dummy.matrix);
 
         // 4 real rubber wheels (hidden after crumpled impact pops them off!)
         if (b.crumpled) {

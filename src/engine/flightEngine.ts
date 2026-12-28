@@ -1,3 +1,5 @@
+import { setMoverLight } from './moverGround';
+import { streetLifeAt, type StreetLife } from './placement';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
@@ -285,7 +287,8 @@ export class TerraFlightEngine {
   private xrRefreshRate = 0;
   private readonly sampleGroundHeightBound = (x: number, z: number) =>
     this.infiniteWorld.getGroundHeightAt(x, z);
-  private readonly wildlifeCtx: WildlifeUpdateContext = {
+  private readonly wildlifeCtx: WildlifeUpdateContext = ((engine: TerraFlightEngine) => ({
+    get nightFactor() { return engine.urbanUniforms.uUfNightFactor.value; },
     elapsed: 0,
     dt: 0,
     playerPos: new THREE.Vector3(),
@@ -296,7 +299,8 @@ export class TerraFlightEngine {
     sampleBiomeAt: sampleInfiniteBiome,
     getGroundHeightAt: this.sampleGroundHeightBound,
     getNearestHubAt: findNearestWorldDestination,
-  };
+  }))(this);
+  private streetLife: StreetLife = streetLifeAt('crisp-noon', 0);
   private planetTransition: PlanetTransitionState | null = null;
   private activeWeatherLabel = 'Partly Cloudy';
 
@@ -3627,6 +3631,8 @@ export class TerraFlightEngine {
             this.heroCity?.roadSpecs,
             this._worldPos.y
           );
+          setMoverLight(this.atmosphere.keyLightDir, this.urbanUniforms.uUfWetness.value * 1.4, this.urbanUniforms.uUfNightFactor.value);
+          this.streetLife = streetLifeAt(this.atmosphereConfig.preset, this.urbanUniforms.uUfWetness.value);
           this.trafficUpdateAccumulator += simDt;
           if (this.trafficUpdateAccumulator >= 1 / 12) {
             const trafficDt = Math.min(this.trafficUpdateAccumulator, 0.12);
@@ -3637,7 +3643,8 @@ export class TerraFlightEngine {
               this._worldPos.x,
               this._worldPos.z,
               this.loadedHubId,
-              this.loadedHubOrigin
+              this.loadedHubOrigin,
+              this.streetLife.traffic
             );
           }
           const inHeroCore = nearest.distance < 1280;
@@ -3673,7 +3680,7 @@ export class TerraFlightEngine {
             if (this.heroCityUpdateAccumulator >= 1 / 30) {
               const cityDt = Math.min(this.heroCityUpdateAccumulator, 0.05);
               this.heroCityUpdateAccumulator = 0;
-              this.heroCity.update(elapsed, cityDt, this._localHeroPos, true);
+              this.heroCity.update(elapsed, cityDt, this._localHeroPos, true, this.streetLife);
             }
 
             // NPC proximity and dialogue queries are spatial scans; 10Hz is ample

@@ -256,7 +256,7 @@ class ManagedInstances {
 const managed = new Map<THREE.InstancedMesh, ManagedInstances>();
 
 export function manageInstances(mesh: THREE.InstancedMesh, options: InstanceLodOptions = {}): void {
-  if (managed.has(mesh) || mesh.userData.instanceProxy || mesh.morphTexture) return;
+  if (managed.has(mesh) || mesh.userData.instanceProxy || mesh.userData.placesItself || mesh.morphTexture) return;
   managed.set(mesh, new ManagedInstances(mesh, options));
 }
 
