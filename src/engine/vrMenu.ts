@@ -1406,44 +1406,6 @@ export class VrInteractiveMenu {
             speedMultiplier: Math.min(25, snap.vrConfig.speedMultiplier),
           })
       );
-
-      // CPU & GPU Optimisation A/B Toggles (Quest 3 Live Profiling)
-      ctx.fillStyle = '#38bdf8';
-      ctx.font = '700 15px sans-serif';
-      ctx.fillText('Quest 3 CPU & GPU Optimisation A/B Toggles (Defaults = ON):', 24, contentY + 332);
-      const optToggles: Array<{
-        key:
-          | 'simLodEnabled'
-          | 'agentCapsEnabled'
-          | 'spatialHashEnabled'
-          | 'timeSliceEnabled'
-          | 'cloudLowCost'
-          | 'buildingLodEnabled';
-        label: string;
-      }> = [
-        { key: 'simLodEnabled', label: 'Sim LOD' },
-        { key: 'agentCapsEnabled', label: 'Agent Caps' },
-        { key: 'spatialHashEnabled', label: 'Spatial Hash' },
-        { key: 'timeSliceEnabled', label: 'Time-Slice' },
-        { key: 'cloudLowCost', label: 'Fast Clouds' },
-        { key: 'buildingLodEnabled', label: 'Crowd/Bld LOD' },
-      ];
-      optToggles.forEach((t, idx) => {
-        const col = idx % 3;
-        const row = Math.floor(idx / 3);
-        const active = Boolean(snap.vrConfig[t.key]);
-        this.drawButton(
-          `opt_ab_${t.key}`,
-          24 + col * 330,
-          contentY + 340 + row * 44,
-          316,
-          38,
-          `${t.label}: ${active ? 'ON' : 'OFF'}`,
-          active,
-          '#10b981',
-          () => cb.onChangeVrConfig({ ...snap.vrConfig, [t.key]: !active })
-        );
-      });
     } else if (this.activeTab === 'spawner') {
       ctx.fillStyle = '#fb923c';
       ctx.font = '700 20px sans-serif';

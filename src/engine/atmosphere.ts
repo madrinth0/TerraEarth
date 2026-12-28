@@ -444,8 +444,8 @@ export function createAtmosphereSystem(
       _sunCol.lerp(_tmpCol.set('#7f9cd0'), nightFactor);
     }
 
-    _hemiSky.set('#fff5e4').lerp(_zenith, 0.12).lerp(_tmpCol.set('#34486e'), nightFactor);
-    _hemiGnd.set('#8a7f70').lerp(_ground, 0.25).lerp(_tmpCol.set('#3a3026'), nightFactor);
+    _hemiSky.set('#fff5e4').lerp(_zenith, 0.12).lerp(_tmpCol.set('#5870a0'), nightFactor);
+    _hemiGnd.set('#8a7f70').lerp(_ground, 0.25).lerp(_tmpCol.set('#57493c'), nightFactor);
 
     skyUniforms.uSunDir.value.copy(_sunVec);
     skyUniforms.uSunDiskMask.value = planetOverride?.hideSunDisk ? 0 : 1;
@@ -499,7 +499,7 @@ export function createAtmosphereSystem(
     sunLight.position.copy(keyLightDir).multiplyScalar(750);
     sunLight.color.copy(_sunCol);
     baseSunIntensity =
-      THREE.MathUtils.lerp(3.0, 0.62, planetOverride ? 0.1 : nightFactor) * sunWeatherDim;
+      THREE.MathUtils.lerp(3.0, 0.85, planetOverride ? 0.1 : nightFactor) * sunWeatherDim;
     sunLight.intensity = baseSunIntensity;
 
     hemiLight.color.copy(_hemiSky);

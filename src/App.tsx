@@ -66,13 +66,6 @@ const INITIAL_VR_CONFIG: VrPerformanceConfig = {
   foveationLevel: 0.6,
   xrFramebufferScale: 1.0,
   dynamicResolution: true,
-  lodEnabled: true,
-  simLodEnabled: true,
-  agentCapsEnabled: true,
-  spatialHashEnabled: true,
-  timeSliceEnabled: true,
-  cloudLowCost: true,
-  buildingLodEnabled: true,
   qualityPreset: 'auto',
 };
 

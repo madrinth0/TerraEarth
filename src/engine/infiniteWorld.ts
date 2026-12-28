@@ -688,11 +688,11 @@ export function createInfiniteWorld(
       { puddleBias: 0.1, allowSnow: false }
     ),
     riverWater: new THREE.MeshStandardMaterial({
-      color: '#397f9a',
-      roughness: 0.2,
+      color: '#24505a',
+      roughness: 0.32,
       metalness: 0.04,
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.86,
       depthWrite: false,
       side: THREE.DoubleSide,
     }),
@@ -772,7 +772,7 @@ export function createInfiniteWorld(
       metalness: 0.68,
     }),
     hay: new THREE.MeshStandardMaterial({ map: textures.hay, roughness: 0.94 }),
-    trunk: new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.42, 0.42), color: '#7a5944', roughness: 0.96 }),
+    trunk: new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.42, 0.42), color: '#b08d72', roughness: 0.96 }),
     foliage: applyFoliageShader(new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#4c8e45', roughness: 0.94 }), uniforms),
     jungleFoliage: applyFoliageShader(new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#2b7d40', roughness: 0.94 }), uniforms),
     acaciaFoliage: applyFoliageShader(new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#829c46', roughness: 0.95 }), uniforms),
@@ -3732,7 +3732,7 @@ export function createInfiniteWorld(
       wTailInst.setMatrixAt(i, dummy.matrix);
 
       const wb = c.length * 0.31;
-      const th = c.width * 0.47;
+      const th = c.width * 0.42;
       let wi = i * 4;
       for (const lz of [-wb, wb]) {
         for (const lx of [-th, th]) {

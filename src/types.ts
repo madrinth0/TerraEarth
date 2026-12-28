@@ -273,13 +273,6 @@ export interface VrPerformanceConfig {
   foveationLevel: number;
   xrFramebufferScale: number;
   dynamicResolution: boolean;
-  lodEnabled: boolean;
-  simLodEnabled: boolean;
-  agentCapsEnabled: boolean;
-  spatialHashEnabled: boolean;
-  timeSliceEnabled: boolean;
-  cloudLowCost: boolean;
-  buildingLodEnabled: boolean;
   qualityPreset: 'auto' | 'low' | 'medium' | 'high';
 }
 

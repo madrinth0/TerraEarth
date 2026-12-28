@@ -228,9 +228,10 @@ export function createConiferCrown(baseY: number, height: number, radius: number
     const rand = mulberry(seed);
     const writer = new CardWriter();
     for (let t = 0; t < tiers; t++) {
-      const f = t / (tiers - 1);
+      // Tiers close up towards the top so the tapering boughs still overlap.
+      const f = 1 - Math.pow(1 - t / (tiers - 1), 1.35);
       const y = baseY + height * f;
-      const reach = radius * Math.pow(1 - f, 0.85) + 0.35;
+      const reach = radius * Math.pow(1 - f, 0.8) + 0.6;
       const count = Math.max(3, Math.round(boughs * (1 - f * 0.55)));
       for (let b = 0; b < count; b++) {
         const angle = (b / count) * Math.PI * 2 + t * 1.1 + rand() * 0.5;
@@ -245,6 +246,9 @@ export function createConiferCrown(baseY: number, height: number, radius: number
         const normal = new THREE.Vector3(Math.cos(angle), 0.75, Math.sin(angle)).normalize();
         writer.card(center, out.multiplyScalar(half), across.multiplyScalar(half * 0.62 * widen), normal, 'conifer', 0.5 + 0.4 * f + rand() * 0.12);
       }
+    }
+    for (const side of [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1)]) {
+      writer.card(new THREE.Vector3(0, baseY + height * 0.98, 0), new THREE.Vector3(0, height * 0.12, 0), side.multiplyScalar(radius * 0.16), new THREE.Vector3(0, 1, 0), 'conifer', 0.95);
     }
     return writer.build();
   };
@@ -335,7 +339,9 @@ export function applyFoliageShader(material: THREE.MeshStandardMaterial, uniform
           cover = ( cover - 0.45 ) / max( fwidth( cover ), 1e-4 ) + 0.5;
           if ( cover < ${multisampled ? '0.08' : '0.5'} ) discard;
           diffuseColor.a = clamp( cover, 0.0, 1.0 );
-          diffuseColor.rgb = diffuse * leaf.rgb * 2.3 * mix( 0.45, 1.0, vLeaf );
+          // Blossom and autumn tints would turn muddy if multiplied by a green leaf.
+          vec3 leafTone = mix( leaf.rgb, vec3( dot( leaf.rgb, vec3( 0.3, 0.6, 0.1 ) ) * 1.35 ), smoothstep( 0.0, 0.12, diffuse.r - diffuse.g ) );
+          diffuseColor.rgb = diffuse * leafTone * 2.3 * mix( 0.45, 1.0, vLeaf );
           diffuseColor.rgb = mix( vec3( dot( diffuseColor.rgb, vec3( 0.33, 0.55, 0.12 ) ) ), diffuseColor.rgb, 0.60 );
         } else {
           #include <map_fragment>
