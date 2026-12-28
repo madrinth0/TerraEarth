@@ -1,15 +1,11 @@
 import { buildRagdollParts } from './people';
 import * as THREE from 'three';
+import { aircraftMaterial, buildHelicopter, buildLightPlane, buildRotor } from './aircraft';
+import { buildHarbourBoat } from './boats';
 import type { GodModeConfig, GodModeStats } from '../types';
 import type { FlightAudioEngine } from './audio';
 import type { BuildingCarveResult } from './buildingDestruction';
 import {
-  buildHeliRotorGeo,
-  buildSculptedAirplaneGeo,
-  buildSculptedBlimpGeo,
-  buildSculptedBoatCabinGeo,
-  buildSculptedBoatHullGeo,
-  buildSculptedHelicopterGeo,
   GodModeEffectsSystem,
   type GrabbableEntityKind,
   type GrabbableEntitySpec,
@@ -31,6 +27,7 @@ const HASH_CELL_SIZE = 10.0;
 
 export interface GodModeWorldBridge {
   getGroundHeightAt: (x: number, z: number) => number;
+  isUrban: () => boolean;
   getWaterState: () => { hasWater: boolean; waterLevel: number };
   getBuildingBounds: () => {
     originX: number;
@@ -201,9 +198,7 @@ export class GodModePhysicsSystem {
   private planeInst: THREE.InstancedMesh;
   private heliInst: THREE.InstancedMesh;
   private heliRotorInst: THREE.InstancedMesh;
-  private blimpInst: THREE.InstancedMesh;
   private boatHullInst: THREE.InstancedMesh;
-  private boatCabinInst: THREE.InstancedMesh;
   private boulderInst: THREE.InstancedMesh;
   private planetInst: THREE.InstancedMesh;
   private chunkBodyVariants: THREE.InstancedMesh[] = [];
@@ -385,36 +380,11 @@ export class GodModePhysicsSystem {
     );
 
     // 3. Sculpted Aircraft & Marine Vessel Dynamic InstancedMeshes (1:1 world scale!)
-    this.planeInst = makeInst(
-      buildSculptedAirplaneGeo(),
-      new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.36, metalness: 0.42 }),
-      BODY_POOL_MAX
-    );
-    this.heliInst = makeInst(
-      buildSculptedHelicopterGeo(),
-      new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.34, metalness: 0.48 }),
-      BODY_POOL_MAX
-    );
-    this.heliRotorInst = makeInst(
-      buildHeliRotorGeo(),
-      new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.4, metalness: 0.65 }),
-      BODY_POOL_MAX
-    );
-    this.blimpInst = makeInst(
-      buildSculptedBlimpGeo(),
-      new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.52, metalness: 0.16 }),
-      BODY_POOL_MAX
-    );
-    this.boatHullInst = makeInst(
-      buildSculptedBoatHullGeo(),
-      new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.56, metalness: 0.24 }),
-      BODY_POOL_MAX
-    );
-    this.boatCabinInst = makeInst(
-      buildSculptedBoatCabinGeo(),
-      new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.45, metalness: 0.22 }),
-      BODY_POOL_MAX
-    );
+    const craftMat = aircraftMaterial();
+    this.planeInst = makeInst(buildLightPlane(), craftMat, BODY_POOL_MAX);
+    this.heliInst = makeInst(buildHelicopter('#ffffff', '#d9dcde'), craftMat, BODY_POOL_MAX);
+    this.heliRotorInst = makeInst(buildRotor(5.1, 4).blades, craftMat, BODY_POOL_MAX);
+    this.boatHullInst = makeInst(buildHarbourBoat(), craftMat, BODY_POOL_MAX);
 
     // 4. Sculpted Organic Boulders + Fractured Architectural Building Chunks w/ Protruding Rebar
     const boulderGeo = perturbGeometryWatertight(new THREE.DodecahedronGeometry(0.54, 1), {
@@ -850,16 +820,12 @@ export class GodModePhysicsSystem {
       this.planeInst.setMatrixAt(idx, this._zeroMatrix);
       this.heliInst.setMatrixAt(idx, this._zeroMatrix);
       this.heliRotorInst.setMatrixAt(idx, this._zeroMatrix);
-      this.blimpInst.setMatrixAt(idx, this._zeroMatrix);
       this.planeInst.instanceMatrix.needsUpdate = true;
       this.heliInst.instanceMatrix.needsUpdate = true;
       this.heliRotorInst.instanceMatrix.needsUpdate = true;
-      this.blimpInst.instanceMatrix.needsUpdate = true;
     } else if (b.kind === 'boat') {
       this.boatHullInst.setMatrixAt(idx, this._zeroMatrix);
-      this.boatCabinInst.setMatrixAt(idx, this._zeroMatrix);
       this.boatHullInst.instanceMatrix.needsUpdate = true;
-      this.boatCabinInst.instanceMatrix.needsUpdate = true;
     } else if (b.kind === 'boulder') {
       this.boulderInst.setMatrixAt(idx, this._zeroMatrix);
       this.boulderInst.instanceMatrix.needsUpdate = true;
@@ -954,20 +920,15 @@ export class GodModePhysicsSystem {
       this.treeCanopyInst.setColorAt(idx, b.color);
       if (this.treeCanopyInst.instanceColor) this.treeCanopyInst.instanceColor.needsUpdate = true;
     } else if (spec.kind === 'aircraft') {
-      const isBlimp = b.subKind === 'blimp';
-      const isPlane = b.subKind === 'plane';
-      b.radius = isBlimp ? 7.0 : isPlane ? 4.8 : 3.6;
-      b.halfHeight = isBlimp ? 3.8 : 1.6;
+      b.radius = b.subKind === 'plane' ? 4.8 : 3.6;
+      b.halfHeight = b.subKind === 'plane' ? 1.36 : 1.48;
       this.planeInst.setColorAt(idx, b.color);
       this.heliInst.setColorAt(idx, b.color);
-      this.blimpInst.setColorAt(idx, b.color);
       if (this.planeInst.instanceColor) this.planeInst.instanceColor.needsUpdate = true;
       if (this.heliInst.instanceColor) this.heliInst.instanceColor.needsUpdate = true;
-      if (this.blimpInst.instanceColor) this.blimpInst.instanceColor.needsUpdate = true;
     } else if (spec.kind === 'boat') {
-      const isCargo = b.subKind === 'cargo';
-      b.radius = isCargo ? 8.5 : 4.2;
-      b.halfHeight = isCargo ? 2.4 : 1.2;
+      b.radius = 4.2;
+      b.halfHeight = 0.9;
       this.boatHullInst.setColorAt(idx, b.color);
       if (this.boatHullInst.instanceColor) this.boatHullInst.instanceColor.needsUpdate = true;
     } else if (spec.kind === 'boulder') {
@@ -2122,7 +2083,6 @@ export class GodModePhysicsSystem {
     let anyTree = false;
     let anyPlane = false;
     let anyHeli = false;
-    let anyBlimp = false;
     let anyBoat = false;
     let anyBoulder = false;
     let anyPlanet = false;
@@ -2256,15 +2216,12 @@ export class GodModePhysicsSystem {
         if (b.subKind === 'plane') {
           anyPlane = true;
           this.planeInst.setMatrixAt(i, this._dummy.matrix);
-        } else if (b.subKind === 'blimp') {
-          anyBlimp = true;
-          this.blimpInst.setMatrixAt(i, this._dummy.matrix);
         } else {
           anyHeli = true;
           this.heliInst.setMatrixAt(i, this._dummy.matrix);
           this._tmpEuler.set(b.rx, b.ry, b.rz, 'YXZ');
           this._tmpQuat.setFromEuler(this._tmpEuler);
-          this._localOff.set(0, 1.82 * b.sy, 0).applyQuaternion(this._tmpQuat);
+          this._localOff.set(0, 2.02 * b.sy, -0.1 * b.sz).applyQuaternion(this._tmpQuat);
           this._dummy.position.set(
             b.x + this._localOff.x,
             b.y + this._localOff.y,
@@ -2282,7 +2239,6 @@ export class GodModePhysicsSystem {
         this._dummy.scale.set(b.sx, b.sy, b.sz);
         this._dummy.updateMatrix();
         this.boatHullInst.setMatrixAt(i, this._dummy.matrix);
-        this.boatCabinInst.setMatrixAt(i, this._dummy.matrix);
       } else if (b.kind === 'boulder') {
         anyBoulder = true;
         this._dummy.position.set(b.x, b.y, b.z);
@@ -2329,10 +2285,8 @@ export class GodModePhysicsSystem {
       this.heliInst.instanceMatrix.needsUpdate = true;
       this.heliRotorInst.instanceMatrix.needsUpdate = true;
     }
-    if (anyBlimp) this.blimpInst.instanceMatrix.needsUpdate = true;
     if (anyBoat) {
       this.boatHullInst.instanceMatrix.needsUpdate = true;
-      this.boatCabinInst.instanceMatrix.needsUpdate = true;
     }
     if (anyBoulder) this.boulderInst.instanceMatrix.needsUpdate = true;
     if (anyPlanet) this.planetInst.instanceMatrix.needsUpdate = true;
@@ -2422,6 +2376,7 @@ export class GodModePhysicsSystem {
       chaosLevel: isGodMode ? this.chaosLevel : 0,
       chaosCenterX: this.chaosCenterX,
       chaosCenterZ: this.chaosCenterZ,
+      urban: bridge.isUrban(),
       getGroundHeightAt: bridge.getGroundHeightAt,
     });
   }
@@ -2466,9 +2421,7 @@ export class GodModePhysicsSystem {
     this.planeInst.instanceMatrix.needsUpdate = true;
     this.heliInst.instanceMatrix.needsUpdate = true;
     this.heliRotorInst.instanceMatrix.needsUpdate = true;
-    this.blimpInst.instanceMatrix.needsUpdate = true;
     this.boatHullInst.instanceMatrix.needsUpdate = true;
-    this.boatCabinInst.instanceMatrix.needsUpdate = true;
     this.boulderInst.instanceMatrix.needsUpdate = true;
     this.planetInst.instanceMatrix.needsUpdate = true;
     for (const variant of this.chunkBodyVariants) variant.instanceMatrix.needsUpdate = true;

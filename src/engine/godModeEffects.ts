@@ -1,5 +1,7 @@
 import { moverUniforms } from './moverGround';
 import * as THREE from 'three';
+import { aircraftMaterial, buildHelicopter, buildRotor, rotorBlurMaterial } from './aircraft';
+import { buildCargoShip, buildHarbourBoat, wakeMaterial } from './boats';
 import { REFLECTION_LAYER } from './planarReflection';
 import type { GoreLevel } from '../types';
 import { buildCarBody, buildCarCabin } from './carBody';
@@ -20,239 +22,6 @@ export type GrabbableEntityKind =
   | 'building-chunk'
   | 'asteroid'
   | 'planet';
-
-/**
- * Sculpted light airplane (tapered fuselage, nose cone, swept wings, tailfin, stabilizers, twin nacelles).
- * Built at true 1:1 world scale (~9.2m long, ~11.4m wingspan, facing +Z).
- */
-export function buildSculptedAirplaneGeo(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const fuselage = new THREE.CylinderGeometry(0.55, 0.72, 6.2, 10);
-  fuselage.rotateX(Math.PI / 2);
-  fuselage.translate(0, 0, 0.4);
-  parts.push(fuselage);
-
-  const tailCone = new THREE.CylinderGeometry(0.18, 0.55, 3.2, 8);
-  tailCone.rotateX(Math.PI / 2);
-  tailCone.translate(0, 0.14, -4.1);
-  parts.push(tailCone);
-
-  const nose = new THREE.ConeGeometry(0.68, 1.8, 10);
-  nose.rotateX(Math.PI / 2);
-  nose.translate(0, -0.04, 4.35);
-  parts.push(nose);
-
-  const canopy = new THREE.SphereGeometry(0.62, 10, 8);
-  canopy.scale(0.92, 0.65, 1.9);
-  canopy.translate(0, 0.46, 1.45);
-  parts.push(canopy);
-
-  // Swept left & right wings with slight dihedral
-  const wingL = new THREE.BoxGeometry(5.2, 0.18, 1.45);
-  wingL.rotateY(0.18);
-  wingL.rotateZ(-0.05);
-  wingL.translate(-2.9, -0.05, 0.35);
-  parts.push(wingL);
-
-  const wingR = new THREE.BoxGeometry(5.2, 0.18, 1.45);
-  wingR.rotateY(-0.18);
-  wingR.rotateZ(0.05);
-  wingR.translate(2.9, -0.05, 0.35);
-  parts.push(wingR);
-
-  // Underwing twin engine pods
-  for (const sx of [-1.85, 1.85]) {
-    const pod = new THREE.CylinderGeometry(0.28, 0.32, 1.45, 8);
-    pod.rotateX(Math.PI / 2);
-    pod.translate(sx, -0.34, 0.8);
-    parts.push(pod);
-  }
-
-  // Tailfin + horizontal stabilizers
-  const fin = new THREE.BoxGeometry(0.16, 1.85, 1.35);
-  fin.rotateX(-0.24);
-  fin.translate(0, 1.02, -4.85);
-  parts.push(fin);
-
-  const hStab = new THREE.BoxGeometry(3.3, 0.13, 0.78);
-  hStab.translate(0, 0.25, -4.95);
-  parts.push(hStab);
-
-  const merged = safeMergeGeometries(parts);
-  for (const p of parts) p.dispose();
-  return merged;
-}
-
-/**
- * Sculpted city/news helicopter body (rounded cockpit pod, cabin, tail boom, tail fin, landing skids).
- * Built at true 1:1 world scale (~7.4m long, facing +Z).
- */
-export function buildSculptedHelicopterGeo(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const cabin = new THREE.SphereGeometry(1.15, 12, 9);
-  cabin.scale(0.86, 0.82, 1.75);
-  cabin.translate(0, 0.22, 0.65);
-  parts.push(cabin);
-
-  const engineCowling = new THREE.CylinderGeometry(0.56, 0.68, 2.0, 8);
-  engineCowling.rotateX(Math.PI / 2);
-  engineCowling.translate(0, 0.96, 0.1);
-  parts.push(engineCowling);
-
-  const mast = new THREE.CylinderGeometry(0.12, 0.16, 0.75, 7);
-  mast.translate(0, 1.48, 0.25);
-  parts.push(mast);
-
-  const boom = new THREE.CylinderGeometry(0.16, 0.38, 4.1, 8);
-  boom.rotateX(Math.PI / 2);
-  boom.translate(0, 0.45, -2.55);
-  parts.push(boom);
-
-  const tailFin = new THREE.BoxGeometry(0.14, 1.45, 0.78);
-  tailFin.rotateX(-0.22);
-  tailFin.translate(0, 0.9, -4.5);
-  parts.push(tailFin);
-
-  const tailStab = new THREE.BoxGeometry(1.4, 0.1, 0.42);
-  tailStab.translate(0, 0.48, -3.7);
-  parts.push(tailStab);
-
-  // Dual landing skids + struts
-  for (const sx of [-0.92, 0.92]) {
-    const skid = new THREE.CylinderGeometry(0.06, 0.06, 3.4, 6);
-    skid.rotateX(Math.PI / 2);
-    skid.translate(sx, -0.95, 0.65);
-    parts.push(skid);
-
-    for (const sz of [-0.25, 1.45]) {
-      const strut = new THREE.CylinderGeometry(0.05, 0.05, 0.75, 6);
-      strut.rotateZ(sx < 0 ? -0.32 : 0.32);
-      strut.translate(sx * 0.82, -0.62, sz);
-      parts.push(strut);
-    }
-  }
-
-  const merged = safeMergeGeometries(parts);
-  for (const p of parts) p.dispose();
-  return merged;
-}
-
-/**
- * Crossed 4-blade helicopter main rotor centered at origin.
- */
-export function buildHeliRotorGeo(): THREE.BufferGeometry {
-  const b1 = new THREE.BoxGeometry(7.8, 0.07, 0.28);
-  const b2 = new THREE.BoxGeometry(0.28, 0.07, 7.8);
-  const hub = new THREE.CylinderGeometry(0.24, 0.24, 0.18, 8);
-  const merged = safeMergeGeometries([b1, b2, hub]);
-  b1.dispose();
-  b2.dispose();
-  hub.dispose();
-  return merged;
-}
-
-/**
- * Sculpted airship / sky blimp (smooth ellipsoid envelope, 4 cruciform tail fins, underslung gondola).
- * Built at true 1:1 world scale (~22m long, ~7.6m wide, facing +Z).
- */
-export function buildSculptedBlimpGeo(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const hull = new THREE.SphereGeometry(3.7, 16, 12);
-  hull.scale(1.0, 0.9, 2.9);
-  parts.push(hull);
-
-  // 4 cruciform tail stabilizers
-  const vFinTop = new THREE.BoxGeometry(0.26, 3.2, 4.2);
-  vFinTop.rotateX(-0.22);
-  vFinTop.translate(0, 2.7, -8.2);
-  parts.push(vFinTop);
-
-  const vFinBot = new THREE.BoxGeometry(0.26, 2.6, 3.8);
-  vFinBot.rotateX(0.22);
-  vFinBot.translate(0, -2.5, -8.2);
-  parts.push(vFinBot);
-
-  const hFin = new THREE.BoxGeometry(7.8, 0.26, 3.8);
-  hFin.translate(0, 0, -8.3);
-  parts.push(hFin);
-
-  // Underslung observation gondola
-  const gondola = new THREE.BoxGeometry(1.7, 1.35, 5.2);
-  gondola.translate(0, -3.75, 0.8);
-  parts.push(gondola);
-
-  const merged = safeMergeGeometries(parts);
-  for (const p of parts) p.dispose();
-  return merged;
-}
-
-/**
- * Sculpted V-bow marine vessel hull normalized to ~10m long x 3.2m wide (facing +Z).
- */
-export function buildSculptedBoatHullGeo(): THREE.BufferGeometry {
-  const shape = new THREE.Shape();
-  // Plan view in XZ: pointed bow at +Y -> rotated to +Z
-  shape.moveTo(0, 5.4); // sharp bow
-  shape.quadraticCurveTo(1.55, 3.2, 1.65, 0.4);
-  shape.lineTo(1.5, -4.6);
-  shape.lineTo(-1.5, -4.6);
-  shape.lineTo(-1.65, 0.4);
-  shape.quadraticCurveTo(-1.55, 3.2, 0, 5.4);
-  shape.closePath();
-
-  const hull = new THREE.ExtrudeGeometry(shape, {
-    depth: 1.45,
-    bevelEnabled: true,
-    bevelThickness: 0.22,
-    bevelSize: 0.16,
-    bevelSegments: 2,
-    curveSegments: 8,
-  });
-  // Extrude is in XY with depth along +Z -> rotateX(+PI/2) puts plan shape into XZ with bow at +Z
-  hull.rotateX(Math.PI / 2);
-  hull.translate(0, 0.72, 0);
-
-  // Raised bow bulwark & stern gunwale rail
-  const bowCap = new THREE.ConeGeometry(1.05, 2.2, 6);
-  bowCap.rotateX(Math.PI / 2);
-  bowCap.scale(1.1, 0.45, 1.0);
-  bowCap.translate(0, 0.85, 3.9);
-
-  const merged = safeMergeGeometries([hull, bowCap]);
-  hull.dispose();
-  bowCap.dispose();
-  return merged;
-}
-
-/**
- * Sculpted vessel wheelhouse bridge, smokestack & radar mast (paired with buildSculptedBoatHullGeo).
- */
-export function buildSculptedBoatCabinGeo(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const lowerDeck = new THREE.BoxGeometry(2.35, 1.15, 3.8);
-  lowerDeck.translate(0, 1.32, -0.6);
-  parts.push(lowerDeck);
-
-  const bridge = new THREE.BoxGeometry(1.95, 0.88, 2.1);
-  bridge.translate(0, 2.24, -0.2);
-  parts.push(bridge);
-
-  const funnel = new THREE.CylinderGeometry(0.28, 0.36, 1.45, 8);
-  funnel.translate(0, 2.45, -1.75);
-  parts.push(funnel);
-
-  const mast = new THREE.CylinderGeometry(0.05, 0.08, 1.9, 6);
-  mast.translate(0, 3.45, 0.15);
-  parts.push(mast);
-
-  const crossbar = new THREE.BoxGeometry(1.15, 0.08, 0.08);
-  crossbar.translate(0, 3.9, 0.15);
-  parts.push(crossbar);
-
-  const merged = safeMergeGeometries(parts);
-  for (const p of parts) p.dispose();
-  return merged;
-}
 
 export function buildSeatedPassengerGeo(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
@@ -306,6 +75,8 @@ export interface GodModeEffectsContext {
   bouncyPhysics?: boolean;
   isSpace?: boolean;
   isAlienPlanet?: boolean;
+  /** Streets and buildings around the player. */
+  urban: boolean;
   getGroundHeightAt: (x: number, z: number) => number;
 }
 
@@ -349,32 +120,30 @@ interface ShockwaveRing {
 }
 
 interface SkyCraftAgent {
-  kind: 'heli' | 'plane' | 'blimp' | 'news-heli';
+  kind: 'heli' | 'news-heli';
   angle: number;
-  radius: number;
-  speed: number;
-  altitude: number;
-  centerX: number;
-  centerZ: number;
   x: number;
   y: number;
   z: number;
   yaw: number;
+  speed: number;
+  aimX: number;
+  aimZ: number;
+  /** Out in the world; otherwise waiting to be needed. */
+  placed: boolean;
   hijacked: boolean;
   color: string;
 }
 
 interface SeaVesselAgent {
   kind: 'boat' | 'cargo';
-  angle: number;
-  radius: number;
-  speed: number;
-  centerX: number;
-  centerZ: number;
   x: number;
   y: number;
   z: number;
   yaw: number;
+  speed: number;
+  turn: number;
+  placed: boolean;
   hijacked: boolean;
   color: string;
 }
@@ -406,8 +175,9 @@ const BLOOD_DECAL_MAX = 384;
 const SCORCH_DECAL_MAX = 160;
 const SHOCKWAVE_MAX = 20;
 
-const SKY_CRAFT_COUNT = 14;
-const SEA_VESSEL_COUNT = 10;
+const SKY_CRAFT_COUNT = 4;
+const SEA_VESSEL_COUNT = 8;
+const CARGO_COUNT = 2;
 const RESPONDER_COUNT = 12;
 
 function createDebrisPool(count: number): DebrisParticle[] {
@@ -607,21 +377,19 @@ export class GodModeEffectsSystem {
   private readonly _beamStart = new THREE.Vector3();
   private readonly _beamEnd = new THREE.Vector3();
   private readonly _beamDir = new THREE.Vector3();
+  private readonly _part = new THREE.Matrix4();
   private readonly _beamUp = new THREE.Vector3(0, 1, 0);
   private readonly _beamQuat = new THREE.Quaternion();
 
   // World Life Expansion: Sky Craft, Sea Vessels & Emergency Responders (all sculpted & grabbable!)
   private skyCraft: SkyCraftAgent[] = [];
-  private skyPlaneInst: THREE.InstancedMesh;
   private skyHeliInst: THREE.InstancedMesh;
   private skyHeliRotorInst: THREE.InstancedMesh;
-  private skyBlimpInst: THREE.InstancedMesh;
-  private skyCrewInst: THREE.InstancedMesh;
 
   private seaVessels: SeaVesselAgent[] = [];
-  private seaHullInst: THREE.InstancedMesh;
-  private seaCabinInst: THREE.InstancedMesh;
-  private seaCrewInst: THREE.InstancedMesh;
+  private seaBoatInst: THREE.InstancedMesh;
+  private seaCargoInst: THREE.InstancedMesh;
+  private seaWakeInst: THREE.InstancedMesh;
 
   private responders: GroundResponderAgent[] = [];
   private respChassisInst: THREE.InstancedMesh;
@@ -934,121 +702,25 @@ export class GodModeEffectsSystem {
     this.group.add(this.gravityWellGroup);
 
     // 7. World Life Expansion: Sculpted Sky Traffic (Planes, Helicopters, Blimps)
-    const planeMat = new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      roughness: 0.36,
-      metalness: 0.42,
-    });
-    const heliMat = new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      roughness: 0.34,
-      metalness: 0.48,
-    });
-    const rotorMat = new THREE.MeshStandardMaterial({
-      color: '#334155',
-      roughness: 0.4,
-      metalness: 0.65,
-    });
-    const blimpMat = new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      roughness: 0.52,
-      metalness: 0.16,
+    const craftMat = aircraftMaterial();
+    this.skyHeliInst = makeInst(buildHelicopter('#ffffff', '#d9dcde'), craftMat, SKY_CRAFT_COUNT);
+    this.skyHeliRotorInst = makeInst(buildRotor(5.1, 4).disc, rotorBlurMaterial(), SKY_CRAFT_COUNT * 2);
+    ['#1f5c86', '#4c6e54', '#c02f2b', '#d98a1f'].forEach((color, i) => {
+      this.skyCraft.push({ kind: i < 2 ? 'heli' : 'news-heli', angle: i * 1.9, x: 0, y: -999, z: 0, yaw: 0, speed: 0, aimX: 0, aimZ: 0, placed: false, hijacked: false, color });
+      this.skyHeliInst.setColorAt(i, this._color.set(color));
     });
 
-    this.skyPlaneInst = makeInst(buildSculptedAirplaneGeo(), planeMat, SKY_CRAFT_COUNT);
-    this.skyHeliInst = makeInst(buildSculptedHelicopterGeo(), heliMat, SKY_CRAFT_COUNT);
-    this.skyHeliRotorInst = makeInst(buildHeliRotorGeo(), rotorMat, SKY_CRAFT_COUNT);
-    this.skyBlimpInst = makeInst(buildSculptedBlimpGeo(), blimpMat, SKY_CRAFT_COUNT);
-
-    const crewGeo = buildSeatedPassengerGeo();
-    const crewMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.72, metalness: 0.08 });
-    this.skyCrewInst = makeInst(crewGeo, crewMat, SKY_CRAFT_COUNT * 2);
-    const crewPalette = ['#1e3a8a', '#f97316', '#f8fafc', '#dc2626', '#0f766e', '#eab308', '#334155'];
-    for (let i = 0; i < SKY_CRAFT_COUNT * 2; i++) {
-      this._color.set(crewPalette[i % crewPalette.length]);
-      this.skyCrewInst.setColorAt(i, this._color);
-    }
-    if (this.skyCrewInst.instanceColor) this.skyCrewInst.instanceColor.needsUpdate = true;
-
-    const skyPalette = ['#f8fafc', '#0284c7', '#f59e0b', '#10b981', '#e2e8f0', '#38bdf8'];
-    for (let i = 0; i < SKY_CRAFT_COUNT; i++) {
-      const kind: SkyCraftAgent['kind'] =
-        i < 2 ? 'blimp' : i < 7 ? 'plane' : i < 11 ? 'heli' : 'news-heli';
-      const colHex =
-        kind === 'news-heli'
-          ? '#dc2626'
-          : kind === 'blimp'
-            ? i === 0
-              ? '#e2e8f0'
-              : '#0369a1'
-            : skyPalette[i % skyPalette.length];
-      this.skyCraft.push({
-        kind,
-        angle: (i / SKY_CRAFT_COUNT) * Math.PI * 2,
-        radius: kind === 'blimp' ? 320 + i * 50 : 180 + (i % 5) * 95,
-        speed: kind === 'blimp' ? 0.032 : kind === 'plane' ? 0.12 : 0.085,
-        altitude: kind === 'blimp' ? 145 : kind === 'plane' ? 115 + (i % 3) * 35 : 68 + (i % 4) * 18,
-        centerX: 0,
-        centerZ: 0,
-        x: 0,
-        y: 80,
-        z: 0,
-        yaw: 0,
-        hijacked: false,
-        color: colHex,
-      });
-      this._color.set(colHex);
-      this.skyPlaneInst.setColorAt(i, this._color);
-      this.skyHeliInst.setColorAt(i, this._color);
-      this.skyBlimpInst.setColorAt(i, this._color);
-    }
-    if (this.skyPlaneInst.instanceColor) this.skyPlaneInst.instanceColor.needsUpdate = true;
-    if (this.skyHeliInst.instanceColor) this.skyHeliInst.instanceColor.needsUpdate = true;
-    if (this.skyBlimpInst.instanceColor) this.skyBlimpInst.instanceColor.needsUpdate = true;
-
-    // 8. World Life Expansion: Sculpted Sea Traffic (V-Bow Harbor Boats & Cargo Ships WITH Visible Deck Passengers!)
-    const hullMat = new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      roughness: 0.56,
-      metalness: 0.24,
-    });
-    this.seaHullInst = makeInst(buildSculptedBoatHullGeo(), hullMat, SEA_VESSEL_COUNT);
-
-    const cabinMat = new THREE.MeshStandardMaterial({
-      color: '#f8fafc',
-      roughness: 0.45,
-      metalness: 0.22,
-    });
-    this.seaCabinInst = makeInst(buildSculptedBoatCabinGeo(), cabinMat, SEA_VESSEL_COUNT);
-    this.seaCrewInst = makeInst(crewGeo, crewMat, SEA_VESSEL_COUNT * 4);
-    for (let i = 0; i < SEA_VESSEL_COUNT * 4; i++) {
-      this._color.set(crewPalette[(i * 3) % crewPalette.length]);
-      this.seaCrewInst.setColorAt(i, this._color);
-    }
-    if (this.seaCrewInst.instanceColor) this.seaCrewInst.instanceColor.needsUpdate = true;
-
-    const seaColors = ['#1e3a8a', '#0f766e', '#334155', '#991b1b', '#d97706'];
+    // 8. Working boats and container ships, sailing their own courses in deep water.
+    this.seaBoatInst = makeInst(buildHarbourBoat(), craftMat, SEA_VESSEL_COUNT);
+    this.seaCargoInst = makeInst(buildCargoShip(), craftMat, CARGO_COUNT);
+    this.seaWakeInst = makeInst(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0, -0.5), wakeMaterial(), SEA_VESSEL_COUNT);
+    for (const inst of [this.skyHeliInst, this.skyHeliRotorInst, this.seaBoatInst, this.seaCargoInst, this.seaWakeInst]) inst.userData.reach = 2600;
+    const boatColors = ['#ffffff', '#4f7ea6', '#a8433a', '#ffffff', '#3f7a68', '#d8b04a'];
     for (let i = 0; i < SEA_VESSEL_COUNT; i++) {
-      const kind: SeaVesselAgent['kind'] = i < 3 ? 'cargo' : 'boat';
-      const colHex = seaColors[i % seaColors.length];
-      this.seaVessels.push({
-        kind,
-        angle: (i / SEA_VESSEL_COUNT) * Math.PI * 2,
-        radius: 210 + i * 52,
-        speed: kind === 'cargo' ? 0.022 : 0.048,
-        centerX: 0,
-        centerZ: 0,
-        x: 0,
-        y: -2,
-        z: 0,
-        yaw: 0,
-        hijacked: false,
-        color: colHex,
-      });
-      this._color.set(colHex);
-      this.seaHullInst.setColorAt(i, this._color);
+      const cargo = i < CARGO_COUNT, color = cargo ? '#ffffff' : boatColors[i - CARGO_COUNT];
+      this.seaVessels.push({ kind: cargo ? 'cargo' : 'boat', x: 0, y: -999, z: 0, yaw: i * 2.4, speed: cargo ? 7 : 3 + (i % 3) * 1.6, turn: 0, placed: false, hijacked: false, color });
+      this.seaBoatInst.setColorAt(i, this._color.set(color));
     }
-    if (this.seaHullInst.instanceColor) this.seaHullInst.instanceColor.needsUpdate = true;
 
     // 9. Sculpted Emergency Responders (Police Cruisers & Fire Trucks with translucent cabins, crew & 4 wheels!)
     const respChassisMat = new THREE.MeshStandardMaterial({
@@ -1066,7 +738,7 @@ export class GodModeEffectsSystem {
       metalness: 0.72,
     });
     this.respCabinInst = makeInst(buildCarCabin(), respCabinMat, RESPONDER_COUNT);
-    this.respCrewInst = makeInst(crewGeo, crewMat, RESPONDER_COUNT * 2);
+    this.respCrewInst = makeInst(buildSeatedPassengerGeo(), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.72, metalness: 0.08 }), RESPONDER_COUNT * 2);
     for (let i = 0; i < RESPONDER_COUNT * 2; i++) {
       this._color.set(i % 2 === 0 ? '#1e3a8a' : '#f59e0b');
       this.respCrewInst.setColorAt(i, this._color);
@@ -2076,8 +1748,8 @@ export class GodModeEffectsSystem {
 
     for (let i = 0; i < this.skyCraft.length; i++) {
       const s = this.skyCraft[i];
-      if (s.hijacked) continue;
-      const sc = scoreCandidate(s.x, s.y, s.z, s.kind === 'blimp' ? 14 : 6);
+      if (s.hijacked || !s.placed) continue;
+      const sc = scoreCandidate(s.x, s.y, s.z, 6);
       if (sc < bestScore) {
         bestScore = sc;
         bestType = 'sky';
@@ -2087,8 +1759,8 @@ export class GodModeEffectsSystem {
 
     for (let i = 0; i < this.seaVessels.length; i++) {
       const v = this.seaVessels[i];
-      if (v.hijacked) continue;
-      const sc = scoreCandidate(v.x, v.y, v.z, v.kind === 'cargo' ? 14 : 6);
+      if (v.hijacked || !v.placed || v.kind === 'cargo') continue;
+      const sc = scoreCandidate(v.x, v.y + 1, v.z, 6);
       if (sc < bestScore) {
         bestScore = sc;
         bestType = 'sea';
@@ -2112,28 +1784,12 @@ export class GodModeEffectsSystem {
     if (bestType === 'sky') {
       const s = this.skyCraft[bestIdx];
       s.hijacked = true;
-      this.skyPlaneInst.setMatrixAt(bestIdx, this._zeroMatrix);
+      for (const at of [bestIdx, bestIdx + SKY_CRAFT_COUNT]) this.skyHeliRotorInst.setMatrixAt(at, this._zeroMatrix);
       this.skyHeliInst.setMatrixAt(bestIdx, this._zeroMatrix);
-      this.skyHeliRotorInst.setMatrixAt(bestIdx, this._zeroMatrix);
-      this.skyBlimpInst.setMatrixAt(bestIdx, this._zeroMatrix);
-      this.skyCrewInst.setMatrixAt(bestIdx * 2, this._zeroMatrix);
-      this.skyCrewInst.setMatrixAt(bestIdx * 2 + 1, this._zeroMatrix);
-      this.skyPlaneInst.instanceMatrix.needsUpdate = true;
-      this.skyHeliInst.instanceMatrix.needsUpdate = true;
-      this.skyHeliRotorInst.instanceMatrix.needsUpdate = true;
-      this.skyBlimpInst.instanceMatrix.needsUpdate = true;
-      this.skyCrewInst.instanceMatrix.needsUpdate = true;
-      const isBlimp = s.kind === 'blimp';
+      this.skyHeliInst.instanceMatrix.needsUpdate = this.skyHeliRotorInst.instanceMatrix.needsUpdate = true;
       return {
         kind: 'aircraft',
-        label:
-          s.kind === 'blimp'
-            ? 'Sky Blimp'
-            : s.kind === 'plane'
-              ? 'Light Aircraft'
-              : s.kind === 'news-heli'
-                ? 'News Helicopter'
-                : 'City Helicopter',
+        label: s.kind === 'news-heli' ? 'News Helicopter' : 'City Helicopter',
         x: s.x,
         y: s.y,
         z: s.z,
@@ -2143,7 +1799,7 @@ export class GodModeEffectsSystem {
         scaleZ: 1.0,
         colorHex: s.color,
         accentHex: '#38bdf8',
-        mass: isBlimp ? 4.5 : 3.2,
+        mass: 3.2,
         organic: false,
         subKind: s.kind,
       };
@@ -2152,26 +1808,22 @@ export class GodModeEffectsSystem {
     if (bestType === 'sea') {
       const v = this.seaVessels[bestIdx];
       v.hijacked = true;
-      this.seaHullInst.setMatrixAt(bestIdx, this._zeroMatrix);
-      this.seaCabinInst.setMatrixAt(bestIdx, this._zeroMatrix);
-      for (let c = 0; c < 4; c++) this.seaCrewInst.setMatrixAt(bestIdx * 4 + c, this._zeroMatrix);
-      this.seaHullInst.instanceMatrix.needsUpdate = true;
-      this.seaCabinInst.instanceMatrix.needsUpdate = true;
-      this.seaCrewInst.instanceMatrix.needsUpdate = true;
-      const isCargo = v.kind === 'cargo';
+      this.seaBoatInst.setMatrixAt(bestIdx, this._zeroMatrix);
+      this.seaWakeInst.setMatrixAt(bestIdx, this._zeroMatrix);
+      this.seaBoatInst.instanceMatrix.needsUpdate = this.seaWakeInst.instanceMatrix.needsUpdate = true;
       return {
         kind: 'boat',
-        label: isCargo ? 'Cargo Ship' : 'Harbor Boat',
+        label: 'Harbor Boat',
         x: v.x,
         y: v.y + 1.0,
         z: v.z,
         yaw: v.yaw,
-        scaleX: isCargo ? 2.0 : 1.0,
-        scaleY: isCargo ? 1.85 : 1.0,
-        scaleZ: isCargo ? 2.15 : 1.0,
+        scaleX: 1,
+        scaleY: 1,
+        scaleZ: 1,
         colorHex: v.color,
         accentHex: '#f8fafc',
-        mass: isCargo ? 9.5 : 3.4,
+        mass: 3.4,
         organic: false,
         subKind: v.kind,
       };
@@ -2374,14 +2026,7 @@ export class GodModeEffectsSystem {
     const suppressEarth = isSpace || Boolean(ctx.isAlienPlanet);
     if (suppressEarth !== this.suppressEarthTraffic) {
       this.suppressEarthTraffic = suppressEarth;
-      this.skyPlaneInst.visible = !suppressEarth;
-      this.skyHeliInst.visible = !suppressEarth;
-      this.skyHeliRotorInst.visible = !suppressEarth;
-      this.skyBlimpInst.visible = !suppressEarth;
-      this.skyCrewInst.visible = !suppressEarth;
-      this.seaHullInst.visible = !suppressEarth;
-      this.seaCabinInst.visible = !suppressEarth;
-      this.seaCrewInst.visible = !suppressEarth;
+      for (const inst of [this.skyHeliInst, this.skyHeliRotorInst, this.seaBoatInst, this.seaCargoInst, this.seaWakeInst]) inst.visible = !suppressEarth;
       this.respChassisInst.visible = !suppressEarth;
       this.respCabinInst.visible = !suppressEarth;
       this.respCrewInst.visible = !suppressEarth;
@@ -2393,158 +2038,9 @@ export class GodModeEffectsSystem {
       }
     }
 
-    const updateAmbient = !suppressEarth && this.frameCounter % 2 === 0;
-    if (updateAmbient) {
-      const stepDt = dt * 2;
-      for (let i = 0; i < this.skyCraft.length; i++) {
-        const s = this.skyCraft[i];
-        if (s.hijacked) continue;
-        // News helicopters converge on God Mode chaos; others cruise around player's sky
-        const targetCX = s.kind === 'news-heli' && ctx.chaosLevel > 0.15 ? ctx.chaosCenterX : ctx.playerPos.x;
-        const targetCZ = s.kind === 'news-heli' && ctx.chaosLevel > 0.15 ? ctx.chaosCenterZ : ctx.playerPos.z;
-        s.centerX = THREE.MathUtils.lerp(s.centerX, targetCX, 0.04);
-        s.centerZ = THREE.MathUtils.lerp(s.centerZ, targetCZ, 0.04);
-        s.angle += s.speed * stepDt;
-
-        const rad = s.kind === 'news-heli' && ctx.chaosLevel > 0.15 ? 78 + (i % 3) * 26 : s.radius;
-        s.x = s.centerX + Math.cos(s.angle) * rad;
-        s.z = s.centerZ + Math.sin(s.angle) * rad;
-        s.y =
-          Math.max(ctx.getGroundHeightAt(s.x, s.z) + 46, s.altitude) +
-          Math.sin(ctx.elapsed * 0.7 + i) * 3.5;
-        s.yaw = -s.angle;
-
-        this._dummy.position.set(s.x, s.y, s.z);
-        this._dummy.scale.setScalar(1.0);
-
-        const sinY = Math.sin(s.yaw);
-        const cosY = Math.cos(s.yaw);
-
-        if (s.kind === 'plane') {
-          this._dummy.rotation.set(0, s.yaw, 0.14, 'YXZ');
-          this._dummy.updateMatrix();
-          this.skyPlaneInst.setMatrixAt(i, this._dummy.matrix);
-          this.skyHeliInst.setMatrixAt(i, this._zeroMatrix);
-          this.skyHeliRotorInst.setMatrixAt(i, this._zeroMatrix);
-          this.skyBlimpInst.setMatrixAt(i, this._zeroMatrix);
-          // Visible pilot & passenger inside light aircraft cockpit
-          this._dummy.position.set(s.x + sinY * 1.45, s.y + 0.16, s.z + cosY * 1.45);
-          this._dummy.rotation.set(0, s.yaw, 0.14, 'YXZ');
-          this._dummy.scale.setScalar(1.0);
-          this._dummy.updateMatrix();
-          this.skyCrewInst.setMatrixAt(i * 2, this._dummy.matrix);
-          this._dummy.position.set(s.x + sinY * 0.55, s.y + 0.16, s.z + cosY * 0.55);
-          this._dummy.updateMatrix();
-          this.skyCrewInst.setMatrixAt(i * 2 + 1, this._dummy.matrix);
-        } else if (s.kind === 'blimp') {
-          this._dummy.rotation.set(0, s.yaw, 0, 'YXZ');
-          this._dummy.updateMatrix();
-          this.skyBlimpInst.setMatrixAt(i, this._dummy.matrix);
-          this.skyPlaneInst.setMatrixAt(i, this._zeroMatrix);
-          this.skyHeliInst.setMatrixAt(i, this._zeroMatrix);
-          this.skyHeliRotorInst.setMatrixAt(i, this._zeroMatrix);
-          // Gondola pilot & observer
-          this._dummy.position.set(s.x + sinY * 1.1, s.y - 3.6, s.z + cosY * 1.1);
-          this._dummy.rotation.set(0, s.yaw, 0, 'YXZ');
-          this._dummy.scale.setScalar(1.1);
-          this._dummy.updateMatrix();
-          this.skyCrewInst.setMatrixAt(i * 2, this._dummy.matrix);
-          this._dummy.position.set(s.x - sinY * 0.6, s.y - 3.6, s.z - cosY * 0.6);
-          this._dummy.updateMatrix();
-          this.skyCrewInst.setMatrixAt(i * 2 + 1, this._dummy.matrix);
-        } else {
-          this._dummy.rotation.set(0.06, s.yaw, 0, 'YXZ');
-          this._dummy.updateMatrix();
-          this.skyHeliInst.setMatrixAt(i, this._dummy.matrix);
-          this.skyPlaneInst.setMatrixAt(i, this._zeroMatrix);
-          this.skyBlimpInst.setMatrixAt(i, this._zeroMatrix);
-
-          this._dummy.position.set(s.x, s.y + 1.82, s.z);
-          this._dummy.rotation.set(0, ctx.elapsed * 26 + i, 0);
-          this._dummy.updateMatrix();
-          this.skyHeliRotorInst.setMatrixAt(i, this._dummy.matrix);
-
-          // Pilot & camera operator inside helicopter cockpit
-          this._dummy.position.set(s.x + sinY * 0.9 - cosY * 0.34, s.y - 0.1, s.z + cosY * 0.9 + sinY * 0.34);
-          this._dummy.rotation.set(0.06, s.yaw, 0, 'YXZ');
-          this._dummy.scale.setScalar(1.0);
-          this._dummy.updateMatrix();
-          this.skyCrewInst.setMatrixAt(i * 2, this._dummy.matrix);
-          this._dummy.position.set(s.x + sinY * 0.9 + cosY * 0.34, s.y - 0.1, s.z + cosY * 0.9 - sinY * 0.34);
-          this._dummy.updateMatrix();
-          this.skyCrewInst.setMatrixAt(i * 2 + 1, this._dummy.matrix);
-        }
-      }
-      this.skyPlaneInst.instanceMatrix.needsUpdate = true;
-      this.skyHeliInst.instanceMatrix.needsUpdate = true;
-      this.skyHeliRotorInst.instanceMatrix.needsUpdate = true;
-      this.skyBlimpInst.instanceMatrix.needsUpdate = true;
-      this.skyCrewInst.instanceMatrix.needsUpdate = true;
-
-      // 5. Sculpted Sea Traffic (Harbor Boats & Cargo Ships ONLY in deep open water, WITH Visible Deck Passengers!)
-      for (let i = 0; i < this.seaVessels.length; i++) {
-        const v = this.seaVessels[i];
-        if (v.hijacked || !ctx.hasWater) {
-          this.seaHullInst.setMatrixAt(i, this._zeroMatrix);
-          this.seaCabinInst.setMatrixAt(i, this._zeroMatrix);
-          for (let c = 0; c < 4; c++) this.seaCrewInst.setMatrixAt(i * 4 + c, this._zeroMatrix);
-          continue;
-        }
-        v.centerX = THREE.MathUtils.lerp(v.centerX, ctx.playerPos.x, 0.02);
-        v.centerZ = THREE.MathUtils.lerp(v.centerZ, ctx.playerPos.z, 0.02);
-        v.angle += v.speed * stepDt;
-        v.x = v.centerX + Math.cos(v.angle) * v.radius;
-        v.z = v.centerZ + Math.sin(v.angle) * v.radius;
-        const bedY = ctx.getGroundHeightAt(v.x, v.z);
-        const deepWater =
-          bedY < ctx.waterLevel - 1.5 &&
-          ctx.getGroundHeightAt(v.x + 12, v.z) < ctx.waterLevel - 1.0 &&
-          ctx.getGroundHeightAt(v.x - 12, v.z) < ctx.waterLevel - 1.0;
-        if (!deepWater) {
-          this.seaHullInst.setMatrixAt(i, this._zeroMatrix);
-          this.seaCabinInst.setMatrixAt(i, this._zeroMatrix);
-          for (let c = 0; c < 4; c++) this.seaCrewInst.setMatrixAt(i * 4 + c, this._zeroMatrix);
-          continue;
-        }
-        v.y = ctx.waterLevel + 0.12 + Math.sin(ctx.elapsed * 1.8 + i) * 0.14;
-        v.yaw = -v.angle;
-        const isCargo = v.kind === 'cargo';
-        const sx = isCargo ? 2.0 : 1.0;
-        const sy = isCargo ? 1.85 : 1.0;
-        const sz = isCargo ? 2.15 : 1.0;
-
-        this._dummy.position.set(v.x, v.y, v.z);
-        this._dummy.rotation.set(Math.sin(ctx.elapsed * 1.4 + i) * 0.03, v.yaw, 0, 'YXZ');
-        this._dummy.scale.set(sx, sy, sz);
-        this._dummy.updateMatrix();
-        this.seaHullInst.setMatrixAt(i, this._dummy.matrix);
-        this.seaCabinInst.setMatrixAt(i, this._dummy.matrix);
-
-        // 4 visible passengers & captain standing on deck / bridge!
-        const sSin = Math.sin(v.yaw);
-        const sCos = Math.cos(v.yaw);
-        const deckOffs: Array<[number, number, number]> = [
-          [-0.55 * sx, 1.05 * sy, 1.6 * sz],
-          [0.55 * sx, 1.05 * sy, 1.3 * sz],
-          [-0.45 * sx, 1.05 * sy, -1.8 * sz],
-          [0.0, 2.05 * sy, -0.4 * sz],
-        ];
-        for (let c = 0; c < 4; c++) {
-          const [ox, oy, oz] = deckOffs[c];
-          this._dummy.position.set(
-            v.x + sCos * ox + sSin * oz,
-            v.y + oy,
-            v.z - sSin * ox + sCos * oz
-          );
-          this._dummy.rotation.set(0, v.yaw + (c === 3 ? 0 : (c % 2 === 0 ? 0.5 : -0.5)), 0, 'YXZ');
-          this._dummy.scale.setScalar(1.05);
-          this._dummy.updateMatrix();
-          this.seaCrewInst.setMatrixAt(i * 4 + c, this._dummy.matrix);
-        }
-      }
-      this.seaHullInst.instanceMatrix.needsUpdate = true;
-      this.seaCabinInst.instanceMatrix.needsUpdate = true;
-      this.seaCrewInst.instanceMatrix.needsUpdate = true;
+    if (!suppressEarth) {
+      this.flyHelicopters(dt, ctx);
+      this.sailVessels(dt, ctx);
     }
 
     // 6. Sculpted Emergency Responders (Police Cruisers & Fire Trucks — Earth only!)
@@ -2695,6 +2191,110 @@ export class GodModeEffectsSystem {
       this.respLightRedInst.instanceMatrix.needsUpdate = true;
       this.respLightBlueInst.instanceMatrix.needsUpdate = true;
     }
+  }
+
+  /** City helicopters fly from one far point to the next, clear of the towers; news crews circle trouble. */
+  private flyHelicopters(dt: number, ctx: GodModeEffectsContext): void {
+    const trouble = ctx.chaosLevel > 0.15;
+    for (let i = 0; i < this.skyCraft.length; i++) {
+      const s = this.skyCraft[i];
+      if (s.hijacked) continue;
+      const wanted = s.kind === 'news-heli' ? trouble : ctx.urban;
+      const homeX = trouble && s.kind === 'news-heli' ? ctx.chaosCenterX : ctx.playerPos.x, homeZ = trouble && s.kind === 'news-heli' ? ctx.chaosCenterZ : ctx.playerPos.z;
+      const far = Math.hypot(s.x - ctx.playerPos.x, s.z - ctx.playerPos.z);
+      if (!wanted && (!s.placed || far > 900)) {
+        if (s.placed) { s.placed = false; this.hideCraft(i); }
+        continue;
+      }
+      if (!s.placed || far > 2200) {
+        s.angle += 2.4;
+        s.x = homeX + Math.cos(s.angle) * 1300;
+        s.z = homeZ + Math.sin(s.angle) * 1300;
+        s.y = Math.max(0, ctx.getGroundHeightAt(s.x, s.z)) + 330;
+        s.yaw = Math.atan2(homeX - s.x, homeZ - s.z);
+        s.speed = 30; s.aimX = homeX; s.aimZ = homeZ;
+        s.placed = true;
+      }
+      let height = 330;
+      if (s.kind === 'news-heli' && wanted) {
+        s.angle += dt * 0.13;
+        s.aimX = homeX + Math.cos(s.angle) * (95 + i * 22); s.aimZ = homeZ + Math.sin(s.angle) * (95 + i * 22);
+        height = 85 + i * 14;
+      } else if (Math.hypot(s.aimX - s.x, s.aimZ - s.z) < 160) {
+        // The next leg starts wherever this one ended; when no longer wanted it leads away.
+        s.angle += 1.2 + ((i * 0.37 + ctx.elapsed) % 1.7);
+        const reach = wanted ? 1100 : 2600;
+        s.aimX = homeX + Math.cos(s.angle) * reach; s.aimZ = homeZ + Math.sin(s.angle) * reach;
+      }
+      const toX = s.aimX - s.x, toZ = s.aimZ - s.z, gap = Math.hypot(toX, toZ), aim = Math.atan2(toX, toZ);
+      const swing = Math.atan2(Math.sin(aim - s.yaw), Math.cos(aim - s.yaw)), turn = THREE.MathUtils.clamp(swing, -0.45, 0.45);
+      s.yaw += turn * dt;
+      const pace = Math.min(38, 9 + gap * 0.12);
+      s.speed += (pace - s.speed) * Math.min(1, dt * 0.6);
+      s.x += Math.sin(s.yaw) * s.speed * dt; s.z += Math.cos(s.yaw) * s.speed * dt;
+      s.y += (Math.max(0, ctx.getGroundHeightAt(s.x, s.z)) + height - s.y) * Math.min(1, dt * 0.35);
+
+      this._dummy.rotation.set(s.speed * 0.004, s.yaw, -turn * 0.55, 'YXZ');
+      this._dummy.position.set(s.x, s.y, s.z);
+      this._dummy.scale.setScalar(1);
+      this._dummy.updateMatrix();
+      this.skyHeliInst.setMatrixAt(i, this._dummy.matrix);
+      this.skyHeliRotorInst.setMatrixAt(i, this._part.makeTranslation(0, 2.04, -0.1).premultiply(this._dummy.matrix));
+      // Tail rotor: the same disc, small and on its side.
+      this.skyHeliRotorInst.setMatrixAt(i + SKY_CRAFT_COUNT, this._part.makeRotationZ(Math.PI / 2).scale(this._beamDir.setScalar(0.19)).setPosition(0.44, 0.8, -6.75).premultiply(this._dummy.matrix));
+    }
+    (this.skyHeliRotorInst.material as THREE.ShaderMaterial).uniforms.uTime.value = ctx.elapsed;
+    this.skyHeliInst.instanceMatrix.needsUpdate = this.skyHeliRotorInst.instanceMatrix.needsUpdate = true;
+  }
+
+  private hideCraft(i: number): void {
+    this.skyHeliInst.setMatrixAt(i, this._zeroMatrix);
+    for (const at of [i, i + SKY_CRAFT_COUNT]) this.skyHeliRotorInst.setMatrixAt(at, this._zeroMatrix);
+  }
+
+  /** Each vessel holds its course and only turns away from shallows. */
+  private sailVessels(dt: number, ctx: GodModeEffectsContext): void {
+    for (let i = 0; i < this.seaVessels.length; i++) {
+      const v = this.seaVessels[i], cargo = v.kind === 'cargo', length = cargo ? 66 : 6, draught = ctx.waterLevel - (cargo ? 5 : 1.4);
+      if (v.hijacked) continue;
+      const far = Math.hypot(v.x - ctx.playerPos.x, v.z - ctx.playerPos.z), deep = (x: number, z: number) => ctx.getGroundHeightAt(x, z) < draught;
+      if (v.placed && (!ctx.hasWater || far > (cargo ? 2600 : 1300))) { v.placed = false; this.hideVessel(i); }
+      if (!v.placed) {
+        // One try a frame, out where an arrival goes unnoticed.
+        if (!ctx.hasWater) continue;
+        const a = ctx.elapsed * 7.3 + i * 2.1, out = cargo ? 1300 + ((i * 311 + ctx.elapsed * 97) % 900) : 320 + ((i * 173 + ctx.elapsed * 61) % 700);
+        const x = ctx.playerPos.x + Math.cos(a) * out, z = ctx.playerPos.z + Math.sin(a) * out;
+        const room = length * 2.2;
+        if (!deep(x, z) || !deep(x + room, z) || !deep(x - room, z) || !deep(x, z + room) || !deep(x, z - room)) continue;
+        v.x = x; v.z = z; v.yaw = a * 1.7; v.placed = true;
+      }
+      const look = length + (cargo ? 190 : 34), ahead = (turn: number) => deep(v.x + Math.sin(v.yaw + turn) * look, v.z + Math.cos(v.yaw + turn) * look);
+      const wanted = ahead(0) ? 0 : ahead(0.7) ? 1 : ahead(-0.7) ? -1 : v.turn < 0 ? -1 : 1;
+      v.turn += (wanted - v.turn) * Math.min(1, dt * 0.5);
+      v.yaw += v.turn * (cargo ? 0.035 : 0.22) * dt;
+      v.x += Math.sin(v.yaw) * v.speed * dt; v.z += Math.cos(v.yaw) * v.speed * dt;
+      const swell = cargo ? 0.15 : 1;
+      v.y = ctx.waterLevel + Math.sin(ctx.elapsed * 1.1 + i) * 0.12 * swell;
+      this._dummy.position.set(v.x, v.y, v.z);
+      this._dummy.rotation.set(Math.sin(ctx.elapsed * 1.3 + i) * 0.03 * swell, v.yaw, Math.sin(ctx.elapsed * 0.9 + i * 2) * 0.045 * swell - v.turn * 0.05 * swell, 'YXZ');
+      this._dummy.scale.setScalar(1);
+      this._dummy.updateMatrix();
+      (cargo ? this.seaCargoInst : this.seaBoatInst).setMatrixAt(i, this._dummy.matrix);
+      this._dummy.position.set(v.x - Math.sin(v.yaw) * length * 0.7, ctx.waterLevel + 0.12, v.z - Math.cos(v.yaw) * length * 0.7);
+      this._dummy.rotation.set(0, v.yaw, 0);
+      this._dummy.scale.set(cargo ? 95 : 11, 1, cargo ? 330 : 38);
+      this._dummy.updateMatrix();
+      this.seaWakeInst.setMatrixAt(i, this._dummy.matrix);
+    }
+    const wake = (this.seaWakeInst.material as THREE.ShaderMaterial).uniforms;
+    wake.uTime.value = ctx.elapsed;
+    wake.uNight.value = moverUniforms.uNight.value;
+    this.seaBoatInst.instanceMatrix.needsUpdate = this.seaCargoInst.instanceMatrix.needsUpdate = this.seaWakeInst.instanceMatrix.needsUpdate = true;
+  }
+
+  private hideVessel(i: number): void {
+    (i < CARGO_COUNT ? this.seaCargoInst : this.seaBoatInst).setMatrixAt(i, this._zeroMatrix);
+    this.seaWakeInst.setMatrixAt(i, this._zeroMatrix);
   }
 
   public reset(): void {

@@ -91,6 +91,7 @@ import {
 } from './wildlife';
 import {
   createWorldEventsSystem,
+  hash3,
   type WorldEventsHandle,
 } from './worldEvents';
 import type { BiomeWeatherTargets } from './weatherParticles';
@@ -184,7 +185,12 @@ function distinctMaterialObjects(root: THREE.Object3D): THREE.Object3D[] {
   return picked;
 }
 
+const OPEN_COUNTRY: ReadonlySet<InfiniteBiomeKind> = new Set(['farmland', 'savanna', 'alpine-meadow', 'steppe', 'mediterranean']);
+/** How much of the time a place shows the weather it is known for. */
+const SPELL_SHARE: Partial<Record<ResolvedWeather, number>> = { rain: 0.38, storm: 0.3, fog: 0.35, snow: 0.6, sandstorm: 0.1, overcast: 0.45 };
+
 export class TerraFlightEngine {
+  private readonly weatherSeed = Math.floor(Math.random() * 1000);
   private container: HTMLElement;
   private callbacks: FlightEngineCallbacks;
   private isSoftwareGl: boolean;
@@ -233,7 +239,9 @@ export class TerraFlightEngine {
   private wildlifeUpdateAccumulator = 0;
   private heroCityUpdateAccumulator = 0;
   private trafficUpdateAccumulator = 0;
-  private worldEventsUpdateAccumulator = 0;
+  private urbanHere = false;
+  private readonly isOpenCountry = (x: number, z: number): boolean => OPEN_COUNTRY.has(sampleInfiniteBiome(x, z)) && findNearestWorldDestination(x, z).distance > 1500;
+  private readonly isBuildingSite = (x: number, z: number): boolean => sampleInfiniteBiome(x, z) === 'megacity';
   private portalScanAccumulator = 0;
   private npcScanAccumulator = 0;
   private cachedNearPortal: NearPortalInfo | null = null;
@@ -565,7 +573,7 @@ export class TerraFlightEngine {
     this.wildlife = createWildlifeSystem(this.textures);
     this.scene.add(this.wildlife.group);
 
-    this.worldEvents = createWorldEventsSystem(this.textures);
+    this.worldEvents = createWorldEventsSystem((distance) => { if (distance < 1200) this.audio.playFireworkBurst(1 - distance / 1300); });
     this.scene.add(this.worldEvents.group);
 
     this.godPhysics = new GodModePhysicsSystem(this.textures, this.audio);
@@ -577,6 +585,7 @@ export class TerraFlightEngine {
 
     this.godBridge = {
       getGroundHeightAt: (x: number, z: number) => this.getOutdoorGroundHeight(x, z),
+      isUrban: () => this.urbanHere,
       getWaterState: () => this._waterStateCache,
       getBuildingBounds: () => {
         if (!this.heroCity || !this.loadedHubOrigin) return null;
@@ -1487,7 +1496,17 @@ export class TerraFlightEngine {
     }
   }
 
-  private resolveEffectiveWeather(
+  /** Places keep their climate, but not one endless day: each quarter of an hour brings its own weather. */
+  private resolveEffectiveWeather(biomeKind: InfiniteBiomeKind, distToNearestHub: number): { weather: ResolvedWeather; targets?: BiomeWeatherTargets } {
+    const usual = this.usualWeather(biomeKind, distToNearestHub);
+    if (this.landedPlanet !== 'earth' || this.atmosphereConfig.weather !== 'auto' || !usual.targets || !(usual.weather in SPELL_SHARE)) return usual;
+    const place = distToNearestHub < 1500 && this.loadedHubId ? hash3(this.loadedHubId.length, this.loadedHubId.charCodeAt(0), this.loadedHubId.charCodeAt(2)) * 1e6 : biomeKind.length;
+    const roll = hash3(place, Math.floor(performance.now() / 900_000) + this.weatherSeed, 5);
+    if (roll < SPELL_SHARE[usual.weather]!) return usual;
+    return { weather: roll > 0.75 ? 'clear' : 'partly-cloudy', targets: { ...usual.targets, rain: 0, storm: 0, snow: 0, sand: 0, fog: Math.min(usual.targets.fog, 0.16), wetness: usual.targets.wetness * 0.3, windStrength: 0.7 } };
+  }
+
+  private usualWeather(
     biomeKind: InfiniteBiomeKind,
     distToNearestHub: number
   ): { weather: ResolvedWeather; targets?: BiomeWeatherTargets } {
@@ -3544,38 +3563,26 @@ export class TerraFlightEngine {
             (!landmarkHubWithoutConstruction && inHeroCore) ||
             currentBiomeKind === 'megacity' ||
             currentBiomeKind === 'suburbs';
-          this.worldEventsUpdateAccumulator += simDt;
-          let worldReaction: ReturnType<WorldEventsHandle['update']> = null;
-          if (this.worldEventsUpdateAccumulator >= 1 / 20) {
-            const eventsDt = Math.min(this.worldEventsUpdateAccumulator, 0.08);
-            this.worldEventsUpdateAccumulator = 0;
-            worldReaction = this.worldEvents.update(
+          this.urbanHere = inUrbanZone;
+          const worldReaction = this.worldEvents.update({
             elapsed,
-            eventsDt,
-            this._worldPos.x,
-            this._worldPos.y,
-            this._worldPos.z,
-            this.velocity.length() * 3.6,
-            this.atmosphereConfig.preset,
-            this.sampleGroundHeightBound,
-            inUrbanZone,
-            (x, z) => {
-              const biome = sampleInfiniteBiome(x, z);
-              // Natural landmark hubs do not become construction sites just because
-              // their broad hero-region mask overlaps a nearby suburban biome.
-              if (landmarkHubWithoutConstruction) return false;
-              // Tower cranes are construction-site props, never generic skyline decoration.
-              return biome === 'suburbs' || biome === 'megacity';
-            }
-            );
-          }
+            player: this._worldPos,
+            speedKmh: this.velocity.length() * 3.6,
+            timeOfDay: this.atmosphereConfig.preset,
+            weather: resolved.weather,
+            urban: inUrbanZone,
+            nightlyShow: nearest.dest.id === 'disneyland' && nearest.distance < 900,
+            groundHeightAt: this.sampleGroundHeightBound,
+            isOpenCountry: this.isOpenCountry,
+            isBuildingSite: this.isBuildingSite,
+          });
           if (worldReaction && this.heroCity && this.loadedHubOrigin) {
             this.crowdBehavior.applyExternalStimulus(this._localHeroPos, worldReaction);
             const reactNpc = this.heroCity.getNearestNpc(this._localHeroPos, 28);
             if (reactNpc) {
               if (worldReaction === 'duck') {
                 this.heroCity.setNpcMood(reactNpc.npcId, 'nervous');
-              } else if (worldReaction === 'cheer' || worldReaction === 'wave') {
+              } else {
                 this.heroCity.setNpcMood(reactNpc.npcId, 'chatting');
               }
             }

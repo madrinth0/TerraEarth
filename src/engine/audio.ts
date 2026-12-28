@@ -608,9 +608,9 @@ export class FlightAudioEngine {
     osc.stop(now + 0.55);
   }
 
-  public playFireworkBurst(): void {
+  public playFireworkBurst(near = 1): void {
     if (!this.canTriggerSfx(0.08)) return;
-    this.playNoiseBurst('bandpass', 1100, 180, 0.38, 0.28, 1.0);
+    this.playNoiseBurst('bandpass', 1100, 180, 0.38, 0.28 * near, 1.0);
   }
 
   public dispose(): void {
