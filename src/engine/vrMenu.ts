@@ -329,7 +329,7 @@ export class VrInteractiveMenu {
       { id: 'controls', label: '1. World', accent: '#f59e0b' },
       { id: 'spawner', label: '2. Spawn', accent: '#ef4444' },
       { id: 'cosmos', label: '3. Cosmos', accent: '#f59e0b' },
-      { id: 'shader', label: '4. Shaders', accent: '#f59e0b' },
+      { id: 'shader', label: '4. Graphics', accent: '#f59e0b' },
       { id: 'atmosphere', label: '5. Sky', accent: '#f59e0b' },
       { id: 'settings', label: '6. Settings', accent: '#38bdf8' },
       { id: 'experimental', label: '7. Lab', accent: '#e879f9' },
@@ -794,135 +794,31 @@ export class VrInteractiveMenu {
         }
       }
     } else if (this.activeTab === 'shader') {
-      this.drawButton(
-        'shader_toggle',
-        24,
-        contentY,
-        248,
-        48,
-        snap.shaderConfig.enabled ? 'Photogrammetry: ON' : 'Shader: OFF',
-        snap.shaderConfig.enabled,
-        '#f59e0b',
-        () => cb.onChangeShaderConfig({ ...snap.shaderConfig, enabled: !snap.shaderConfig.enabled })
-      );
-      this.drawButton(
-        'shader_split',
-        286,
-        contentY,
-        214,
-        48,
-        snap.shaderConfig.splitCompare ? 'A/B Split: ON' : 'A/B Split',
-        snap.shaderConfig.splitCompare,
-        '#38bdf8',
-        () =>
-          cb.onChangeShaderConfig({
-            ...snap.shaderConfig,
-            enabled: true,
-            splitCompare: !snap.shaderConfig.splitCompare,
-          })
-      );
-      this.drawButton('sh_pre_fps', 514, contentY, 154, 48, 'Quest 3 FPS', false, '#10b981', () =>
-        cb.onChangeShaderConfig({
-          ...snap.shaderConfig,
-          enabled: true,
-          parallaxDepth: 0.45,
-          facadeRelief: 0.52,
-          glassReflectivity: 0.65,
-          microDetailBlend: 0.65,
-          windowGlow: 0.72,
-          sharpenPhotogrammetry: 0.55,
-        })
-      );
-      this.drawButton('sh_pre_pro', 680, contentY, 154, 48, 'Photo Pro', false, '#38bdf8', () =>
-        cb.onChangeShaderConfig({
-          ...snap.shaderConfig,
-          enabled: true,
-          parallaxDepth: 0.78,
-          facadeRelief: 0.76,
-          glassReflectivity: 0.84,
-          microDetailBlend: 0.88,
-          windowGlow: 0.82,
-          sharpenPhotogrammetry: 0.78,
-        })
-      );
-      this.drawButton('sh_pre_ultra', 846, contentY, 154, 48, 'Ultra Max', false, '#f59e0b', () =>
-        cb.onChangeShaderConfig({
-          ...snap.shaderConfig,
-          enabled: true,
-          parallaxDepth: 1.0,
-          facadeRelief: 1.0,
-          glassReflectivity: 1.0,
-          microDetailBlend: 1.0,
-          windowGlow: 0.95,
-          sharpenPhotogrammetry: 1.0,
-        })
-      );
-
-      const sliders: Array<{ key: keyof ShaderEnhancementConfig; label: string; value: number }> = [
-        { key: 'parallaxDepth', label: 'Interior Parallax Depth', value: snap.shaderConfig.parallaxDepth },
-        { key: 'facadeRelief', label: 'Facade Micro-Relief', value: snap.shaderConfig.facadeRelief },
-        { key: 'glassReflectivity', label: 'Glass Reflectivity', value: snap.shaderConfig.glassReflectivity },
-        { key: 'microDetailBlend', label: 'Facade Material Blend', value: snap.shaderConfig.microDetailBlend },
-        { key: 'windowGlow', label: 'Interior Room Glow', value: snap.shaderConfig.windowGlow },
-        { key: 'sharpenPhotogrammetry', label: 'Photogrammetry Detail', value: snap.shaderConfig.sharpenPhotogrammetry },
-      ];
-      sliders.forEach((s, idx) => {
-        const colIdx = idx % 2;
-        const rowIdx = Math.floor(idx / 2);
-        const sx = 24 + colIdx * 498;
-        const sy = contentY + 62 + rowIdx * 72;
-        this.drawSlider(
-          `sh_${s.key}`,
-          sx,
-          sy,
-          476,
-          56,
-          s.label,
-          `${Math.round(s.value * 100)}%`,
-          s.value,
-          0,
-          1,
-          '#f59e0b',
-          (val) => cb.onChangeShaderConfig({ ...snap.shaderConfig, [s.key]: val })
+      (['cinematic', 'natural', 'vivid', 'off'] as const).forEach((look, idx) => {
+        const active = snap.shaderConfig.look === look;
+        this.drawButton(`gfx_look_${look}`, 24 + idx * 172, contentY, 162, 48, look[0].toUpperCase() + look.slice(1), active, '#f59e0b', () =>
+          cb.onChangeShaderConfig({ ...snap.shaderConfig, look })
         );
       });
-
-      // Quest 3 Graphics Pass A/B Toggle Row (4x2 grid below sliders)
-      const abToggles: Array<{
-        key:
-          | 'skyPmremEnabled'
-          | 'contactAoEnabled'
-          | 'blobShadowsEnabled'
-          | 'worldGrimeEnabled'
-          | 'normalRoughnessEnabled'
-          | 'instanceVariationEnabled'
-          | 'horizonHazeEnabled'
-          | 'crispFacadesEnabled';
-        label: string;
-      }> = [
-        { key: 'skyPmremEnabled', label: 'Sky IBL' },
-        { key: 'contactAoEnabled', label: 'Contact AO' },
-        { key: 'blobShadowsEnabled', label: 'Blob Shad' },
-        { key: 'worldGrimeEnabled', label: 'Grime/Mac' },
-        { key: 'normalRoughnessEnabled', label: 'Norm/Rgh' },
-        { key: 'instanceVariationEnabled', label: 'Inst Tint' },
-        { key: 'horizonHazeEnabled', label: 'Haze Band' },
-        { key: 'crispFacadesEnabled', label: 'Crisp Win' },
-      ];
-      abToggles.forEach((t, idx) => {
-        const colIdx = idx % 4;
-        const rowIdx = Math.floor(idx / 4);
-        const active = Boolean(snap.shaderConfig[t.key]);
-        this.drawButton(
-          `sh_ab_${t.key}`,
-          24 + colIdx * 246,
-          contentY + 286 + rowIdx * 48,
-          236,
-          40,
-          `${t.label}: ${active ? 'ON' : 'OFF'}`,
-          active,
-          '#22d3ee',
-          () => cb.onChangeShaderConfig({ ...snap.shaderConfig, [t.key]: !active })
+      this.drawButton(
+        'gfx_interiors', 720, contentY, 280, 48,
+        `Room Interiors: ${snap.shaderConfig.enabled ? 'ON' : 'OFF'}`, snap.shaderConfig.enabled, '#38bdf8',
+        () => cb.onChangeShaderConfig({ ...snap.shaderConfig, enabled: !snap.shaderConfig.enabled })
+      );
+      const sliders = [
+        ['parallaxDepth', 'Window Depth'],
+        ['facadeRelief', 'Surface Relief'],
+        ['microDetailBlend', 'Close-up Grain'],
+        ['glassReflectivity', 'Glass Reflectivity'],
+        ['windowGlow', 'Lit Rooms'],
+        ['reflections', 'Water & Wet Street Reflections'],
+      ] as const;
+      sliders.forEach(([key, label], idx) => {
+        const value = snap.shaderConfig[key];
+        this.drawSlider(
+          `gfx_${key}`, 24 + (idx % 2) * 498, contentY + 70 + Math.floor(idx / 2) * 84, 476, 60,
+          label, `${Math.round(value * 100)}%`, value, 0, 1, '#f59e0b',
+          (next) => cb.onChangeShaderConfig({ ...snap.shaderConfig, [key]: next })
         );
       });
     } else if (this.activeTab === 'atmosphere') {

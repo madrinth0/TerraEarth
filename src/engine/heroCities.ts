@@ -3,7 +3,6 @@ import { getDestinationById } from '../data/destinations';
 import type { CrowdMoodCounts, DestinationId, InteriorArchetype } from '../types';
 import {
   addWaterfrontSeawalls,
-  computeStructuralEnvelope,
   createEngineeredSuspensionBridge,
   createGroundedPortalBuilding,
   createLandmarkDoorPortal,
@@ -31,21 +30,17 @@ import {
   type RealWorldVenuePlacement,
 } from './realWorldPlaces';
 import {
-  createDetailedDumpsterGeo,
   createDetailedWeatheredPyramid,
-  createFireHydrantGeo,
   createImperfectBuildingArchetypes,
   createOrganicTreeGeometries,
-  applyModelSurfaceRelief,
   createParkBenchGeo,
-  createSlattedCrateGeo,
   perturbGeometryWatertight,
-  safeMergeGeometries,
 } from './organicGeometry';
 import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
 import {
   applyUrbanFidelityShader,
   applyWeatherSurfaceShader,
+  fitFacadeUVs,
   type UrbanShaderUniforms,
 } from './urbanShader';
 import { createThemePark, type ThemeParkInstance } from './themePark';
@@ -62,7 +57,9 @@ import {
 } from './worldLandmarks';
 
 import type { GrabbableEntitySpec } from './godModeEffects';
-import { createWorldDetailKit } from './worldDetail';
+import { buildCityDistrict, buildStreetSurfaces, THEME_STYLES, type CityDistrict } from './cityDistrict';
+import { groundRoadSegments, planCity } from './cityLayout';
+import type { BuildingSpec } from './cityArchitecture';
 import { createUrbanRegionSample, sampleUrbanRegion } from './worldRegions';
 import type {
   BuildingFootprintMeta,
@@ -104,6 +101,8 @@ let activeBuildingCollector: BuildingFootprintMeta[] | null = null;
 let activeObstacleCollector: ObstacleRect[] | null = null;
 
 let activeUrbanWorldOrigin: [number, number] | null = null;
+let activeCityStyle = 'glass-metropolis';
+let activeDistrict: CityDistrict | null = null;
 
 /**
  * Builds the exact terrain tiles owned by a hero district. Their boundaries use
@@ -718,530 +717,6 @@ function addOutskirtFarmAndHay(
  * - Organic Dirt Marks & Oil Grime Decals along gutters & alleys
  * - Scattered Urban Litter (crumpled cups, newspapers, cans, cardboard scraps)
  */
-function addUrbanGritAlleywaysAndLitter(
-  parent: THREE.Group,
-  textures: ProceduralTextureBundle,
-  roads: RoadLaneSpec[],
-  seed: number,
-  clearCenters: Array<{ x: number; z: number; r: number }> = [],
-  parkZones: ParkZoneRect[] = []
-): void {
-  const rand = mulberry32(seed + 808);
-  const groundRoads = roads.filter((r) => (r.y ?? 0) < 2);
-  if (groundRoads.length === 0) return;
-
-  const isBlockedSpot = (px: number, pz: number, pad = 12): boolean => {
-    for (const c of clearCenters) {
-      if (Math.hypot(px - c.x, pz - c.z) < c.r + pad * 0.4) return true;
-    }
-    for (const pzRect of parkZones) {
-      if (Math.abs(px - pzRect.x) < pzRect.w * 0.5 + pad && Math.abs(pz - pzRect.z) < pzRect.d * 0.5 + pad) {
-        return true;
-      }
-    }
-    return false;
-  };
-
-  // 1. Cobble Service Alleyways branching off main avenues with detailed corrugated Dumpsters, Slatted Crates & Hydrants!
-  const alleyMat = new THREE.MeshStandardMaterial({
-    map: textures.alleyCobble, normalMap: getProceduralNormalMap(textures.alleyCobble), normalScale: new THREE.Vector2(0.24, 0.24),
-    roughness: 0.90,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-  });
-  const dumpsterMat = new THREE.MeshStandardMaterial({
-    map: textures.metal, normalMap: getProceduralNormalMap(textures.metal), normalScale: new THREE.Vector2(0.24, 0.24),
-    color: '#1e4a3b',
-    roughness: 0.56,
-    metalness: 0.52,
-  });
-  const lidMat = new THREE.MeshStandardMaterial({ map: textures.metal, normalMap: getProceduralNormalMap(textures.metal), normalScale: new THREE.Vector2(0.24, 0.24), color: '#24272c', roughness: 0.72, metalness: 0.35 });
-  const crateMat = new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.4, 0.4), color: '#a88154', roughness: 0.88 });
-  const hydrantMat = new THREE.MeshStandardMaterial({ map: textures.metal, normalMap: getProceduralNormalMap(textures.metal), normalScale: new THREE.Vector2(0.24, 0.24), color: '#b91c1c', roughness: 0.42, metalness: 0.55 });
-  const dumpsterGeo = createDetailedDumpsterGeo();
-  const crateGeo = createSlattedCrateGeo();
-  const hydrantGeo = createFireHydrantGeo();
-  const poleMat = makeMetalMat(textures, '#334155', 0.42, 0.78);
-  const lampGlow = new THREE.MeshStandardMaterial({
-    color: '#fef3c7',
-    emissive: '#f59e0b',
-    emissiveIntensity: 2.2,
-  });
-
-  const alleyAnchors: Array<{ x: number; z: number }> = [];
-  const hydrantPositions: Array<{ x: number; z: number }> = [];
-  for (let i = 0; i < Math.min(18, groundRoads.length * 3); i++) {
-    const r = groundRoads[i % groundRoads.length];
-    const along = THREE.MathUtils.lerp(r.min * 0.65, r.max * 0.65, rand());
-    const side = i % 2 === 0 ? 1 : -1;
-    const ax = r.axis === 'x' ? along : r.center + side * 24;
-    const az = r.axis === 'z' ? along : r.center + side * 24;
-    if (isBlockedSpot(ax, az, 18)) continue;
-
-    // Layer 2: Alleyway cobble top at y = 0.04m
-    const alley = new THREE.Mesh(
-      r.axis === 'z' ? new THREE.BoxGeometry(26, 0.08, 8.2) : new THREE.BoxGeometry(8.2, 0.08, 26),
-      alleyMat
-    );
-    alley.position.set(ax, 0.0, az);
-    alley.receiveShadow = true;
-    parent.add(alley);
-
-    const dx = ax + (rand() - 0.5) * 4.5;
-    const dz = az + (rand() - 0.5) * 2.2;
-    const dRot = r.axis === 'z' ? 0 : Math.PI / 2;
-    const dump = new THREE.Mesh(dumpsterGeo, dumpsterMat);
-    dump.position.set(dx, 0.06, dz);
-    dump.rotation.y = dRot;
-    const lid = new THREE.Mesh(new THREE.BoxGeometry(2.44, 0.12, 1.62), lidMat);
-    lid.position.set(dx, 1.67, dz);
-    lid.rotation.order = 'YXZ';
-    lid.rotation.y = dRot;
-    lid.rotation.x = 0.06;
-    const crate = new THREE.Mesh(crateGeo, crateMat);
-    crate.position.set(dx + (r.axis === 'z' ? 1.95 : 0), 0.06, dz + (r.axis === 'z' ? 0 : 1.95));
-    crate.rotation.y = (rand() - 0.5) * 0.45;
-    parent.add(dump, lid, crate);
-
-    // Curbside cast-iron fire hydrant near the avenue mouth
-    const hx = r.axis === 'x' ? along + 6.5 : r.center + side * 10.6;
-    const hz = r.axis === 'z' ? along + 6.5 : r.center + side * 10.6;
-    hydrantPositions.push({ x: hx, z: hz });
-
-    alleyAnchors.push({ x: ax, z: az });
-  }
-
-  if (hydrantPositions.length > 0) {
-    const hydInst = new THREE.InstancedMesh(hydrantGeo, hydrantMat, hydrantPositions.length);
-    const hDummy = new THREE.Object3D();
-    hydrantPositions.forEach((hp, idx) => {
-      hDummy.position.set(hp.x, 0.16, hp.z);
-      hDummy.rotation.set(0, idx * 1.1, 0);
-      hDummy.scale.setScalar(1.0);
-      hDummy.updateMatrix();
-      hydInst.setMatrixAt(idx, hDummy.matrix);
-    });
-    hydInst.instanceMatrix.needsUpdate = true;
-    hydInst.computeBoundingSphere();
-    parent.add(hydInst);
-  }
-
-  // 2. Layer 6: Instanced Dirt Marks & Oil Grime Decals at y = 0.12m with polygonOffsetFactor -5
-  const grimeCount = 190;
-  const grimeGeo = new THREE.PlaneGeometry(1, 1);
-  grimeGeo.rotateX(-Math.PI / 2);
-  const grimeMat = new THREE.MeshStandardMaterial({
-    map: textures.grimeDecal, normalMap: getProceduralNormalMap(textures.grimeDecal), normalScale: new THREE.Vector2(0.24, 0.24),
-    transparent: true,
-    opacity: 0.62,
-    depthWrite: false,
-    roughness: 0.94,
-    polygonOffset: true,
-    polygonOffsetFactor: -5,
-    polygonOffsetUnits: -5,
-  });
-  const grimeInst = new THREE.InstancedMesh(grimeGeo, grimeMat, grimeCount);
-  const dummy = new THREE.Object3D();
-
-  for (let i = 0; i < grimeCount; i++) {
-    let gx = 0;
-    let gz = 0;
-    if (i < 60 && alleyAnchors.length > 0) {
-      const a = alleyAnchors[i % alleyAnchors.length];
-      gx = a.x + (rand() - 0.5) * 12;
-      gz = a.z + (rand() - 0.5) * 8;
-    } else {
-      const r = groundRoads[i % groundRoads.length];
-      const along = THREE.MathUtils.lerp(r.min * 0.85, r.max * 0.85, rand());
-      const gutterOff = (rand() > 0.5 ? 1 : -1) * (5.2 + rand() * 4.2);
-      gx = r.axis === 'x' ? along : r.center + gutterOff;
-      gz = r.axis === 'z' ? along : r.center + gutterOff;
-    }
-    const sz = 2.4 + rand() * 5.2;
-    dummy.position.set(gx, 0.12, gz);
-    dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-    dummy.scale.set(sz, 1, sz * (0.65 + rand() * 0.65));
-    dummy.updateMatrix();
-    grimeInst.setMatrixAt(i, dummy.matrix);
-  }
-  grimeInst.instanceMatrix.needsUpdate = true;
-  grimeInst.computeBoundingSphere();
-  parent.add(grimeInst);
-
-  // 3. Grounded Compact Urban Litter (flat newspapers, cups, wrappers tucked neatly along curbs!)
-  const litterCount = 240;
-  const litterGeo = new THREE.BoxGeometry(0.28, 0.04, 0.22);
-  const litterMat = new THREE.MeshStandardMaterial({ roughness: 0.86, metalness: 0.08 });
-  const litterInst = new THREE.InstancedMesh(litterGeo, litterMat, litterCount);
-  const litterColors = ['#e2e8f0', '#cbd5e1', '#d6c8b4', '#94a3b8', '#b45309', '#9ca3af'];
-  const col = new THREE.Color();
-
-  for (let i = 0; i < litterCount; i++) {
-    let lx = 0;
-    let lz = 0;
-    if (i < 95 && alleyAnchors.length > 0) {
-      const a = alleyAnchors[i % alleyAnchors.length];
-      lx = a.x + (rand() - 0.5) * 12;
-      lz = a.z + (rand() - 0.5) * 6;
-    } else {
-      const r = groundRoads[i % groundRoads.length];
-      const along = THREE.MathUtils.lerp(r.min * 0.82, r.max * 0.82, rand());
-      const curbOff = (rand() > 0.5 ? 1 : -1) * (6.9 + rand() * 3.4);
-      lx = r.axis === 'x' ? along : r.center + curbOff;
-      lz = r.axis === 'z' ? along : r.center + curbOff;
-    }
-    dummy.position.set(lx, 0.16, lz);
-    dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-    dummy.scale.set(0.7 + rand() * 0.8, 0.7 + rand() * 0.5, 0.7 + rand() * 0.8);
-    dummy.updateMatrix();
-    litterInst.setMatrixAt(i, dummy.matrix);
-    col.set(litterColors[Math.floor(rand() * litterColors.length)]);
-    litterInst.setColorAt(i, col);
-  }
-  litterInst.instanceMatrix.needsUpdate = true;
-  if (litterInst.instanceColor) litterInst.instanceColor.needsUpdate = true;
-  litterInst.computeBoundingSphere();
-  parent.add(litterInst);
-
-  // 4. Instanced Streetlamps along Avenues — strictly avoiding ALL road asphalt & intersections!
-  const xRoads = groundRoads.filter((r) => r.axis === 'x');
-  const zRoads = groundRoads.filter((r) => r.axis === 'z');
-  const lampPositions: Array<{ x: number; z: number }> = [];
-  for (const r of groundRoads) {
-    const crossRoads = r.axis === 'z' ? xRoads : zRoads;
-    for (let p = r.min + 35; p <= r.max - 35; p += 65) {
-      let nearIx = false;
-      for (const cr of crossRoads) {
-        if (Math.abs(p - cr.center) < 19.5) {
-          nearIx = true;
-          break;
-        }
-      }
-      if (nearIx) continue;
-      for (const side of [-1, 1]) {
-        const lx = r.axis === 'x' ? p : r.center + side * 8.2;
-        const lz = r.axis === 'z' ? p : r.center + side * 8.2;
-        if (isBlockedSpot(lx, lz, 6)) continue;
-        // Double-check against every ground road asphalt corridor so buses/cars NEVER clip a lamp!
-        let onAnyRoad = false;
-        for (const other of groundRoads) {
-          const coord = other.axis === 'z' ? lx : lz;
-          const along = other.axis === 'z' ? lz : lx;
-          if (Math.abs(coord - other.center) < 7.4 && along >= other.min - 8 && along <= other.max + 8) {
-            onAnyRoad = true;
-            break;
-          }
-        }
-        if (onAnyRoad) continue;
-        lampPositions.push({ x: lx, z: lz });
-      }
-    }
-  }
-  const lampCount = Math.min(260, lampPositions.length);
-  if (lampCount > 0) {
-    const poleGeo = new THREE.CylinderGeometry(0.14, 0.22, 8.2, 6);
-    poleGeo.translate(0, 4.1, 0);
-    const poles = new THREE.InstancedMesh(poleGeo, poleMat, lampCount);
-    const bulbGeo = new THREE.SphereGeometry(0.38, 8, 8);
-    const bulbs = new THREE.InstancedMesh(bulbGeo, lampGlow, lampCount);
-
-    for (let i = 0; i < lampCount; i++) {
-      const lp = lampPositions[i];
-      dummy.position.set(lp.x, 0.14, lp.z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.setScalar(1);
-      dummy.updateMatrix();
-      poles.setMatrixAt(i, dummy.matrix);
-
-      dummy.position.set(lp.x, 8.24, lp.z);
-      dummy.updateMatrix();
-      bulbs.setMatrixAt(i, dummy.matrix);
-    }
-    poles.instanceMatrix.needsUpdate = true;
-    bulbs.instanceMatrix.needsUpdate = true;
-    poles.computeBoundingSphere();
-    bulbs.computeBoundingSphere();
-    parent.add(poles, bulbs);
-  }
-}
-
-/**
- * Adds clean textured asphalt avenues, non-Z-fighting intersection caps,
- * zebra crosswalks, and sidewalks clipped strictly outside intersections & parks.
- */
-function addAvenueRoadGrid(
-  parent: THREE.Group,
-  textures: ProceduralTextureBundle,
-  roads: RoadLaneSpec[],
-  baseY = 0
-): void {
-  const groundRoads = roads.filter((r) => (r.y ?? 0) < 2);
-  // Layer 7: Raised sidewalks top at y = baseY + 0.16m
-  const sidewalkMat = new THREE.MeshStandardMaterial({
-    map: textures.concrete, normalMap: textures.concreteNormal,
-    color: '#88909a',
-    roughness: 0.88,
-    metalness: 0.04,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-  });
-  // Layer 5: Intersection caps top at y = baseY + 0.10m
-  const ixCapMat = new THREE.MeshStandardMaterial({
-    color: '#2b313a',
-    roughness: 0.86,
-    metalness: 0.05,
-    polygonOffset: true,
-    polygonOffsetFactor: -4,
-    polygonOffsetUnits: -4,
-  });
-  // Layer 6: Zebra crosswalks top at y = baseY + 0.12m
-  const crosswalkMat = new THREE.MeshStandardMaterial({
-    color: '#f1f5f9',
-    roughness: 0.84,
-    polygonOffset: true,
-    polygonOffsetFactor: -5,
-    polygonOffsetUnits: -5,
-  });
-  const planterGrassMat = new THREE.MeshStandardMaterial({
-    map: textures.grass, normalMap: textures.grassNormal, normalScale: new THREE.Vector2(0.18, 0.18),
-    color: '#5a8f48',
-    roughness: 0.9,
-  });
-
-  // Expand any bridge road into its pure ground segments [min .. rampStartMin] & [rampEndMax .. max]
-  // so ground asphalt NEVER runs underneath a bridge ramp or solid bridge piers!
-  const groundSegments: Array<{ axis: 'x' | 'z'; center: number; min: number; max: number; isBridgeEndMin?: boolean; isBridgeEndMax?: boolean }> = [];
-  for (const road of groundRoads) {
-    if (road.bridgeProfile) {
-      const rampStartMin = road.bridgeProfile.spanMin - road.bridgeProfile.rampLen;
-      const rampEndMax = road.bridgeProfile.spanMax + road.bridgeProfile.rampLen;
-      if (rampStartMin > road.min + 8) {
-        groundSegments.push({
-          axis: road.axis,
-          center: road.center,
-          min: road.min,
-          max: rampStartMin + 0.8,
-          isBridgeEndMax: true,
-        });
-      }
-      if (road.max > rampEndMax + 8) {
-        groundSegments.push({
-          axis: road.axis,
-          center: road.center,
-          min: rampEndMax - 0.8,
-          max: road.max,
-          isBridgeEndMin: true,
-        });
-      }
-    } else {
-      groundSegments.push({ axis: road.axis, center: road.center, min: road.min, max: road.max });
-    }
-  }
-
-  // 1. Collect all perpendicular ground-road intersections (strictly off bridges!)
-  const xRoads = groundSegments.filter((r) => r.axis === 'x');
-  const zRoads = groundSegments.filter((r) => r.axis === 'z');
-  const intersections: Array<{ x: number; z: number }> = [];
-  for (const xr of xRoads) {
-    for (const zr of zRoads) {
-      if (
-        zr.center >= xr.min - 8 &&
-        zr.center <= xr.max + 8 &&
-        xr.center >= zr.min - 8 &&
-        xr.center <= zr.max + 8
-      ) {
-        intersections.push({ x: zr.center, z: xr.center });
-      }
-    }
-  }
-
-  // Track open terminuses for clean road extensions
-  const deadEnds: Array<{ x: number; z: number }> = [];
-
-  for (const road of groundSegments) {
-    const length = road.max - road.min;
-    if (length < 4) continue;
-    const mid = (road.max + road.min) * 0.5;
-    const roadTex = textures.asphalt.clone();
-    roadTex.needsUpdate = true;
-    roadTex.repeat.set(1, Math.max(4, Math.round(length / 26)));
-
-    // Layer 3 (X-axis road): top at baseY + 0.06m (center baseY + 0.02, height 0.08, polygonOffsetFactor -2)
-    // Layer 4 (Z-axis road): top at baseY + 0.08m (center baseY + 0.04, height 0.08, polygonOffsetFactor -3)
-    const roadY = baseY + (road.axis === 'z' ? 0.04 : 0.02);
-    const polyFactor = road.axis === 'z' ? -3 : -2;
-    const roadMesh = new THREE.Mesh(
-      road.axis === 'z'
-        ? new THREE.BoxGeometry(13.5, 0.08, length)
-        : new THREE.BoxGeometry(length, 0.08, 13.5),
-      new THREE.MeshStandardMaterial({
-        map: roadTex,
-        roughness: 0.88,
-        metalness: 0.04,
-        polygonOffset: true,
-        polygonOffsetFactor: polyFactor,
-        polygonOffsetUnits: polyFactor,
-      })
-    );
-    if (road.axis === 'x') {
-      roadTex.rotation = Math.PI / 2;
-      roadTex.center.set(0.5, 0.5);
-    }
-    roadMesh.position.set(
-      road.axis === 'z' ? road.center : mid,
-      roadY,
-      road.axis === 'z' ? mid : road.center
-    );
-    roadMesh.receiveShadow = true;
-    parent.add(roadMesh);
-
-    // Extend any open outer city avenue smoothly outward toward the endless country highways (NO dead-end circle campuses!)
-    const crossList = road.axis === 'z' ? xRoads : zRoads;
-    const endChecks: Array<{ val: number; dir: 1 | -1; isBridge: boolean }> = [
-      { val: road.min, dir: -1, isBridge: Boolean(road.isBridgeEndMin) },
-      { val: road.max, dir: 1, isBridge: Boolean(road.isBridgeEndMax) },
-    ];
-    for (const ec of endChecks) {
-      if (ec.isBridge) continue;
-      let hasCross = false;
-      for (const cr of crossList) {
-        if (Math.abs(cr.center - ec.val) < 22 && road.center >= cr.min - 18 && road.center <= cr.max + 18) {
-          hasCross = true;
-          break;
-        }
-      }
-      if (!hasCross) {
-        deadEnds.push({
-          x: road.axis === 'z' ? road.center : ec.val + ec.dir * 45,
-          z: road.axis === 'z' ? ec.val + ec.dir * 45 : road.center,
-        });
-        const extLen = 90;
-        const extTex = textures.asphalt.clone();
-        extTex.needsUpdate = true;
-        extTex.repeat.set(1, 4);
-        if (road.axis === 'x') {
-          extTex.rotation = Math.PI / 2;
-          extTex.center.set(0.5, 0.5);
-        }
-        const extMesh = new THREE.Mesh(
-          road.axis === 'z'
-            ? new THREE.BoxGeometry(12.2, 0.08, extLen)
-            : new THREE.BoxGeometry(extLen, 0.08, 12.2),
-          new THREE.MeshStandardMaterial({
-            map: extTex,
-            roughness: 0.88,
-            metalness: 0.04,
-            polygonOffset: true,
-            polygonOffsetFactor: polyFactor,
-            polygonOffsetUnits: polyFactor,
-          })
-        );
-        extMesh.position.set(
-          road.axis === 'z' ? road.center : ec.val + ec.dir * (extLen * 0.5),
-          roadY,
-          road.axis === 'z' ? ec.val + ec.dir * (extLen * 0.5) : road.center
-        );
-        extMesh.receiveShadow = true;
-        parent.add(extMesh);
-      }
-    }
-
-    // Clip sidewalk segments around every perpendicular intersection so curbs NEVER block roads!
-    let swSegments: Array<{ min: number; max: number }> = [{ min: road.min, max: road.max }];
-    for (const cr of crossList) {
-      if (road.center < cr.min - 12 || road.center > cr.max + 12) continue;
-      const gapMin = cr.center - 11.4;
-      const gapMax = cr.center + 11.4;
-      const next: Array<{ min: number; max: number }> = [];
-      for (const seg of swSegments) {
-        if (seg.max <= gapMin || seg.min >= gapMax) {
-          next.push(seg);
-        } else {
-          if (seg.min < gapMin - 2) next.push({ min: seg.min, max: gapMin });
-          if (seg.max > gapMax + 2) next.push({ min: gapMax, max: seg.max });
-        }
-      }
-      swSegments = next;
-    }
-
-    for (const seg of swSegments) {
-      const segLen = seg.max - seg.min;
-      if (segLen < 2) continue;
-      const segMid = (seg.max + seg.min) * 0.5;
-      // Layer 7: Raised sidewalk top at baseY + 0.16m (height 0.16, center baseY + 0.08)
-      const swGeo =
-        road.axis === 'z'
-          ? new THREE.BoxGeometry(4.6, 0.16, segLen)
-          : new THREE.BoxGeometry(segLen, 0.16, 4.6);
-      const uv = swGeo.attributes.uv as THREE.BufferAttribute;
-      const repeatAlong = Math.max(1, segLen / 8.0);
-      for (let u = 0; u < uv.count; u++) {
-        if (road.axis === 'z') {
-          uv.setXY(u, uv.getX(u) * 0.8, uv.getY(u) * repeatAlong);
-        } else {
-          uv.setXY(u, uv.getX(u) * repeatAlong, uv.getY(u) * 0.8);
-        }
-      }
-      for (const side of [-1, 1]) {
-        const sw = new THREE.Mesh(swGeo, sidewalkMat);
-        sw.position.set(
-          road.axis === 'z' ? road.center + side * 9.0 : segMid,
-          baseY + 0.08,
-          road.axis === 'z' ? segMid : road.center + side * 9.0
-        );
-        sw.receiveShadow = true;
-        parent.add(sw);
-      }
-    }
-  }
-
-  // 2. Outbound road extensions already seamlessly feed into the infinite countryside highway network (no cul-de-sac bulbs!)
-  void deadEnds;
-  void planterGrassMat;
-
-  // 3. Layer 5: Flush Asphalt Intersection Caps (top at baseY + 0.10m) + Layer 6: 4-Way Zebra Crosswalks (top at baseY + 0.12m)!
-  if (intersections.length > 0) {
-    const capGeo = new THREE.BoxGeometry(14.4, 0.08, 14.4);
-    const capInst = new THREE.InstancedMesh(capGeo, ixCapMat, intersections.length);
-    const stripeGeo = new THREE.BoxGeometry(1, 0.02, 1);
-    const stripeInst = new THREE.InstancedMesh(stripeGeo, crosswalkMat, intersections.length * 16);
-    const dummy = new THREE.Object3D();
-    let si = 0;
-
-    intersections.forEach((ix, idx) => {
-      dummy.position.set(ix.x, baseY + 0.06, ix.z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      capInst.setMatrixAt(idx, dummy.matrix);
-
-      for (let s = 0; s < 4; s++) {
-        const off = -4.5 + s * 3.0;
-        for (const dir of [-1, 1]) {
-          dummy.position.set(ix.x + off, baseY + 0.11, ix.z + dir * 9.2);
-          dummy.scale.set(1.1, 1, 3.0);
-          dummy.updateMatrix();
-          stripeInst.setMatrixAt(si++, dummy.matrix);
-        }
-        for (const dir of [-1, 1]) {
-          dummy.position.set(ix.x + dir * 9.2, baseY + 0.11, ix.z + off);
-          dummy.scale.set(3.0, 1, 1.1);
-          dummy.updateMatrix();
-          stripeInst.setMatrixAt(si++, dummy.matrix);
-        }
-      }
-    });
-
-    capInst.instanceMatrix.needsUpdate = true;
-    stripeInst.instanceMatrix.needsUpdate = true;
-    capInst.computeBoundingSphere();
-    stripeInst.computeBoundingSphere();
-    parent.add(capInst, stripeInst);
-  }
-}
-
 // ======================= ARCHITECTURALLY GROUNDED HERO LANDMARKS =======================
 
 function createEmpireStateBuilding(
@@ -2293,19 +1768,39 @@ function buildGizaPlateau(
     { axis: 'z', center: 245, min: -460, max: 460 },
     { axis: 'x', center: 215, min: -160, max: 460 }
   );
-  addAvenueRoadGrid(parent, textures, roadSpecs, roadBaseY);
-  addUrbanGritAlleywaysAndLitter(parent, textures, roadSpecs, 606);
+  const streets = buildStreetSurfaces(
+    { buildings: [], strips: groundRoadSegments(roadSpecs), junctions: [], crossings: [], slabs: [], gardens: [], trees: [], lamps: [], furniture: [] },
+    textures,
+    uniforms
+  );
+  streets.position.y = roadBaseY;
+  parent.add(streets);
 }
 
-/**
- * Structurally Realistic Metropolitan District obeying Architectural Laws:
- * - Uses computeStructuralEnvelope() so every tower has a grounded wider podium,
- *   slenderness-capped shaft, sky-exposure setback tier, and inset mechanical penthouse
- * - Mixes Glass Skyscrapers, Brick Brownstones, Industrial Warehouses, and Outskirt Hay Farms
- * - Clipped Roads (ZERO cars ever driving through Central Park or parks!)
- * - River Waterfront Seawalls + seamless stitching into Infinite Procedural Chunks outside!
- * - Alleyways, Dirt Marks, Dumpsters, Streetlamps & Urban Litter
- */
+/** Turns a spread of ordinary buildings into enterable ones, doors on the street front. */
+function addDistrictPortals(portals: StreetPortal[], buildings: BuildingSpec[], seed: number, cityLabel?: string): void {
+  const tag = cityLabel ? `${cityLabel} ` : '';
+  const names: Partial<Record<InteriorArchetype, string>> = {
+    office: 'Plaza Tower', penthouse: 'Skyline Penthouse', museum: 'Modern Art Gallery', cafe: 'Corner Coffee House',
+    shop: 'Neighborhood Market', apartment: 'Parkview Apartments', house: 'Heritage Rowhouse', library: 'District Reading Room',
+  };
+  const tall: InteriorArchetype[] = ['office', 'penthouse', 'museum', 'apartment'];
+  const low: InteriorArchetype[] = ['cafe', 'shop', 'apartment', 'house', 'library'];
+  const near = buildings
+    .filter((b) => b.style !== 'warehouse' && b.style !== 'house' && b.y < 0.5)
+    .sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z));
+  const step = Math.max(1, Math.floor((near.length * 0.6) / 40));
+  for (let i = 0; i < near.length && portals.length < 40; i += step) {
+    const b = near[i];
+    const pool = b.height > 42 ? tall : low;
+    const kind = pool[(seed + i) % pool.length];
+    const reach = b.depth * 0.5 + 0.2;
+    portals.push(
+      createLandmarkDoorPortal(kind, `${tag}${names[kind] ?? 'Building'} #${100 + i}`, b.x + Math.sin(b.rotation) * reach, 0.16, b.z + Math.cos(b.rotation) * reach, seed * 100 + i, b.rotation)
+    );
+  }
+}
+
 function populateExpandedUrbanDistrict(
   parent: THREE.Group,
   uniforms: UrbanShaderUniforms,
@@ -2328,7 +1823,6 @@ function populateExpandedUrbanDistrict(
     outPortals?: StreetPortal[];
   }
 ): RoadLaneSpec[] {
-  const rand = mulberry32(config.seed);
   const regionScratch = createUrbanRegionSample();
   const clippedRoads = clipRoadSpecsOutsideParks(config.roads, config.parkZones);
 
@@ -2359,10 +1853,6 @@ function populateExpandedUrbanDistrict(
     addWaterfrontSeawalls(parent, textures, config.riverChannel);
   }
 
-  // Render Park-Clipped Asphalt Roads with Clean Intersections + Sidewalks + Alleyways + Dirt Marks + Litter
-  addAvenueRoadGrid(parent, textures, clippedRoads);
-  addUrbanGritAlleywaysAndLitter(parent, textures, clippedRoads, config.seed, config.clearCenters, config.parkZones);
-
   // Render Lush Grass Parks (with dirt walking footpaths & trees)
   config.parkZones.forEach((pz, idx) => {
     addGrassPark(parent, textures, {
@@ -2384,574 +1874,36 @@ function populateExpandedUrbanDistrict(
     addOutskirtFarmAndHay(parent, textures, config.farmPos.x, config.farmPos.z, config.seed + 444, farmY);
   }
 
-  // --- IMPERFECT Real-Life Architectural Archetypes (NEVER perfect sterile geometric cubes!) ---
-  // Chamfered settled towers, weathered colonnade podiums, gabled brownstones, sawtooth factories, & rooftop clutter!
-  const archetypes = createImperfectBuildingArchetypes();
-
-  const podiumMat = makeUrbanMat('#7a828c', uniforms, { roughness: 0.68, metalness: 0.16, style: 0.22, map: textures.concrete, normalMap: textures.concreteNormal });
-  const shaftMat = makeUrbanMat(config.baseColor, uniforms, { roughness: 0.78, metalness: 0.12, style: 0.52, map: textures.stuccoWall, normalMap: textures.stuccoWallNormal, facadeWindows: false });
-  const artDecoMat = makeUrbanMat('#b9ad9b', uniforms, { roughness: 0.88, metalness: 0.04, style: 0.24, map: textures.sandstone, normalMap: textures.sandstoneNormal });
-  const villaMat = makeUrbanMat('#c8b99f', uniforms, { roughness: 0.92, metalness: 0.01, style: 0.73, map: textures.stuccoWall, normalMap: textures.concreteNormal });
-  const brickMat = makeUrbanMat('#b56e57', uniforms, { roughness: 0.78, metalness: 0.06, style: 0.12, map: textures.brick, normalMap: getProceduralNormalMap(textures.brick) ?? undefined, normalScale: new THREE.Vector2(0.22, 0.22) });
-  const townhouseRoofMat = new THREE.MeshStandardMaterial({
-    color: '#46515d', roughness: 0.86, metalness: 0.04,
-    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone),
-    normalScale: new THREE.Vector2(0.16, 0.16),
+  const plan = planCity({
+    seed: config.seed,
+    radius: Math.min(config.spreadRadius, 1170),
+    maxHeight: config.maxHeight,
+    styles: THEME_STYLES[activeCityStyle] ?? THEME_STYLES['glass-metropolis'],
+    palette: config.palette,
+    roads: clippedRoads,
+    parkZones: config.parkZones,
+    clearCenters: config.clearCenters,
+    clearCorridors: config.clearCorridors,
+    farmPos: config.farmPos,
+    riverChannel: config.riverChannel,
+    // The same density field drives streamed chunks, so the outer blocks thin into suburbs.
+    density: (x, z) =>
+      activeUrbanWorldOrigin
+        ? sampleUrbanRegion(activeUrbanWorldOrigin[0] + x, activeUrbanWorldOrigin[1] + z, regionScratch).buildingDensity
+        : 1,
+    groundHeight: (x, z) => (activeUrbanWorldOrigin ? sampleCityOwnedGroundHeight(activeUrbanWorldOrigin, x, z) : 0),
   });
-  const townhouseRoofParts: THREE.BufferGeometry[] = [];
-  const roofSlope = Math.atan2(0.30, 0.54);
-  for (const side of [-1, 1]) {
-    for (let column = 0; column < 12; column++) {
-      const localX = side * (0.035 + column * 0.041);
-      const roofY = 0.74 + (1 - Math.abs(localX) / 0.54) * 0.30 + 0.003;
-      for (let row = 0; row < 10; row++) {
-        const tile = new THREE.BoxGeometry(0.037, 0.004, 0.086);
-        tile.rotateZ(side < 0 ? roofSlope : -roofSlope);
-        tile.translate(localX, roofY, -0.405 + row * 0.09);
-        townhouseRoofParts.push(tile);
-      }
-    }
-  }
-  const roofRidge = new THREE.BoxGeometry(0.055, 0.018, 0.98);
-  roofRidge.translate(0, 1.045, 0);
-  townhouseRoofParts.push(roofRidge);
-  const townhouseRoofGeo = safeMergeGeometries(townhouseRoofParts);
-  townhouseRoofParts.forEach((part) => part.dispose());
-  const warehouseMat = makeMetalMat(textures, '#7d8a99', 0.45, 0.62);
-  const mechMat = makeMetalMat(textures, '#5c6878', 0.4, 0.72);
+  const district = buildCityDistrict(plan, textures, uniforms);
+  parent.add(district.group);
+  activeDistrict = district;
 
-  const towerMax = Math.floor(config.buildingCount * 0.68);
-  const brickMax = Math.floor(config.buildingCount * 0.22);
-  const warehouseMax = Math.floor(config.buildingCount * 0.12);
-
-  const podiumInst = new THREE.InstancedMesh(archetypes.weatheredPodium, podiumMat, towerMax);
-  const shaftVariants = [
-    new THREE.InstancedMesh(archetypes.chamferedTower, shaftMat, towerMax),
-    new THREE.InstancedMesh(archetypes.steppedArtDeco, artDecoMat, towerMax),
-    new THREE.InstancedMesh(archetypes.stuccoVilla, villaMat, towerMax),
-    new THREE.InstancedMesh(archetypes.gabledTownhouse, brickMat, towerMax),
-    new THREE.InstancedMesh(archetypes.brutalistTower, mechMat, towerMax),
-    new THREE.InstancedMesh(archetypes.terracedMidrise, villaMat, towerMax),
-    new THREE.InstancedMesh(archetypes.gothicCivic, artDecoMat, towerMax),
-    new THREE.InstancedMesh(archetypes.glassAtrium, shaftMat, towerMax),
-    new THREE.InstancedMesh(archetypes.terraceTower, villaMat, towerMax),
-  ];
-  const shaftVariantCounts = shaftVariants.map(() => 0);
-  const setbackInst = new THREE.InstancedMesh(
-    config.haussmannMode ? archetypes.gabledTownhouse : archetypes.chamferedTower,
-    shaftMat,
-    towerMax
-  );
-  const mechInst = new THREE.InstancedMesh(archetypes.rooftopClutter, mechMat, towerMax);
-  const brickInst = new THREE.InstancedMesh(
-    config.haussmannMode ? archetypes.stuccoVilla : archetypes.gabledTownhouse,
-    brickMat,
-    brickMax
-  );
-  const townhouseRoofInst = new THREE.InstancedMesh(townhouseRoofGeo, townhouseRoofMat, brickMax);
-  const warehouseInst = new THREE.InstancedMesh(archetypes.sawtoothWarehouse, warehouseMat, warehouseMax);
-  podiumInst.castShadow = true;
-  podiumInst.receiveShadow = true;
-  shaftVariants.forEach((mesh) => { mesh.castShadow = true; mesh.receiveShadow = true; });
-  mechInst.castShadow = true;
-  mechInst.receiveShadow = true;
-  warehouseInst.castShadow = true;
-  warehouseInst.receiveShadow = true;
-  brickInst.castShadow = true;
-  brickInst.receiveShadow = true;
-  townhouseRoofInst.castShadow = true;
-  townhouseRoofInst.receiveShadow = true;
-
-  const dummy = new THREE.Object3D();
-  const col = new THREE.Color();
-  const colors = config.palette.map((hex) => new THREE.Color(hex));
-
-  let tPlaced = 0;
-  let sbPlaced = 0;
-  let bPlaced = 0;
-  let townhouseRoofCount = 0;
-  let wPlaced = 0;
-  let attempts = 0;
-  const acceptedBuildingFootprints: Array<{ x: number; z: number; halfW: number; halfD: number }> = [];
-  const facadeSpecs: Array<{ x: number; z: number; width: number; depth: number; y: number; height: number; rotation: number; floorStep: number; seed: number; kind: 'residential' | 'tower' | 'warehouse' }> = [];
-  const footprintBlocked = (x: number, z: number, width: number, depth: number): boolean =>
-    acceptedBuildingFootprints.some((f) => Math.abs(x - f.x) < width * 0.5 + f.halfW + 7 && Math.abs(z - f.z) < depth * 0.5 + f.halfD + 7);
-
-  while (tPlaced + bPlaced + wPlaced < config.buildingCount && attempts < config.buildingCount * 12) {
-    attempts++;
-    const angle = rand() * Math.PI * 2;
-    const dist = Math.pow(rand(), 0.78) * Math.min(config.spreadRadius, 1180);
-    const x = Math.round((Math.cos(angle) * dist) / 27) * 27 + (rand() - 0.5) * 12;
-    const z = Math.round((Math.sin(angle) * dist) / 27) * 27 + (rand() - 0.5) * 12;
-    const region = activeUrbanWorldOrigin
-      ? sampleUrbanRegion(activeUrbanWorldOrigin[0] + x, activeUrbanWorldOrigin[1] + z, regionScratch)
-      : null;
-    const regionalBuildingDensity = region?.buildingDensity ?? 1;
-    // The same world-space density field controls both the authored hub and streamed
-    // chunks, so the district's outer blocks thin and step down into the suburbs.
-    if (region && rand() > regionalBuildingDensity) continue;
-    const regionalHeightScale = 0.52 + regionalBuildingDensity * 0.48;
-    const groundY = activeUrbanWorldOrigin
-      ? sampleCityOwnedGroundHeight(activeUrbanWorldOrigin, x, z)
-      : 0;
-
-    let blocked = false;
-    for (const c of config.clearCenters) {
-      if (Math.hypot(x - c.x, z - c.z) < c.r) {
-        blocked = true;
-        break;
-      }
-    }
-    if (!blocked && config.clearCorridors) {
-      for (const cor of config.clearCorridors) {
-        if (x >= cor.xMin && x <= cor.xMax && z >= cor.zMin && z <= cor.zMax) {
-          blocked = true;
-          break;
-        }
-      }
-    }
-    if (!blocked && config.farmPos) {
-      if (Math.abs(x - config.farmPos.x) < 72 && Math.abs(z - config.farmPos.z) < 62) blocked = true;
-    }
-    if (!blocked && config.riverChannel) {
-      const ch = config.riverChannel;
-      const coord = ch.axis === 'z' ? x : z;
-      if (Math.abs(coord - ch.center) < ch.halfWidth + 24) blocked = true;
-    }
-    if (!blocked) {
-      for (const pz of config.parkZones) {
-        if (Math.abs(x - pz.x) < pz.w * 0.5 + 16 && Math.abs(z - pz.z) < pz.d * 0.5 + 16) {
-          blocked = true;
-          break;
-        }
-      }
-    }
-    if (!blocked) {
-      for (const r of clippedRoads) {
-        if ((r.y ?? 0) > 2) continue;
-        const coord = r.axis === 'z' ? x : z;
-        const along = r.axis === 'z' ? z : x;
-        // 30m lateral clearance guarantees even wide podiums/warehouses never touch roads or sidewalks!
-        if (Math.abs(coord - r.center) < 30 && along >= r.min - 24 && along <= r.max + 24) {
-          blocked = true;
-          break;
-        }
-      }
-    }
-    if (blocked) continue;
-
-    const distRatio = (1.0 - Math.min(1, dist / config.spreadRadius)) * regionalHeightScale;
-    const rotY = Math.floor(rand() * 4) * (Math.PI / 2);
-
-    // Outskirts get Industrial Warehouses & Brick Brownstones; Downtown Core gets Engineered Setback Towers
-    if (distRatio < 0.34 && wPlaced < warehouseMax && rand() < 0.42) {
-      const ww = 22 + rand() * 18;
-      const wd = 16 + rand() * 14;
-      const wh = (9 + rand() * 7) * regionalHeightScale;
-      if (footprintBlocked(x, z, ww, wd)) continue;
-      acceptedBuildingFootprints.push({ x, z, halfW: ww * 0.5, halfD: wd * 0.5 });
-      dummy.position.set(x, groundY, z);
-      dummy.rotation.set(0, rotY, 0);
-      dummy.scale.set(ww, wh, wd);
-      dummy.updateMatrix();
-      warehouseInst.setMatrixAt(wPlaced++, dummy.matrix);
-      activeBuildingCollector?.push({ x, z, width: ww, depth: wd, height: wh, rotation: rotY, kind: 'warehouse' });
-      facadeSpecs.push({ x, z, width: ww, depth: wd, y: groundY + 1.4, height: wh, rotation: rotY, floorStep: 3.8, seed: config.seed + wPlaced * 17, kind: 'warehouse' });
-      continue;
-    }
-
-    if (distRatio < 0.65 && bPlaced < brickMax && rand() < 0.36) {
-      const bw = 14 + rand() * 12;
-      const bd = 14 + rand() * 12;
-      const bh = (14 + rand() * 20) * regionalHeightScale;
-      if (footprintBlocked(x, z, bw, bd)) continue;
-      acceptedBuildingFootprints.push({ x, z, halfW: bw * 0.5, halfD: bd * 0.5 });
-      dummy.position.set(x, groundY, z);
-      dummy.rotation.set(0, rotY, 0);
-      dummy.scale.set(bw, bh, bd);
-      dummy.updateMatrix();
-      brickInst.setMatrixAt(bPlaced, dummy.matrix);
-      if (!config.haussmannMode && townhouseRoofCount < brickMax) {
-        dummy.position.set(x, groundY + 1.2, z);
-        dummy.rotation.set(0, rotY, 0);
-        dummy.scale.set(bw, bh, bd);
-        dummy.updateMatrix();
-        townhouseRoofInst.setMatrixAt(townhouseRoofCount++, dummy.matrix);
-      }
-      col.set('#b87058').offsetHSL((rand() - 0.5) * 0.05, 0, (rand() - 0.5) * 0.14);
-      brickInst.setColorAt(bPlaced, col);
-      activeBuildingCollector?.push({ x, z, width: bw, depth: bd, height: bh, rotation: rotY, kind: 'residential' });
-      facadeSpecs.push({ x, z, width: bw, depth: bd, y: groundY + 1.2, height: bh, rotation: rotY, floorStep: 3.2, seed: config.seed + bPlaced * 23, kind: 'residential' });
-
-      // Register enterable townhouses, cafés, shops & libraries directly on real city blocks!
-      if (config.outPortals && config.outPortals.length < 36 && bPlaced % 4 === 0) {
-        const residentialTypes: InteriorArchetype[] = ['house', 'apartment', 'cafe', 'shop', 'library'];
-        const archId = residentialTypes[(config.seed + bPlaced) % residentialTypes.length];
-        const doorX = x + Math.sin(rotY) * (bd * 0.5 + 0.45);
-        const doorZ = z + Math.cos(rotY) * (bd * 0.5 + 0.45);
-        const names: Record<string, string[]> = {
-          house: ['Brownstone Residence', 'Corner Townhouse', 'Heritage Rowhouse'],
-          apartment: ['Courtyard Apartments', 'Parkview Lofts', 'Terrace Suites'],
-          cafe: ['Artisan Espresso Bar', 'Corner Bakery & Café', 'Bistro Lounge'],
-          shop: ['Neighborhood Market', 'Vinyl & Book Shop', 'Boutique General'],
-          library: ['District Reading Room', 'Community Library', 'Archive Annex'],
-        };
-        const pool = names[archId] ?? ['City Building'];
-        const label = `${pool[(config.seed + bPlaced) % pool.length]} #${100 + bPlaced * 7}`;
-        config.outPortals.push(
-          createLandmarkDoorPortal(archId, label, doorX, groundY, doorZ, config.seed * 100 + bPlaced, rotY)
-        );
-      }
-
-      bPlaced++;
-      continue;
-    }
-
-    if (tPlaced >= towerMax) continue;
-
-    const rawH = (22 + Math.pow(rand(), 1.5) * config.maxHeight * (0.28 + 0.86 * distRatio)) * regionalHeightScale;
-    const env = computeStructuralEnvelope({
-      rawWidth: 14 + rand() * 16,
-      rawDepth: 14 + rand() * 16,
-      targetHeight: rawH,
-      haussmannMode: config.haussmannMode,
-    });
-    if (footprintBlocked(x, z, env.podiumW, env.podiumD)) continue;
-    acceptedBuildingFootprints.push({ x, z, halfW: env.podiumW * 0.5, halfD: env.podiumD * 0.5 });
-
-    const baseTint = colors[Math.floor(rand() * colors.length)];
-    col.copy(baseTint).offsetHSL((rand() - 0.5) * 0.075, (rand() - 0.5) * 0.14, (rand() - 0.5) * 0.19);
-
-    // 1. Grounded Foundation Podium
-    dummy.position.set(x, groundY, z);
-    dummy.rotation.set(0, rotY, 0);
-    dummy.scale.set(env.podiumW, env.podiumH, env.podiumD);
-    dummy.updateMatrix();
-    podiumInst.setMatrixAt(tPlaced, dummy.matrix);
-    podiumInst.setColorAt(tPlaced, col.clone().multiplyScalar(0.84));
-
-    // 2. Main Structural Shaft
-    dummy.position.set(x, groundY + env.podiumH, z);
-    dummy.scale.set(env.shaftW, env.shaftH, env.shaftD);
-    dummy.updateMatrix();
-    const shaftVariant = config.haussmannMode ? 3 : Math.floor(rand() * shaftVariants.length);
-    const variantMesh = shaftVariants[shaftVariant];
-    const variantIndex = shaftVariantCounts[shaftVariant]++;
-    variantMesh.setMatrixAt(variantIndex, dummy.matrix);
-    variantMesh.setColorAt(variantIndex, col);
-
-    // 3. Zoning Setback Tier (or Haussmann Mansard)
-    let roofY = env.podiumH + env.shaftH;
-    if (env.setbackH > 0.5) {
-      dummy.position.set(x, groundY + roofY, z);
-      dummy.scale.set(env.setbackW, env.setbackH, env.setbackD);
-      dummy.updateMatrix();
-      setbackInst.setMatrixAt(sbPlaced, dummy.matrix);
-      setbackInst.setColorAt(
-        sbPlaced,
-        config.haussmannMode ? new THREE.Color('#475569') : col.clone().multiplyScalar(0.92)
-      );
-      sbPlaced++;
-      roofY += env.setbackH;
-    }
-
-    // 4. Core-Aligned Mechanical Penthouse / Chiller Housing
-    dummy.position.set(x, groundY + roofY, z);
-    dummy.scale.set(env.mechW, env.mechH, env.mechD);
-    dummy.updateMatrix();
-    mechInst.setMatrixAt(tPlaced, dummy.matrix);
+  for (const b of plan.buildings) {
     activeBuildingCollector?.push({
-      x,
-      z,
-      width: env.podiumW,
-      depth: env.podiumD,
-      height: roofY + env.mechH,
-      rotation: rotY,
-      kind: roofY > 42 ? 'tower' : 'commercial',
+      x: b.x, z: b.z, width: b.width, depth: b.depth, height: b.height, rotation: b.rotation,
+      kind: b.style === 'warehouse' ? 'warehouse' : b.height > 42 ? 'tower' : b.shop ? 'commercial' : 'residential',
     });
-    facadeSpecs.push({ x, z, width: env.shaftW, depth: env.shaftD, y: groundY + env.podiumH + 1.4, height: env.shaftH, rotation: rotY, floorStep: 4.2, seed: config.seed + tPlaced * 31, kind: 'tower' });
-
-    // Register enterable skyscraper lobbies, sky penthouses, offices, museums & cafés!
-    if (config.outPortals && config.outPortals.length < 36 && tPlaced % 14 === 2) {
-      const towerTypes: InteriorArchetype[] = ['office', 'penthouse', 'museum', 'cafe', 'shop', 'apartment'];
-      const archId = towerTypes[(config.seed + tPlaced) % towerTypes.length];
-      const doorX = x + Math.sin(rotY) * (env.podiumD * 0.5 + 0.45);
-      const doorZ = z + Math.cos(rotY) * (env.podiumD * 0.5 + 0.45);
-      const cityTag = config.cityLabel ? `${config.cityLabel} ` : '';
-      const towerLabel: Record<string, string> = {
-        office: `${cityTag}Plaza Tower #${tPlaced}`,
-        penthouse: `${cityTag}Skyline Penthouse #${tPlaced}`,
-        museum: `${cityTag}Modern Art Gallery #${tPlaced}`,
-        cafe: `${cityTag}Atrium Coffee House #${tPlaced}`,
-        shop: `${cityTag}Galleria Emporium #${tPlaced}`,
-        apartment: `${cityTag}Grand Residences #${tPlaced}`,
-      };
-      config.outPortals.push(
-        createLandmarkDoorPortal(archId, towerLabel[archId] ?? `${cityTag}Building #${tPlaced}`, doorX, groundY, doorZ, config.seed * 100 + 500 + tPlaced, rotY)
-      );
-    }
-
-    tPlaced++;
   }
-
-
-  // Real facade construction pass. The previous skyline silhouettes were mostly bare
-  // massing shells; these inset glazing bays, stone surrounds and floor spandrels give
-  // every generated structure an actual readable facade at city scale.
-  const maxFacadeWindows = 11000;
-  const windowGeo = new THREE.BoxGeometry(1, 1, 0.16);
-  // A frame must be an open ring. The former solid stone box sat in front of
-  // the glazing and concealed most of every generated window.
-  const frameParts: THREE.BufferGeometry[] = [];
-  const jambLeft = new THREE.BoxGeometry(0.09, 1.32, 0.22);
-  jambLeft.translate(-0.545, 0, 0);
-  const jambRight = new THREE.BoxGeometry(0.09, 1.32, 0.22);
-  jambRight.translate(0.545, 0, 0);
-  const lintel = new THREE.BoxGeometry(1.18, 0.09, 0.22);
-  lintel.translate(0, 0.615, 0);
-  const sill = new THREE.BoxGeometry(1.22, 0.12, 0.28);
-  sill.translate(0, -0.60, 0.025);
-  frameParts.push(jambLeft, jambRight, lintel, sill);
-  const frameGeo = safeMergeGeometries(frameParts);
-  frameParts.forEach((part) => part.dispose());
-  const mullionGeo = new THREE.BoxGeometry(0.045, 1.82, 0.19);
-  const floorBandGeo = new THREE.BoxGeometry(1, 1, 1);
-  const cornerPierGeo = new THREE.BoxGeometry(1, 1, 1);
-  const entranceDoorGeo = new THREE.BoxGeometry(1, 1, 1);
-  const balconyParts: THREE.BufferGeometry[] = [];
-  const balconySlab = new THREE.BoxGeometry(1.9, 0.12, 0.78);
-  balconySlab.translate(0, -0.82, 0.18);
-  balconyParts.push(balconySlab);
-  const balconyTopRail = new THREE.BoxGeometry(1.9, 0.055, 0.055);
-  balconyTopRail.translate(0, -0.10, 0.53);
-  balconyParts.push(balconyTopRail);
-  for (let bx = -0.86; bx <= 0.87; bx += 0.22) {
-    const baluster = new THREE.BoxGeometry(0.035, 0.70, 0.035);
-    baluster.translate(bx, -0.46, 0.53);
-    balconyParts.push(baluster);
-  }
-  for (const side of [-1, 1]) {
-    const sideRail = new THREE.BoxGeometry(0.055, 0.055, 0.72);
-    sideRail.translate(side * 0.92, -0.10, 0.18);
-    const sidePost = new THREE.BoxGeometry(0.04, 0.70, 0.04);
-    sidePost.translate(side * 0.92, -0.46, 0.18);
-    balconyParts.push(sideRail, sidePost);
-  }
-  const balconyGeo = safeMergeGeometries(balconyParts);
-  balconyParts.forEach((part) => part.dispose());
-  const windowMat = new THREE.MeshPhysicalMaterial({
-    color: '#8eabc0', roughness: 0.19, metalness: 0.58,
-    clearcoat: 0.85, clearcoatRoughness: 0.16,
-    emissive: '#152536', emissiveIntensity: 0.12,
-  });
-  const frameMat = new THREE.MeshStandardMaterial({ color: '#69727d', roughness: 0.72, metalness: 0.28, map: textures.concrete, normalMap: textures.concreteNormal });
-  const windowInst = new THREE.InstancedMesh(windowGeo, windowMat, maxFacadeWindows);
-  const frameInst = new THREE.InstancedMesh(frameGeo, frameMat, maxFacadeWindows);
-  const mullionMat = new THREE.MeshStandardMaterial({ color: '#526170', roughness: 0.38, metalness: 0.76 });
-  const mullionInst = new THREE.InstancedMesh(mullionGeo, mullionMat, maxFacadeWindows);
-  const floorBandMat = new THREE.MeshStandardMaterial({ color: '#8b929b', roughness: 0.64, metalness: 0.28, map: textures.concrete, normalMap: textures.concreteNormal });
-  const floorBandInst = new THREE.InstancedMesh(floorBandGeo, floorBandMat, maxFacadeWindows);
-  const cornerPierMat = new THREE.MeshStandardMaterial({ color: '#9299a0', roughness: 0.62, metalness: 0.24, map: textures.concrete, normalMap: textures.concreteNormal });
-  const cornerPierInst = new THREE.InstancedMesh(cornerPierGeo, cornerPierMat, maxFacadeWindows);
-  const entranceDoorMat = new THREE.MeshPhysicalMaterial({
-    color: '#243746', roughness: 0.18, metalness: 0.28,
-    clearcoat: 1, clearcoatRoughness: 0.12,
-  });
-  const entranceDoorInst = new THREE.InstancedMesh(entranceDoorGeo, entranceDoorMat, maxFacadeWindows);
-  const balconyMat = new THREE.MeshStandardMaterial({ color: '#87939d', roughness: 0.48, metalness: 0.66 });
-  const balconyInst = new THREE.InstancedMesh(balconyGeo, balconyMat, 1800);
-  windowInst.name = 'RevampedFacadeGlazing';
-  frameInst.name = 'RevampedFacadeStoneFrames';
-  mullionInst.name = 'FacadeVerticalMullions';
-  floorBandInst.name = 'FacadeHorizontalFloorCourses';
-  cornerPierInst.name = 'FacadeCornerPilasters';
-  entranceDoorInst.name = 'BuildingStreetEntranceDoors';
-  balconyInst.name = 'ResidentialProjectingBalconies';
-  windowInst.castShadow = false; windowInst.receiveShadow = false;
-  frameInst.castShadow = false; frameInst.receiveShadow = true;
-  mullionInst.castShadow = false; mullionInst.receiveShadow = false;
-  floorBandInst.castShadow = false; floorBandInst.receiveShadow = true;
-  cornerPierInst.castShadow = false; cornerPierInst.receiveShadow = true;
-  entranceDoorInst.castShadow = false; entranceDoorInst.receiveShadow = true;
-  balconyInst.castShadow = false; balconyInst.receiveShadow = true;
-  const facadeDummy = new THREE.Object3D();
-  const balconyDummy = new THREE.Object3D();
-  let balconyCount = 0;
-  let floorBandCount = 0;
-  let cornerPierCount = 0;
-  let entranceDoorCount = 0;
-  const facadeColor = new THREE.Color();
-  let facadeCount = 0;
-  for (const spec of facadeSpecs) {
-    const cos = Math.cos(spec.rotation), sin = Math.sin(spec.rotation);
-    const floors = Math.max(1, Math.floor((spec.height - 1.5) / spec.floorStep));
-    if (spec.kind !== 'warehouse' && entranceDoorCount < maxFacadeWindows) {
-      // Skyscraper lobby doors sit on the wider ground podium, not halfway up the shaft.
-      const frontOffset = spec.depth * 0.5 + (spec.kind === 'tower' ? 4.0 : 0.17);
-      facadeDummy.position.set(
-        spec.x + frontOffset * sin,
-        spec.kind === 'tower' ? 1.72 : spec.y + 1.30,
-        spec.z + frontOffset * cos
-      );
-      facadeDummy.rotation.set(0, spec.rotation, 0);
-      facadeDummy.scale.set(
-        spec.kind === 'tower' ? 2.0 : 0.92,
-        spec.kind === 'tower' ? 3.35 : 2.45,
-        0.14
-      );
-      facadeDummy.updateMatrix();
-      entranceDoorInst.setMatrixAt(entranceDoorCount, facadeDummy.matrix);
-      entranceDoorInst.setColorAt(entranceDoorCount, spec.kind === 'tower'
-        ? new THREE.Color('#172d40')
-        : new THREE.Color('#493a32'));
-      entranceDoorCount++;
-    }
-    if (spec.kind !== 'warehouse' && cornerPierCount + 4 <= maxFacadeWindows) {
-      for (const sx of [-1, 1]) {
-        for (const sz of [-1, 1]) {
-          const localX = sx * (spec.width * 0.5 - 0.14);
-          const localZ = sz * (spec.depth * 0.5 - 0.14);
-          facadeDummy.position.set(
-            spec.x + localX * cos + localZ * sin,
-            spec.y + spec.height * 0.5,
-            spec.z - localX * sin + localZ * cos
-          );
-          facadeDummy.rotation.set(0, spec.rotation, 0);
-          facadeDummy.scale.set(spec.kind === 'tower' ? 0.42 : 0.30, spec.height, spec.kind === 'tower' ? 0.42 : 0.30);
-          facadeDummy.updateMatrix();
-          cornerPierInst.setMatrixAt(cornerPierCount, facadeDummy.matrix);
-          cornerPierInst.setColorAt(cornerPierCount, spec.kind === 'tower'
-            ? new THREE.Color('#87949e')
-            : new THREE.Color('#b7a18c'));
-          cornerPierCount++;
-        }
-      }
-    }
-    const sides: Array<{ axis: 'x' | 'z'; sign: number; span: number; offset: number }> = [
-      { axis: 'z', sign: 1, span: spec.width, offset: spec.depth * 0.5 },
-      { axis: 'z', sign: -1, span: spec.width, offset: -spec.depth * 0.5 },
-      { axis: 'x', sign: 1, span: spec.depth, offset: spec.width * 0.5 },
-      { axis: 'x', sign: -1, span: spec.depth, offset: -spec.width * 0.5 },
-    ];
-    for (let sideIndex = 0; sideIndex < sides.length && facadeCount < maxFacadeWindows; sideIndex++) {
-      const side = sides[sideIndex];
-      const cols = Math.max(2, Math.min(12, Math.floor(side.span / (spec.width > 36 ? 4.8 : 3.4))));
-      const faceYaw = spec.rotation + (side.axis === 'z' ? (side.sign > 0 ? 0 : Math.PI) : (side.sign > 0 ? Math.PI / 2 : -Math.PI / 2));
-      const bandCenterLX = side.axis === 'z' ? 0 : side.offset;
-      const bandCenterLZ = side.axis === 'z' ? side.offset : 0;
-      const bandWX = spec.x + bandCenterLX * cos + bandCenterLZ * sin;
-      const bandWZ = spec.z - bandCenterLX * sin + bandCenterLZ * cos;
-      for (let row = 0; row < floors && facadeCount < maxFacadeWindows; row++) {
-        // Place ONE properly centered belt course per floor per side (NOT per window column!)
-        // Previously this placed full-width bars centered on each window column, shooting half a building-width into mid-air!
-        if (floorBandCount < maxFacadeWindows) {
-          facadeDummy.position.set(bandWX, spec.y + row * spec.floorStep + 0.12, bandWZ);
-          facadeDummy.rotation.set(0, faceYaw, 0);
-          facadeDummy.scale.set(side.span + 0.08, 0.12, 0.16);
-          facadeDummy.updateMatrix();
-          floorBandInst.setMatrixAt(floorBandCount, facadeDummy.matrix);
-          facadeColor.set(
-            spec.kind === 'tower'
-              ? '#788897'
-              : spec.kind === 'residential'
-                ? '#b9a28d'
-                : '#8d969e'
-          );
-          floorBandInst.setColorAt(floorBandCount, facadeColor);
-          floorBandCount++;
-        }
-
-        for (let colIndex = 0; colIndex < cols && facadeCount < maxFacadeWindows; colIndex++) {
-          const along = ((colIndex + 0.5) / cols - 0.5) * side.span;
-          const localX = side.axis === 'z' ? along : side.offset;
-          const localZ = side.axis === 'z' ? side.offset : along;
-          const wx = spec.x + localX * cos + localZ * sin;
-          const wz = spec.z - localX * sin + localZ * cos;
-          const wy = spec.y + 0.92 + row * spec.floorStep;
-          const width = side.span > 36 ? 1.55 : 1.08;
-          const height = side.span > 36 ? 2.25 : 1.95;
-          facadeDummy.position.set(wx + Math.sin(faceYaw) * 0.025, wy, wz + Math.cos(faceYaw) * 0.025);
-          facadeDummy.rotation.set(0, faceYaw, 0);
-          facadeDummy.scale.set(width, height, 1);
-          facadeDummy.updateMatrix();
-          windowInst.setMatrixAt(facadeCount, facadeDummy.matrix);
-          facadeDummy.position.set(wx, wy, wz);
-          facadeDummy.scale.set(width, height, 1);
-          facadeDummy.updateMatrix();
-          frameInst.setMatrixAt(facadeCount, facadeDummy.matrix);
-          facadeDummy.position.set(wx + Math.sin(faceYaw) * 0.03, wy, wz + Math.cos(faceYaw) * 0.03);
-          facadeDummy.rotation.set(0, faceYaw, 0);
-          facadeDummy.scale.set(1, 1, 1);
-          facadeDummy.updateMatrix();
-          mullionInst.setMatrixAt(facadeCount, facadeDummy.matrix);
-
-          // Residential street fronts gain real projecting balconies, not painted-on window grids.
-          if (spec.kind === 'residential' && sideIndex === 0 && row % 2 === 0 && colIndex % 2 === 0 && balconyCount < 1800) {
-            balconyDummy.position.set(
-              wx + Math.sin(faceYaw) * 0.38,
-              wy,
-              wz + Math.cos(faceYaw) * 0.38
-            );
-            balconyDummy.rotation.set(0, faceYaw, 0);
-            balconyDummy.scale.set(Math.min(1, width / 1.55), 1, 1);
-            balconyDummy.updateMatrix();
-            balconyInst.setMatrixAt(balconyCount++, balconyDummy.matrix);
-          }
-
-          const lit = ((spec.seed + row * 13 + colIndex * 7 + sideIndex * 5) % 19) < 3;
-          facadeColor.set(lit ? '#e8c98b' : (row % 3 === 0 ? '#7793a8' : '#526f86'));
-          facadeColor.offsetHSL(0, 0, (((spec.seed + colIndex * 3) % 7) - 3) * 0.012);
-          windowInst.setColorAt(facadeCount, facadeColor);
-          facadeCount++;
-        }
-      }
-    }
-  }
-  windowInst.count = facadeCount;
-  frameInst.count = facadeCount;
-  mullionInst.count = facadeCount;
-  floorBandInst.count = floorBandCount;
-  cornerPierInst.count = cornerPierCount;
-  entranceDoorInst.count = entranceDoorCount;
-  balconyInst.count = balconyCount;
-  windowInst.instanceMatrix.needsUpdate = true;
-  frameInst.instanceMatrix.needsUpdate = true;
-  mullionInst.instanceMatrix.needsUpdate = true;
-  floorBandInst.instanceMatrix.needsUpdate = true;
-  if (floorBandInst.instanceColor) floorBandInst.instanceColor.needsUpdate = true;
-  cornerPierInst.instanceMatrix.needsUpdate = true;
-  if (cornerPierInst.instanceColor) cornerPierInst.instanceColor.needsUpdate = true;
-  entranceDoorInst.instanceMatrix.needsUpdate = true;
-  if (entranceDoorInst.instanceColor) entranceDoorInst.instanceColor.needsUpdate = true;
-  balconyInst.instanceMatrix.needsUpdate = true;
-  if (windowInst.instanceColor) windowInst.instanceColor.needsUpdate = true;
-  windowInst.computeBoundingSphere();
-  frameInst.computeBoundingSphere();
-  mullionInst.computeBoundingSphere();
-  floorBandInst.computeBoundingSphere();
-  cornerPierInst.computeBoundingSphere();
-  entranceDoorInst.computeBoundingSphere();
-  balconyInst.computeBoundingSphere();
-  if (facadeCount > 0) parent.add(frameInst, mullionInst, windowInst);
-  if (floorBandCount > 0) parent.add(floorBandInst);
-  if (cornerPierCount > 0) parent.add(cornerPierInst);
-  if (entranceDoorCount > 0) parent.add(entranceDoorInst);
-  if (balconyCount > 0) parent.add(balconyInst);
-
-    podiumInst.count = tPlaced;
-  shaftVariants.forEach((mesh, index) => { mesh.count = shaftVariantCounts[index]; });
-  setbackInst.count = sbPlaced;
-  mechInst.count = tPlaced;
-  brickInst.count = bPlaced;
-  townhouseRoofInst.count = townhouseRoofCount;
-  warehouseInst.count = wPlaced;
-
-  for (const inst of [podiumInst, ...shaftVariants, setbackInst, mechInst, brickInst, townhouseRoofInst, warehouseInst]) {
-    inst.instanceMatrix.needsUpdate = true;
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-    inst.computeBoundingSphere();
-    if (inst.count > 0) parent.add(inst);
-  }
+  if (config.outPortals) addDistrictPortals(config.outPortals, plan.buildings, config.seed, config.cityLabel);
 
   return clippedRoads;
 }
@@ -3059,7 +2011,8 @@ export function buildHeroCity(
   const destinationOrigin = getDestinationById(destinationId).worldOrigin;
   const isUrbanHub = !['grand-canyon', 'giza', 'swiss-alps', 'great-wall'].includes(destinationId);
   activeUrbanWorldOrigin = isUrbanHub ? [destinationOrigin[0], destinationOrigin[1]] : null;
-  const cityDetailKit = createWorldDetailKit();
+  activeCityStyle = THEME_STYLES[destinationId] ? destinationId : (getDestinationById(destinationId).archTheme ?? (destinationId === 'tokyo' ? 'asian-neon' : 'glass-metropolis'));
+  activeDistrict = null;
   const cityAdTextures: THREE.Texture[] = [];
 
   let londonEyeWheel: THREE.Group | null = null;
@@ -3136,15 +2089,11 @@ export function buildHeroCity(
     const owtc = createOneWTC(uniforms, textures);
     // Give the hero skyline's large exposed surfaces actual deterministic relief,
     // rather than leaving every tower as a perfectly clean extrusion.
-    applyModelSurfaceRelief(empire, 3101);
-    applyModelSurfaceRelief(owtc, 3107);
     // Positioned cleanly inside the West Midtown block (-262, 165) — 90m clear of Central Park West (x=-172)!
     owtc.position.set(-262, 0, 165);
     const chrysler = createChryslerBuilding(uniforms, textures);
-    applyModelSurfaceRelief(chrysler, 3113);
     chrysler.position.set(150, 0, -130);
     const liberty = createStatueOfLiberty(textures);
-    applyModelSurfaceRelief(liberty, 3119);
     liberty.position.set(-345, -2, 415);
     liberty.rotation.y = 0.65;
 
@@ -4254,6 +3203,7 @@ export function buildHeroCity(
     group.add(p.mesh);
   }
 
+  fitFacadeUVs(group);
   group.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
@@ -4261,7 +3211,7 @@ export function buildHeroCity(
     for (const m of mats) {
       if (!m || !(m as THREE.MeshStandardMaterial).isMeshStandardMaterial) continue;
       const std = m as THREE.MeshStandardMaterial;
-      if (std.userData.__ufEnhanced || std.userData.__ufWeatherSurface) continue;
+      if (std.userData.tfSurface) continue;
       if (std.transparent || std.emissiveIntensity > 0.45) continue;
       const isDarkAsphalt =
         std.map !== null &&
@@ -4294,6 +3244,8 @@ export function buildHeroCity(
   activeBuildingCollector = null;
   activeObstacleCollector = null;
   activeUrbanWorldOrigin = null;
+  const district = activeDistrict as CityDistrict | null;
+  activeDistrict = null;
 
   livingCity = createLivingCity(destinationId, finalRoads, activeParks, {
     obstacles: cityObstacles,
@@ -4312,17 +3264,6 @@ export function buildHeroCity(
     livingCity.group.position.y = getGizaDesertHeightAt(245, 0);
   }
   group.add(livingCity.group);
-  // Facade glazing and masonry surrounds are instanced across the generated district,
-  // not individually attached to every building (keeps the city to three extra draw calls).
-  cityDetailKit.addFacadeDetails(group, cityBuildings
-    .filter((building, index) => index % 3 === 0 && building.width > 13 && building.depth > 13 && building.height > 20)
-    .slice(0, 220)
-    .map((building, index) => ({
-      x: building.x, y: 0, z: building.z,
-      width: building.width, depth: building.depth, height: building.height,
-      rotation: building.rotation ?? 0, tower: building.kind === 'tower' || building.height > 58, seed: index * 37 + destinationId.length,
-    })));
-
   // High-contrast, fictional commercial campaigns on real skyline facades.
   if (['new-york', 'tokyo', 'london', 'san-francisco', 'dubai'].includes(destinationId)) {
     addCityBillboards(group, cityBuildings, destinationId.length * 71, cityAdTextures);
@@ -4347,6 +3288,7 @@ export function buildHeroCity(
       londonEyeWheel.rotation.z = elapsed * 0.08;
     }
     themeParkInstance?.update(elapsed, dt);
+    if (playerLocalPos) district?.update(playerLocalPos);
     livingCity?.update(elapsed, dt, playerLocalPos, crowdDriven);
   };
 
@@ -4364,7 +3306,7 @@ export function buildHeroCity(
         }
       }
     });
-    cityDetailKit.dispose();
+    district?.dispose();
     cityAdTextures.forEach((texture) => texture.dispose());
   };
 

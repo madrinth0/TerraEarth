@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import type { InteriorArchetype } from '../types';
 import type { StreetPortal } from './interiors';
 import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
-import { applyModelSurfaceRelief } from './organicGeometry';
 import { applyUrbanFidelityShader, type UrbanShaderUniforms } from './urbanShader';
 
 export interface StructuralEnvelope {
@@ -471,8 +470,6 @@ export function createEngineeredSuspensionBridge(opts: {
   hangers.instanceMatrix.needsUpdate = true;
   hangers.computeBoundingSphere();
   g.add(hangers);
-
-  applyModelSurfaceRelief(g, 2309);
   return g;
 }
 
@@ -606,8 +603,6 @@ export function createStoneArchBridge(opts: {
       g.add(wall);
     }
   }
-
-  applyModelSurfaceRelief(g, 2411);
   return g;
 }
 
@@ -790,8 +785,6 @@ export function createGroundedPortalBuilding(
   );
   beam.position.set(0, bH + 34, -bD * 0.5 - 1.5);
   mesh.add(beam);
-
-  applyModelSurfaceRelief(mesh, seed + 53);
 
   return {
     id,

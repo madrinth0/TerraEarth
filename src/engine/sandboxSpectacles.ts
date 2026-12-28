@@ -1,3 +1,4 @@
+import { LEGACY_OUTPUT_GLSL } from './renderCore';
 import * as THREE from 'three';
 import type { FlightAudioEngine } from './audio';
 import { safeMergeGeometries } from './organicGeometry';
@@ -119,6 +120,7 @@ void main() {
   float alpha = horizFade * vertFade * rays * ribbons * uIntensity * 0.52;
   if (alpha < 0.008) discard;
   gl_FragColor = vec4(col * 1.45, alpha);
+${LEGACY_OUTPUT_GLSL}
 }
 `;
 

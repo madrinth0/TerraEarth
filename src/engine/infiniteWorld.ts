@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { composeWatershedNetwork, getWorldSimulationInterval } from './worldSystems';
 import { DESTINATIONS } from '../data/destinations';
 import type { DestinationId } from '../types';
-import { computeStructuralEnvelope } from './architecture';
+import { CityArchitecture, type ArchStyle, type BuildingSpec } from './cityArchitecture';
+import { tintForStyle } from './cityLayout';
+import { manageInstancesIn } from './instanceLod';
 import {
   buildDualLampGeo,
   buildSculptedCabinGeo,
@@ -22,10 +24,11 @@ import { createRealWorldVenue, type RealWorldVenueKind } from './realWorldPlaces
 import {
   applyUrbanFidelityShader,
   applyWeatherSurfaceShader,
+  createCityFacadeMaterial,
   type UrbanShaderUniforms,
 } from './urbanShader';
 import type { GrabbableEntityKind, GrabbableEntitySpec } from './godModeEffects';
-import { createWorldDetailKit, type FacadeBuildingSpec } from './worldDetail';
+import { createWorldDetailKit } from './worldDetail';
 import { createTerrainCrater, getTerrainDamageOffset } from './terrainDamage';
 import { CITY_TEMPLATE_RADIUS, createUrbanRegionSample, isCityTerrainChunkOwned, sampleUrbanRegion } from './worldRegions';
 
@@ -72,7 +75,8 @@ export interface InfiniteWorldHandle {
     worldZ: number,
     activeHubId: DestinationId | null,
     activeHubOrigin: [number, number] | null,
-    activeHubRoads?: RoadLaneSpec[]
+    activeHubRoads?: RoadLaneSpec[],
+    viewerY?: number
   ) => { biomeName: string; biomeKind: InfiniteBiomeKind; groundHeight: number };
   updateTraffic: (
     elapsed: number,
@@ -541,6 +545,35 @@ interface ChunkGrabbableItem {
   savedSecondary?: THREE.Matrix4;
 }
 
+const INTERIOR_LABELS: Record<InteriorArchetype, string> = {
+  shop: 'Corner Market',
+  office: 'Tower Office',
+  house: 'Townhouse',
+  apartment: 'Residence Suites',
+  cafe: 'Neighborhood Café',
+  museum: 'Civic Gallery',
+  temple: 'Sanctuary',
+  library: 'Public Library',
+  observatory: 'Sky Observatory',
+  chalet: 'Alpine Chalet',
+  barn: 'Timber Barn',
+  penthouse: 'Sky Penthouse',
+  pyramid: 'Tomb Chamber',
+  mall: 'Grand Galleria Mall',
+  cinema: 'IMAX Cinema Plex',
+  airport: 'International Terminal',
+  'airplane-cabin': 'Boeing 787 Cabin',
+  'tech-store': 'Flagship Tech Store',
+  supermarket: 'Fresh Supermarket',
+  hospital: 'Medical Center',
+  arcade: 'Neon Cyber Arcade',
+  bank: 'Grand Reserve Bank',
+  hotel: 'Skyline Grand Hotel',
+  school: 'Civic Academy',
+};
+
+const NEUTRAL_FACADES = ['#b9bcc0', '#c8c1b4', '#8f9aa6', '#d6d0c4', '#a8a39a'].map((hex) => new THREE.Color(hex));
+
 interface StreamedChunk {
   key: string;
   cx: number;
@@ -549,6 +582,7 @@ interface StreamedChunk {
   detailScale: number;
   group: THREE.Group;
   disposableGeos: THREE.BufferGeometry[];
+  architecture: CityArchitecture | null;
   portals: ProceduralChunkPortal[];
   grabbables: ChunkGrabbableItem[];
 }
@@ -617,6 +651,7 @@ export function createInfiniteWorld(
   ) => applyWeatherSurfaceShader(mat, uniforms, opts);
 
   const sharedMats = {
+    cityFacade: createCityFacadeMaterial(uniforms),
     seamlessTerrain: makeSurface(
       new THREE.MeshStandardMaterial({
         map: textures.mountainRock,
@@ -1792,13 +1827,6 @@ export function createInfiniteWorld(
   const lampBulbGeo = new THREE.SphereGeometry(0.32, 12, 8);
   lampBulbGeo.scale(1.4, 0.55, 0.85);
   lampBulbGeo.translate(0.42, 6.25, 0);
-  const waterTowerGeo = new THREE.CylinderGeometry(1.7, 1.85, 3.4, 16);
-  waterTowerGeo.translate(0, 2.8, 0);
-  const spireGeo = new THREE.ConeGeometry(0.55, 11.0, 14);
-  spireGeo.translate(0, 5.5, 0);
-  const awningGeo = new THREE.CylinderGeometry(1.5, 1.5, 4.4, 12, 1, false, 0, Math.PI * 0.5);
-  awningGeo.rotateZ(Math.PI / 2);
-  const neonSignGeo = new THREE.BoxGeometry(0.28, 3.4, 1.05);
   const pedBodyGeo = new THREE.CapsuleGeometry(0.24, 0.88, 6, 12);
   pedBodyGeo.translate(0, 0.68, 0);
   const pedHeadGeo = new THREE.SphereGeometry(0.19, 14, 10);
@@ -1808,16 +1836,15 @@ export function createInfiniteWorld(
   const lampGlowMat = new THREE.MeshBasicMaterial({ color: '#fef08a' });
   const hydrantMat = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.48, metalness: 0.22 });
   const benchMat = new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: getProceduralNormalMap(textures.bark), normalScale: new THREE.Vector2(0.22, 0.22), color: '#8d6442', roughness: 0.86 });
-  const waterTowerMat = new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: getProceduralNormalMap(textures.bark), normalScale: new THREE.Vector2(0.22, 0.22), color: '#9c7856', roughness: 0.88 });
-  const awningMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.82 });
-  const neonSignMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
   const pedBodyMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.84 });
   const pedHeadMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.82 });
   const bambooHutMat = new THREE.MeshStandardMaterial({ map: textures.hay, normalMap: getProceduralNormalMap(textures.hay), normalScale: new THREE.Vector2(0.2, 0.2), color: '#c4a66a', roughness: 0.92 });
   const timberCabinMat = new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: getProceduralNormalMap(textures.bark), normalScale: new THREE.Vector2(0.24, 0.24), color: '#875c3c', roughness: 0.9 });
   const geothermalOutpostMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, normalMap: textures.corrugatedMetalNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#475569', roughness: 0.62, metalness: 0.45 });
 
-  function buildChunk(cx: number, cz: number, detailScale = 1): StreamedChunk {
+  /** Yields between sections so streaming can be spread over several frames. */
+  function* buildChunkSteps(cx: number, cz: number, detailScale: number): Generator<void, StreamedChunk> {
+    let architecture: CityArchitecture | null = null;
     const key = `${cx},${cz}`;
     const wx0 = cx * CHUNK_SIZE;
     const wz0 = cz * CHUNK_SIZE;
@@ -2652,6 +2679,7 @@ export function createInfiniteWorld(
       const { mesh: terrainMesh, geo: terrainGeo } = buildHeightfieldMesh(wx0, wz0, 26, biome, detailScale);
       disposableGeos.push(terrainGeo);
       cg.add(terrainMesh);
+      yield;
       worldDetails.addGroundDetails(cg, {
         x: wx0,
         z: wz0,
@@ -2757,298 +2785,120 @@ export function createInfiniteWorld(
         }
       }
 
-      const targetBuildings = THREE.MathUtils.lerp(8, 24, chunkRegion.buildingDensity);
-      const bldgTarget = Math.max(
-        1,
-        Math.round(targetBuildings * detailScale * THREE.MathUtils.clamp(0.52 + chunkRegion.buildingDensity * 0.48, 0.35, 1))
-      );
-      const styleSeed = Math.abs((cx * 73856093) ^ (cz * 19349663));
-      const towerStyles = [
-        archetypes.chamferedTower,
-        archetypes.steppedArtDeco,
-        archetypes.brutalistTower,
-        archetypes.terracedMidrise,
-      ];
-      const neighborhoodStyles = [
-        archetypes.gabledTownhouse,
-        archetypes.stuccoVilla,
-        archetypes.terracedMidrise,
-        archetypes.sawtoothWarehouse,
-      ];
-      // Mix tower and neighbourhood silhouettes probabilistically across the fringe instead of switching archetype sets at one distance.
-      const towerStyleBlend = biome === 'megacity'
-        ? Math.max(chunkRegion.highRiseDensity, chunkRegion.commercialDensity * 0.62)
-        : chunkRegion.commercialDensity * 0.18;
-      const useTowerStyle = rand() < towerStyleBlend;
-      const useIndustrialStyle = !useTowerStyle && rand() < chunkRegion.industrialDensity * 1.25;
-      const shaftGeo = useTowerStyle
-        ? towerStyles[styleSeed % towerStyles.length]
-        : useIndustrialStyle
-          ? archetypes.sawtoothWarehouse
-          : neighborhoodStyles[styleSeed % neighborhoodStyles.length];
-      const podiumInst = new THREE.InstancedMesh(archetypes.weatheredPodium, sharedMats.podium, bldgTarget);
-      const shaftInst = new THREE.InstancedMesh(
-        shaftGeo,
-        isMega ? sharedMats.towerShaft : ((cx * 3 + cz) & 1) === 0 ? sharedMats.brick : sharedMats.stuccoBldg,
-        bldgTarget
-      );
-      const clutterInst = new THREE.InstancedMesh(archetypes.rooftopClutter, sharedMats.roofMetal, bldgTarget);
-      const doorMarkerPositions: Array<{ x: number; y: number; z: number; rotY: number }> = [];
-      const waterTowerSpots: Array<{ x: number; y: number; z: number }> = [];
-      const spireSpots: Array<{ x: number; y: number; z: number; s: number }> = [];
-      const awningSpots: Array<{ x: number; y: number; z: number; rotY: number; color: string }> = [];
-      const neonSpots: Array<{ x: number; y: number; z: number; rotY: number; color: string }> = [];
-      const facadeBuildings: FacadeBuildingSpec[] = [];
-
-      const megaArchetypes: InteriorArchetype[] = ['office', 'penthouse', 'cafe', 'shop', 'museum', 'apartment'];
-      const suburbArchetypes: InteriorArchetype[] = ['house', 'apartment', 'cafe', 'shop', 'library'];
-      const megaPalette = ['#9ab0c8', '#c8c1b4', '#7b8fa6', '#b8b2a6', '#899eb2', '#d2c8b8'];
-      const suburbPalette = ['#b87660', '#cbbba2', '#9c6e58', '#a89f8c', '#c78c6a', '#8c9288'];
-      const awningColors = ['#b91c1c', '#0f766e', '#1d4ed8', '#b45309', '#15803d', '#4338ca'];
-      const neonColors = ['#38bdf8', '#f59e0b', '#fb7185', '#34d399', '#a78bfa', '#facc15'];
-
-      let placed = 0;
-      // Conservative world-space footprints prevent intersecting buildings even when their
-      // architectural archetypes have overhanging roofs, podiums or rotated silhouettes.
-      const acceptedFootprints: Array<{ x: number; z: number; halfW: number; halfD: number }> = [];
-      const overlapsAcceptedBuilding = (x: number, z: number, halfW: number, halfD: number): boolean => {
-        for (let k = 0; k < acceptedFootprints.length; k++) {
-          const f = acceptedFootprints[k];
-          if (Math.abs(x - f.x) < halfW + f.halfW + 7 && Math.abs(z - f.z) < halfD + f.halfD + 7) return true;
-        }
-        return false;
-      };
-      for (const qx of [-1, 1]) {
-        for (const qz of [-1, 1]) {
-          const perQuad = Math.floor(bldgTarget / 4);
-          for (let j = 0; j < perQuad && placed < bldgTarget; j++) {
-            const gx = wx0 + qx * (42 + (j % 3) * 44 + (rand() - 0.5) * 6);
-            const gz = wz0 + qz * (42 + Math.floor(j / 3) * 52 + (rand() - 0.5) * 6);
-            // Strictly skip buildings overlapping placed RealWorldVenue (Mall/IKEA/Costco/Garage) OR any winding roads (26m clearance)!
-            if (venueClear && Math.hypot(gx - venueClear.x, gz - venueClear.z) < venueClear.r) continue;
-            if (isNearAnyRoadInChunk(gx, gz, cx, cz, true, 26)) continue;
-
-            const gy = sampleInfiniteGroundHeight(gx, gz);
-            // 4-corner dry-land & slope verification — guarantees ZERO houses float over ocean or cliffs!
-            const c1 = sampleInfiniteGroundHeight(gx + 11, gz + 11);
-            const c2 = sampleInfiniteGroundHeight(gx - 11, gz + 11);
-            const c3 = sampleInfiniteGroundHeight(gx + 11, gz - 11);
-            const c4 = sampleInfiniteGroundHeight(gx - 11, gz - 11);
-            const minCornerY = Math.min(gy, c1, c2, c3, c4);
-            const maxCornerY = Math.max(gy, c1, c2, c3, c4);
-            if (minCornerY < 1.6 || maxCornerY - minCornerY > 3.2) continue;
-
-            const suburbanHeight = 9 + rand() * 21;
-            const towerHeight = 34 + rand() * 135;
-            const rawH = THREE.MathUtils.lerp(
-              suburbanHeight,
-              towerHeight,
-              biome === 'megacity' ? hubTransitionWeight : 0
-            );
-            const env = computeStructuralEnvelope({
-              rawWidth: 14 + rand() * 12,
-              rawDepth: 14 + rand() * 12,
-              targetHeight: rawH,
-            });
-            const rotY = Math.floor(rand() * 4) * (Math.PI / 2);
-            const footprintW = Math.max(env.podiumW, env.shaftW, env.mechW * 1.35) * 0.5;
-            const footprintD = Math.max(env.podiumD, env.shaftD, env.mechD * 1.35) * 0.5;
-            if (overlapsAcceptedBuilding(gx, gz, footprintW, footprintD)) continue;
-            acceptedFootprints.push({ x: gx, z: gz, halfW: footprintW, halfD: footprintD });
-            const foundationBase = minCornerY - 2.2;
-            const foundationExtra = gy - foundationBase;
-            const roofTopY = gy + env.podiumH + env.shaftH;
-
-            dummy.position.set(gx, foundationBase, gz);
-            dummy.rotation.set(0, rotY, 0);
-            dummy.scale.set(env.podiumW, env.podiumH + foundationExtra, env.podiumD);
-            dummy.updateMatrix();
-            podiumInst.setMatrixAt(placed, dummy.matrix);
-
-            dummy.position.set(gx, gy + env.podiumH, gz);
-            dummy.scale.set(env.shaftW, env.shaftH, env.shaftD);
-            dummy.updateMatrix();
-            shaftInst.setMatrixAt(placed, dummy.matrix);
-            facadeBuildings.push({ x: gx, y: gy + env.podiumH, z: gz, width: env.shaftW, depth: env.shaftD, height: env.shaftH, rotation: rotY, tower: isMega, seed: chunkSeedBase + placed * 31 });
-
-            if (isMega) {
-              dummy.position.set(gx, roofTopY, gz);
-              dummy.scale.set(env.mechW * 1.35, env.mechH * 1.05, env.mechD * 1.35);
-              dummy.updateMatrix();
-              clutterInst.setMatrixAt(placed, dummy.matrix);
-
-              // NYC-style rooftop wooden water towers on mid-rises & metallic crown spires on supertalls
-              if (rawH > 95) {
-                spireSpots.push({ x: gx, y: roofTopY + env.mechH, z: gz, s: 1.0 + rand() * 1.2 });
-              } else if (rand() < 0.65) {
-                waterTowerSpots.push({
-                  x: gx + (rand() - 0.5) * env.shaftW * 0.4,
-                  y: roofTopY,
-                  z: gz + (rand() - 0.5) * env.shaftD * 0.4,
-                });
-              }
+      // Lots line both streets of the block; a second row fills the interior.
+      const candidateLots: Array<{ along: number; row: number; side: number; axis: 'x' | 'z' }> = [];
+      const lot = isMega ? 34 : 25;
+      const rows = isMega ? 3 : 2;
+      const halfChunk = CHUNK_SIZE / 2;
+      for (let row = 0; row < rows; row++) {
+        for (const axis of ['z', 'x'] as const) {
+          for (const side of [-1, 1]) {
+            for (let along = -halfChunk + lot / 2; along < halfChunk; along += lot) {
+              if (Math.abs(along) > 24) candidateLots.push({ along, row, side, axis });
             }
-
-            const palArr = isMega ? megaPalette : suburbPalette;
-            col
-              .set(palArr[Math.floor(rand() * palArr.length)])
-              .offsetHSL((rand() - 0.5) * 0.04, (rand() - 0.5) * 0.08, (rand() - 0.5) * 0.14);
-            shaftInst.setColorAt(placed, col);
-
-            // Ground-floor NYC storefront awnings & vertical illuminated commercial signs on street-facing buildings
-            const faceAngle = qz > 0 ? Math.PI : 0;
-            if (isMega || j < 2) {
-              const frontDist = env.podiumD * 0.5 + 0.9;
-              awningSpots.push({
-                x: gx + Math.sin(faceAngle) * frontDist,
-                y: gy + 3.4,
-                z: gz + Math.cos(faceAngle) * frontDist,
-                rotY: faceAngle,
-                color: awningColors[(chunkSeedBase + placed) % awningColors.length],
-              });
-              if (isMega && rand() < 0.78) {
-                const sideOff = (placed % 2 === 0 ? 1 : -1) * (env.podiumW * 0.44);
-                neonSpots.push({
-                  x: gx + Math.cos(faceAngle) * sideOff + Math.sin(faceAngle) * (frontDist + 0.3),
-                  y: gy + 6.2 + rand() * 5.0,
-                  z: gz - Math.sin(faceAngle) * sideOff + Math.cos(faceAngle) * (frontDist + 0.3),
-                  rotY: faceAngle,
-                  color: neonColors[(chunkSeedBase + placed * 3) % neonColors.length],
-                });
-              }
-            }
-
-            // Make front-row buildings along streets enterable (4 per chunk = hundreds across the world!)
-            if (j === 0) {
-              const pool = isMega ? megaArchetypes : suburbArchetypes;
-              const arch = pool[(chunkSeedBase + placed) % pool.length];
-              const doorX = gx + Math.sin(faceAngle) * (env.podiumD * 0.5 + 0.35);
-              const doorZ = gz + Math.cos(faceAngle) * (env.podiumD * 0.5 + 0.35);
-              doorMarkerPositions.push({ x: doorX, y: gy + 0.15, z: doorZ, rotY: faceAngle });
-              const labelPrefix: Record<InteriorArchetype, string> = {
-                shop: 'Corner Market',
-                office: 'Tower Office',
-                house: 'Townhouse',
-                apartment: 'Residence Suites',
-                cafe: 'Neighborhood Café',
-                museum: 'Civic Gallery',
-                temple: 'Sanctuary',
-                library: 'Public Library',
-                observatory: 'Sky Observatory',
-                chalet: 'Alpine Chalet',
-                barn: 'Timber Barn',
-                penthouse: 'Sky Penthouse',
-                pyramid: 'Tomb Chamber',
-                mall: 'Grand Galleria Mall',
-                cinema: 'IMAX Cinema Plex',
-                airport: 'International Terminal',
-                'airplane-cabin': 'Boeing 787 Cabin',
-                'tech-store': 'Flagship Tech Store',
-                supermarket: 'Fresh Supermarket',
-                hospital: 'Medical Center',
-                arcade: 'Neon Cyber Arcade',
-                bank: 'Grand Reserve Bank',
-                hotel: 'Skyline Grand Hotel',
-                school: 'Civic Academy',
-              };
-              portals.push({
-                id: arch,
-                label: `${labelPrefix[arch]} #${((chunkSeedBase + placed * 13) % 899) + 100}`,
-                worldPos: new THREE.Vector3(
-                  gx + Math.sin(faceAngle) * (env.podiumD * 0.5 + 2.2),
-                  gy + 1.8,
-                  gz + Math.cos(faceAngle) * (env.podiumD * 0.5 + 2.2)
-                ),
-                triggerRadius: 7.5,
-                seed: chunkSeedBase + placed * 19,
-              });
-            }
-
-            placed++;
           }
         }
       }
-      podiumInst.count = placed;
-      shaftInst.count = placed;
-      clutterInst.count = isMega ? placed : 0;
-      podiumInst.instanceMatrix.needsUpdate = true;
-      shaftInst.instanceMatrix.needsUpdate = true;
-      if (isMega) clutterInst.instanceMatrix.needsUpdate = true;
-      if (shaftInst.instanceColor) shaftInst.instanceColor.needsUpdate = true;
-      podiumInst.computeBoundingSphere();
-      shaftInst.computeBoundingSphere();
-      cg.add(podiumInst, shaftInst);
-      worldDetails.addFacadeDetails(cg, facadeBuildings);
-      if (isMega) {
-        clutterInst.computeBoundingSphere();
-        cg.add(clutterInst);
-      }
+      const occupancy = THREE.MathUtils.clamp(0.22 + chunkRegion.buildingDensity * 0.85, 0.2, 0.95);
+      const industrial = rand() < chunkRegion.industrialDensity * 1.25;
+      const styleMix: ReadonlyArray<readonly [ArchStyle, number]> = isMega
+        ? [['prewar', 2], ['modern', 2.4], ['glass', 0.6 + chunkRegion.commercialDensity * 2.6], ['residential', 2], ['deco', chunkRegion.highRiseDensity]]
+        : industrial
+          ? [['warehouse', 5], ['residential', 1], ['modern', 1]]
+          : [['house', 7 - chunkRegion.buildingDensity * 3], ['residential', chunkRegion.buildingDensity * 2.4], ['georgian', 0.8], ['nordic', 0.4]];
+      const styleTotal = styleMix.reduce((sum, [, weight]) => sum + weight, 0);
+      const pickStyle = (): ArchStyle => {
+        let roll = rand() * styleTotal;
+        for (const [style, weight] of styleMix) if ((roll -= weight) <= 0) return style;
+        return styleMix[0][0];
+      };
 
-      // NYC Rooftop Water Towers
-      if (waterTowerSpots.length > 0) {
-        const wtInst = new THREE.InstancedMesh(waterTowerGeo, waterTowerMat, waterTowerSpots.length);
-        waterTowerSpots.forEach((wt, idx) => {
-          dummy.position.set(wt.x, wt.y, wt.z);
-          dummy.rotation.set(0, 0, 0);
-          dummy.scale.setScalar(1);
-          dummy.updateMatrix();
-          wtInst.setMatrixAt(idx, dummy.matrix);
-        });
-        wtInst.instanceMatrix.needsUpdate = true;
-        wtInst.computeBoundingSphere();
-        cg.add(wtInst);
-      }
+      const doorMarkerPositions: Array<{ x: number; y: number; z: number; rotY: number }> = [];
+      const specs: BuildingSpec[] = [];
+      const megaArchetypes: InteriorArchetype[] = ['office', 'penthouse', 'cafe', 'shop', 'museum', 'apartment'];
+      const suburbArchetypes: InteriorArchetype[] = ['house', 'apartment', 'cafe', 'shop', 'library'];
+      const acceptedFootprints: Array<{ x: number; z: number; halfW: number; halfD: number }> = [];
+      const quadrantDoors = new Set<string>();
 
-      // Megacity Supertall Crown Spires
-      if (spireSpots.length > 0) {
-        const spInst = new THREE.InstancedMesh(spireGeo, sharedMats.roofMetal, spireSpots.length);
-        spireSpots.forEach((sp, idx) => {
-          dummy.position.set(sp.x, sp.y, sp.z);
-          dummy.rotation.set(0, 0, 0);
-          dummy.scale.set(1, sp.s, 1);
-          dummy.updateMatrix();
-          spInst.setMatrixAt(idx, dummy.matrix);
-        });
-        spInst.instanceMatrix.needsUpdate = true;
-        spInst.computeBoundingSphere();
-        cg.add(spInst);
-      }
+      for (const { along, row, side, axis } of candidateLots) {
+        const keep = rand() < occupancy;
+        const style = pickStyle();
+        const isHouse = style === 'house';
+        const width = lot * (isHouse ? 0.42 + rand() * 0.14 : isMega ? 0.62 + rand() * 0.24 : 0.6 + rand() * 0.2);
+        const depth = isHouse ? 9 + rand() * 3 : isMega ? 18 + rand() * 10 : 12 + rand() * 6;
+        const tall = 26 + Math.pow(rand(), 1.8) * 150;
+        const low = isHouse ? 5.5 + rand() * 3.5 : style === 'warehouse' ? 7 + rand() * 5 : 11 + rand() * 12;
+        const height = isMega ? THREE.MathUtils.lerp(low + 6, tall, hubTransitionWeight) : low;
+        if (!keep) continue;
 
-      // Ground-Floor Storefront Awnings
-      if (awningSpots.length > 0) {
-        const awnInst = new THREE.InstancedMesh(awningGeo, awningMat, awningSpots.length);
-        awningSpots.forEach((aw, idx) => {
-          dummy.position.set(aw.x, aw.y, aw.z);
-          dummy.rotation.set(0, aw.rotY, 0);
-          dummy.scale.set(1, 1, 1);
-          dummy.updateMatrix();
-          awnInst.setMatrixAt(idx, dummy.matrix);
-          col.set(aw.color);
-          awnInst.setColorAt(idx, col);
-        });
-        awnInst.instanceMatrix.needsUpdate = true;
-        if (awnInst.instanceColor) awnInst.instanceColor.needsUpdate = true;
-        awnInst.computeBoundingSphere();
-        cg.add(awnInst);
-      }
+        const setback = localStreetWidth / 2 + (isHouse ? 11 : 6.5) + row * (isMega ? 42 : 34) + depth / 2;
+        const corridor = axis === 'z' ? cx : cz;
+        const worldAlong = (axis === 'z' ? wz0 : wx0) + along;
+        const roadLateral = getGlobalCorridorOffset(worldAlong, corridor);
+        const drift = Math.atan2(getGlobalCorridorOffset(worldAlong + 5, corridor) - roadLateral, 5);
+        const gx = axis === 'z' ? wx0 + roadLateral + side * setback : worldAlong;
+        const gz = axis === 'z' ? worldAlong : wz0 + roadLateral + side * setback;
+        if (Math.abs(gx - wx0) > halfChunk - 6 || Math.abs(gz - wz0) > halfChunk - 6) continue;
+        // Front (+z) looks back at the street it stands on.
+        const rotY = axis === 'z' ? -side * Math.PI * 0.5 + drift : (side > 0 ? Math.PI : 0) - drift;
+        const halfW = (axis === 'z' ? depth : width) / 2 + 1;
+        const halfD = (axis === 'z' ? width : depth) / 2 + 1;
 
-      // Illuminated Vertical Neon Commercial Blade Signs
-      if (neonSpots.length > 0) {
-        const neonInst = new THREE.InstancedMesh(neonSignGeo, neonSignMat, neonSpots.length);
-        neonSpots.forEach((ns, idx) => {
-          dummy.position.set(ns.x, ns.y, ns.z);
-          dummy.rotation.set(0, ns.rotY, 0);
-          dummy.scale.set(1, 1, 1);
-          dummy.updateMatrix();
-          neonInst.setMatrixAt(idx, dummy.matrix);
-          col.set(ns.color);
-          neonInst.setColorAt(idx, col);
+        if (venueClear && Math.hypot(gx - venueClear.x, gz - venueClear.z) < venueClear.r) continue;
+        const roadClearance = localStreetWidth / 2 + 3.5 + Math.min(halfW, halfD);
+        if (isNearAnyRoadInChunk(gx, gz, cx, cz, true, roadClearance)) continue;
+        if (acceptedFootprints.some((f) => Math.abs(gx - f.x) < halfW + f.halfW + 1.5 && Math.abs(gz - f.z) < halfD + f.halfD + 1.5)) continue;
+
+        const gy = sampleInfiniteGroundHeight(gx, gz);
+        let minCornerY = gy;
+        let maxCornerY = gy;
+        for (const sx of [-1, 1]) {
+          for (const sz of [-1, 1]) {
+            const corner = sampleInfiniteGroundHeight(gx + sx * halfW, gz + sz * halfD);
+            minCornerY = Math.min(minCornerY, corner);
+            maxCornerY = Math.max(maxCornerY, corner);
+          }
+        }
+        if (minCornerY < 1.6 || maxCornerY - minCornerY > 3.2) continue;
+        acceptedFootprints.push({ x: gx, z: gz, halfW, halfD });
+
+        const baseY = maxCornerY - 0.05;
+        const shop = !isHouse && row === 0 && rand() < 0.25 + chunkRegion.commercialDensity * 0.6;
+        specs.push({
+          x: gx - wx0 + halfChunk, y: baseY, z: gz - wz0 + halfChunk,
+          rotation: rotY, width, depth, height, style, shop,
+          seed: Math.floor(rand() * 1e6),
+          tint: tintForStyle(style, rand, NEUTRAL_FACADES),
+          foundation: baseY - minCornerY + 0.6,
         });
-        neonInst.instanceMatrix.needsUpdate = true;
-        if (neonInst.instanceColor) neonInst.instanceColor.needsUpdate = true;
-        neonInst.computeBoundingSphere();
-        cg.add(neonInst);
+
+        // One enterable building per quadrant, on the street front.
+        const quadrant = `${gx > wx0},${gz > wz0}`;
+        if (row === 0 && !quadrantDoors.has(quadrant)) {
+          quadrantDoors.add(quadrant);
+          const pool = isMega ? megaArchetypes : suburbArchetypes;
+          const index = specs.length;
+          const arch = pool[(chunkSeedBase + index) % pool.length];
+          const front = (distance: number, y: number) =>
+            new THREE.Vector3(gx + Math.sin(rotY) * (depth * 0.5 + distance), y, gz + Math.cos(rotY) * (depth * 0.5 + distance));
+          const door = front(0.12, baseY + 0.1);
+          doorMarkerPositions.push({ x: door.x, y: door.y, z: door.z, rotY });
+          portals.push({
+            id: arch,
+            label: `${INTERIOR_LABELS[arch]} #${((chunkSeedBase + index * 13) % 899) + 100}`,
+            worldPos: front(2.2, baseY + 1.7),
+            triggerRadius: 7.5,
+            seed: chunkSeedBase + index * 19,
+          });
+        }
       }
+      yield;
+      if (specs.length > 0) {
+        architecture = new CityArchitecture(specs, sharedMats.cityFacade, CHUNK_SIZE);
+        architecture.group.position.set(wx0 - halfChunk, 0, wz0 - halfChunk);
+        cg.add(architecture.group);
+      }
+      yield;
 
       if (doorMarkerPositions.length > 0) {
         const doorInst = new THREE.InstancedMesh(unitBox, doorGlowMat, doorMarkerPositions.length);
@@ -3064,6 +2914,7 @@ export function createInfiniteWorld(
         cg.add(doorInst);
       }
 
+      yield;
       // NYC-Level Street Infrastructure along chunk avenues: Streetlamps, Parked Cars, Benches, Hydrants & Sidewalk Crowds!
       if (centerY > 1.2) {
         const lampList: Array<{ x: number; y: number; z: number; rotY: number }> = [];
@@ -3468,6 +3319,7 @@ export function createInfiniteWorld(
       }
     }
 
+    yield;
     // Regional road hierarchy: every second corridor is an arterial, every fourth
     // is a wider motorway. Widths respond to the same urban-density field used by
     // city streets, so the network naturally narrows as it leaves built-up regions.
@@ -3489,15 +3341,39 @@ export function createInfiniteWorld(
 
     // Streamed chunks use shared materials already configured at startup;
     // cap anisotropy at 4 to avoid excessive sampler cost on mobile/VR GPUs.
-    applyWorldQualityPass(cg, { maxAnisotropy: 4, castShadows: false, seed: chunkSeedBase });
-    group.add(cg);
-    return { key, cx, cz, biome, detailScale, group: cg, disposableGeos, portals, grabbables };
+    applyWorldQualityPass(cg, { maxAnisotropy: 4, castShadows: false });
+    yield;
+    manageInstancesIn(cg, { maxDistance: 620, lodDistance: 48 });
+    return { key, cx, cz, biome, detailScale, group: cg, disposableGeos, architecture, portals, grabbables };
   }
 
   function disposeChunk(ch: StreamedChunk): void {
     group.remove(ch.group);
     for (const g of ch.disposableGeos) g.dispose();
+    ch.architecture?.dispose();
+    ch.group.traverse((object) => {
+      if ((object as THREE.InstancedMesh).isInstancedMesh) (object as THREE.InstancedMesh).dispose();
+    });
   }
+
+  function installChunk(chunk: StreamedChunk): void {
+    const previous = chunks.get(chunk.key);
+    if (previous) disposeChunk(previous);
+    group.add(chunk.group);
+    chunks.set(chunk.key, chunk);
+    portalsDirty = true;
+  }
+
+  function buildChunkNow(cx: number, cz: number): void {
+    const steps = buildChunkSteps(cx, cz, 1);
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    installChunk(step.value);
+  }
+
+  let activeBuild: { key: string; steps: Generator<void, StreamedChunk> } | null = null;
+  let architectureCursor = 0;
+  const localViewer = new THREE.Vector3();
 
   let lastPlayerCx = Number.NaN;
   let lastPlayerCz = Number.NaN;
@@ -3526,7 +3402,8 @@ export function createInfiniteWorld(
     worldZ: number,
     activeHubId: DestinationId | null,
     activeHubOrigin: [number, number] | null,
-    activeHubRoads: RoadLaneSpec[] = []
+    activeHubRoads: RoadLaneSpec[] = [],
+    viewerY = 0
   ) => {
     const isNaturalTerrainHub =
       activeHubId === 'grand-canyon' ||
@@ -3575,12 +3452,9 @@ export function createInfiniteWorld(
       for (const [key, ch] of chunks.entries()) {
         const dx = Math.abs(ch.cx - pcx);
         const dz = Math.abs(ch.cz - pcz);
-        const distSq = dx * dx + dz * dz;
-        const desiredDetailScale = distSq <= 2 ? 1 : distSq <= 8 ? 0.78 : 0.56;
-        const needsDetailUpgrade = ch.detailScale + 0.01 < desiredDetailScale;
         const coveredByHero = isChunkOwnedByHeroCity(ch.cx, ch.cz);
 
-        if (dx > EVICT_RADIUS || dz > EVICT_RADIUS || coveredByHero || needsDetailUpgrade) {
+        if (dx > EVICT_RADIUS || dz > EVICT_RADIUS || coveredByHero) {
           disposeChunk(ch);
           chunks.delete(key);
           portalsDirty = true;
@@ -3593,17 +3467,18 @@ export function createInfiniteWorld(
           const cx = pcx + ox;
           const cz = pcz + oz;
           const key = `${cx},${cz}`;
-          if (chunks.has(key)) continue;
           if (isChunkOwnedByHeroCity(cx, cz)) continue;
           const distSq = ox * ox + oz * oz;
+          const detailScale = distSq <= 2 ? 1 : distSq <= 8 ? 0.78 : 0.56;
+          // A coarser chunk stays visible until its replacement is ready.
+          const existing = chunks.get(key);
+          if (existing && existing.detailScale + 0.01 >= detailScale) continue;
           if ((!initialSpawnBuilt || teleported) && ox === 0 && oz === 0) {
             // Build only the player's current chunk synchronously. Building the full 3x3
             // spawn/teleport ring here can create a large single-frame CPU and GPU-upload
             // spike on standalone VR hardware. Neighbour chunks are streamed below.
-            chunks.set(key, buildChunk(cx, cz));
-            portalsDirty = true;
+            buildChunkNow(cx, cz);
           } else {
-            const detailScale = distSq <= 2 ? 1 : distSq <= 8 ? 0.78 : 0.56;
             pendingChunks.push({ cx, cz, key, distSq, detailScale });
           }
         }
@@ -3612,13 +3487,29 @@ export function createInfiniteWorld(
       initialSpawnBuilt = true;
     }
 
-    // Quest 3 90Hz time-sliced streaming: build at most 1 queued outer chunk per frame!
-    if (pendingChunks.length > 0) {
-      const next = pendingChunks.shift()!;
-      if (!chunks.has(next.key) && !isChunkOwnedByHeroCity(next.cx, next.cz)) {
-        chunks.set(next.key, buildChunk(next.cx, next.cz, next.detailScale));
-        portalsDirty = true;
+    // Spend a few milliseconds per frame on streaming, resuming part-built chunks.
+    const deadline = performance.now() + 3;
+    do {
+      if (!activeBuild) {
+        const next = pendingChunks.shift();
+        if (!next) break;
+        if (isChunkOwnedByHeroCity(next.cx, next.cz)) continue;
+        activeBuild = { key: next.key, steps: buildChunkSteps(next.cx, next.cz, next.detailScale) };
       }
+      const step = activeBuild.steps.next();
+      if (step.done) {
+        const { cx, cz } = step.value;
+        activeBuild = null;
+        if (Math.abs(cx - pcx) > EVICT_RADIUS || Math.abs(cz - pcz) > EVICT_RADIUS || isChunkOwnedByHeroCity(cx, cz)) disposeChunk(step.value);
+        else installChunk(step.value);
+      }
+    } while (performance.now() < deadline);
+
+    const urban = Array.from(chunks.values()).filter((chunk) => chunk.architecture);
+    if (urban.length > 0) {
+      const chunk = urban[architectureCursor++ % urban.length];
+      localViewer.set(worldX, viewerY, worldZ).sub(chunk.architecture!.group.position);
+      chunk.architecture!.update(localViewer);
     }
 
     const biome = sampleInfiniteBiome(worldX, worldZ);
@@ -3863,19 +3754,12 @@ export function createInfiniteWorld(
     hydrantGeo.dispose();
     lampPoleGeo.dispose();
     lampBulbGeo.dispose();
-    waterTowerGeo.dispose();
-    spireGeo.dispose();
-    awningGeo.dispose();
-    neonSignGeo.dispose();
     pedBodyGeo.dispose();
     pedHeadGeo.dispose();
     lampPoleMat.dispose();
     lampGlowMat.dispose();
     hydrantMat.dispose();
     benchMat.dispose();
-    waterTowerMat.dispose();
-    awningMat.dispose();
-    neonSignMat.dispose();
     pedBodyMat.dispose();
     pedHeadMat.dispose();
     bambooHutMat.dispose();

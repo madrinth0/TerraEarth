@@ -33,7 +33,12 @@ import {
   type ResolvedWeather,
 } from './atmosphere';
 import { FlightAudioEngine } from './audio';
+import { bakeFacadeAtlas, type FacadeAtlas } from './facadeAtlas';
+import { createWorldRaycaster, manageInstancesIn, updateManagedInstances } from './instanceLod';
+import { PlanarReflection, REFLECTION_LAYER } from './planarReflection';
+import { PostPipeline } from './postPipeline';
 import { applyWorldQualityPass } from './qualityOverhaul';
+import { installRenderCore } from './renderCore';
 import { resetTerrainDamage } from './terrainDamage';
 import { BuildingDestructionSystem } from './buildingDestruction';
 import {
@@ -166,12 +171,22 @@ export interface FlightEngineCallbacks {
 
 const PROFILE_SETTINGS: Record<
   PerformanceProfile,
-  { foveation: number; pixelRatioCap: number; cloudCount: number }
+  {
+    foveation: number;
+    pixelRatioCap: number;
+    cloudCount: number;
+    /** XR render target size relative to the headset's recommended resolution. */
+    xrScale: number;
+    refreshRate: number;
+    facadeResolution: number;
+    shadowSize: number;
+    reflectionWidth: number;
+  }
 > = {
   // Headsets use XR framebuffer scale + foveation; this cap is for the desktop renderer.
-  'quest3-90hz': { foveation: 0.72, pixelRatioCap: 1.5, cloudCount: 48 },
-  balanced: { foveation: 0.55, pixelRatioCap: 1.35, cloudCount: 80 },
-  ultra: { foveation: 0.2, pixelRatioCap: 1.65, cloudCount: 120 },
+  'quest3-90hz': { foveation: 0.72, pixelRatioCap: 1.5, cloudCount: 16, xrScale: 1.0, refreshRate: 90, facadeResolution: 512, shadowSize: 1536, reflectionWidth: 384 },
+  balanced: { foveation: 0.55, pixelRatioCap: 1.35, cloudCount: 28, xrScale: 1.1, refreshRate: 72, facadeResolution: 512, shadowSize: 2048, reflectionWidth: 512 },
+  ultra: { foveation: 0.2, pixelRatioCap: 1.65, cloudCount: 44, xrScale: 1.25, refreshRate: 72, facadeResolution: 1024, shadowSize: 2048, reflectionWidth: 1024 },
 };
 
 function detectSoftwareWebGL(): boolean {
@@ -202,6 +217,16 @@ export class TerraFlightEngine {
   private flightRig: THREE.Group;
   private atmosphere: AtmosphereSystem;
   private urbanUniforms: UrbanShaderUniforms;
+  readonly post: PostPipeline;
+  private reflection: PlanarReflection;
+  private facadeAtlas: FacadeAtlas;
+  private pmrem: THREE.PMREMGenerator;
+  private roomEnvironment: THREE.WebGLRenderTarget;
+  private skyEnvironment: THREE.WebGLRenderTarget | null = null;
+  private environmentVersion = -1;
+  private environmentCooldown = 0;
+  private readonly shadowKey = { x: NaN, z: NaN, reach: 0, sun: -1, age: 0 };
+  private xrFrameRateDropped = false;
   private textures: ProceduralTextureBundle;
   private audio: FlightAudioEngine;
 
@@ -297,7 +322,7 @@ export class TerraFlightEngine {
   private xrSupported = false;
   private snapTurnCooldown = 0;
   private menuToggleCooldown = 0;
-  private readonly _wristRaycaster = new THREE.Raycaster();
+  private readonly _wristRaycaster = createWorldRaycaster();
   private readonly _wristOrigin = new THREE.Vector3();
   private readonly _wristDir = new THREE.Vector3();
   private readonly _wristQuat = new THREE.Quaternion();
@@ -335,7 +360,7 @@ export class TerraFlightEngine {
   private readonly _wristForward = new THREE.Vector3();
   private readonly _desktopAimPos = new THREE.Vector3();
   private readonly _desktopAimDir = new THREE.Vector3();
-  private readonly _desktopRaycaster = new THREE.Raycaster();
+  private readonly _desktopRaycaster = createWorldRaycaster();
   private readonly _desktopMouseNdc = new THREE.Vector2();
   private readonly _waterStateCache = { hasWater: false, waterLevel: -2.2 };
   private readonly _buildingBoundsCache: {
@@ -437,6 +462,7 @@ export class TerraFlightEngine {
     this.isSoftwareGl = detectSoftwareWebGL();
     this.audio = new FlightAudioEngine();
 
+    installRenderCore();
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(
       68,
@@ -488,8 +514,8 @@ export class TerraFlightEngine {
       alpha: false,
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.toneMapping = THREE.CustomToneMapping;
+    this.renderer.toneMappingExposure = this.atmosphereConfig.exposure ?? 1.0;
     const cap = PROFILE_SETTINGS[initialVr.profile].pixelRatioCap;
     this.renderer.setPixelRatio(
       this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, cap)
@@ -505,38 +531,42 @@ export class TerraFlightEngine {
 
     container.appendChild(this.renderer.domElement);
 
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    // Keep image-based lighting as a soft fill, not a second sun, to avoid plastic-looking surfaces.
-    this.scene.environmentIntensity = 0.32;
-    pmrem.dispose();
+    this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    // Neutral studio light for interiors; outdoors is lit by the actual sky.
+    this.roomEnvironment = this.pmrem.fromScene(new RoomEnvironment(), 0.04);
+    this.post = new PostPipeline(this.isSoftwareGl ? 0 : 4);
 
     this.textures = createProceduralTextureBundle(
       this.renderer.capabilities.getMaxAnisotropy()
     );
 
     this.urbanUniforms = createUrbanShaderUniforms(this.shaderConfig);
-    this.updateResolutionUniform();
+    const profileSettings = PROFILE_SETTINGS[initialVr.profile];
+    this.facadeAtlas = bakeFacadeAtlas(this.renderer, this.isSoftwareGl ? 256 : profileSettings.facadeResolution);
+    this.urbanUniforms.tfFacadeAlbedo.value = this.facadeAtlas.albedo;
+    this.urbanUniforms.tfFacadeDetail.value = this.facadeAtlas.detail;
+    this.reflection = new PlanarReflection(this.urbanUniforms, profileSettings.reflectionWidth);
 
-    this.atmosphere = createAtmosphereSystem(this.scene, this.isSoftwareGl);
-    // Restore contact shadows without imposing a large shadow-map cost on Quest 3.
+    this.atmosphere = createAtmosphereSystem(this.scene, this.isSoftwareGl, this.urbanUniforms);
+    // City shadows are static, so the map is redrawn only when the viewer or sun moves enough.
+    // That buys a high-resolution map for close to nothing per frame.
     if (!this.isSoftwareGl) {
       const sun = this.atmosphere.sunLight;
       sun.castShadow = true;
-      const shadowSize = initialVr.profile === 'ultra' ? 768 : 512;
-      sun.shadow.mapSize.set(shadowSize, shadowSize);
-      sun.shadow.camera.left = -360; sun.shadow.camera.right = 360;
-      sun.shadow.camera.top = 360; sun.shadow.camera.bottom = -360;
-      sun.shadow.camera.near = 1; sun.shadow.camera.far = 1200;
-      sun.shadow.bias = -0.00012; sun.shadow.normalBias = 0.035;
+      sun.shadow.mapSize.set(profileSettings.shadowSize, profileSettings.shadowSize);
+      sun.shadow.camera.near = 1;
+      sun.shadow.camera.far = 2600;
+      sun.shadow.bias = -0.0004;
+      this.renderer.shadowMap.autoUpdate = false;
     }
     this.atmosphere.updateConfig(this.atmosphereConfig, this.urbanUniforms);
+    this.applyGraphicsConfig();
     this.atmosphere.setCloudCount(PROFILE_SETTINGS[initialVr.profile].cloudCount);
 
     // 1. Minecraft-Style Infinite Procedural Chunk World
     this.infiniteWorld = createInfiniteWorld(this.urbanUniforms, this.textures);
     this.scene.add(this.infiniteWorld.group);
-    applyWorldQualityPass(this.infiniteWorld.group, { maxAnisotropy: this.renderer.capabilities.getMaxAnisotropy(), castShadows: false, seed: 0x54455252 });
+    applyWorldQualityPass(this.infiniteWorld.group, { maxAnisotropy: this.renderer.capabilities.getMaxAnisotropy(), castShadows: false });
 
     // 2. Hero Landmark Hub Root (mounted continuously at destination.worldOrigin!)
     this.heroRoot = new THREE.Group();
@@ -665,6 +695,10 @@ export class TerraFlightEngine {
         }
       },
     };
+
+    for (const root of [this.wildlife.group, this.godPhysics.group, this.worldEvents.group, this.buildingDestruction.group]) {
+      manageInstancesIn(root, { maxDistance: 700, lodDistance: 45 });
+    }
 
     this.interiorRoot = new THREE.Group();
     this.interiorRoot.name = 'WalkableInteriorRoot';
@@ -933,17 +967,24 @@ export class TerraFlightEngine {
 
     this.unmountHeroHub();
     this.heroCity = buildHeroCity(dest.id, this.urbanUniforms, this.textures);
-    applyWorldQualityPass(this.heroCity.group, { maxAnisotropy: this.renderer.capabilities.getMaxAnisotropy(), castShadows: false, seed: dest.id.length * 7919 });
+    applyWorldQualityPass(this.heroCity.group, { maxAnisotropy: this.renderer.capabilities.getMaxAnisotropy(), castShadows: false });
     this.loadedHubId = dest.id;
     this.loadedHubOrigin = [dest.worldOrigin[0], dest.worldOrigin[1]];
     this.heroRoot.position.set(dest.worldOrigin[0], 0, dest.worldOrigin[1]);
     this.heroRoot.add(this.heroCity.group);
-    // City blocks contain thousands of architectural surfaces. Keep them out of the
-    // dynamic shadow-caster pass; terrain and selected world props still cast shadows.
+    const extent = new THREE.Vector3();
     this.heroCity.group.traverse((object) => {
       const mesh = object as THREE.Mesh;
-      if (mesh.isMesh) mesh.castShadow = false;
+      if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh || mesh.name.startsWith('City')) return;
+      const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+      const radius = mesh.geometry.boundingSphere!.radius * mesh.getWorldScale(extent).x;
+      mesh.castShadow = radius > 1.2 && !material.transparent;
+      // Landmarks tall enough to show up in rivers and wet streets.
+      if (radius > 14 && !material.transparent) mesh.layers.enable(REFLECTION_LAYER);
     });
+    manageInstancesIn(this.heroCity.group, { maxDistance: 420, lodDistance: 32 });
+    this.shadowKey.age = 1e9;
     this.crowdBehavior.bindCity(
       this.heroCity.crowdMetadata,
       this.heroCity.crowdAgents,
@@ -1144,7 +1185,7 @@ export class TerraFlightEngine {
     };
 
     const handle = createInteriorScene(type, this.textures, seed, label, geoContext);
-    applyWorldQualityPass(handle.group, { maxAnisotropy: this.renderer.capabilities.getMaxAnisotropy(), castShadows: !this.isSoftwareGl, seed });
+    applyWorldQualityPass(handle.group, { maxAnisotropy: this.renderer.capabilities.getMaxAnisotropy(), castShadows: !this.isSoftwareGl });
     this.activeInteriorHandle = handle;
     this.activeInterior = type;
     this.activeBuildingLabel = nextLabel;
@@ -1923,13 +1964,22 @@ export class TerraFlightEngine {
 
   public updateShaderConfig(config: ShaderEnhancementConfig): void {
     this.shaderConfig = { ...config };
-    syncUrbanShaderUniforms(this.urbanUniforms, this.shaderConfig);
+    this.applyGraphicsConfig();
     this.vrMenu.markDirty();
+  }
+
+  private applyGraphicsConfig(): void {
+    const config = this.shaderConfig;
+    syncUrbanShaderUniforms(this.urbanUniforms, config);
+    this.post.bloom = config.bloom;
+    this.reflection.strength = config.reflections;
+    this.atmosphere.setLook(config.look);
   }
 
   public updateAtmosphereConfig(config: AtmosphereConfig): void {
     this.atmosphereConfig = { ...config };
     this.atmosphere.updateConfig(this.atmosphereConfig, this.urbanUniforms);
+    this.renderer.toneMappingExposure = config.exposure ?? 1;
     this.vrMenu.markDirty();
   }
 
@@ -2097,19 +2147,16 @@ export class TerraFlightEngine {
       if (typeof this.renderer.xr.setFoveation === 'function') {
         this.renderer.xr.setFoveation(prof.foveation);
       }
+      this.renderer.xr.setFramebufferScaleFactor(prof.xrScale);
       await this.renderer.xr.setSession(session);
+      this.xrFrameRateDropped = false;
+      this.reflection.interval = 2;
+      void session.updateTargetFrameRate?.(prof.refreshRate).catch(() => {});
       this.renderer.setAnimationLoop(() => this.tick());
       return null;
     } catch (err) {
       return err instanceof Error ? err.message : 'Unable to start WebXR session.';
     }
-  }
-
-  private updateResolutionUniform(): void {
-    const pr = this.renderer.getPixelRatio();
-    const w = this.container.clientWidth * pr;
-    const h = this.container.clientHeight * pr;
-    this.urbanUniforms.uUfResolution.value.set(Math.max(1, w), Math.max(1, h));
   }
 
   private bindEvents(): void {
@@ -2169,7 +2216,6 @@ export class TerraFlightEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
-    this.updateResolutionUniform();
   };
 
   private spawnGodModeEntity(
@@ -3261,6 +3307,48 @@ export class TerraFlightEngine {
     return dist;
   }
 
+  /** Re-lights the world from the live sky whenever time of day or weather changes. */
+  private updateSkyEnvironment(dt: number, isInside: boolean): void {
+    this.environmentCooldown -= dt;
+    const version = this.atmosphere.getEnvironmentVersion();
+    if (version !== this.environmentVersion && (this.environmentCooldown <= 0 || !this.skyEnvironment)) {
+      const next = this.atmosphere.captureEnvironment(this.pmrem);
+      this.skyEnvironment?.dispose();
+      this.skyEnvironment = next;
+      this.environmentVersion = version;
+      this.environmentCooldown = 1.2;
+    }
+    const environment = isInside ? this.roomEnvironment : this.skyEnvironment;
+    this.scene.environment = environment?.texture ?? null;
+    this.scene.environmentIntensity = isInside ? 0.45 : 1;
+  }
+
+  private updateSunShadow(dt: number): void {
+    const sun = this.atmosphere.sunLight;
+    if (!sun.castShadow) return;
+    const altitude = Math.max(0, this._worldPos.y);
+    const reach = altitude < 60 ? 210 : altitude < 220 ? 420 : 900;
+    const snap = reach / 7;
+    const x = Math.round(this._worldPos.x / snap) * snap;
+    const z = Math.round(this._worldPos.z / snap) * snap;
+    const key = this.shadowKey;
+    key.age += dt;
+    const version = this.atmosphere.getEnvironmentVersion();
+    const direction = this.urbanUniforms.uUfSunDir.value;
+    sun.target.position.set(x, 0, z);
+    sun.position.set(x + direction.x * 1100, Math.max(90, direction.y * 1100), z + direction.z * 1100);
+    sun.target.updateMatrixWorld();
+    // Streamed-in geometry gets picked up by the slow refresh.
+    if (key.x === x && key.z === z && key.reach === reach && key.sun === version && key.age < 4) return;
+    Object.assign(key, { x, z, reach, sun: version, age: 0 });
+    const camera = sun.shadow.camera;
+    camera.left = camera.bottom = -reach;
+    camera.right = camera.top = reach;
+    camera.updateProjectionMatrix();
+    sun.shadow.normalBias = reach / 900;
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
   private tick(): void {
     if (this.disposed || this.contextLost) return;
 
@@ -3444,7 +3532,8 @@ export class TerraFlightEngine {
             this._worldPos.z,
             this.loadedHubId,
             this.loadedHubOrigin,
-            this.heroCity?.roadSpecs
+            this.heroCity?.roadSpecs,
+            this._worldPos.y
           );
           this.trafficUpdateAccumulator += simDt;
           if (this.trafficUpdateAccumulator >= 1 / 12) {
@@ -3696,21 +3785,7 @@ export class TerraFlightEngine {
           );
           this.buildingDestruction.syncIfDirty();
 
-          // Keep sun directional shadow frustum centered near player so shadows never vanish past 360m
-          if (!this.isSoftwareGl && this.atmosphere.sunLight.castShadow) {
-            const snap = 16;
-            const tx = Math.round(this._worldPos.x / snap) * snap;
-            const tz = Math.round(this._worldPos.z / snap) * snap;
-            const sun = this.atmosphere.sunLight;
-            sun.target.position.set(tx, 0, tz);
-            sun.position.set(
-              tx + this.urbanUniforms.uUfSunDir.value.x * 520,
-              Math.max(120, this.urbanUniforms.uUfSunDir.value.y * 520),
-              tz + this.urbanUniforms.uUfSunDir.value.z * 520
-            );
-            sun.target.updateMatrixWorld();
-          }
-
+          this.updateSunShadow(dt);
           const groundFloorY = this.getOutdoorGroundHeight(this._worldPos.x, this._worldPos.z);
           this.atmosphere.updateFrame(
             elapsed,
@@ -3797,7 +3872,16 @@ export class TerraFlightEngine {
     }
 
     const nextRingDist = this.updateRings(elapsed);
-    this.renderer.render(this.scene, this.camera);
+    this.updateSkyEnvironment(dt, isInside);
+    updateManagedInstances(this.camera);
+    const mirrorHeight = this._waterStateCache.hasWater ? this._waterStateCache.waterLevel : 0.06;
+    const mirrorVisible = this._waterStateCache.hasWater || this.urbanUniforms.uUfWetness.value > 0.3;
+    const wetStreets = this.urbanUniforms.uUfWetness.value > 0.3 && this._worldPos.y < 60;
+    this.reflection.update(
+      this.renderer, this.scene, this.camera, wetStreets ? 0.06 : mirrorHeight,
+      !isInside && this.landedPlanet === 'earth' && mirrorVisible && this.shaderConfig.reflections > 0.01
+    );
+    this.post.render(this.renderer, this.scene, this.camera);
 
     const speedKmh = this.velocity.length() * 3.6;
     const altMeters = isInside
@@ -3842,22 +3926,23 @@ export class TerraFlightEngine {
       const recoveryFrameRate =
         (isVrFrame ? this.currentFps > 84 : this.currentFps > 48) &&
         (this.frameTimeP95Ms <= 0 || this.frameTimeP95Ms < recoveryBudgetMs);
-      const minRatio = isVrFrame ? 0.75 : 0.75;
-      const currentRatio = this.renderer.getPixelRatio();
-      if (lowFrameRate) {
-        if (this.xrSession && typeof this.renderer.xr.setFoveation === 'function') {
-          this.renderer.xr.setFoveation(this.currentFps < 60 ? 1.0 : 0.9);
+      if (isVrFrame) {
+        // Resolution is fixed for the life of an XR session, so shed fragment work through
+        // foveation first and then ask the compositor for a lower refresh rate.
+        if (lowFrameRate) {
+          this.renderer.xr.setFoveation?.(1);
+          this.reflection.interval = 3;
+          if (this.currentFps < 68 && !this.xrFrameRateDropped) {
+            this.xrFrameRateDropped = true;
+            void this.xrSession?.updateTargetFrameRate?.(72).catch(() => {});
+          }
+        } else if (recoveryFrameRate) {
+          this.renderer.xr.setFoveation?.(profile.foveation);
+          this.reflection.interval = 2;
         }
-        // Only reduce resolution gently on extreme sustained slowdown; never toggle
-        // renderer.shadowMap.enabled at runtime because that forces full-scene shader recompiles.
-        if (currentRatio > minRatio + 0.05 && this.currentFps < (isVrFrame ? 55 : 18)) {
-          this.renderer.setPixelRatio(Math.max(minRatio, currentRatio * 0.9));
-          this.updateResolutionUniform();
-        }
-      } else if (recoveryFrameRate) {
-        if (this.xrSession && typeof this.renderer.xr.setFoveation === 'function') {
-          this.renderer.xr.setFoveation(profile.foveation);
-        }
+      } else if (lowFrameRate && this.currentFps < 24) {
+        const ratio = this.renderer.getPixelRatio();
+        if (ratio > 0.8) this.renderer.setPixelRatio(Math.max(0.75, ratio * 0.88));
       }
     }
 
@@ -4086,10 +4171,14 @@ export class TerraFlightEngine {
     this.wristTexture.dispose();
 
     resetTerrainDamage();
-    if (this.scene.environment) {
-      this.scene.environment.dispose();
-      this.scene.environment = null;
-    }
+    this.scene.environment = null;
+    this.skyEnvironment?.dispose();
+    this.roomEnvironment.dispose();
+    this.pmrem.dispose();
+    this.facadeAtlas.dispose();
+    this.reflection.dispose();
+    this.post.dispose();
+    this.urbanUniforms.tfNoise.value?.dispose();
     this.renderer.dispose();
     if (dom.parentElement === this.container) {
       this.container.removeChild(dom);

@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { applyModelSurfaceRelief } from './organicGeometry';
 import type { InteriorArchetype } from '../types';
 import { createLandmarkDoorPortal } from './architecture';
 import type { StreetPortal } from './interiors';
@@ -1888,8 +1887,6 @@ export function createRealWorldVenue(
     obstacles.push(makeObstacleBox(placement.x, placement.z, placement.rotY, 0, -3.5, 8.5, 5.5));
     addPortal('cafe', `Star Burger Drive-Thru Diner${placement.cityTag ? ` (${placement.cityTag})` : ''}`, 0, 3.0);
   }
-
-  applyModelSurfaceRelief(root, placement.seed + 501);
   root.scale.setScalar(venueScale);
 
   // Keep collision, parking and NPC entry metadata in sync with the enlarged
@@ -2116,8 +2113,6 @@ export function createRealLifeBeach(
       g.add(palm);
     }
   }
-
-  applyModelSurfaceRelief(g, opts.seed + 701);
 
   return {
     group: g,

@@ -19,22 +19,14 @@ import type {
 
 const INITIAL_SHADER_CONFIG: ShaderEnhancementConfig = {
   enabled: true,
-  splitCompare: false,
-  splitPosition: 0.48,
-  parallaxDepth: 0.76,
-  facadeRelief: 0.72,
-  glassReflectivity: 0.82,
-  microDetailBlend: 0.85,
-  windowGlow: 0.8,
-  sharpenPhotogrammetry: 0.68,
-  skyPmremEnabled: true,
-  contactAoEnabled: true,
-  blobShadowsEnabled: true,
-  worldGrimeEnabled: true,
-  normalRoughnessEnabled: true,
-  instanceVariationEnabled: true,
-  horizonHazeEnabled: true,
-  crispFacadesEnabled: true,
+  parallaxDepth: 0.8,
+  facadeRelief: 0.7,
+  glassReflectivity: 0.75,
+  microDetailBlend: 0.7,
+  windowGlow: 0.75,
+  reflections: 0.9,
+  bloom: 0.6,
+  look: 'cinematic',
 };
 
 const INITIAL_ATMOSPHERE: AtmosphereConfig = {
@@ -256,6 +248,10 @@ export default function App() {
       }
     );
     engineRef.current = engine;
+    // Inspection hook for scripts/perf-probe.mjs and headset debugging (?debug).
+    if (import.meta.env.DEV || new URLSearchParams(window.location.search).has('debug')) {
+      (window as unknown as { __terra?: TerraFlightEngine }).__terra = engine;
+    }
 
     return () => {
       if (photoTimerRef.current !== null) {
@@ -288,15 +284,7 @@ export default function App() {
       window.localStorage.setItem(
         PREFS_KEY,
         JSON.stringify({
-          shader: {
-            enabled: shaderConfig.enabled,
-            parallaxDepth: shaderConfig.parallaxDepth,
-            facadeRelief: shaderConfig.facadeRelief,
-            glassReflectivity: shaderConfig.glassReflectivity,
-            microDetailBlend: shaderConfig.microDetailBlend,
-            windowGlow: shaderConfig.windowGlow,
-            sharpenPhotogrammetry: shaderConfig.sharpenPhotogrammetry,
-          },
+          shader: shaderConfig,
           vr: {
             profile: vrConfig.profile,
             snapTurn: vrConfig.snapTurn,

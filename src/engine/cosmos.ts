@@ -1,3 +1,4 @@
+import { LEGACY_OUTPUT_GLSL } from './renderCore';
 import * as THREE from 'three';
 import { getSeasonalState } from './worldSystems';
 import { resolveCosmicScale } from './planetaryNavigation';
@@ -342,6 +343,7 @@ function createAtmosphereShaderMaterial(colorHex: string, power = 3.2, intensity
         float rim = clamp(1.0 - max(dot(vNormal, vViewDir), 0.0), 0.0, 1.0);
         float glow = pow(rim, uPower) * uIntensity;
         gl_FragColor = vec4(uColor * (0.9 + rim * 0.45), glow);
+${LEGACY_OUTPUT_GLSL}
       }
     `,
     transparent: true,
@@ -380,6 +382,7 @@ function createAccretionDiskMaterial(innerHex: string, outerHex: string): THREE.
         vec3 col = mix(uInner, uOuter, clamp((r - 0.3) * 1.5, 0.0, 1.0));
         col += vec3(1.0, 0.96, 0.85) * smoothstep(0.46, 0.32, r) * 0.65;
         gl_FragColor = vec4(col * (0.75 + swirl * 0.6), mask * (0.45 + swirl * 0.5));
+${LEGACY_OUTPUT_GLSL}
       }
     `,
     transparent: true,
@@ -483,6 +486,7 @@ function createAlienOceanMaterial(
         }
         float alpha = uIsLava > 0.5 ? 1.0 : clamp(0.84 + fresnel * 0.14, 0.82, 0.98);
         gl_FragColor = vec4(col, alpha);
+${LEGACY_OUTPUT_GLSL}
       }
     `,
     transparent: !isLava,
@@ -1413,6 +1417,7 @@ export function createCosmicSystem(): CosmicSystemHandle {
         vec4 lights = texture2D(uCityLights, vUv);
         float glow = lights.a * nightMask;
         gl_FragColor = vec4(lights.rgb * 1.35, glow);
+${LEGACY_OUTPUT_GLSL}
       }
     `,
     transparent: true,

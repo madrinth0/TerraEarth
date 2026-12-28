@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createWorldRaycaster } from './instanceLod';
 import type { GrabbableEntitySpec } from './godModeEffects';
 import { safeMergeGeometries } from './organicGeometry';
 import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
@@ -136,7 +137,7 @@ export class BuildingDestructionSystem {
   private rebarInst: THREE.InstancedMesh;
 
   // Zero-GC scratch helpers
-  private readonly _raycaster = new THREE.Raycaster();
+  private readonly _raycaster = createWorldRaycaster();
   private readonly _dummy = new THREE.Object3D();
   private readonly _zeroMatrix = new THREE.Matrix4().makeScale(0.0001, 0.0001, 0.0001);
   private readonly _mat4 = new THREE.Matrix4();
