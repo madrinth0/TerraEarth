@@ -2324,9 +2324,10 @@ ${LEGACY_OUTPUT_GLSL}
  * Mars, Europa, Saturn's Moon Titan, or Kepler-442b — ZERO concrete grid seams, sculpted formations!
  */
 /** Blends the ground map with a rotated, much larger copy of itself so no repeat is visible across a plain. */
-function breakUpTiling(material: THREE.MeshStandardMaterial): void {
+/** `neutral` takes the tan cast out of the shared regolith, so grey worlds stay grey. */
+function breakUpTiling(material: THREE.MeshStandardMaterial, neutral: boolean): void {
   if (!material.map) return;
-  material.customProgramCacheKey = () => 'tf-planet-ground';
+  material.customProgramCacheKey = () => `tf-planet-ground-${neutral}`;
   material.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <map_fragment>',
@@ -2335,7 +2336,8 @@ function breakUpTiling(material: THREE.MeshStandardMaterial): void {
       vec3 groundVast = texture2D( map, mat2( 0.021, -0.017, 0.017, 0.021 ) * vMapUv ).rgb;
       float tileFade = 1.0 - smoothstep( 14.0, 90.0, length( vViewPosition ) );
       vec3 groundMean = textureLod( map, vMapUv, 8.0 ).rgb;
-      diffuseColor.rgb *= mix( groundMean, groundNear, 0.25 + 0.75 * tileFade ) * ( groundWide / groundMean ) * mix( vec3( 1.0 ), groundVast / groundMean, 0.8 );`
+      diffuseColor.rgb *= mix( groundMean, groundNear, 0.25 + 0.75 * tileFade ) * ( groundWide / groundMean ) * mix( vec3( 1.0 ), groundVast / groundMean, 0.8 );
+      ${neutral ? 'diffuseColor.rgb *= dot( groundMean, vec3( 0.2126, 0.7152, 0.0722 ) ) / groundMean;' : ''}`
     );
   };
 }
@@ -2574,13 +2576,13 @@ export function createPlanetarySurface(
   const surfaceMat = new THREE.MeshStandardMaterial({
     map: cfg.tex,
     vertexColors: true,
-    roughness: planetId === 'europa' ? 0.28 : planetId === 'sun' ? 0.62 : 0.88,
-    metalness: planetId === 'europa' ? 0.26 : 0.05,
+    roughness: planetId === 'europa' ? 0.28 : planetId === 'sun' ? 0.62 : palette ? 1 : 0.88,
+    metalness: planetId === 'europa' ? 0.26 : palette ? 0 : 0.05,
     emissive: planetId === 'sun' ? '#ff5a1f' : '#000000',
     emissiveIntensity: planetId === 'sun' ? 0.72 : 0,
   });
 
-  breakUpTiling(surfaceMat);
+  breakUpTiling(surfaceMat, Boolean(palette) && planetId !== 'sun');
 
   // Sculpted multi-part geology & alien flora (ZERO plain single cones or spheres!)
   const propGeo =
@@ -2592,12 +2594,19 @@ export function createPlanetarySurface(
 
   const propMat = new THREE.MeshStandardMaterial({
     map: planetId === 'kepler' ? textures.foliage : textures.mountainRock,
-    color: planetId === 'europa' ? '#93dcff' : planetId === 'kepler' ? '#25a87a' : cfg.accentColor,
-    roughness: planetId === 'europa' ? 0.18 : 0.82,
-    metalness: planetId === 'europa' ? 0.42 : 0.08,
+    color: planetId === 'europa' ? '#93dcff' : planetId === 'kepler' ? '#25a87a' : palette ? cfg.groundColor : cfg.accentColor,
+    roughness: planetId === 'europa' ? 0.18 : palette ? 1 : 0.82,
+    metalness: planetId === 'europa' ? 0.42 : palette ? 0 : 0.08,
     emissive: planetId === 'kepler' ? '#059669' : planetId === 'europa' ? '#0284c7' : '#000000',
     emissiveIntensity: planetId === 'kepler' ? 0.26 : planetId === 'europa' ? 0.22 : 0,
   });
+
+  if (palette) {
+    propMat.customProgramCacheKey = () => 'tf-planet-rock-neutral';
+    propMat.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', 'diffuseColor.rgb *= dot( texture2D( map, vMapUv ).rgb, vec3( 0.2126, 0.7152, 0.0722 ) );');
+    };
+  }
 
   const cPrim = new THREE.Color(cfg.groundColor);
   const cSec = new THREE.Color(cfg.secondaryColor);
@@ -2908,7 +2917,7 @@ export function createProceduralPlanetarySurface(
     metalness: spec.biome === 'crystalline' ? 0.32 : 0.06,
   });
 
-  breakUpTiling(terrainMat);
+  breakUpTiling(terrainMat, false);
 
   // Dual-archetype Alien Flora & Geology so exoplanets NEVER look like cloned identical mushrooms!
   const propGeoA =

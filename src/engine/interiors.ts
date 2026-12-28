@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { dressHall, Furnisher, furnishVenue, type HallStyle, type PublicVenue } from './interiorKit';
 import { furnishShop, isShopKind } from './shopInteriors';
+import { buildCarBody, buildCarCabin, cabinStyle } from './carBody';
 import { BODY, buildPersonGeometries } from './people';
 import type { InteriorArchetype } from '../types';
 import {
@@ -1150,7 +1151,7 @@ function buildProceduralUniqueInterior(
     );
   }
 
-  if (shopKind && shopKind !== 'cinema' && shopKind !== 'ikea') {
+  if (venueTheme === 'auto-showroom' || (shopKind && shopKind !== 'cinema' && shopKind !== 'ikea')) {
     // Shops have painted plaster walls, not the weathered cladding of the generic rooms.
     wallMat.map = null;
     accentWallMat.map = null;
@@ -1167,7 +1168,7 @@ function buildProceduralUniqueInterior(
         color: blueprint.palette.ceilingColor,
         roughness: blueprint.styleFamily === 'hut' ? 0.95 : 0.82,
       })
-    : new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: shopKind && shopKind !== 'cinema' ? '#b9bfc4' : pal.ceilCol, roughness: 0.85 });
+    : new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: venueTheme === 'auto-showroom' || (shopKind && shopKind !== 'cinema') ? '#b9bfc4' : pal.ceilCol, roughness: 0.85 });
   const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W, D), ceilMat);
   ceil.rotation.x = Math.PI / 2;
   ceil.position.y = totalH;
@@ -1729,19 +1730,40 @@ function buildProceduralUniqueInterior(
     const shelfMat = new THREE.MeshStandardMaterial({ color: '#c4c8cc', roughness: 0.72, metalness: 0.12 });
     const productMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.68 });
     if (isAuto) {
-      const carPaints = ['#d7dde2', '#252a30', '#b3262d', '#244d76'].map(
-        (color) => new THREE.MeshStandardMaterial({ color, metalness: 0.72, roughness: 0.22 })
-      );
-      for (let i = 0; i < 4; i++) {
+      // The street cars' own bodies, standing on lit turntables.
+      const [bodyGeo, cabinGeo] = [buildCarBody(), buildCarCabin()];
+      const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.24, 24).rotateZ(Math.PI / 2);
+      const hubGeo = new THREE.CylinderGeometry(0.21, 0.21, 0.26, 10).rotateZ(Math.PI / 2);
+      const standGeo = new THREE.CylinderGeometry(3.1, 3.2, 0.16, 48);
+      const rimGeo = new THREE.TorusGeometry(3.12, 0.03, 6, 64).rotateX(Math.PI / 2);
+      const tyreMat = new THREE.MeshStandardMaterial({ color: '#15171a', roughness: 0.85 });
+      const hubMat = new THREE.MeshStandardMaterial({ color: '#c3c8cd', roughness: 0.3, metalness: 0.5 });
+      const standMat = new THREE.MeshStandardMaterial({ color: '#8f969c', roughness: 0.4 });
+      const glowMat = new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#dcecff', emissiveIntensity: 1.2 });
+      ['#d7dde2', '#30363d', '#b3262d', '#244d76', '#d8a22a', '#3d6b52'].forEach((color, i) => {
         const car = new THREE.Group();
-        const body = new THREE.Mesh(new THREE.BoxGeometry(6.8, 1.25, 3.0), carPaints[i]);
-        body.position.y = 0.72;
-        const cabin = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.05, 2.65), new THREE.MeshPhysicalMaterial({ color: '#9bb8c7', roughness: 0.12, metalness: 0.28, transparent: true, opacity: 0.68 }));
-        cabin.position.y = 1.72;
-        car.add(body, cabin);
-        car.position.set(-W * 0.28 + i * W * 0.18, 0, 0);
+        const add = (geometry: THREE.BufferGeometry, material: THREE.Material, x = 0, y = 0, z = 0) => {
+          const mesh = new THREE.Mesh(geometry, material);
+          mesh.position.set(x, y, z);
+          car.add(mesh);
+          return mesh;
+        };
+        const style = cabinStyle(i % 3 === 2 ? 'suv' : 'car', i);
+        const [width, height, length] = [1.95, 1.12, 4.6];
+        const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.2, metalness: 0.25, vertexColors: true });
+        add(bodyGeo, paint, 0, 0.33).scale.set(width, height, length);
+        const cabin = add(cabinGeo, paint, 0, 0.33 + height * 0.72, length * style.shift);
+        cabin.scale.set(width * 0.88, height * style.height, length * style.length);
+        for (const x of [-1, 1]) for (const z of [-0.31, 0.31]) {
+          add(wheelGeo, tyreMat, x * 0.84, 0.5, z * length);
+          add(hubGeo, hubMat, x * 0.84, 0.5, z * length);
+        }
+        add(standGeo, standMat, 0, 0.08);
+        add(rimGeo, glowMat, 0, 0.15);
+        car.position.set((i % 3 - 1) * W * 0.27, 0, i < 3 ? -D * 0.24 : D * 0.08);
+        car.rotation.y = 0.6 + i * 0.5;
         group.add(car);
-      }
+      });
     }
 
     if (isTransit) {
@@ -1774,20 +1796,15 @@ function buildProceduralUniqueInterior(
       const serviceCounter = new THREE.Mesh(new THREE.BoxGeometry(Math.min(18, W * 0.22), 1.12, 1.6), darkWoodMat);
       serviceCounter.position.set(mainCenterX, 0.56, D * 0.40);
       group.add(serviceCounter);
-      for (let i = 0; i < 4; i++) {
-        const checkout = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.0, 1.2), shelfMat);
-        checkout.position.set(mainCenterX + (i - 1.5) * 3.4, 0.5, D * 0.44);
-        group.add(checkout);
-      }
     }
     spawnNpc(mainCenterX - W * 0.24, 0, D * 0.39, 0, false, 'customer-route', '#2563eb');
     spawnNpc(mainCenterX + W * 0.24, 0, D * 0.39, Math.PI, false, 'customer-route', '#0f766e');
     const retailTaskRoute: Array<{ x: number; y: number; z: number; task: 'browse' | 'service' | 'eat' | 'checkout' }> =
       isAuto
         ? [
-            { x: -W * 0.28, y: 0, z: 1.8, task: 'browse' },
-            { x: 0, y: 0, z: 1.8, task: 'browse' },
-            { x: W * 0.28, y: 0, z: 1.8, task: 'browse' },
+            { x: -W * 0.28, y: 0, z: -D * 0.08, task: 'browse' },
+            { x: 0, y: 0, z: -D * 0.08, task: 'browse' },
+            { x: W * 0.28, y: 0, z: -D * 0.08, task: 'browse' },
             { x: mainCenterX, y: 0, z: D * 0.40, task: 'service' },
           ]
         : [
