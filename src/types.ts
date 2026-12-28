@@ -71,7 +71,6 @@ export type MovementMode = 'fly' | 'walk';
 export type ControlScheme = 'standard' | 'left-handed' | 'stick-only';
 export type FlySteeringMode = 'controller' | 'head';
 export type SandboxSpawnPreset = 'human' | 'tree' | 'car' | 'helicopter' | 'meteor' | 'planet';
-export type WorldDisasterKind = 'tornado' | 'meteor-shower' | 'ufo-invasion' | 'earthquake' | 'fireworks';
 export type CosmicRealm =
   | 'city'
   | 'ocean'
@@ -222,23 +221,16 @@ export interface DestinationConfig {
 }
 
 export interface ShaderEnhancementConfig {
+  /** Room interiors behind glass. Cheap; the main close-range facade cost. */
   enabled: boolean;
-  splitCompare: boolean;
-  splitPosition: number; // 0..1 screen X
-  parallaxDepth: number; // 0..1
-  facadeRelief: number; // 0..1
+  parallaxDepth: number; // 0..1 window recess depth
+  facadeRelief: number; // 0..1 normal strength
   glassReflectivity: number; // 0..1
   microDetailBlend: number; // 0..1
-  windowGlow: number; // 0..1
-  sharpenPhotogrammetry: number; // 0..1
-  skyPmremEnabled?: boolean;
-  contactAoEnabled?: boolean;
-  blobShadowsEnabled?: boolean;
-  worldGrimeEnabled?: boolean;
-  normalRoughnessEnabled?: boolean;
-  instanceVariationEnabled?: boolean;
-  horizonHazeEnabled?: boolean;
-  crispFacadesEnabled?: boolean;
+  windowGlow: number; // 0..1 share and brightness of lit rooms
+  reflections: number; // 0..1 planar reflections on water and wet streets
+  bloom: number; // 0..1 (flat-screen only)
+  look: 'natural' | 'cinematic' | 'vivid' | 'off';
 }
 
 export interface AtmosphereConfig {
@@ -280,13 +272,6 @@ export interface VrPerformanceConfig {
   foveationLevel: number;
   xrFramebufferScale: number;
   dynamicResolution: boolean;
-  lodEnabled: boolean;
-  simLodEnabled: boolean;
-  agentCapsEnabled: boolean;
-  spatialHashEnabled: boolean;
-  timeSliceEnabled: boolean;
-  cloudLowCost: boolean;
-  buildingLodEnabled: boolean;
   qualityPreset: 'auto' | 'low' | 'medium' | 'high';
 }
 

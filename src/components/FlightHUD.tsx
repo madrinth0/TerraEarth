@@ -26,7 +26,6 @@ import {
   RotateCcw,
   Shuffle,
   Skull,
-  SlidersHorizontal,
   Sparkles,
   Star,
   Store,
@@ -59,6 +58,16 @@ import type {
   WeatherPreset,
   WorldContinent,
 } from '../types';
+
+const GRAPHICS_SLIDERS = [
+  { key: 'parallaxDepth', label: 'Window depth' },
+  { key: 'facadeRelief', label: 'Surface relief' },
+  { key: 'microDetailBlend', label: 'Close-up grain' },
+  { key: 'glassReflectivity', label: 'Glass reflectivity' },
+  { key: 'windowGlow', label: 'Lit rooms' },
+  { key: 'reflections', label: 'Water & wet streets' },
+  { key: 'bloom', label: 'Bloom (screen)' },
+] as const;
 
 type DockTab = 'controls' | 'cosmos' | 'shader' | 'atmosphere';
 type ContinentFilter = 'featured' | 'favorites' | 'all' | WorldContinent;
@@ -202,7 +211,6 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
   const [dockOpen, setDockOpen] = useState(true);
   const [helpOpen, setHelpOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<DockTab>('controls');
-  const [draggingSplit, setDraggingSplit] = useState(false);
   const [continentFilter, setContinentFilter] = useState<ContinentFilter>('featured');
   const [citySearch, setCitySearch] = useState('');
 
@@ -239,20 +247,6 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [onCapturePhoto, helpOpen]);
 
-  useEffect(() => {
-    if (!draggingSplit) return;
-    const onMove = (e: PointerEvent) => {
-      const ratio = Math.min(0.95, Math.max(0.05, e.clientX / Math.max(1, window.innerWidth)));
-      onChangeShaderConfig({ ...shaderConfig, splitPosition: ratio });
-    };
-    const onUp = () => setDraggingSplit(false);
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    return () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-    };
-  }, [draggingSplit, shaderConfig, onChangeShaderConfig]);
 
   const applyTimePreset = useCallback(
     (preset: TimeOfDayPreset) => {
@@ -315,33 +309,6 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
           </div>
           <div>
             Geos: {telemetry.geometries ?? 0} · Tex: {telemetry.textures ?? 0}
-          </div>
-        </div>
-      )}
-
-      {activeInterior === 'none' && shaderConfig.enabled && shaderConfig.splitCompare && (
-        <div
-          className="pointer-events-none fixed inset-y-0 z-10"
-          style={{ left: `${shaderConfig.splitPosition * 100}%` }}
-        >
-          <div className="relative h-full w-0">
-            <div className="pointer-events-auto absolute top-20 -left-36 rounded border border-white/15 bg-[#090d16]/90 px-2.5 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap">
-              Raw Geometry
-            </div>
-            <div className="pointer-events-auto absolute top-20 left-3 rounded border border-amber-400/40 bg-[#090d16]/90 px-2.5 py-1 text-[11px] font-medium text-amber-300 whitespace-nowrap">
-              Parallax + PBR Enhanced
-            </div>
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                setDraggingSplit(true);
-              }}
-              aria-label="Drag shader comparison split line"
-              className="pointer-events-auto absolute top-1/2 -left-4 flex h-11 w-8 -translate-y-1/2 cursor-ew-resize items-center justify-center rounded-md border border-amber-400/80 bg-[#090d16]/95 text-amber-300 shadow-lg hover:bg-amber-500/20"
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-            </button>
           </div>
         </div>
       )}
@@ -821,7 +788,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                   [
                     { id: 'controls', label: 'Move, Size & World', icon: Globe },
                     { id: 'cosmos', label: 'Space, Planets & Multiverse', icon: Orbit },
-                    { id: 'shader', label: 'Urban Shader Lab', icon: Sparkles },
+                    { id: 'shader', label: 'Graphics', icon: Sparkles },
                     { id: 'atmosphere', label: 'Sky & Quest 3 VR', icon: Sun },
                   ] as const
                 ).map((tab) => {
@@ -1430,121 +1397,49 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                 </div>
               )}
 
-              {/* TAB 3: URBAN SHADER LAB (3-Tier Distance-Adaptive Photogrammetry LOD) */}
+              {/* TAB 3: GRAPHICS */}
               {activeTab === 'shader' && (
                 <div className="flex flex-col gap-3">
                   <div className="flex flex-wrap items-center justify-between gap-2.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onChangeShaderConfig({ ...shaderConfig, enabled: !shaderConfig.enabled })
-                        }
-                        className={`rounded-lg border px-3 py-1.5 text-xs font-semibold whitespace-nowrap ${
-                          shaderConfig.enabled
-                            ? 'border-amber-400 bg-amber-500 text-slate-950'
-                            : 'border-white/15 bg-white/5 text-slate-300'
-                        }`}
-                      >
-                        {shaderConfig.enabled ? 'Photogrammetry Shader: On' : 'Shader: Off'}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onChangeShaderConfig({
-                            ...shaderConfig,
-                            enabled: true,
-                            splitCompare: !shaderConfig.splitCompare,
-                          })
-                        }
-                        className={`rounded-lg border px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
-                          shaderConfig.splitCompare && shaderConfig.enabled
-                            ? 'border-sky-400 bg-sky-500/20 text-sky-200'
-                            : 'border-white/15 bg-white/5 text-slate-300'
-                        }`}
-                      >
-                        {shaderConfig.splitCompare && shaderConfig.enabled
-                          ? 'A/B Split Wipe: Active'
-                          : 'A/B Split Compare'}
-                      </button>
-                    </div>
-
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] text-slate-400">Presets:</span>
-                      {(
-                        [
-                          {
-                            label: 'Quest 3 Max FPS',
-                            cfg: {
-                              enabled: true,
-                              parallaxDepth: 0.45,
-                              facadeRelief: 0.52,
-                              glassReflectivity: 0.65,
-                              microDetailBlend: 0.65,
-                              windowGlow: 0.72,
-                              sharpenPhotogrammetry: 0.55,
-                            },
-                          },
-                          {
-                            label: 'Photogrammetry Pro',
-                            cfg: {
-                              enabled: true,
-                              parallaxDepth: 0.78,
-                              facadeRelief: 0.76,
-                              glassReflectivity: 0.84,
-                              microDetailBlend: 0.88,
-                              windowGlow: 0.82,
-                              sharpenPhotogrammetry: 0.78,
-                            },
-                          },
-                          {
-                            label: 'Ultra Max',
-                            cfg: {
-                              enabled: true,
-                              parallaxDepth: 1.0,
-                              facadeRelief: 1.0,
-                              glassReflectivity: 1.0,
-                              microDetailBlend: 1.0,
-                              windowGlow: 0.95,
-                              sharpenPhotogrammetry: 1.0,
-                            },
-                          },
-                        ] as const
-                      ).map((preset) => (
+                      <span className="text-[11px] text-slate-400">Colour grade:</span>
+                      {(['cinematic', 'natural', 'vivid', 'off'] as const).map((look) => (
                         <button
-                          key={preset.label}
+                          key={look}
                           type="button"
-                          onClick={() =>
-                            onChangeShaderConfig({
-                              ...shaderConfig,
-                              ...preset.cfg,
-                            })
-                          }
-                          className="rounded-md border border-white/12 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition-colors hover:border-amber-400/60 hover:text-amber-200 whitespace-nowrap"
+                          aria-pressed={shaderConfig.look === look}
+                          onClick={() => onChangeShaderConfig({ ...shaderConfig, look })}
+                          className={`rounded-md border px-2.5 py-1 text-[11px] font-medium capitalize whitespace-nowrap ${
+                            shaderConfig.look === look
+                              ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                              : 'border-white/12 bg-white/5 text-slate-200 hover:border-amber-400/60'
+                          }`}
                         >
-                          {preset.label}
+                          {look}
                         </button>
                       ))}
                     </div>
+                    <button
+                      type="button"
+                      aria-pressed={shaderConfig.enabled}
+                      onClick={() => onChangeShaderConfig({ ...shaderConfig, enabled: !shaderConfig.enabled })}
+                      className={`rounded-md border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap ${
+                        shaderConfig.enabled
+                          ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                          : 'border-white/12 bg-white/5 text-slate-200'
+                      }`}
+                    >
+                      Room interiors: {shaderConfig.enabled ? 'on' : 'off'}
+                    </button>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-x-5 gap-y-2 sm:grid-cols-3 lg:grid-cols-6">
-                    {(
-                      [
-                        { key: 'parallaxDepth', label: 'Interior Parallax', value: shaderConfig.parallaxDepth },
-                        { key: 'facadeRelief', label: 'Micro-Relief', value: shaderConfig.facadeRelief },
-                        { key: 'glassReflectivity', label: 'Glass Glazing', value: shaderConfig.glassReflectivity },
-                        { key: 'microDetailBlend', label: 'Facade Material', value: shaderConfig.microDetailBlend },
-                        { key: 'windowGlow', label: 'Room Lighting', value: shaderConfig.windowGlow },
-                        { key: 'sharpenPhotogrammetry', label: 'Photogrammetry', value: shaderConfig.sharpenPhotogrammetry },
-                      ] as const
-                    ).map((ctrl) => (
-                      <label key={ctrl.key} className="flex flex-col gap-1">
+                  <div className="grid grid-cols-2 gap-x-5 gap-y-2 sm:grid-cols-3 lg:grid-cols-7">
+                    {GRAPHICS_SLIDERS.map(({ key, label }) => (
+                      <label key={key} className="flex flex-col gap-1">
                         <div className="flex items-center justify-between text-[11px]">
-                          <span className="text-slate-300">{ctrl.label}</span>
+                          <span className="text-slate-300">{label}</span>
                           <span className="font-mono-tabular text-amber-300">
-                            {Math.round(ctrl.value * 100)}%
+                            {Math.round(shaderConfig[key] * 100)}%
                           </span>
                         </div>
                         <input
@@ -1552,15 +1447,9 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                           min={0}
                           max={1}
                           step={0.02}
-                          value={ctrl.value}
-                          disabled={!shaderConfig.enabled}
-                          onChange={(e) =>
-                            onChangeShaderConfig({
-                              ...shaderConfig,
-                              [ctrl.key]: parseFloat(e.target.value),
-                            })
-                          }
-                          className="flight-slider w-full disabled:opacity-40"
+                          value={shaderConfig[key]}
+                          onChange={(e) => onChangeShaderConfig({ ...shaderConfig, [key]: parseFloat(e.target.value) })}
+                          className="flight-slider w-full"
                         />
                       </label>
                     ))}

@@ -1,3 +1,4 @@
+import { LEGACY_OUTPUT_GLSL } from './renderCore';
 import * as THREE from 'three';
 
 export interface BiomeWeatherTargets {
@@ -127,6 +128,7 @@ void main() {
   float alpha = clamp(shape * vAlpha * 0.62, 0.0, 0.78);
   if (alpha < 0.01) discard;
   gl_FragColor = vec4(baseCol, alpha);
+${LEGACY_OUTPUT_GLSL}
 }
 `;
 
@@ -209,6 +211,7 @@ void main() {
   float alpha = clamp(mask * vAlpha * sparkle * 0.88, 0.0, 0.92);
   if (alpha < 0.01) discard;
   gl_FragColor = vec4(col, alpha);
+${LEGACY_OUTPUT_GLSL}
 }
 `;
 
@@ -319,6 +322,7 @@ void main() {
   float alpha = clamp(density * vAlpha * 0.34, 0.0, 0.42);
   if (alpha < 0.004) discard;
   gl_FragColor = vec4(col, alpha);
+${LEGACY_OUTPUT_GLSL}
 }
 `;
 
@@ -377,6 +381,7 @@ void main() {
   vec3 sandCol = mix(vec3(0.86, 0.68, 0.42), uHorizonColor, 0.3);
   sandCol = mix(sandCol, vec3(0.24, 0.19, 0.14), uNightFactor * 0.72);
   gl_FragColor = vec4(sandCol, clamp(soft * vAlpha * 0.48, 0.0, 0.55));
+${LEGACY_OUTPUT_GLSL}
 }
 `;
 

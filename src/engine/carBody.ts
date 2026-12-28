@@ -1,0 +1,134 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+/**
+ * Car bodies in a unit box: X is width and Z length in [-0.5, 0.5], Y is height from 0 to 1.
+ * Vertex colours multiply the paint, so trim and glass share the paint's draw call.
+ */
+const PAINT = 1;
+const TRIM = 0.05;
+const GLASS = 0.045;
+
+const smooth = THREE.MathUtils.smoothstep;
+
+/** Skins a grid of points, smooth-shaded, with one shade per quad. */
+function skin(rows: number[][][], shade: (row: number, column: number) => number, closed: boolean): THREE.BufferGeometry {
+  const columns = rows[0].length;
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(rows.flat(2), 3));
+  const index: number[] = [];
+  const shades: number[] = [];
+  for (let r = 0; r < rows.length - 1; r++) {
+    for (let c = 0; c < (closed ? columns : columns - 1); c++) {
+      const a = r * columns + c;
+      const b = r * columns + ((c + 1) % columns);
+      index.push(a, b, b + columns, a, b + columns, a + columns);
+      const s = shade(r, c);
+      shades.push(s, s, s, s, s, s);
+    }
+  }
+  geometry.setIndex(index);
+  geometry.computeVertexNormals();
+  const flat = geometry.toNonIndexed();
+  geometry.dispose();
+  flat.setAttribute('color', new THREE.Float32BufferAttribute(shades.flatMap((s) => [s, s, s]), 3));
+  return flat;
+}
+
+function block(w: number, h: number, d: number, x: number, y: number, z: number, shade: number): THREE.BufferGeometry {
+  const box = new THREE.BoxGeometry(w, h, d).translate(x, y, z).toNonIndexed();
+  box.deleteAttribute('uv');
+  const count = box.attributes.position.count * 3;
+  box.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count).fill(shade), 3));
+  return box;
+}
+
+function finish(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const merged = mergeGeometries(parts)!;
+  parts.forEach((part) => part.dispose());
+  const position = merged.attributes.position;
+  const uv = new Float32Array(position.count * 2);
+  for (let i = 0; i < position.count; i++) {
+    uv[i * 2] = position.getZ(i) + 0.5;
+    uv[i * 2 + 1] = position.getY(i);
+  }
+  merged.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  return merged;
+}
+
+export function buildCarBody(): THREE.BufferGeometry {
+  const AXLE = 0.31;
+  const ARCH = 0.098;
+  const stations = [-0.5, -0.494, -0.478, -0.45, -0.425];
+  for (const axle of [-AXLE, AXLE]) for (const t of [-1, -0.92, -0.7, -0.38, 0, 0.38, 0.7, 0.92, 1]) stations.push(axle + t * ARCH);
+  stations.push(-0.14, -0.05, 0.05, 0.14, 0.425, 0.45, 0.478, 0.494, 0.5);
+  stations.sort((a, b) => a - b);
+
+  const beltline = (z: number) => {
+    const bonnet = THREE.MathUtils.lerp(0.9, 0.7, smooth(z, 0.14, 0.46));
+    const boot = THREE.MathUtils.lerp(0.82, 0.92, smooth(z, -0.48, -0.22));
+    const end = Math.max(0, Math.abs(z) - 0.45) / 0.05;
+    return Math.min(bonnet, boot) - end * end * (z > 0 ? 0.2 : 0.14);
+  };
+  const halfWidth = (z: number) => {
+    const end = Math.max(0, Math.abs(z) - 0.36) / 0.14;
+    const flare = Math.max(0, 1 - Math.abs(Math.abs(z) - AXLE) / 0.14);
+    return 0.476 + flare * 0.016 - end * end * end * 0.075;
+  };
+  const sill = (z: number) => {
+    const t = (Math.abs(z) - AXLE) / ARCH;
+    const arch = Math.abs(t) < 1 ? 0.13 + 0.47 * Math.sqrt(1 - t * t) : 0;
+    const overhang = 0.1 + smooth(Math.abs(z), 0.42, 0.5) * 0.12;
+    return Math.max(arch, overhang);
+  };
+  // Half a cross-section, sill to centreline: tumblehome, shoulder crease, crowned bonnet.
+  const section: Array<[number, number]> = [[0.955, 0], [0.985, 0.14], [1, 0.42], [0.985, 0.66], [0.965, 0.8], [0.9, 0.93], [0.72, 0.99], [0.36, 1.02], [0, 1.03]];
+  const ring = [...section, ...section.slice(0, -1).reverse().map(([x, y]) => [-x, y] as [number, number])];
+  const rows = stations.map((z) => {
+    const bottom = sill(z), top = beltline(z), width = halfWidth(z);
+    return ring.map(([x, y]) => [x * width, bottom + (top - bottom) * y, z]);
+  });
+  const last = ring.length - 2;
+  const parts = [skin(rows, (_, c) => (c === 0 || c === last ? TRIM : PAINT), false)];
+  // Closed nose and tail, and a dark floor so the arches read as deep.
+  for (const [row, order] of [[rows[0], 1], [rows[rows.length - 1], -1]] as Array<[number[][], number]>) {
+    const low = row.map(([x, , z]) => [x, sill(z), z]);
+    parts.push(skin(order > 0 ? [low, row] : [row, low], () => PAINT, false));
+  }
+  parts.push(block(0.8, 0.5, 0.88, 0, 0.36, 0, TRIM));
+  // Grille, lower intake, bumper strips and plates.
+  parts.push(block(0.46, 0.13, 0.02, 0, 0.42, 0.498, TRIM), block(0.62, 0.07, 0.02, 0, 0.27, 0.498, TRIM));
+  parts.push(block(0.64, 0.12, 0.02, 0, 0.27, -0.498, TRIM));
+  parts.push(block(0.25, 0.085, 0.024, 0, 0.29, 0.502, 1.6), block(0.25, 0.085, 0.024, 0, 0.47, -0.502, 1.6));
+  // Shut lines and handles.
+  for (const side of [-1, 1]) {
+    for (const z of [0.15, -0.045, -0.2]) parts.push(block(0.008, 0.52, 0.004, side * 0.4735, 0.53, z, TRIM));
+    for (const z of [-0.012, -0.165]) parts.push(block(0.014, 0.03, 0.034, side * 0.478, 0.72, z, 0.55));
+  }
+  return finish(parts);
+}
+
+export function buildCarCabin(): THREE.BufferGeometry {
+  // Rounded plan outlines stacked from the beltline up to the crowned roof.
+  const levels: Array<[y: number, halfWidth: number, rear: number, front: number]> = [
+    [-0.12, 0.505, -0.52, 0.5], [0.1, 0.49, -0.475, 0.43], [0.16, 0.485, -0.46, 0.41],
+    [0.76, 0.415, -0.33, 0.215], [0.86, 0.395, -0.3, 0.175], [0.93, 0.35, -0.25, 0.13], [0.965, 0.2, -0.14, 0.05], [0.97, 0.001, -0.046, -0.044],
+  ];
+  // Points around one side, front centre to rear centre; z runs 1 (front) to 0 (rear).
+  const half: Array<[number, number]> = [
+    [0, 1], [0.55, 0.99], [0.86, 0.95], [0.97, 0.87], [1, 0.79], [1, 0.5], [1, 0.45], [1, 0.16], [0.965, 0.09], [0.86, 0.035], [0.55, 0.006], [0, 0],
+  ];
+  const outline = [...half, ...half.slice(1, -1).reverse().map(([x, z]) => [-x, z] as [number, number])];
+  const rows = levels.map(([y, width, rear, front]) => outline.map(([x, z]) => [x * width, y, THREE.MathUtils.lerp(rear, front, z)]));
+  const segments = outline.length;
+  const pillar = (c: number) => {
+    const s = c < half.length - 1 ? c : segments - 1 - c;
+    return s === 2 || s === 3 || s === 5 || s === 7 || s === 8;
+  };
+  const parts = [skin(rows, (r, c) => (r === 2 && !pillar(c) ? GLASS : r === 1 ? TRIM : PAINT), true)];
+  for (const side of [-1, 1]) {
+    parts.push(block(0.1, 0.13, 0.05, side * 0.545, 0.2, 0.34, PAINT));
+    parts.push(block(0.07, 0.03, 0.03, side * 0.49, 0.15, 0.345, TRIM));
+  }
+  return finish(parts);
+}

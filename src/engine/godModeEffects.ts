@@ -1,6 +1,7 @@
 import * as THREE from 'three';
+import { REFLECTION_LAYER } from './planarReflection';
 import type { GoreLevel } from '../types';
-import { buildSculptedCabinGeo, buildSculptedChassisGeo } from './livingCity';
+import { buildCarBody, buildCarCabin } from './carBody';
 import { safeMergeGeometries } from './organicGeometry';
 import type { ProceduralTextureBundle } from './proceduralTextures';
 
@@ -179,41 +180,6 @@ export function buildSculptedBlimpGeo(): THREE.BufferGeometry {
   gondola.translate(0, -3.75, 0.8);
   parts.push(gondola);
 
-  const merged = safeMergeGeometries(parts);
-  for (const p of parts) p.dispose();
-  return merged;
-}
-
-/**
- * Sculpted Hot Air Balloon envelope (teardrop bulb + lower throat skirt).
- */
-export function buildSculptedHotAirBalloonGeo(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const bulb = new THREE.SphereGeometry(5.6, 16, 12);
-  bulb.scale(1.0, 1.18, 1.0);
-  bulb.translate(0, 4.2, 0);
-  parts.push(bulb);
-  const skirt = new THREE.CylinderGeometry(3.6, 1.65, 4.2, 12);
-  skirt.translate(0, -1.2, 0);
-  parts.push(skirt);
-  const merged = safeMergeGeometries(parts);
-  for (const p of parts) p.dispose();
-  return merged;
-}
-
-/**
- * Sculpted Hot Air Balloon wicker basket + suspension cables + burner.
- */
-export function buildHotAirBalloonBasketGeo(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const basket = new THREE.BoxGeometry(2.2, 1.8, 2.2);
-  basket.translate(0, -5.2, 0);
-  parts.push(basket);
-  for (const [rx, rz] of [[-0.9, -0.9], [0.9, -0.9], [-0.9, 0.9], [0.9, 0.9]]) {
-    const cable = new THREE.CylinderGeometry(0.055, 0.055, 3.2, 5);
-    cable.translate(rx, -3.1, rz);
-    parts.push(cable);
-  }
   const merged = safeMergeGeometries(parts);
   for (const p of parts) p.dispose();
   return merged;
@@ -728,6 +694,7 @@ export class GodModeEffectsSystem {
 
     // Dynamic pooled explosion flash light (illuminates nearby facades, roads & rubble!)
     this.explosionLight = new THREE.PointLight('#ff9a3c', 0, 140, 1.6);
+    this.explosionLight.layers.enable(REFLECTION_LAYER);
     this.explosionLight.position.set(0, -999, 0);
     this.group.add(this.explosionLight);
 
@@ -1011,7 +978,7 @@ export class GodModeEffectsSystem {
       roughness: 0.28,
       metalness: 0.58,
     });
-    this.respChassisInst = makeInst(buildSculptedChassisGeo(), respChassisMat, RESPONDER_COUNT);
+    this.respChassisInst = makeInst(buildCarBody(), respChassisMat, RESPONDER_COUNT);
 
     const respCabinMat = new THREE.MeshStandardMaterial({
       color: '#1e3a5f',
@@ -1020,7 +987,7 @@ export class GodModeEffectsSystem {
       roughness: 0.08,
       metalness: 0.72,
     });
-    this.respCabinInst = makeInst(buildSculptedCabinGeo(), respCabinMat, RESPONDER_COUNT);
+    this.respCabinInst = makeInst(buildCarCabin(), respCabinMat, RESPONDER_COUNT);
     this.respCrewInst = makeInst(crewGeo, crewMat, RESPONDER_COUNT * 2);
     for (let i = 0; i < RESPONDER_COUNT * 2; i++) {
       this._color.set(i % 2 === 0 ? '#1e3a8a' : '#f59e0b');

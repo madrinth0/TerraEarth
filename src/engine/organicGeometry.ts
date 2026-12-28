@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createBroadCrown, createConiferCrown, createFernCluster, createWillowCrown } from './foliage';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { ProceduralTextureBundle } from './proceduralTextures';
 
@@ -155,105 +156,6 @@ export interface ImperfectBuildingArchetypes {
   /** Offset high-rise volumes with deep wraparound terrace plates */
   terraceTower: THREE.BufferGeometry;
   dispose: () => void;
-}
-
-function subdivideGeometryForSurfaceRelief(source: THREE.BufferGeometry): THREE.BufferGeometry {
-  const position = source.getAttribute('position') as THREE.BufferAttribute | undefined;
-  if (!position) return source.clone();
-  const sourceIndex = source.index;
-  const triangleCount = (sourceIndex ? sourceIndex.count : position.count) / 3;
-  if (!Number.isInteger(triangleCount) || triangleCount <= 0) return source.clone();
-
-  const attributes = Object.entries(source.attributes) as Array<[string, THREE.BufferAttribute]>;
-  const output = new Map<string, number[]>();
-  for (const [name] of attributes) output.set(name, []);
-
-  const readIndex = (vertex: number) => sourceIndex ? sourceIndex.getX(vertex) : vertex;
-  const midpoint = (a: number, b: number) => ({ a, b, t: 0.5 });
-  type VertexRef = number | { a: number; b: number; t: number };
-  const faces: Array<[VertexRef, VertexRef, VertexRef]> = [];
-  for (let tri = 0; tri < triangleCount; tri++) {
-    const a = readIndex(tri * 3);
-    const b = readIndex(tri * 3 + 1);
-    const c = readIndex(tri * 3 + 2);
-    const ab = midpoint(a, b);
-    const bc = midpoint(b, c);
-    const ca = midpoint(c, a);
-    faces.push([a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]);
-  }
-
-  for (const face of faces) {
-    for (const ref of face) {
-      for (const [name, attr] of attributes) {
-        const values = output.get(name)!;
-        for (let component = 0; component < attr.itemSize; component++) {
-          if (typeof ref === 'number') values.push(attr.getComponent(ref, component));
-          else values.push(THREE.MathUtils.lerp(
-            attr.getComponent(ref.a, component),
-            attr.getComponent(ref.b, component),
-            ref.t
-          ));
-        }
-      }
-    }
-  }
-
-  const result = new THREE.BufferGeometry();
-  for (const [name, attr] of attributes) {
-    result.setAttribute(name, new THREE.Float32BufferAttribute(output.get(name)!, attr.itemSize));
-  }
-  result.computeBoundingBox();
-  result.computeBoundingSphere();
-  return result;
-}
-
-export function applyModelSurfaceRelief(root: THREE.Object3D, seed: number): void {
-  let index = 0;
-  root.traverse((object) => {
-    const mesh = object as THREE.Mesh;
-    if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh || !mesh.geometry || !mesh.material) return;
-    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    const hasRoughSurface = materials.some((material) => {
-      const standard = material as THREE.MeshStandardMaterial;
-      return standard.isMeshStandardMaterial && !standard.transparent && standard.roughness >= 0.48 && standard.metalness < 0.72;
-    });
-    if (!hasRoughSurface) return;
-    const source = mesh.geometry;
-    const positions = source.getAttribute('position');
-    if (!positions || positions.count < 3 || source.groups.length > 0 || Object.keys(source.morphAttributes).length > 0) return;
-    // Low-poly primitives such as boxes and simple furniture panels previously
-    // skipped relief entirely. A single triangle split gives them enough vertices
-    // for small, watertight weathering without turning dense meshes into heavy assets.
-    let refined = positions.count < 72 ? subdivideGeometryForSurfaceRelief(source) : source.clone();
-    refined.computeBoundingBox();
-    const bounds = refined.boundingBox;
-    if (!bounds) {
-      refined.dispose();
-      return;
-    }
-    const size = bounds.getSize(new THREE.Vector3());
-    const span = Math.max(size.x, size.y, size.z);
-    if (span < 0.5) {
-      refined.dispose();
-      return;
-    }
-    // Relief scales with the asset rather than applying the same nearly invisible
-    // displacement to every mesh. Small props retain fine edge wear; large masonry
-    // and rock masses receive readable broad-form variation.
-    const isLargeMass = span > 18;
-    const relief = Math.min(isLargeMass ? 0.16 : 0.085, Math.max(0.0025, span * (isLargeMass ? 0.0028 : 0.00235)));
-    perturbGeometryWatertight(refined, {
-      amplitudeX: relief,
-      amplitudeY: relief * 0.72,
-      amplitudeZ: relief,
-      seed: seed + index * 37,
-      keepBottomFlat: true,
-      bottomThreshold: bounds.min.y + Math.max(0.002, span * 0.003),
-    });
-    refined.userData.__terraSurfaceRelief = true;
-    mesh.geometry = refined;
-    index++;
-  });
 }
 
 function addArchitecturalSurfaceRelief(
@@ -909,205 +811,28 @@ export function createOrganicTreeGeometries(): {
   const trunk = safeMergeGeometries(trunkParts);
   trunkParts.forEach((p) => p.dispose());
 
-  // 2. Smooth high-subdivision multi-lobe broad deciduous canopy (8 overlapping rounded foliage crowns, subdivision=2)
-  const lobeSpecs: Array<[number, number, number, number, number, number]> = [
+  // 2. Broad deciduous crown of leaf sprays
+  const broadCanopy = createBroadCrown([
     [0.12, 6.15, -0.08, 2.75, 2.25, 2.65],
     [-1.48, 5.35, 0.82, 2.15, 1.82, 2.05],
-    [1.52, 5.55, -0.72, 2.25, 1.80, 2.15],
+    [1.52, 5.55, -0.72, 2.25, 1.8, 2.15],
     [-0.22, 7.55, 0.32, 2.05, 1.65, 1.95],
     [0.85, 6.75, 1.15, 1.85, 1.55, 1.82],
-    [-1.12, 6.45, -1.05, 1.92, 1.60, 1.85],
+    [-1.12, 6.45, -1.05, 1.92, 1.6, 1.85],
     [1.25, 4.95, 0.95, 1.72, 1.42, 1.68],
     [-0.65, 4.85, -1.18, 1.75, 1.45, 1.72],
-  ];
-  const lobes = lobeSpecs.map(([x, y, z, sx, sy, sz], idx) => {
-    const g = new THREE.IcosahedronGeometry(1, 2);
-    g.scale(sx, sy, sz);
-    g.translate(x, y, z);
-    return perturbGeometryWatertight(g, {
-      amplitudeX: 0.28,
-      amplitudeY: 0.24,
-      amplitudeZ: 0.28,
-      seed: 910 + idx * 23,
-    });
-  });
-  let broadCanopy = safeMergeGeometries(lobes);
-  lobes.forEach((l) => l.dispose());
+  ], 1.0, 910);
 
-  // Add actual leaf forms to the existing deciduous crown. The old lobed silhouette
-  // remains the structural canopy; these deterministic low-poly leaves break up its
-  // smooth surface at close range without creating extra draw calls.
-  const leafDetailParts: THREE.BufferGeometry[] = [];
-  const leafAxis = new THREE.Vector3(0, 1, 0);
-  for (let lobe = 0; lobe < lobeSpecs.length; lobe++) {
-    const [cx, cy, cz, rx, ry, rz] = lobeSpecs[lobe];
-    const leafCount = lobe === 0 ? 24 : 15;
-    for (let leafIndex = 0; leafIndex < leafCount; leafIndex++) {
-      const u = (leafIndex + 0.5) / leafCount;
-      const azimuth = leafIndex * 2.399963229728653 + lobe * 0.73;
-      const vertical = 1 - 2 * u;
-      const radial = Math.sqrt(Math.max(0, 1 - vertical * vertical));
-      const nx = Math.cos(azimuth) * radial;
-      const ny = vertical;
-      const nz = Math.sin(azimuth) * radial;
-      const jitter = (hash3f(leafIndex, lobe, 3, 1103) - 0.5) * 0.28;
-      const surface = new THREE.Vector3(
-        cx + nx * rx * (0.88 + jitter),
-        cy + ny * ry * (0.88 + jitter),
-        cz + nz * rz * (0.88 + jitter)
-      );
-      const outward = new THREE.Vector3(nx, ny, nz).normalize();
-      const tangent = new THREE.Vector3(-Math.sin(azimuth), 0.22 + (hash3f(leafIndex, lobe, 5, 1117) - 0.5) * 0.3, Math.cos(azimuth)).normalize();
-      const leaf = new THREE.SphereGeometry(1, 6, 4);
-      const length = 0.24 + hash3f(leafIndex, lobe, 7, 1129) * 0.22;
-      leaf.scale(0.065 + hash3f(leafIndex, lobe, 9, 1151) * 0.025, length, 0.035);
-      const rotation = new THREE.Quaternion().setFromUnitVectors(leafAxis, tangent);
-      leaf.applyQuaternion(rotation);
-      leaf.translate(
-        surface.x + outward.x * 0.10,
-        surface.y + outward.y * 0.10,
-        surface.z + outward.z * 0.10
-      );
-      leafDetailParts.push(leaf);
-    }
-  }
-  const leafDetail = safeMergeGeometries(leafDetailParts);
-  leafDetailParts.forEach((part) => part.dispose());
-  const detailedCanopy = safeMergeGeometries([broadCanopy, leafDetail]);
-  broadCanopy.dispose();
-  leafDetail.dispose();
-  broadCanopy = detailedCanopy;
+  // 3. Conifer with tiers of drooping boughs
+  const pineCanopy = createConiferCrown(2.6, 9.2, 3.5, 941);
 
-  // 3. Layered scalloped conifer/pine canopy (5 overlapping high-segment drooping bough skirts instead of 7-sided cones!)
-  const pineTierSpecs = [
-    { r: 3.55, h: 3.4, y: 4.1, lobes: 7, seed: 941 },
-    { r: 3.05, h: 3.2, y: 5.8, lobes: 7, seed: 947 },
-    { r: 2.45, h: 3.0, y: 7.4, lobes: 6, seed: 953 },
-    { r: 1.82, h: 2.7, y: 8.9, lobes: 6, seed: 959 },
-    { r: 1.15, h: 2.4, y: 10.3, lobes: 5, seed: 965 },
-  ];
-  const pineTiers = pineTierSpecs.map((t) => {
-    const g = new THREE.ConeGeometry(t.r, t.h, 18, 4);
-    const pos = g.getAttribute('position') as THREE.BufferAttribute;
-    for (let i = 0; i < pos.count; i++) {
-      const vx = pos.getX(i);
-      const vy = pos.getY(i);
-      const vz = pos.getZ(i);
-      const ang = Math.atan2(vz, vx);
-      const dist = Math.hypot(vx, vz);
-      const rimFactor = THREE.MathUtils.clamp(dist / Math.max(0.01, t.r), 0, 1);
-      const scallop = Math.cos(ang * t.lobes + t.seed) * 0.18 * rimFactor;
-      const droop = -rimFactor * rimFactor * 0.42 + scallop * 0.35;
-      pos.setXYZ(i, vx * (1 + scallop), vy + droop, vz * (1 + scallop));
-    }
-    g.translate(0, t.y, 0);
-    return perturbGeometryWatertight(g, {
-      amplitudeX: 0.22,
-      amplitudeY: 0.18,
-      amplitudeZ: 0.22,
-      seed: t.seed,
-    });
-  });
-
-  // Individual tapered needle sprays break up the tiered silhouette at close range.
-  // Everything is merged into the existing canopy, keeping the same instanced draw-call count.
-  const pineDetailParts: THREE.BufferGeometry[] = [...pineTiers];
-  const pineUp = new THREE.Vector3(0, 1, 0);
-  for (let tierIndex = 0; tierIndex < pineTierSpecs.length; tierIndex++) {
-    const tier = pineTierSpecs[tierIndex];
-    const ringRadius = tier.r * 0.59;
-    for (let branch = 0; branch < 9; branch++) {
-      const angle = (branch / 9) * Math.PI * 2 + tierIndex * 0.27;
-      const origin = new THREE.Vector3(
-        Math.cos(angle) * ringRadius * (0.94 + 0.06 * Math.sin(branch * 2.31 + tier.seed)),
-        tier.y - tier.h * 0.16 + 0.06 * Math.sin(branch * 1.7),
-        Math.sin(angle) * ringRadius * (0.94 + 0.06 * Math.sin(branch * 2.31 + tier.seed))
-      );
-      for (let needle = -1; needle <= 1; needle++) {
-        const sprayAngle = angle + needle * 0.13;
-        const direction = new THREE.Vector3(
-          Math.cos(sprayAngle) * 0.84,
-          -0.45 - Math.abs(needle) * 0.06,
-          Math.sin(sprayAngle) * 0.84
-        ).normalize();
-        const foliage = new THREE.ConeGeometry(0.075 + (needle === 0 ? 0.018 : 0), 0.48, 5, 1);
-        foliage.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(pineUp, direction));
-        foliage.translate(
-          origin.x + direction.x * 0.20,
-          origin.y + direction.y * 0.20,
-          origin.z + direction.z * 0.20
-        );
-        foliage.rotateY((branch * 0.71 + tierIndex) * 0.17);
-        pineDetailParts.push(foliage);
-      }
-    }
-  }
-  const pineCanopy = safeMergeGeometries(pineDetailParts);
-  pineDetailParts.forEach((p) => p.dispose());
-
-  // 4. Multi-pad flat-topped African Savanna Acacia umbrella canopy (subdivision=2 smooth foliage pads)
-  const acaciaSpecs: Array<[number, number, number, number, number, number, number]> = [
-    [0.3, 5.85, -0.2, 4.6, 0.88, 4.1, 961],
-    [-2.3, 5.25, 1.25, 2.85, 0.72, 2.65, 967],
-    [2.1, 5.45, 1.15, 2.65, 0.68, 2.45, 973],
-    [-0.6, 6.25, -1.45, 2.75, 0.72, 2.55, 979],
-  ];
-  const acaciaPads = acaciaSpecs.map(([x, y, z, sx, sy, sz, seed]) => {
-    const g = new THREE.IcosahedronGeometry(1, 2);
-    g.scale(sx, sy, sz);
-    g.translate(x, y, z);
-    return perturbGeometryWatertight(g, {
-      amplitudeX: 0.32,
-      amplitudeY: 0.14,
-      amplitudeZ: 0.32,
-      seed,
-    });
-  });
-  let acaciaCanopy = safeMergeGeometries(acaciaPads);
-  acaciaPads.forEach((a) => a.dispose());
-
-  // Fine leaf clusters break the umbrella pads into readable botanical masses.
-  // The deterministic surface scatter is baked into one merged canopy mesh.
-  const acaciaLeafParts: THREE.BufferGeometry[] = [];
-  const leafUp = new THREE.Vector3(0, 1, 0);
-  for (let padIndex = 0; padIndex < acaciaSpecs.length; padIndex++) {
-    const [cx, cy, cz, rx, ry, rz] = acaciaSpecs[padIndex];
-    const leafCount = padIndex === 0 ? 30 : 18;
-    for (let leafIndex = 0; leafIndex < leafCount; leafIndex++) {
-      const u = (leafIndex + 0.5) / leafCount;
-      const angle = leafIndex * 2.399963229728653 + padIndex * 0.91;
-      const vertical = 1 - 2 * u;
-      const radial = Math.sqrt(Math.max(0, 1 - vertical * vertical));
-      const nx = Math.cos(angle) * radial;
-      const ny = vertical;
-      const nz = Math.sin(angle) * radial;
-      const variation = 0.88 + hash3f(leafIndex, padIndex, 13, 1213) * 0.18;
-      const leaf = new THREE.SphereGeometry(1, 6, 4);
-      leaf.scale(
-        0.055 + hash3f(leafIndex, padIndex, 17, 1223) * 0.025,
-        0.16 + hash3f(leafIndex, padIndex, 19, 1231) * 0.10,
-        0.035
-      );
-      const direction = new THREE.Vector3(
-        Math.cos(angle + 0.6) * 0.78,
-        -0.24 + (hash3f(leafIndex, padIndex, 23, 1237) - 0.5) * 0.5,
-        Math.sin(angle + 0.6) * 0.78
-      ).normalize();
-      leaf.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(leafUp, direction));
-      leaf.translate(
-        cx + nx * rx * variation,
-        cy + ny * ry * variation,
-        cz + nz * rz * variation
-      );
-      acaciaLeafParts.push(leaf);
-    }
-  }
-  const acaciaLeaves = safeMergeGeometries(acaciaLeafParts);
-  acaciaLeafParts.forEach((leaf) => leaf.dispose());
-  const layeredAcaciaCanopy = safeMergeGeometries([acaciaCanopy, acaciaLeaves]);
-  acaciaCanopy.dispose();
-  acaciaLeaves.dispose();
-  acaciaCanopy = layeredAcaciaCanopy;
+  // 4. Flat-topped savanna acacia
+  const acaciaCanopy = createBroadCrown([
+    [0.3, 5.95, -0.2, 4.4, 0.6, 3.9],
+    [-1.8, 5.35, 1.0, 2.7, 0.5, 2.5],
+    [2.0, 5.5, -1.1, 2.8, 0.5, 2.6],
+    [0.2, 6.6, 0.4, 2.9, 0.5, 2.7],
+  ], 0.95, 961, 26);
 
   // 5. Curved Palm Tree Trunk (14 tubular segments, 10 radial segments) + 10 Arching Tapered Fronds
   const pCurve = new THREE.CatmullRomCurve3([
@@ -1161,109 +886,11 @@ export function createOrganicTreeGeometries(): {
   const palmFronds = safeMergeGeometries(frondParts);
   frondParts.forEach((f) => f.dispose());
 
-  // 6. Weeping Willow / Hanging Moss Curtain Canopy (smooth dome crown + 12 gracefully curved foliage cascades)
-  const willowParts: THREE.BufferGeometry[] = [];
-  const willowDome = new THREE.IcosahedronGeometry(1, 2);
-  willowDome.scale(3.25, 1.85, 3.15);
-  willowDome.translate(0, 6.25, 0);
-  perturbGeometryWatertight(willowDome, { amplitudeX: 0.25, amplitudeY: 0.20, amplitudeZ: 0.25, seed: 977 });
-  willowParts.push(willowDome);
-  for (let i = 0; i < 12; i++) {
-    const ang = (i / 12) * Math.PI * 2 + 0.15;
-    const rad = 2.05 + (i % 3) * 0.42;
-    const drapeCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(Math.cos(ang) * (rad * 0.72), 6.2, Math.sin(ang) * (rad * 0.72)),
-      new THREE.Vector3(Math.cos(ang) * rad, 4.2, Math.sin(ang) * rad),
-      new THREE.Vector3(Math.cos(ang) * (rad * 1.08), 1.85, Math.sin(ang) * (rad * 1.08)),
-    ]);
-    const drape = new THREE.TubeGeometry(drapeCurve, 8, 0.42, 8, false);
-    perturbGeometryWatertight(drape, { amplitudeX: 0.14, amplitudeY: 0.10, amplitudeZ: 0.14, seed: 981 + i });
-    willowParts.push(drape);
-  }
-  let weepingWillowCanopy = safeMergeGeometries(willowParts);
-  willowParts.forEach((w) => w.dispose());
+  // 6. Weeping willow
+  const weepingWillowCanopy = createWillowCrown(977);
 
-  // Small overlapping leaf sprays follow the hanging curtains, creating a
-  // broken, irregular edge instead of twelve smooth tubular ropes.
-  const willowLeafParts: THREE.BufferGeometry[] = [];
-  for (let branchIndex = 0; branchIndex < 12; branchIndex++) {
-    const angle = (branchIndex / 12) * Math.PI * 2 + 0.15;
-    const radius = 2.05 + (branchIndex % 3) * 0.42;
-    const direction = new THREE.Vector3(Math.cos(angle), -0.16, Math.sin(angle)).normalize();
-    for (let leafIndex = 0; leafIndex < 7; leafIndex++) {
-      const t = 0.24 + leafIndex * 0.105;
-      const spread = (leafIndex % 2 === 0 ? 1 : -1) * (0.16 + (leafIndex % 3) * 0.035);
-      const position = new THREE.Vector3(
-        Math.cos(angle) * radius * (0.72 + 0.36 * t) + -Math.sin(angle) * spread,
-        THREE.MathUtils.lerp(6.2, 1.85, t),
-        Math.sin(angle) * radius * (0.72 + 0.36 * t) + Math.cos(angle) * spread
-      );
-      const leafDirection = direction.clone()
-        .add(new THREE.Vector3(-Math.sin(angle) * (spread >= 0 ? 0.34 : -0.34), -0.22, Math.cos(angle) * (spread >= 0 ? 0.34 : -0.34)))
-        .normalize();
-      const leaf = new THREE.SphereGeometry(1, 6, 4);
-      leaf.scale(
-        0.045 + hash3f(branchIndex, leafIndex, 2, 1289) * 0.025,
-        0.18 + hash3f(branchIndex, leafIndex, 5, 1297) * 0.09,
-        0.035
-      );
-      leaf.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(leafUp, leafDirection));
-      leaf.translate(position.x, position.y, position.z);
-      willowLeafParts.push(leaf);
-    }
-  }
-  const willowLeaves = safeMergeGeometries(willowLeafParts);
-  willowLeafParts.forEach((leaf) => leaf.dispose());
-  const leafyWillowCanopy = safeMergeGeometries([weepingWillowCanopy, willowLeaves]);
-  weepingWillowCanopy.dispose();
-  willowLeaves.dispose();
-  weepingWillowCanopy = leafyWillowCanopy;
-
-  // 7. Understory Fern & Bushy Shrub Cluster (12 arching curved fern fronds + multi-lobe smooth shrub core)
-  const fernParts: THREE.BufferGeometry[] = [];
-  const bushCore = new THREE.IcosahedronGeometry(0.95, 2);
-  bushCore.scale(1.32, 0.74, 1.26);
-  bushCore.translate(0, 0.56, 0);
-  perturbGeometryWatertight(bushCore, { amplitudeX: 0.14, amplitudeY: 0.10, amplitudeZ: 0.14, seed: 1011 });
-  fernParts.push(bushCore);
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * Math.PI * 2 + 0.22;
-    const r = i % 2 === 0 ? 1.68 : 1.36;
-    const hMid = i % 2 === 0 ? 0.92 : 0.74;
-    const frondCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0.28, 0),
-      new THREE.Vector3(Math.cos(a) * (r * 0.52), hMid, Math.sin(a) * (r * 0.52)),
-      new THREE.Vector3(Math.cos(a) * r, 0.22, Math.sin(a) * r),
-    ]);
-    const frond = new THREE.TubeGeometry(frondCurve, 7, 0.13, 6, false);
-    fernParts.push(frond);
-
-    // Alternating pinnae along each rachis give the understory a true fern
-    // silhouette instead of a cluster of smooth green tubes.
-    const side = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a));
-    for (let leafletIndex = 0; leafletIndex < 4; leafletIndex++) {
-      const t = 0.24 + leafletIndex * 0.17;
-      const point = frondCurve.getPoint(t);
-      const tangent = frondCurve.getTangent(t).normalize();
-      for (const sign of [-1, 1]) {
-        const direction = tangent.clone().multiplyScalar(0.48)
-          .addScaledVector(side, sign * 0.82)
-          .add(new THREE.Vector3(0, -0.12, 0))
-          .normalize();
-        const leaflet = new THREE.SphereGeometry(1, 5, 4);
-        leaflet.scale(0.052, 0.19 - t * 0.045, 0.032);
-        leaflet.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(leafUp, direction));
-        leaflet.translate(
-          point.x + direction.x * 0.12,
-          point.y + direction.y * 0.12,
-          point.z + direction.z * 0.12
-        );
-        fernParts.push(leaflet);
-      }
-    }
-  }
-  const fernShrubCluster = safeMergeGeometries(fernParts);
-  fernParts.forEach((f) => f.dispose());
+  // 7. Understory fern cluster
+  const fernShrubCluster = createFernCluster(991);
 
   // 8. Desert Saguaro Cactus (ribbed 16-segment columns with rounded dome caps & curved elbows) + Curved Agave Rosette
   const cactusParts: THREE.BufferGeometry[] = [];
@@ -1399,73 +1026,23 @@ export function createOrganicTreeGeometries(): {
     fungiMushroomCluster,
     dispose: () => {
       trunk.dispose();
+      (broadCanopy.userData.lod as THREE.BufferGeometry).dispose();
       broadCanopy.dispose();
+      (pineCanopy.userData.lod as THREE.BufferGeometry).dispose();
       pineCanopy.dispose();
+      (acaciaCanopy.userData.lod as THREE.BufferGeometry).dispose();
       acaciaCanopy.dispose();
       palmTrunk.dispose();
       palmFronds.dispose();
+      (weepingWillowCanopy.userData.lod as THREE.BufferGeometry).dispose();
       weepingWillowCanopy.dispose();
+      (fernShrubCluster.userData.lod as THREE.BufferGeometry).dispose();
       fernShrubCluster.dispose();
       desertCactusAgave.dispose();
       wildflowerPatch.dispose();
       fungiMushroomCluster.dispose();
     },
   };
-}
-
-/**
- * Creates a multi-lobed, billowing 3D volumetric cloud cluster geometry
- * (13 smooth cumulus puffs, vertex-shaded for sunlit cream tops & cool shadow undersides!)
- */
-export function createVolumetricCloudGeometry(seed = 123): THREE.BufferGeometry {
-  const puffs: Array<[number, number, number, number, number, number]> = [
-    [0, 0.16, 0, 1.05, 0.66, 0.82],
-    [-0.78, -0.02, 0.16, 0.82, 0.54, 0.72],
-    [0.82, -0.01, -0.12, 0.86, 0.56, 0.74],
-    [-0.36, 0.42, -0.16, 0.72, 0.56, 0.64],
-    [0.44, 0.36, 0.2, 0.74, 0.52, 0.64],
-    [-1.34, -0.14, -0.06, 0.58, 0.38, 0.54],
-    [1.38, -0.12, 0.14, 0.62, 0.4, 0.56],
-    [0.08, 0.56, -0.04, 0.54, 0.42, 0.52],
-    [-0.92, 0.24, -0.26, 0.56, 0.4, 0.5],
-    [0.96, 0.22, 0.28, 0.55, 0.42, 0.52],
-    [-0.48, 0.12, 0.52, 0.62, 0.44, 0.56],
-    [0.52, 0.08, -0.48, 0.60, 0.42, 0.54],
-    [0.0, 0.32, 0.36, 0.64, 0.48, 0.58],
-  ];
-  const parts = puffs.map(([x, y, z, sx, sy, sz], idx) => {
-    const g = new THREE.IcosahedronGeometry(1, 1);
-    g.scale(sx, sy, sz);
-    g.translate(x, y, z);
-    return perturbGeometryWatertight(g, {
-      amplitudeX: 0.08,
-      amplitudeY: 0.06,
-      amplitudeZ: 0.08,
-      seed: seed + idx * 19,
-    });
-  });
-
-  const merged = safeMergeGeometries(parts);
-  parts.forEach((p) => p.dispose());
-
-  // Bake vertical self-shadowing (bright sunlit tops, cool diffused cumulus base) + soft outward normals!
-  const pos = merged.getAttribute('position') as THREE.BufferAttribute;
-  const colors = new Float32Array(pos.count * 3);
-  for (let i = 0; i < pos.count; i++) {
-    const y = pos.getY(i);
-    if (y < -0.18) {
-      pos.setY(i, -0.18 + (y + 0.18) * 0.28);
-    }
-    const ny = pos.getY(i);
-    const t = THREE.MathUtils.clamp((ny + 0.42) / 1.32, 0, 1);
-    colors[i * 3] = THREE.MathUtils.lerp(0.68, 1.0, t);
-    colors[i * 3 + 1] = THREE.MathUtils.lerp(0.74, 0.99, t);
-    colors[i * 3 + 2] = THREE.MathUtils.lerp(0.84, 0.98, t);
-  }
-  pos.needsUpdate = true;
-  merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  merged.computeVertexNormals();
-  return merged;
 }
 
 /**
@@ -1711,127 +1288,6 @@ export function createDetailedWeatheredPyramid(
   }
 
   return pg;
-}
-
-/**
- * Detailed Commercial Steel Dumpster (sloped front bin, corrugated side ribs, forklift pockets, caster wheels)
- * Replaces plain solid-green boxes from screenshot 194712!
- */
-export function createDetailedDumpsterGeo(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  // Main lower hopper body
-  const body = new THREE.BoxGeometry(2.35, 1.38, 1.56);
-  body.translate(0, 0.84, 0);
-  parts.push(body);
-  // Sloped upper rim collar and two overlapping, slightly crowned steel lid panels.
-  const rim = new THREE.BoxGeometry(2.48, 0.12, 1.66);
-  rim.translate(0, 1.56, 0);
-  parts.push(rim);
-  for (const sx of [-0.62, 0.62]) {
-    const lid = new THREE.BoxGeometry(1.22, 0.105, 1.68, 3, 1, 2);
-    lid.rotateZ(sx < 0 ? -0.018 : 0.018);
-    lid.translate(sx, 1.68, 0);
-    parts.push(lid);
-    const handle = new THREE.BoxGeometry(0.24, 0.055, 0.095);
-    handle.translate(sx, 1.77, 0.58);
-    parts.push(handle);
-  }
-  const hingeBarrel = new THREE.CylinderGeometry(0.055, 0.055, 2.28, 10);
-  hingeBarrel.rotateZ(Math.PI / 2);
-  hingeBarrel.translate(0, 1.67, -0.74);
-  parts.push(hingeBarrel);
-  for (const hx of [-0.72, 0, 0.72]) {
-    const hinge = new THREE.CylinderGeometry(0.075, 0.075, 0.18, 10);
-    hinge.rotateZ(Math.PI / 2);
-    hinge.translate(hx, 1.67, -0.74);
-    parts.push(hinge);
-  }
-  // Front locking tabs and recessed lifting pockets.
-  for (const sx of [-0.74, 0.74]) {
-    const latch = new THREE.BoxGeometry(0.12, 0.22, 0.07);
-    latch.translate(sx, 1.55, 0.82);
-    parts.push(latch);
-    const tab = new THREE.BoxGeometry(0.085, 0.055, 0.12);
-    tab.translate(sx, 1.43, 0.86);
-    parts.push(tab);
-  }
-  // Corrugated vertical steel stiffener ribs along front & back
-  for (const rz of [-0.8, 0.8]) {
-    for (const rx of [-0.85, -0.28, 0.28, 0.85]) {
-      const rib = new THREE.BoxGeometry(0.08, 1.24, 0.06);
-      rib.translate(rx, 0.86, rz);
-      parts.push(rib);
-    }
-  }
-  // Forklift side sleeve pockets
-  for (const sx of [-1.24, 1.24]) {
-    const pocket = new THREE.BoxGeometry(0.18, 0.24, 1.38);
-    pocket.translate(sx, 0.92, 0);
-    parts.push(pocket);
-  }
-  // Heavy caster wheels underneath
-  for (const wx of [-0.92, 0.92]) {
-    for (const wz of [-0.56, 0.56]) {
-      const wheel = new THREE.CylinderGeometry(0.12, 0.12, 0.1, 8);
-      wheel.rotateX(Math.PI / 2);
-      wheel.translate(wx, 0.12, wz);
-      parts.push(wheel);
-    }
-  }
-  const merged = safeMergeGeometries(parts);
-  parts.forEach((p) => p.dispose());
-  return merged;
-}
-
-/**
- * Slatted Wooden Shipping Crate with outer corner battens & diagonal brace (replaces plain cube!)
- */
-export function createSlattedCrateGeo(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  // Individual boards with narrow gaps; no solid cube hidden behind the slats.
-  for (const y of [0.18, 0.38, 0.62, 0.82]) {
-    for (const face of [-1, 1]) {
-      const board = new THREE.BoxGeometry(0.82, 0.16, 0.035);
-      board.translate(0, y, face * 0.475);
-      parts.push(board);
-      const sideBoard = new THREE.BoxGeometry(0.035, 0.16, 0.82);
-      sideBoard.translate(face * 0.475, y, 0);
-      parts.push(sideBoard);
-    }
-  }
-  // Corner framing posts & top/bottom rails
-  for (const sx of [-0.47, 0.47]) {
-    for (const sz of [-0.47, 0.47]) {
-      const post = new THREE.BoxGeometry(0.11, 1.0, 0.11);
-      post.translate(sx, 0.5, sz);
-      parts.push(post);
-    }
-  }
-  for (const sy of [0.06, 0.5, 0.94]) {
-    for (const sz of [-0.48, 0.48]) {
-      const rail = new THREE.BoxGeometry(1.02, 0.1, 0.08);
-      rail.translate(0, sy, sz);
-      parts.push(rail);
-    }
-    for (const sx of [-0.48, 0.48]) {
-      const rail = new THREE.BoxGeometry(0.08, 0.1, 1.02);
-      rail.translate(sx, sy, 0);
-      parts.push(rail);
-    }
-  }
-  // Diagonal braces across both broad faces, with end grain caps.
-  for (const face of [-1, 1]) {
-    const brace = new THREE.BoxGeometry(0.095, 1.02, 0.045);
-    brace.rotateZ(-Math.PI / 4);
-    brace.translate(0, 0.5, face * 0.505);
-    parts.push(brace);
-    const cap = new THREE.BoxGeometry(0.98, 0.055, 0.98);
-    cap.translate(0, 0.99, 0);
-    parts.push(cap);
-  }
-  const merged = safeMergeGeometries(parts);
-  parts.forEach((p) => p.dispose());
-  return merged;
 }
 
 /**

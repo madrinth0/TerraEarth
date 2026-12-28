@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import type { InteriorArchetype } from '../types';
 import type { StreetPortal } from './interiors';
 import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
-import { applyModelSurfaceRelief } from './organicGeometry';
 import { applyUrbanFidelityShader, type UrbanShaderUniforms } from './urbanShader';
 
 export interface StructuralEnvelope {
@@ -19,89 +18,6 @@ export interface StructuralEnvelope {
   mechD: number;
   mechH: number;
   totalHeight: number;
-}
-
-/**
- * Enforces real-world structural engineering & urban zoning laws:
- * - Maximum slenderness ratio (Height / MinWidth <= maxSlenderness) so towers never look top-heavy or unstable
- * - Grounded retail/lobby podium wider than the upper tower shaft to distribute foundation gravity & wind loads
- * - Sky-exposure-plane setback tier on tall towers (1916 NYC Zoning Resolution / wind vortex shedding reduction)
- * - Centered structural-core mechanical penthouse (strictly inset within the roof footprint, never overhanging)
- */
-export function computeStructuralEnvelope(opts: {
-  rawWidth: number;
-  rawDepth: number;
-  targetHeight: number;
-  maxSlenderness?: number;
-  haussmannMode?: boolean;
-}): StructuralEnvelope {
-  const maxSlenderness = opts.maxSlenderness ?? 6.8;
-
-  if (opts.haussmannMode) {
-    // Paris Haussmann Law: uniform 6-7 story stone facade (20–34m) + sloped slate mansard attic
-    const h = THREE.MathUtils.clamp(opts.targetHeight, 18, 34);
-    const w = Math.max(opts.rawWidth, 16);
-    const d = Math.max(opts.rawDepth, 16);
-    const podiumH = 5.2;
-    const shaftH = h - podiumH;
-    return {
-      podiumW: w + 0.6,
-      podiumD: d + 0.6,
-      podiumH,
-      shaftW: w,
-      shaftD: d,
-      shaftH,
-      setbackW: w * 0.88,
-      setbackD: d * 0.88,
-      setbackH: 4.4, // Mansard roof volume
-      mechW: w * 0.36,
-      mechD: d * 0.36,
-      mechH: 1.8,
-      totalHeight: h + 4.4,
-    };
-  }
-
-  // Enforce structural slenderness limit: minimum horizontal dimension >= height / maxSlenderness
-  const requiredMinBase = opts.targetHeight / maxSlenderness;
-  const shaftW = Math.max(opts.rawWidth, requiredMinBase);
-  const shaftD = Math.max(opts.rawDepth, requiredMinBase * 0.92);
-
-  // Wider grounded podium / foundation plinth on mid-rise and high-rise structures
-  const isTall = opts.targetHeight > 58;
-  const podiumScale = isTall ? 1.18 : 1.06;
-  const podiumW = shaftW * podiumScale;
-  const podiumD = shaftD * podiumScale;
-  const podiumH = isTall ? THREE.MathUtils.clamp(opts.targetHeight * 0.14, 10, 24) : THREE.MathUtils.clamp(opts.targetHeight * 0.2, 5, 11);
-
-  // Zoning setback tier for tall skyscrapers (tapers massing & reduces wind overturning moment)
-  const hasSetback = opts.targetHeight > 72;
-  const setbackH = hasSetback ? opts.targetHeight * 0.24 : 0;
-  const shaftH = Math.max(8, opts.targetHeight - podiumH - setbackH);
-  const setbackW = hasSetback ? shaftW * 0.74 : 0;
-  const setbackD = hasSetback ? shaftD * 0.74 : 0;
-
-  // Core-aligned mechanical penthouse (elevator overrun + HVAC chillers)
-  const topW = hasSetback ? setbackW : shaftW;
-  const topD = hasSetback ? setbackD : shaftD;
-  const mechW = topW * 0.46;
-  const mechD = topD * 0.46;
-  const mechH = THREE.MathUtils.clamp(opts.targetHeight * 0.055, 3.2, 9.5);
-
-  return {
-    podiumW,
-    podiumD,
-    podiumH,
-    shaftW,
-    shaftD,
-    shaftH,
-    setbackW,
-    setbackD,
-    setbackH,
-    mechW,
-    mechD,
-    mechH,
-    totalHeight: podiumH + shaftH + setbackH + mechH,
-  };
 }
 
 /**
@@ -128,7 +44,7 @@ export function createStrutBetween(
 function makeEngineeredMat(
   color: string,
   uniforms: UrbanShaderUniforms,
-  opts?: { roughness?: number; metalness?: number; style?: number; map?: THREE.Texture; normalMap?: THREE.Texture }
+  opts?: { roughness?: number; metalness?: number; style?: number; map?: THREE.Texture; normalMap?: THREE.Texture; windows?: boolean }
 ): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color,
@@ -140,6 +56,7 @@ function makeEngineeredMat(
   return applyUrbanFidelityShader(mat, uniforms, {
     isPhotogrammetryTile: false,
     architecturalStyle: opts?.style ?? 0.15,
+    facadeWindows: opts?.windows ?? true,
   });
 }
 
@@ -236,7 +153,7 @@ export function createEngineeredSuspensionBridge(opts: {
     ? makeEngineeredMat(opts.towerColor, opts.uniforms, {
         roughness: 0.78,
         metalness: 0.08,
-        style: 0.1,
+        windows: false,
         map: opts.textures.sandstone,
       })
     : makeBrushedMetal(opts.textures, opts.towerColor, 0.36, 0.65);
@@ -471,8 +388,6 @@ export function createEngineeredSuspensionBridge(opts: {
   hangers.instanceMatrix.needsUpdate = true;
   hangers.computeBoundingSphere();
   g.add(hangers);
-
-  applyModelSurfaceRelief(g, 2309);
   return g;
 }
 
@@ -606,8 +521,6 @@ export function createStoneArchBridge(opts: {
       g.add(wall);
     }
   }
-
-  applyModelSurfaceRelief(g, 2411);
   return g;
 }
 
@@ -790,8 +703,6 @@ export function createGroundedPortalBuilding(
   );
   beam.position.set(0, bH + 34, -bD * 0.5 - 1.5);
   mesh.add(beam);
-
-  applyModelSurfaceRelief(mesh, seed + 53);
 
   return {
     id,

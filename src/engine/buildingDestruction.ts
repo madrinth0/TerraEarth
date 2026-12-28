@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createWorldRaycaster } from './instanceLod';
 import type { GrabbableEntitySpec } from './godModeEffects';
 import { safeMergeGeometries } from './organicGeometry';
 import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
@@ -109,6 +110,18 @@ function buildRebarClusterGeo(): THREE.BufferGeometry {
   return merged;
 }
 
+/** Debris that misses this window tries again on its next contact. */
+const PROBE_BUDGET_MS = 3;
+
+const NON_BUILDING_ROOTS: ReadonlySet<string> = new Set([
+  'LivingCityTrafficAndCrowd',
+  'GodModePhysicsRoot',
+  'ProceduralBuildingDestructionRoot',
+  'TerraWildlifeManagementSystem',
+  'DynamicWorldEvents',
+  'SkylineRingsGroup',
+]);
+
 /**
  * Pooled, Quest 3 90Hz-Safe Procedural Building Destruction Engine.
  *
@@ -136,7 +149,7 @@ export class BuildingDestructionSystem {
   private rebarInst: THREE.InstancedMesh;
 
   // Zero-GC scratch helpers
-  private readonly _raycaster = new THREE.Raycaster();
+  private readonly _raycaster = createWorldRaycaster();
   private readonly _dummy = new THREE.Object3D();
   private readonly _zeroMatrix = new THREE.Matrix4().makeScale(0.0001, 0.0001, 0.0001);
   private readonly _mat4 = new THREE.Matrix4();
@@ -150,6 +163,12 @@ export class BuildingDestructionSystem {
   private readonly _bfsQueue = new Int32Array(1024);
   private readonly _bfsVisited = new Uint8Array(1024);
   private readonly _intersectResults: THREE.Intersection[] = [];
+
+  private readonly candidates: THREE.Mesh[] = [];
+  private candidateVerdicts = new WeakMap<THREE.Mesh, { count: number; solid: boolean }>();
+  private candidatesAt = -Infinity;
+  /** Time spent this frame finding buildings that have not been hit before. */
+  private probeMs = 0;
 
   private readonly disposables: Array<{ dispose: () => void }> = [];
 
@@ -213,19 +232,55 @@ export class BuildingDestructionSystem {
 
   public setDestructibleRoots(roots: THREE.Object3D[]): void {
     this.sceneRoots = roots;
+    this.candidatesAt = -Infinity;
+  }
+
+  /** Raycasts only meshes that could pass computeHitWorldBounds; impacts must not test every leaf in the city. */
+  private castAtBuildings(): void {
+    const now = performance.now();
+    if (now - this.candidatesAt > 400) {
+      this.candidatesAt = now;
+      this.candidates.length = 0;
+      for (const root of this.sceneRoots) if (root.visible) this.collectCandidates(root);
+    }
+    for (const mesh of this.candidates) this._raycaster.intersectObject(mesh, false, this._intersectResults);
+  }
+
+  private collectCandidates(object: THREE.Object3D): void {
+    if (NON_BUILDING_ROOTS.has(object.name) || object.userData.nonDestructibleBuilding === true) return;
+    const mesh = object as THREE.Mesh;
+    if (mesh.isMesh && mesh.layers.test(this._raycaster.layers) && this.couldBeBuilding(mesh)) this.candidates.push(mesh);
+    for (const child of object.children) this.collectCandidates(child);
+  }
+
+  private couldBeBuilding(mesh: THREE.Mesh): boolean {
+    const { geometry } = mesh;
+    if (geometry.hasAttribute('aLeaf')) return false;
+    const count = mesh instanceof THREE.InstancedMesh ? mesh.count : 1;
+    const known = this.candidateVerdicts.get(mesh);
+    if (known && known.count === count) return known.solid;
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    let solid = false;
+    for (let i = 0; i < count && !solid; i++) {
+      this._box3.copy(geometry.boundingBox!);
+      if (mesh instanceof THREE.InstancedMesh) {
+        mesh.getMatrixAt(i, this._mat4);
+        this._box3.applyMatrix4(this._mat4.premultiply(mesh.matrixWorld));
+      } else {
+        this._box3.applyMatrix4(mesh.matrixWorld);
+      }
+      this._box3.getSize(this._size);
+      solid = this._size.y >= 3.6 && this._size.x <= 220 && this._size.z <= 220;
+    }
+    this.candidateVerdicts.set(mesh, { count, solid });
+    return solid;
   }
 
   private isNonBuildingObject(obj: THREE.Object3D): boolean {
     let cur: THREE.Object3D | null = obj;
     while (cur) {
-      const n = cur.name;
       if (
-        n === 'LivingCityTrafficAndCrowd' ||
-        n === 'GodModePhysicsRoot' ||
-        n === 'ProceduralBuildingDestructionRoot' ||
-        n === 'TerraWildlifeManagementSystem' ||
-        n === 'DynamicWorldEvents' ||
-        n === 'SkylineRingsGroup' ||
+        NON_BUILDING_ROOTS.has(cur.name) ||
         cur.userData?.nonDestructibleBuilding === true
       ) {
         return true;
@@ -568,11 +623,7 @@ export class BuildingDestructionSystem {
     // 2. Raycast intact meshes in heroRoot & infiniteWorld.group to see if an intact building is closer
     this._intersectResults.length = 0;
     this._raycaster.far = bestT;
-    for (let r = 0; r < this.sceneRoots.length; r++) {
-      const root = this.sceneRoots[r];
-      if (!root.visible) continue;
-      this._raycaster.intersectObject(root, true, this._intersectResults);
-    }
+    this.castAtBuildings();
 
     if (this._intersectResults.length > 0) {
       this._intersectResults.sort((a, b) => a.distance - b.distance);
@@ -870,7 +921,9 @@ export class BuildingDestructionSystem {
     }
     probeDirs.push([1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]);
 
+    const probeStart = performance.now();
     for (let p = 0; p < probeDirs.length && touchedBuildings.length < 3; p++) {
+      if (this.probeMs + performance.now() - probeStart > PROBE_BUDGET_MS) break;
       const [dx, dy, dz] = probeDirs[p];
       this._rayOrigin.set(x - dx * Math.min(4.5, blastRadius * 0.45), y - dy * Math.min(3.5, blastRadius * 0.35), z - dz * Math.min(4.5, blastRadius * 0.45));
       this._rayDir.set(dx, dy, dz).normalize();
@@ -879,11 +932,7 @@ export class BuildingDestructionSystem {
       this._raycaster.far = probeDist;
 
       this._intersectResults.length = 0;
-      for (let r = 0; r < this.sceneRoots.length; r++) {
-        const root = this.sceneRoots[r];
-        if (!root.visible) continue;
-        this._raycaster.intersectObject(root, true, this._intersectResults);
-      }
+      this.castAtBuildings();
       if (this._intersectResults.length === 0) continue;
       this._intersectResults.sort((a, b) => a.distance - b.distance);
 
@@ -903,6 +952,8 @@ export class BuildingDestructionSystem {
         }
       }
     }
+
+    this.probeMs += performance.now() - probeStart;
 
     if (touchedBuildings.length === 0) return result;
 
@@ -1045,6 +1096,7 @@ export class BuildingDestructionSystem {
   }
 
   public syncIfDirty(): void {
+    this.probeMs = 0;
     if (this.visualsDirty) this.syncInstancedMeshes();
   }
 
