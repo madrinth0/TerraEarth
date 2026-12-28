@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getAlpineMountainHeightAt, getGreatWallHeightAt } from './infiniteWorld';
+import { ALPS_ORIGIN, getAlpineMountainHeightAt, getGreatWallHeightAt, isNearGlobalHighway, sampleInfiniteGroundHeight } from './infiniteWorld';
 import {
   createImperfectBuildingArchetypes,
   createOrganicTreeGeometries,
@@ -644,21 +644,36 @@ export function createSwissAlpsTerrainAndLandmarks(textures: ProceduralTextureBu
 
   // Cozy Gabled Swiss Timber Chalets in Zermatt Valley!
   const arch = createImperfectBuildingArchetypes();
-  const chaletMat = new THREE.MeshStandardMaterial({ map: textures.brick, normalMap: getProceduralNormalMap(textures.brick), normalScale: new THREE.Vector2(0.24, 0.24), color: '#8f5e3e', roughness: 0.88 });
+  const chaletMat = new THREE.MeshStandardMaterial({ map: textures.woodFloor, normalMap: textures.woodFloorNormal, normalScale: new THREE.Vector2(0.24, 0.24), roughness: 0.88 });
   const chalets = new THREE.InstancedMesh(arch.gabledTownhouse, chaletMat, 75);
   const dummy = new THREE.Object3D();
-  for (let i = 0; i < 75; i++) {
-    const a = (i / 75) * Math.PI * 2 + (i % 5) * 0.3;
-    const r = 35 + ((i * 37) % 240);
+  const [originX, originZ] = ALPS_ORIGIN;
+  const onHorn = (x: number, z: number) => Math.hypot(x + 40, z + 240) < 275;
+  const sites: Array<[number, number]> = [];
+  const timber = ['#8f9a9c', '#b3bcba', '#6f7a7c', '#c3c8c2'];
+  const tint = new THREE.Color();
+  for (let i = 0; i < 240 && sites.length < 75; i++) {
+    const a = i * 2.39996;
+    const r = 30 + ((i * 37) % 250);
     const cx = 80 + Math.cos(a) * r;
     const cz = 140 + Math.sin(a) * r;
-    const cy = getAlpineMountainHeightAt(cx, cz);
-    dummy.position.set(cx, cy - 0.5, cz);
-    dummy.rotation.set(0, (i * 0.9) % (Math.PI * 2), 0);
-    dummy.scale.set(11 + (i % 5) * 2.2, 8 + (i % 4) * 2.2, 10 + (i % 3) * 2.5);
+    const wx = originX + cx, wz = originZ + cz;
+    // Chalets keep off the road, the rock face, steep ground and one another.
+    if (onHorn(cx, cz) || isNearGlobalHighway(wx, wz, 24) || sites.some(([x, z]) => Math.hypot(x - cx, z - cz) < 24)) continue;
+    const corners = [[-7, -7], [7, -7], [-7, 7], [7, 7]].map(([dx, dz]) => sampleInfiniteGroundHeight(wx + dx, wz + dz));
+    const low = Math.min(...corners);
+    if (low < 1.5 || Math.max(...corners) - low > 4.5) continue;
+    // Gables face down the slope, towards the view.
+    const facing = Math.atan2(corners[0] + corners[2] - corners[1] - corners[3], corners[0] + corners[1] - corners[2] - corners[3]);
+    dummy.position.set(cx, low - 0.4, cz);
+    dummy.rotation.set(0, facing + ((i % 5) - 2) * 0.08, 0);
+    dummy.scale.set(11 + (i % 5) * 1.4, 8 + (i % 4) * 1.5, 10 + (i % 3) * 1.8);
     dummy.updateMatrix();
-    chalets.setMatrixAt(i, dummy.matrix);
+    chalets.setMatrixAt(sites.length, dummy.matrix);
+    chalets.setColorAt(sites.length, tint.set(timber[i % timber.length]));
+    sites.push([cx, cz]);
   }
+  chalets.count = sites.length;
   chalets.instanceMatrix.needsUpdate = true;
   chalets.computeBoundingSphere();
   g.add(chalets);
@@ -681,7 +696,7 @@ export function createSwissAlpsTerrainAndLandmarks(textures: ProceduralTextureBu
     const tx = -650 + ((i * 197) % 1300);
     const tz = -520 + ((i * 271) % 1040);
     const ty = getAlpineMountainHeightAt(tx, tz);
-    if (ty > 105 || Math.hypot(tx - 80, tz - 140) < 110) continue;
+    if (ty > 105 || onHorn(tx, tz) || isNearGlobalHighway(originX + tx, originZ + tz, 14) || sites.some(([x, z]) => Math.hypot(x - tx, z - tz) < 14)) continue;
     const s = 0.85 + (i % 7) * 0.14;
     dummy.position.set(tx, ty - 0.3, tz);
     dummy.rotation.set(0, i * 1.1, 0);

@@ -1723,6 +1723,15 @@ export class GodModeEffectsSystem {
   }
 
   /** Marks a surface with normal `n`. The stain points along `d`: spatter flies that way, smears drag, wall blood runs down it. */
+  /** Wipes every stain and droplet, for when gore is switched off mid-session. */
+  public clearBlood(): void {
+    for (let i = 0; i < BLOOD_DECAL_MAX; i++) this.bloodDecalInst.setMatrixAt(i, this._zeroMatrix);
+    this.bloodDecalInst.instanceMatrix.needsUpdate = true;
+    this.bloodDecalCursor = 0;
+    this.bloodDecalCount = 0;
+    for (const p of this.bloodPool) p.active = false;
+  }
+
   public stampBloodDecal(
     x: number,
     y: number,
@@ -2709,10 +2718,7 @@ export class GodModeEffectsSystem {
     this.explosionLightPower = 0;
     this.explosionLight.intensity = 0;
 
-    for (let i = 0; i < BLOOD_DECAL_MAX; i++) this.bloodDecalInst.setMatrixAt(i, this._zeroMatrix);
-    this.bloodDecalInst.instanceMatrix.needsUpdate = true;
-    this.bloodDecalCursor = 0;
-    this.bloodDecalCount = 0;
+    this.clearBlood();
 
     for (let i = 0; i < SCORCH_DECAL_MAX; i++) this.scorchDecalInst.setMatrixAt(i, this._zeroMatrix);
     this.scorchDecalInst.instanceMatrix.needsUpdate = true;

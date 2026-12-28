@@ -178,12 +178,15 @@ function chunkRand(cx: number, cz: number, salt = 0): () => number {
 /**
  * Shared mathematical heightfield for the Grand Canyon so hero gorge & infinite chunks stitch seamlessly forever!
  */
+const COLORADO_BED = 6;
+
+/** Distance from the centre line of the Colorado River, which follows the canyon floor. */
+function distanceToColorado(localX: number, localZ: number): number {
+  return Math.abs(localX - Math.sin(localZ * 0.0032) * 245 - Math.cos(localZ * 0.0074) * 72 - Math.sin(localZ * 0.0011) * 320);
+}
+
 export function getGrandCanyonHeightAt(localX: number, localZ: number): number {
-  const riverX =
-    Math.sin(localZ * 0.0032) * 245 +
-    Math.cos(localZ * 0.0074) * 72 +
-    Math.sin(localZ * 0.0011) * 320;
-  const distFromMain = Math.abs(localX - riverX);
+  const distFromMain = distanceToColorado(localX, localZ);
 
   const sideZ = Math.round(localZ / 1650) * 1650 + Math.sin(localX * 0.0035) * 180;
   const distFromSide = Math.abs(localZ - sideZ) + (distFromMain < 140 ? 999 : 0);
@@ -203,10 +206,9 @@ export function getGrandCanyonHeightAt(localX: number, localZ: number): number {
     78 *
     THREE.MathUtils.smoothstep(distFromGorge, 80, 185);
 
-  const riverBed = 6.0;
   return Math.max(
-    riverBed,
-    riverBed + stepped + butte + ridgeNoise * THREE.MathUtils.smoothstep(distFromGorge, 30, 140)
+    COLORADO_BED,
+    COLORADO_BED + stepped + butte + ridgeNoise * THREE.MathUtils.smoothstep(distFromGorge, 30, 140)
   );
 }
 
@@ -258,7 +260,7 @@ export function getGreatWallHeightAt(localX: number, localZ: number): number {
 const CANYON_ORIGIN = DESTINATIONS.find((d) => d.id === 'grand-canyon')?.worldOrigin ?? [-3800, 2800];
 const GIZA_ORIGIN = DESTINATIONS.find((d) => d.id === 'giza')?.worldOrigin ?? [4200, 6200];
 const RIO_ORIGIN = DESTINATIONS.find((d) => d.id === 'rio')?.worldOrigin ?? [-600, 5600];
-const ALPS_ORIGIN = DESTINATIONS.find((d) => d.id === 'swiss-alps')?.worldOrigin ?? [7600, -1800];
+export const ALPS_ORIGIN = DESTINATIONS.find((d) => d.id === 'swiss-alps')?.worldOrigin ?? [7600, -1800];
 const WALL_ORIGIN = DESTINATIONS.find((d) => d.id === 'great-wall')?.worldOrigin ?? [16400, 600];
 const REYKJAVIK_ORIGIN = DESTINATIONS.find((d) => d.id === 'reykjavik')?.worldOrigin ?? [2000, -4800];
 const DUBAI_ORIGIN = DESTINATIONS.find((d) => d.id === 'dubai')?.worldOrigin ?? [13200, 6200];
@@ -640,6 +642,22 @@ function sampleRoadGrade(worldX: number, worldZ: number, out: { height: number; 
   out.weight = strongest;
 }
 const roadGradeScratch = { height: 0, weight: 0 };
+
+/** Whether a point lies within `clearance` of a winding highway's centre line. */
+export function isNearGlobalHighway(x: number, z: number, clearance = 16): boolean {
+  const span = INFINITE_WORLD_CHUNK_SIZE;
+  const alongZ = Math.round(x / (span * 2)) * 2;
+  if (Math.abs(x - alongZ * span - getGlobalCorridorOffset(z, alongZ)) < clearance) return true;
+  const alongX = Math.round(z / (span * 2)) * 2;
+  return Math.abs(z - alongX * span - getGlobalCorridorOffset(x, alongX)) < clearance;
+}
+
+/** Above 0 in a stream bed, falling to -1 and below away from it. */
+function streamStrength(x: number, z: number): number {
+  const moisture = fbm2D(x * 0.00019 + 47.9, z * 0.00019 - 28.6, 2);
+  if (moisture < 0.22) return -1;
+  return Math.min((moisture - 0.26) / 0.04, (sampleDrainageField(x, z, moisture).network - 0.5) / 0.22);
+}
 
 export function sampleInfiniteGroundHeight(worldX: number, worldZ: number): number {
   let height = sampleNaturalGroundHeight(worldX, worldZ);
@@ -1436,7 +1454,7 @@ export function createInfiniteWorld(
     m.frustumCulled = false;
   });
 
-  const wildPalette = ['#e2e8f0', '#2563eb', '#dc2626', '#16a34a', '#f59e0b', '#334155', '#0ea5e9', '#94a3b8'];
+  const wildPalette = ['#e4e6e8', '#27436b', '#8c1f22', '#2f4a3c', '#b9bcc0', '#2b3037', '#4f7396', '#8a8f96', '#15171b', '#c9b896'];
   for (let i = 0; i < WILD_CAR_COUNT; i++) {
     const isSUV = i % 3 === 0;
     const paintHex = wildPalette[i % wildPalette.length];
@@ -1491,7 +1509,7 @@ export function createInfiniteWorld(
       else if (y < 148) target.set('#868a90');
       else target.set('#edf2f7');
     } else if (b === 'alpine-meadow') {
-      target.set('#5e9c48').lerp(_tmpColA.set('#84b856'), micro * 0.65);
+      target.set('#36592a').lerp(_tmpColA.set('#557338'), micro * 0.65);
     } else if (b === 'cherry-blossom') {
       target.set('#558b46').lerp(_tmpColA.set('#78a65a'), micro * 0.58);
     } else if (b === 'redwood-forest') {
@@ -1577,7 +1595,7 @@ export function createInfiniteWorld(
       const rockTint = bCenter === 'canyon' || bCenter === 'badlands-mesa'
         ? _tmpColB.set('#98745a')
         : _tmpColB.set('#777b7b');
-      out.lerp(rockTint, dryRock * (bCenter === 'canyon' || bCenter === 'badlands-mesa' ? 0.48 : 0.58));
+      out.lerp(rockTint, dryRock * (bCenter === 'canyon' || bCenter === 'badlands-mesa' ? 0.48 : bCenter === 'alpine-meadow' ? 0.16 : 0.58));
       out.offsetHSL((mineralField - 0.5) * 0.018, 0, (rockField - 0.5) * 0.12);
     }
     const alluvial = (1 - THREE.MathUtils.smoothstep(Math.abs(y - 1.4), 0.4, 5.5)) * THREE.MathUtils.smoothstep(micro, 0.38, 0.68);
@@ -1799,20 +1817,27 @@ export function createInfiniteWorld(
     const bed = new Float32Array(side * side).fill(NaN);
     const at = (i: number) => wx0 - CHUNK_SIZE * 0.5 + (i % side) * step;
     const down = (i: number) => wz0 - CHUNK_SIZE * 0.5 + Math.floor(i / side) * step;
+    const hub = findNearestWorldDestination(wx0, wz0).dest.worldOrigin;
     let wet = 0;
     for (let i = 0; i < side * side; i++) {
       const worldX = at(i), worldZ = down(i);
-      const moisture = fbm2D(worldX * 0.00019 + 47.9, worldZ * 0.00019 - 28.6, 2);
-      if (moisture < 0.24) continue;
-      let f = Math.min((moisture - 0.26) / 0.04, (sampleDrainageField(worldX, worldZ, moisture).network - 0.5) / 0.22);
-      if (f <= -1) continue;
-      const height = (bed[i] = sampleInfiniteGroundHeight(worldX, worldZ));
+      const hubDistance = Math.hypot(worldX - hub[0], worldZ - hub[1]);
+      // Named places have their own water; in the Grand Canyon that is the river along its floor.
+      const colorado = hub === CANYON_ORIGIN && hubDistance < 1800;
+      let f = colorado
+        ? (34 - distanceToColorado(worldX - hub[0], worldZ - hub[1])) / 20
+        : Math.min(streamStrength(worldX, worldZ), (hubDistance - 720) / 80);
+      // Roads cross on dry ground; the stream passes underneath.
+      if (f <= -1 || (!colorado && isNearGlobalHighway(worldX, worldZ, 22))) continue;
+      const height = sampleInfiniteGroundHeight(worldX, worldZ);
+      // The canyon floor is level, so its river is too and meets the banks in a clean line.
+      bed[i] = colorado ? COLORADO_BED : height;
       // Standing water cannot lie on a hillside, nor below the tide line.
       const grade = Math.max(
         Math.abs(sampleInfiniteGroundHeight(worldX + step, worldZ) - height),
         Math.abs(sampleInfiniteGroundHeight(worldX, worldZ + step) - height)
       ) / step;
-      f = Math.min(f, (0.075 - grade) / 0.04, (height - 1.4) / 0.4);
+      if (!colorado) f = Math.min(f, (0.075 - grade) / 0.04, (height - 1.4) / 0.4);
       depth[i] = THREE.MathUtils.clamp(f, -1, 1);
       if (f > 0.25) wet++;
     }
@@ -1852,17 +1877,8 @@ export function createInfiniteWorld(
     return { mesh, geo };
   }
 
-  // Helper: check if world point (x, z) is too close to any global winding highway corridor
-  const isNearGlobalHighway = (x: number, z: number, clearance = 16): boolean => {
-    const nearEvenCx = Math.round(x / (CHUNK_SIZE * 2)) * 2;
-    const roadX = nearEvenCx * CHUNK_SIZE + getGlobalCorridorOffset(z, nearEvenCx);
-    if (Math.abs(x - roadX) < clearance) return true;
-
-    const nearEvenCz = Math.round(z / (CHUNK_SIZE * 2)) * 2;
-    const roadZ = nearEvenCz * CHUNK_SIZE + getGlobalCorridorOffset(x, nearEvenCz);
-    if (Math.abs(z - roadZ) < clearance) return true;
-    return false;
-  };
+  // Nothing is planted or built on a highway or in a stream.
+  const isOffLimits = (x: number, z: number, clearance = 16): boolean => isNearGlobalHighway(x, z, clearance) || streamStrength(x, z) > -0.35;
 
   // Helper: check both global highways AND local chunk roads (for suburbs/megacity chunks where odd chunks also carry streets)
   const isNearAnyRoadInChunk = (
@@ -1873,7 +1889,7 @@ export function createInfiniteWorld(
     hasOddChunkRoads: boolean,
     clearance = 18
   ): boolean => {
-    if (isNearGlobalHighway(x, z, clearance)) return true;
+    if (isOffLimits(x, z, clearance)) return true;
     if (hasOddChunkRoads) {
       const localRoadX = cx * CHUNK_SIZE + getGlobalCorridorOffset(z, cx);
       const localRoadZ = cz * CHUNK_SIZE + getGlobalCorridorOffset(x, cz);
@@ -1967,7 +1983,7 @@ export function createInfiniteWorld(
         disposableGeos.push(riverSurface.geo);
         cg.add(riverSurface.mesh);
       }
-      worldDetails.addGroundDetails(cg, { x: wx0, z: wz0, seed: chunkSeedBase + 1409, biome, size: CHUNK_SIZE, vegetationDensity: chunkRegion.vegetationDensity, sampleHeight: sampleInfiniteGroundHeight, isClear: (x, z) => !isNearGlobalHighway(x, z, 12) });
+      worldDetails.addGroundDetails(cg, { x: wx0, z: wz0, seed: chunkSeedBase + 1409, biome, size: CHUNK_SIZE, vegetationDensity: chunkRegion.vegetationDensity, sampleHeight: sampleInfiniteGroundHeight, isClear: (x, z) => !isOffLimits(x, z, 12) });
 
       // LARGE DENSE TREE & JUNGLE CLUSTERS across all forested & highland biomes (90fps InstancedMesh!)
       if (
@@ -2037,7 +2053,7 @@ export function createInfiniteWorld(
             tz = wz0 + (rand() - 0.5) * (CHUNK_SIZE - 16);
           }
           if (Math.abs(tx - wx0) > CHUNK_SIZE * 0.49 || Math.abs(tz - wz0) > CHUNK_SIZE * 0.49) continue;
-          if (isNearGlobalHighway(tx, tz, 13.5)) continue;
+          if (isOffLimits(tx, tz, 13.5)) continue;
 
           const ty = sampleInfiniteGroundHeight(tx, tz);
           if (ty < 0.8) continue;
@@ -2162,7 +2178,7 @@ export function createInfiniteWorld(
               const gr = groves[m % groves.length];
               const mx = gr.x + (rand() - 0.5) * gr.r * 1.1;
               const mz = gr.z + (rand() - 0.5) * gr.r * 1.1;
-              if (isNearGlobalHighway(mx, mz, 22)) continue;
+              if (isOffLimits(mx, mz, 22)) continue;
               const my = sampleInfiniteGroundHeight(mx, mz);
               if (my < 1.0) continue;
               const ms = biome === 'rainforest' || biome === 'redwood-forest' ? 0.9 + rand() * 0.9 : 0.6 + rand() * 0.7;
@@ -2193,7 +2209,7 @@ export function createInfiniteWorld(
           for (let f = 0; f < fernTarget * 2 && fernPlaced < fernTarget; f++) {
             const fx = wx0 + (rand() - 0.5) * (CHUNK_SIZE - 22);
             const fz = wz0 + (rand() - 0.5) * (CHUNK_SIZE - 22);
-            if (isNearGlobalHighway(fx, fz, 16)) continue;
+            if (isOffLimits(fx, fz, 16)) continue;
             const fy = sampleInfiniteGroundHeight(fx, fz);
             if (fy < 0.9 || ((biome === 'canyon' || biome === 'badlands-mesa') && fy < 178)) continue;
             const fs = 0.75 + rand() * 0.95;
@@ -2232,7 +2248,7 @@ export function createInfiniteWorld(
               const gr = groves[f % groves.length];
               const fx = gr.x + (rand() - 0.5) * gr.r * 1.15;
               const fz = gr.z + (rand() - 0.5) * gr.r * 1.15;
-              if (isNearGlobalHighway(fx, fz, 15)) continue;
+              if (isOffLimits(fx, fz, 15)) continue;
               const fy = sampleInfiniteGroundHeight(fx, fz);
               if (fy < 0.8) continue;
               const fs = 0.22 + rand() * 0.3;
@@ -2276,7 +2292,7 @@ export function createInfiniteWorld(
               }
               const fx = driftX + (rand() - 0.5) * 13;
               const fz = driftZ + (rand() - 0.5) * 13;
-              if (isNearGlobalHighway(fx, fz, 15)) continue;
+              if (isOffLimits(fx, fz, 15)) continue;
               const fy = sampleInfiniteGroundHeight(fx, fz);
               if (fy < 0.9) continue;
               const fs = 1.0 + rand() * 0.8;
@@ -2308,7 +2324,7 @@ export function createInfiniteWorld(
         for (let i = 0; i < cactusTarget * 2 && cPlaced < cactusTarget; i++) {
           const cxPos = wx0 + (rand() - 0.5) * (CHUNK_SIZE - 28);
           const czPos = wz0 + (rand() - 0.5) * (CHUNK_SIZE - 28);
-          if (isNearGlobalHighway(cxPos, czPos, 17)) continue;
+          if (isOffLimits(cxPos, czPos, 17)) continue;
           const cyPos = sampleInfiniteGroundHeight(cxPos, czPos);
           if (cyPos < 1.2 || ((biome === 'canyon' || biome === 'badlands-mesa') && cyPos < 175)) continue;
           const cs = 0.75 + rand() * 0.85;
@@ -2346,7 +2362,7 @@ export function createInfiniteWorld(
         for (let i = 0; i < rockCount * 2 && rPlaced < rockCount; i++) {
           const rx = wx0 + (rand() - 0.5) * (CHUNK_SIZE - 30);
           const rz = wz0 + (rand() - 0.5) * (CHUNK_SIZE - 30);
-          if (isNearGlobalHighway(rx, rz, 30)) continue;
+          if (isOffLimits(rx, rz, 30)) continue;
           if (isNearAnyHeroHub(rx, rz, 1420)) continue;
           const ry = sampleInfiniteGroundHeight(rx, rz);
           if (ry < 1.2) continue;
@@ -2391,7 +2407,7 @@ export function createInfiniteWorld(
       if (biome === 'volcanic' && !isNearAnyHeroHub(wx0, wz0, 1420) && rand() < 0.65) {
         const lx = wx0 + (rand() - 0.5) * 120;
         const lz = wz0 + (rand() - 0.5) * 120;
-        if (!isNearGlobalHighway(lx, lz, 24)) {
+        if (!isOffLimits(lx, lz, 24)) {
           const ly = sampleInfiniteGroundHeight(lx, lz);
           const lavaPool = new THREE.Mesh(lavaPoolGeo, sharedMats.lavaGlow);
           lavaPool.position.set(lx, ly + 0.2, lz);
@@ -2443,7 +2459,7 @@ export function createInfiniteWorld(
         for (let i = 0; i < count * 2 && hPlaced < count; i++) {
           const bx = wx0 + (rand() - 0.5) * 200;
           const bz = wz0 + (rand() - 0.5) * 200;
-          if (isNearGlobalHighway(bx, bz, 26)) continue;
+          if (isOffLimits(bx, bz, 26)) continue;
           const by = sampleInfiniteGroundHeight(bx, bz);
           const minCorner = Math.min(
             by,
@@ -2543,7 +2559,7 @@ export function createInfiniteWorld(
         for (let i = 0; i < wCount * 3 && wPlaced < wCount; i++) {
           const bx = wx0 + (rand() - 0.5) * 195;
           const bz = wz0 + (rand() - 0.5) * 195;
-          if (isNearGlobalHighway(bx, bz, 26)) continue;
+          if (isOffLimits(bx, bz, 26)) continue;
           const by = sampleInfiniteGroundHeight(bx, bz);
           const minC = Math.min(
             by,
@@ -2708,7 +2724,7 @@ export function createInfiniteWorld(
         const bc4 = sampleInfiniteGroundHeight(bx + 12, bz + 9);
         const minBarnY = Math.min(by, bc1, bc2, bc3, bc4);
         const maxBarnY = Math.max(by, bc1, bc2, bc3, bc4);
-        if (minBarnY >= 2.2 && maxBarnY - minBarnY < 3.2 && !isNearGlobalHighway(bx, bz, 22)) {
+        if (minBarnY >= 2.2 && maxBarnY - minBarnY < 3.2 && !isOffLimits(bx, bz, 22)) {
           const barnRot = (rand() - 0.5) * 0.35;
           const barn = new THREE.Mesh(archetypes.gabledTownhouse, sharedMats.barnWood);
           barn.position.set(bx, minBarnY - 0.35, bz);
@@ -2741,7 +2757,7 @@ export function createInfiniteWorld(
         const hz = wz0 + (rand() - 0.5) * (CHUNK_SIZE - 45);
         const hy = sampleInfiniteGroundHeight(hx, hz);
         // Never spawn hay bales floating in ocean water or on highways!
-        if (hy < 2.0 || isNearGlobalHighway(hx, hz, 14)) continue;
+        if (hy < 2.0 || isOffLimits(hx, hz, 14)) continue;
         dummy.position.set(hx, hy + 1.32, hz);
         dummy.rotation.set(0, rand() * Math.PI, 0);
         dummy.scale.setScalar(0.9 + rand() * 0.25);
@@ -2771,7 +2787,7 @@ export function createInfiniteWorld(
         size: CHUNK_SIZE,
         vegetationDensity: Math.max(chunkRegion.vegetationDensity, chunkRegion.parkDensity * 0.82),
         sampleHeight: sampleInfiniteGroundHeight,
-        isClear: (x, z) => !isNearAnyRoadInChunk(x, z, cx, cz, true, 12) && !isNearGlobalHighway(x, z, 12),
+        isClear: (x, z) => !isNearAnyRoadInChunk(x, z, cx, cz, true, 12) && !isOffLimits(x, z, 12),
       });
 
       const centerY = sampleInfiniteGroundHeight(wx0, wz0);

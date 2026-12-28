@@ -513,7 +513,7 @@ export function applyWeatherSurfaceShader(
         #ifdef TF_SNOW
           tfSnow = smoothstep( 0.62, 0.9, tfN.y ) * smoothstep( 0.24, 0.62, tfMid.r + uUfSnowCover * 0.62 - 0.15 ) * uUfSnowCover;
           #ifdef TF_TERRAIN
-            tfSnow = max( tfSnow, smoothstep( 112.0, 172.0, vTfPos.y + ( tfMid.r - 0.5 ) * 34.0 ) * smoothstep( 0.55, 0.88, tfN.y ) );
+            tfSnow = max( tfSnow, smoothstep( 146.0, 162.0, vTfPos.y + ( tfMid.r - 0.5 ) * 30.0 + ( tfLow.g - 0.5 ) * 44.0 ) * smoothstep( 0.55, 0.88, tfN.y ) );
           #endif
           diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.88, 0.92, 0.97 ), tfSnow * 0.92 );
         #endif`

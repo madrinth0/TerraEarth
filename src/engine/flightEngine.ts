@@ -2155,6 +2155,7 @@ export class TerraFlightEngine {
   }
 
   public updateGodConfig(config: GodModeConfig): void {
+    if (config.goreLevel === 'off' && this.godConfig.goreLevel !== 'off') this.godPhysics.effects.clearBlood();
     this.godConfig = { ...config };
     if (this.gameMode === 'god-mode') {
       this.audio.setTimeScale(this.godConfig.timeScale);

@@ -403,11 +403,11 @@ export function createLivingCity(
   }
 
   const paletteByCity: Record<string, string[]> = {
-    'new-york': ['#facc15', '#facc15', '#f59e0b', '#e2e8f0', '#1e293b', '#3b82f6', '#dc2626', '#64748b'],
-    london: ['#dc2626', '#dc2626', '#111827', '#111827', '#334155', '#e2e8f0', '#2563eb', '#475569'],
-    tokyo: ['#f8fafc', '#e2e8f0', '#0ea5e9', '#1e293b', '#f97316', '#94a3b8', '#22c55e'],
-    paris: ['#e2e8f0', '#334155', '#2563eb', '#dc2626', '#64748b', '#0f172a', '#cbd5e1'],
-    'san-francisco': ['#e2e8f0', '#3b82f6', '#10b981', '#f59e0b', '#334155', '#ef4444', '#64748b'],
+    'new-york': ['#facc15', '#facc15', '#f59e0b', '#e2e8f0', '#1e293b', '#34557f', '#8f2426', '#64748b'],
+    london: ['#dc2626', '#dc2626', '#111827', '#111827', '#334155', '#e2e8f0', '#2f4d7c', '#475569'],
+    tokyo: ['#f8fafc', '#e2e8f0', '#4a7da3', '#1e293b', '#b5562a', '#94a3b8', '#3d5c49'],
+    paris: ['#e2e8f0', '#334155', '#2f4d7c', '#8f2426', '#64748b', '#0f172a', '#cbd5e1'],
+    'san-francisco': ['#e2e8f0', '#3b82f6', '#3e6b62', '#b98a3a', '#334155', '#9c2b2b', '#64748b'],
     giza: ['#e7e5e4', '#d6c3a5', '#f5f5f4', '#b45309', '#44403c', '#0284c7'],
     dubai: ['#f8fafc', '#e2e8f0', '#0f172a', '#d4af37', '#dc2626', '#2563eb', '#94a3b8'],
     custom: ['#e2e8f0', '#3b82f6', '#f59e0b', '#1e293b', '#dc2626', '#64748b'],
@@ -877,7 +877,7 @@ export function createLivingCity(
   moodInst.frustumCulled = false;
 
   const businessCoats = ['#1e293b', '#334155', '#1e3a5f', '#3f3f46', '#475569', '#27272a', '#2c3e50', '#4a3525', '#1f2937', '#263746', '#5a5148', '#303b52', '#6a5948', '#38433f', '#222b38', '#4a4d58', '#5c4140', '#293d48', '#77736b', '#26302f', '#3d3448', '#51463e', '#182b44', '#665a50'];
-  const leisureJackets = ['#2563eb', '#dc2626', '#0f766e', '#d97706', '#e2e8f0', '#7c3aed', '#be123c', '#0284c7', '#16a34a', '#ea580c', '#4f46e5', '#a3a3a3', '#64748b', '#c08457', '#365c4b', '#8b5e83', '#d4a373', '#496a81', '#a64b3c', '#6b705c', '#e9c46a', '#5b6478', '#a3b18a', '#bc6c25', '#606c80', '#8d6e63', '#c0a8a0', '#466b74', '#b56576', '#778da9', '#6c584c', '#588157', '#e07a5f', '#3d405b', '#81b29a'];
+  const leisureJackets = ['#2f4d86', '#9c2f2c', '#1f5a55', '#a8702f', '#d9dce0', '#57467e', '#8a2a3d', '#3a6d8f', '#3f6b4a', '#b0603a', '#444a80', '#a3a3a3', '#64748b', '#c08457', '#365c4b', '#8b5e83', '#d4a373', '#496a81', '#a64b3c', '#6b705c', '#e9c46a', '#5b6478', '#a3b18a', '#bc6c25', '#606c80', '#8d6e63', '#c0a8a0', '#466b74', '#b56576', '#778da9', '#6c584c', '#588157', '#e07a5f', '#3d405b', '#81b29a'];
   const beachColors = ['#f43f5e', '#06b6d4', '#facc15', '#fb923c', '#38bdf8', '#a855f7', '#2dd4bf', '#fda4af', '#fdba74', '#93c5fd', '#bef264', '#c4b5fd', '#f9a8d4', '#67e8f9'];
   const trouserColors = ['#1e293b', '#27272a', '#334155', '#1d3557', '#3b2f2f', '#475569', '#57534e', '#1e3a8a', '#6b6258', '#3f4c5c', '#8b8178', '#293241', '#4a4e69', '#5c677d', '#7f6a55', '#36454f'];
   const shoeColors = ['#d9d9d6', '#15171c', '#4a2c1a', '#1c1c20', '#26303f', '#6b4a2f', '#3a3f47', '#2a2a2d'];
@@ -2031,7 +2031,7 @@ export function createLivingCity(
       }
 
       const viewDistance = playerLocalPos ? Math.hypot(p.x - playerLocalPos.x, p.z - playerLocalPos.z, playerLocalPos.y) : 0;
-      if (viewDistance > 420) continue;
+      if (viewDistance > 240) continue;
 
       const x = p.x;
       const z = p.z;

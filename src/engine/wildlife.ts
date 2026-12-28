@@ -1595,7 +1595,7 @@ function resolveCoatColor(species: LandSpecies, biome: InfiniteBiomeKind, seedId
     case 'wolf':
       if (biome === 'tundra') return ['#e5ebf0', '#d8e0e8', '#f1f5f9', '#cbd5e1'][vary];
       if (biome === 'desert') return ['#d4a46a', '#c49258', '#deb47e', '#b8864c'][vary];
-      return ['#646b72', '#52575e', '#786e64', '#484d52'][vary];
+      return ['#a39c90', '#8f8a82', '#b5a893', '#837e77'][vary];
     case 'cow':
       return ['#ffffff', '#e6d8c8', '#c9a684', '#f2efe9'][vary];
     case 'horse':
@@ -2373,7 +2373,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
         a.huntTimer = 0;
         a.active = true;
         a.herd = herd.members;
-        a.coatTint.set(resolveCoatColor(species, biome, Math.floor(random() * 97))).multiplyScalar(0.86 + random() * 0.26);
+        a.coatTint.set(resolveCoatColor(species, biome, Math.floor(random() * 97))).multiplyScalar(1.08 + random() * 0.26);
         a.legTint.copy(a.coatTint).multiplyScalar(species === 'zebra' ? 0.55 : 0.76);
         herd.members.push(a);
       }
