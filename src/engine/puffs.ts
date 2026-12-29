@@ -160,6 +160,16 @@ export class Puffs {
     this.emitters.push({ kind, x, y, z, size, left: seconds, due: 0 });
   }
 
+  /** The nearest fire that is still burning. */
+  nearestFire(x: number, y: number, z: number): { x: number; y: number; z: number; size: number } | null {
+    let best: Emitter | null = null, gap = 160;
+    for (const e of this.emitters) if (e.kind === 'fire') {
+      const d = Math.hypot(e.x - x, e.y - y, e.z - z);
+      if (d < gap) { gap = d; best = e; }
+    }
+    return best;
+  }
+
   /** Dust pushed out low along the ground from something that has come down. */
   skirt(x: number, y: number, z: number, radius: number, speed: number, count: number, color: THREE.ColorRepresentation = '#b8a797'): void {
     for (let i = 0; i < count; i++) {

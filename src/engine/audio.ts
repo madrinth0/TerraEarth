@@ -2,6 +2,20 @@
  * 100% procedural Web Audio API sound engine for flight slipstream,
  * altitude harmonic drone, checkpoint ring chimes, and UI interaction cues.
  */
+/** Sounds that must be heard even when the street is full of small ones. */
+const GREAT = new Set(['playExplosion', 'playCollapse', 'playShockwaveSlam', 'playSonicBoom', 'playIncoming', 'playLightningCrack']);
+
+/** What the place sounds like, each from 0 to 1. */
+export interface Surroundings { people: number; traffic: number; birds: number; surf: number; room: number }
+const BEDS: Record<Exclude<keyof Surroundings, 'birds'>, { type: BiquadFilterType; hz: number; q: number; level: number; rate: number; sway: number; every: number }> = {
+  people: { type: 'bandpass', hz: 520, q: 1.1, level: 0.16, rate: 1.31, sway: 0.4, every: 2.7 },
+  traffic: { type: 'lowpass', hz: 190, q: 0.6, level: 0.3, rate: 0.62, sway: 0.3, every: 7.3 },
+  surf: { type: 'lowpass', hz: 780, q: 0.5, level: 0.2, rate: 0.87, sway: 0.75, every: 8.9 },
+  room: { type: 'lowpass', hz: 240, q: 0.7, level: 0.13, rate: 0.74, sway: 0.1, every: 11 },
+};
+type Lasting = 'siren0' | 'siren1' | 'hole' | 'tornado' | 'fire';
+interface LastingVoice { gain: GainNode; side: StereoPannerNode; dull: BiquadFilterNode; notes: OscillatorNode[]; level: number; heldAt: number; far: number }
+
 export class FlightAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -309,6 +323,113 @@ export class FlightAudioEngine {
     this.spaceGain.gain.setTargetAtTime(spaceBlend * 0.065, now, 0.35);
   }
 
+  private beds: Record<keyof typeof BEDS, GainNode> | null = null;
+  private ambientAt = 0;
+  private birdAt = 0;
+
+  /** Starts a loop of the shared noise through one filter into a gain that begins silent. */
+  private noiseBed(type: BiquadFilterType, hz: number, q: number, rate: number, into: AudioNode): GainNode {
+    const ctx = this.ctx!, source = ctx.createBufferSource(), filter = ctx.createBiquadFilter(), gain = ctx.createGain();
+    source.buffer = this.noiseBuffer; source.loop = true; source.playbackRate.value = rate;
+    filter.type = type; filter.frequency.value = hz; filter.Q.value = q;
+    gain.gain.value = 0;
+    source.connect(filter).connect(gain).connect(into);
+    source.start(0, Math.random() * 1.9);
+    return gain;
+  }
+
+  /** The hum of the place itself. Called every frame; the levels change ten times a second. */
+  public updateSurroundings(place: Surroundings): void {
+    if (!this.enabled || !this.ctx || !this.slowMoFilter) return;
+    const now = this.ctx.currentTime;
+    if (now - this.ambientAt < 0.1) return;
+    this.ambientAt = now;
+    if (!this.beds) {
+      const bed = (kind: keyof typeof BEDS) => this.noiseBed(BEDS[kind].type, BEDS[kind].hz, BEDS[kind].q, BEDS[kind].rate, this.slowMoFilter!);
+      this.beds = { people: bed('people'), traffic: bed('traffic'), surf: bed('surf'), room: bed('room') };
+    }
+    for (const kind in BEDS) {
+      const { level, sway, every } = BEDS[kind as keyof typeof BEDS], turn = now / every;
+      // Two slow turns that never line up, so that no rhythm can be heard.
+      const swell = 1 - sway * (0.5 + 0.25 * Math.sin(turn * 6.283) + 0.25 * Math.sin(turn * 2.61 * 6.283));
+      this.beds[kind as keyof typeof BEDS].gain.setTargetAtTime(place[kind as keyof typeof BEDS] * level * swell, now, 0.25);
+    }
+    if (place.birds > 0.05 && now > this.birdAt) {
+      this.birdAt = now + 0.6 + Math.random() * 5 / place.birds;
+      this.chirp(now, place.birds);
+    }
+    for (const voice of Object.values(this.lasting)) if (voice.level > 0 && now - voice.heldAt > 0.25) {
+      voice.level = 0;
+      voice.gain.gain.setTargetAtTime(0, now, 0.3);
+    }
+  }
+
+  private chirp(now: number, level: number): void {
+    const osc = this.ctx!.createOscillator(), gain = this.ctx!.createGain(), side = this.ctx!.createStereoPanner(), high = 2300 + Math.random() * 1900, notes = 2 + Math.floor(Math.random() * 4);
+    side.pan.value = Math.random() * 1.6 - 0.8;
+    gain.gain.setValueAtTime(0.0001, now);
+    for (let i = 0; i < notes; i++) {
+      const at = now + i * 0.13;
+      osc.frequency.setValueAtTime(high * (0.9 + Math.random() * 0.3), at);
+      osc.frequency.exponentialRampToValueAtTime(high * (1.05 + Math.random() * 0.4), at + 0.07);
+      gain.gain.exponentialRampToValueAtTime(0.03 * level * (0.4 + Math.random() * 0.6), at + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.1);
+    }
+    osc.connect(gain).connect(side).connect(this.slowMoFilter!);
+    osc.start(now);
+    osc.stop(now + notes * 0.13 + 0.05);
+  }
+
+  private readonly lasting: Partial<Record<Lasting, LastingVoice>> = {};
+
+  private beginLasting(kind: Lasting): LastingVoice {
+    const ctx = this.ctx!, gain = ctx.createGain(), side = ctx.createStereoPanner(), dull = ctx.createBiquadFilter(), notes: OscillatorNode[] = [];
+    gain.gain.value = 0;
+    dull.type = 'lowpass';
+    dull.connect(gain).connect(side).connect(this.slowMoFilter!);
+    const note = (type: OscillatorType, hz: number, into: AudioNode | AudioParam, level: number) => {
+      const osc = ctx.createOscillator(), amount = ctx.createGain();
+      osc.type = type; osc.frequency.value = hz; amount.gain.value = level;
+      osc.connect(amount);
+      if (into instanceof AudioParam) amount.connect(into); else amount.connect(into);
+      osc.start();
+      return osc;
+    };
+    if (kind === 'siren0' || kind === 'siren1') {
+      const two = note('triangle', 545, dull, 0.5);
+      // A slow square wave on the pitch gives the two tones.
+      note('square', kind === 'siren0' ? 0.83 : 0.9, two.frequency, 90);
+      notes.push(two);
+    } else if (kind === 'hole') {
+      const low = note('sawtooth', 41, dull, 0.5);
+      note('sine', 0.7, low.frequency, 5);
+      notes.push(low, note('sine', 61.5, dull, 0.6));
+      this.noiseBed('bandpass', 130, 1.6, 0.5, dull).gain.value = 1.2;
+    } else if (kind === 'tornado') {
+      this.noiseBed('bandpass', 210, 0.9, 0.7, dull).gain.value = 1.3;
+      this.noiseBed('bandpass', 620, 2.2, 1.2, dull).gain.value = 0.35;
+    } else {
+      this.noiseBed('bandpass', 420, 0.6, 1, dull).gain.value = 0.6;
+      this.noiseBed('highpass', 3200, 0.6, 1.6, dull).gain.value = 0.35;
+    }
+    return { gain, side, dull, notes, level: 0, heldAt: 0, far: -1 };
+  }
+
+  /** Keeps a sound going at a place; it dies away as soon as nobody calls this any more. */
+  public hold(kind: Lasting, x: number, y: number, z: number, level: number): void {
+    if (!this.enabled || !this.ctx || !this.slowMoFilter || !this.ear) return;
+    const now = this.ctx.currentTime, voice = (this.lasting[kind] ??= this.beginLasting(kind)), since = now - voice.heldAt;
+    if (since < 0.05) return;
+    const m = this.ear.elements, dx = x - m[12], dy = y - m[13], dz = z - m[14], far = Math.hypot(dx, dy, dz);
+    // Coming nearer raises the note and going away lowers it, unless this is another car altogether.
+    const away = voice.far < 0 || since > 0.25 ? 0 : (far - voice.far) / since;
+    if (Math.abs(away) < 60) for (const note of voice.notes) note.detune.setTargetAtTime(-1200 * Math.log2(1 + away / 343), now, 0.12);
+    voice.heldAt = now; voice.far = far; voice.level = level;
+    voice.gain.gain.setTargetAtTime((level * 45) / (45 + far), now, 0.12);
+    voice.dull.frequency.setTargetAtTime(Math.max(260, 9000 * Math.exp(-far / 170)), now, 0.12);
+    voice.side.pan.setTargetAtTime(far > 1 ? Math.max(-0.85, Math.min(0.85, (dx * m[0] + dy * m[1] + dz * m[2]) / far)) : 0, now, 0.08);
+  }
+
   /** Puts the next sound at a place in the world: later, duller and quieter the further off it is. */
   public near(x: number, y: number, z: number): this {
     this.spot = [x, y, z];
@@ -322,7 +443,7 @@ export class FlightAudioEngine {
     const now = this.ctx.currentTime;
     if (now - (this.lastPlayed.get(kind) ?? -9) < minGapSec) return false;
     while (this.voiceEnds.length && this.voiceEnds[0] < now) this.voiceEnds.shift();
-    if (this.voiceEnds.length >= 12) return false;
+    if (this.voiceEnds.length >= (GREAT.has(kind) ? 24 : 12)) return false;
     this.lastPlayed.set(kind, now);
     this.voiceEnds.push(now + 0.7);
     this.voice = this.slowMoFilter;

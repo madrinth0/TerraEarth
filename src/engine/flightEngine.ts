@@ -42,7 +42,7 @@ import type { Spot } from './life/ledger';
 import { Ticker } from './life/ticker';
 import { Story } from './story/story';
 import type { StoneKind, StoryWorld } from './story/types';
-import { FlightAudioEngine } from './audio';
+import { FlightAudioEngine, type Surroundings } from './audio';
 import { bakeFacadeAtlas, type FacadeAtlas } from './facadeAtlas';
 import { createWorldRaycaster, manageInstancesIn, updateManagedInstances } from './instanceLod';
 import { PlanarReflection, REFLECTION_LAYER } from './planarReflection';
@@ -4007,6 +4007,31 @@ export class TerraFlightEngine {
   private readonly storyTrigger = [false, false];
   private spaceHolding = false;
 
+  private readonly surroundings: Surroundings = { people: 0, traffic: 0, birds: 0, surf: 0, room: 0 };
+  private shoreTurn = 0;
+
+  /** Sets the sounds of the street, the shore or the room from what is about. */
+  private listenAround(isInside: boolean, dt: number): void {
+    const s = this.surroundings, at = this._worldPos, outdoors = !isInside && this.landedPlanet === 'earth' && !this.space.active;
+    s.room = isInside ? 1 : 0;
+    if (!outdoors) {
+      s.traffic = isInside ? 0.12 * this.streetLife.traffic : 0;
+      s.people = isInside && !['house', 'apartment', 'penthouse', 'chalet', 'observatory'].includes(this.activeInterior) ? 0.3 : 0;
+      s.birds = s.surf = 0;
+    } else {
+      const high = Math.max(0, at.y - this.getOutdoorGroundHeight(at.x, at.z)), { hour } = this.streetLife, day = hour > 5 && hour < 19 ? 1 : 0;
+      s.people = this.urbanHere ? this.streetLife.people * Math.exp(-high / 45) : 0;
+      s.traffic = this.urbanHere ? this.streetLife.traffic * Math.exp(-high / 260) : 0;
+      s.birds = day * Math.exp(-high / 90) * (this.urbanHere ? 0.35 : 1) * (1 - Math.min(1, this.urbanUniforms.uUfWetness.value * 2));
+      // One look at the ground a frame, in a turning ring, finds the water's edge.
+      this.shoreTurn += 2.4;
+      const { hasWater, waterLevel } = this._waterStateCache, reach = 15 + ((this.shoreTurn * 11) % 75);
+      const wet = hasWater && this.getOutdoorGroundHeight(at.x + Math.cos(this.shoreTurn) * reach, at.z + Math.sin(this.shoreTurn) * reach) < waterLevel - 0.3 ? Math.exp(-high / 60) : 0;
+      s.surf += (wet - s.surf) * Math.min(1, dt * 1.2);
+    }
+    this.audio.updateSurroundings(s);
+  }
+
   private updateGodModeControls(rawDt: number, elapsed: number, menuPointing: boolean): void {
     const activeEarthGod =
       this.gameMode === 'god-mode' &&
@@ -4771,6 +4796,7 @@ export class TerraFlightEngine {
     this.audio.ear = this.camera.matrixWorld;
     this.audio.updateFlight(isInside ? 0 : Math.min(speedKmh, 1200), altMeters);
     this.audio.updateEnvironment(this.activeWeatherLabel, altMeters, isInside);
+    this.listenAround(isInside, dt);
 
     this.fpsFrames++;
     this.fpsAccum += dt;
