@@ -892,6 +892,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                               { id: 'gravity-well', label: '4 · Gravity Well', icon: Orbit },
                               { id: 'shockwave', label: '5 · Shockwave Slam', icon: Waves },
                               { id: 'black-hole', label: '6 · Black Hole', icon: Orbit },
+                              { id: 'incursion', label: '7 · Incursion', icon: Orbit },
                             ] as Array<{ id: GodPowerMode; label: string; icon: React.ComponentType<{ className?: string }> }>
                           ).map((pow) => {
                             const Icon = pow.icon;

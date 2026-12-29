@@ -7,8 +7,12 @@ export const SPACE_VIEWS: ReadonlyArray<{ id: CosmicRealm; label: string }> = [
   { id: 'orbit', label: 'Space station' },
   { id: 'planets', label: 'Earth from space' },
   { id: 'asteroids', label: 'Asteroid belt' },
+  { id: 'stars', label: 'TRAPPIST-1' },
+  { id: 'random-world', label: 'Any world' },
   { id: 'galaxies', label: 'Milky Way' },
+  { id: 'andromeda', label: 'Andromeda' },
   { id: 'blackhole', label: 'Black hole' },
+  { id: 'tesseract', label: '4th dimension' },
 ];
 
 type Smashable = PlanetId | 'blackhole';
@@ -19,19 +23,10 @@ export const SMASH_THROW: ReadonlyArray<{ id: Smashable; label: string }> = [
 ].map(([id, label]) => ({ id: id as Smashable, label }));
 export const SMASH_INTO: ReadonlyArray<{ id: Smashable; label: string }> = [...SMASH_THROW, { id: 'sun', label: 'Sun' }, { id: 'blackhole', label: 'Black hole' }];
 
-/** Worlds with ground to stand on come with a landing site; the rest are looked at from nearby. */
-export const SPACE_WORLDS: ReadonlyArray<{ id: Exclude<PlanetId, 'earth'>; label: string; land: boolean }> = [
-  { id: 'moon', label: 'Moon', land: true },
-  { id: 'mercury', label: 'Mercury', land: true },
-  { id: 'venus', label: 'Venus', land: true },
-  { id: 'mars', label: 'Mars', land: true },
-  { id: 'io', label: 'Io', land: true },
-  { id: 'europa', label: 'Europa', land: true },
-  { id: 'titan', label: 'Titan', land: true },
-  { id: 'sun', label: 'Sun', land: false },
-  { id: 'jupiter', label: 'Jupiter', land: false },
-  { id: 'saturn', label: 'Saturn', land: false },
-  { id: 'uranus', label: 'Uranus', land: false },
-  { id: 'neptune', label: 'Neptune', land: false },
-  { id: 'pluto', label: 'Pluto', land: false },
-];
+/** Every one of them has a landing site, if only on its cloud tops. */
+export const SPACE_WORLDS: ReadonlyArray<{ id: Exclude<PlanetId, 'earth'>; label: string; land: boolean }> = ([
+  ['moon', 'Moon'], ['mercury', 'Mercury'], ['venus', 'Venus'], ['mars', 'Mars'], ['phobos', 'Phobos'], ['deimos', 'Deimos'],
+  ['jupiter', 'Jupiter'], ['io', 'Io'], ['europa', 'Europa'], ['ganymede', 'Ganymede'], ['callisto', 'Callisto'],
+  ['saturn', 'Saturn'], ['titan', 'Titan'], ['enceladus', 'Enceladus'], ['uranus', 'Uranus'],
+  ['neptune', 'Neptune'], ['triton', 'Triton'], ['pluto', 'Pluto'], ['charon', 'Charon'], ['sun', 'Sun'],
+] as const).map(([id, label]) => ({ id, label, land: true }));

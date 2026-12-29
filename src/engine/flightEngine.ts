@@ -35,6 +35,7 @@ import {
   type AtmosphereSystem,
   type ResolvedWeather,
 } from './atmosphere';
+import { Incursion } from './incursion';
 import { FlightAudioEngine } from './audio';
 import { bakeFacadeAtlas, type FacadeAtlas } from './facadeAtlas';
 import { createWorldRaycaster, manageInstancesIn, updateManagedInstances } from './instanceLod';
@@ -46,8 +47,11 @@ import { installRenderCore } from './renderCore';
 import { StaticBatcher } from './staticBatcher';
 import { clearTerrainDamage } from './terrainDamage';
 import { BuildingDestructionSystem } from './buildingDestruction';
-import { createPlanetarySurface, type LandableWorld, type PlanetarySurfaceHandle } from './planetSurface';
-import { createSpace, LANDABLE, LEAVE_EARTH_AT, REJOIN_EARTH_AT, type BodyId, type SpaceSystem } from './space';
+import { NEARBY } from './alienWorlds';
+import { anyWorld, isAlien, lookUp, worldAt } from './galaxyMap';
+import { createPlanetarySurface, type PlanetarySurfaceHandle } from './planetSurface';
+import { createTesseract } from './tesseract';
+import { canLand, createSpace, LEAVE_EARTH_AT, REJOIN_EARTH_AT, type BodyId, type SpaceSystem } from './space';
 import { detailBudget, QUALITY_STEPS, QualityGovernor } from './qualityGovernor';
 import { buildHeroCity, buildHeroCityInStages, type HeroCityHandle } from './heroCities';
 import type { GrabbableEntitySpec } from './godModeEffects';
@@ -198,6 +202,10 @@ const NEAR_PLANE = 0.6;
 
 /** Pull of each world's ground, Earth being 1. */
 const GRAVITY: Partial<Record<PlanetId, number>> = { moon: 0.166, mercury: 0.378, venus: 0.905, mars: 0.379, io: 0.183, europa: 0.134, titan: 0.138 };
+
+/** Share of the sky under cloud on worlds that have any. */
+const CLOUDS: Record<string, number> = { mars: 0.08, venus: 0.35, forest: 0.4, ocean: 0.45, fungus: 0.3, mesa: 0.15, ruins: 0.35, toxic: 0.5, ice: 0.25, cloud: 0.12 };
+const gravityOn = (id: PlanetId): number => (isAlien(id) ? lookUp(id)?.world?.gravity ?? 2 : GRAVITY[id] ?? NEARBY[id]?.gravity ?? 1);
 
 export class TerraFlightEngine {
   private readonly weatherSeed = Math.floor(Math.random() * 1000);
@@ -350,6 +358,9 @@ export class TerraFlightEngine {
   private godPhysics: GodModePhysicsSystem;
   private buildingDestruction: BuildingDestructionSystem;
   private godBridge: GodModeWorldBridge;
+  private readonly incursion: Incursion;
+  /** Where the blast takes the player, from the centre of the Earth, since space slides to keep them near its origin. */
+  private flung: { from: THREE.Vector3; to: THREE.Vector3; t: number } | null = null;
   private godHand0: THREE.Group;
   private godHand1: THREE.Group;
   private readonly _xrControllers: [THREE.Group, THREE.Group];
@@ -709,7 +720,9 @@ export class TerraFlightEngine {
           this.addCameraShake(falloff * Math.min(0.95, radius / 95));
         }
       },
+      startIncursion: () => this.startIncursion(),
       restoreAllWorldEntities: () => {
+        this.incursion.reset();
         this.buildingDestruction.resetAll();
         this.infiniteWorld.resetTerrainDamage();
         this.heroCity?.restoreAllHijacked();
@@ -733,6 +746,30 @@ export class TerraFlightEngine {
         }
       },
     };
+
+    this.incursion = new Incursion(this.urbanUniforms.tfNoise, {
+      effects: this.godPhysics.effects,
+      audio: this.audio,
+      ground: (x, z) => this.getOutdoorGroundHeight(x, z),
+      shake: (amount) => this.addCameraShake(amount),
+      panic: this.godBridge.triggerCityPanic,
+      sky: (red) => {
+        this.atmosphere.setPlanetOverride(red ? { skyZenith: '#140a10', skyHorizon: '#94492f', fogColor: '#4d2a24', sunColor: '#ffb28c', cloudCover: 0, fog: [0.00012, 0.004, 0.000012, 9000] } : null);
+        this.atmosphere.cloudGroup.visible = !red;
+        // The streets overhead are lit from this side.
+        if (red) this.atmosphere.hemiLight.groundColor.set('#b06a4c');
+      },
+      launch: () => this.fadeTo('Thrown clear', () => {
+        this.incursion.reset();
+        this.leavePlanetSurface();
+        if (!this.space.active) this.space.enter(new THREE.Vector3(0, 0, 0), this._scratchVec.set(0.5, 0.42, 0.76), null);
+        const view = this.space.meetTwin(0), to = view.position.clone();
+        to.sub(this.space.earthAt);
+        this.flung = { from: to.clone().multiplyScalar(0.38), to, t: 0 };
+        this.placeRig(this.flung.from.clone().add(this.space.earthAt), view.yaw, view.pitch);
+      }, '#fff1dc'),
+    });
+    this.scene.add(this.incursion.group);
 
     for (const root of [this.wildlife.group, this.godPhysics.group, this.worldEvents.group, this.buildingDestruction.group]) {
       manageInstancesIn(root, { maxDistance: 700, lodDistance: 45 });
@@ -1132,6 +1169,7 @@ export class TerraFlightEngine {
   }
 
   private unmountHeroHub(): void {
+    this.incursion.reset();
     this.buildingDestruction.resetAll();
     this.closeDialogue();
     this.crowdBehavior.unbindCity();
@@ -1479,18 +1517,18 @@ export class TerraFlightEngine {
 
   /** Short fade to black, the change while nothing is visible, and back. */
   private nextTrip: (() => void) | null = null;
-  private fadeTo(label: string, change: () => void): void {
+  private fadeTo(label: string, change: () => void, tint = '#020308'): void {
     if (this.activeInterior !== 'none') this.exitInterior();
     if (this.portalDissolve?.label) {
       // Already on the way somewhere: go to the latest choice once this trip has landed.
-      this.nextTrip = () => this.fadeTo(label, change);
+      this.nextTrip = () => this.fadeTo(label, change, tint);
       return;
     }
-    this.startSpatialPortalDissolve('#020308', change, 0.9, label);
+    this.startSpatialPortalDissolve(tint, change, 0.9, label);
     this.audio.playTeleportWhoosh();
   }
 
-  public flyToSpace(target: BodyId | 'orbit' | 'asteroids' | 'galaxies', label: string): void {
+  public flyToSpace(target: BodyId | 'orbit' | 'asteroids' | 'galaxies' | 'andromeda', label: string, radii?: number): void {
     this.fadeTo(label, () => {
       const [x, z] = this.destination.worldOrigin;
       this.leavePlanetSurface();
@@ -1499,7 +1537,7 @@ export class TerraFlightEngine {
         // Lit from over the visitor's shoulder, whatever the hour below; the station keeps the city beneath it.
         this.space.enter(new THREE.Vector3(x, 0, z), this._scratchVec.set(0.5, 0.42, 0.76), target === 'orbit' ? { lat, lng, x, z } : null);
       }
-      const view = this.space.viewpoint(target);
+      const view = this.space.viewpoint(target, radii);
       this.placeRig(view.position, view.yaw, view.pitch);
     });
   }
@@ -1546,36 +1584,64 @@ export class TerraFlightEngine {
     if (course?.far) this.smashPlanets(course.a, course.b);
   }
 
-  /** Takes the player to a body: onto its ground if it has any, otherwise to a good view of it. */
-  public landOnPlanet(planetId: Exclude<PlanetId, 'earth'>): void {
-    if (!LANDABLE.has(planetId)) {
-      this.flyToSpace(planetId, 'On the way');
-      return;
-    }
+  /** Metres above the landing site where a visitor comes out of the sky, and how long they take from there. */
+  private descent: { from: number; to: number; t: number } | null = null;
+
+  /** Brings the player down on a world: by themselves from a menu, at their own hands when they flew there. */
+  public landOnPlanet(planetId: Exclude<PlanetId, 'earth'>, flying = false): void {
+    if (planetId === 'tesseract') { this.enterTesseract(); return; }
+    if (!canLand(planetId)) return;
+    const wasGoing = this._scratchVec.copy(this.velocity).clampLength(0, 260).clone(), { yaw: heading } = this;
     this.fadeTo('Landing', () => {
-      this.leavePlanetSurface();
-      const surface = createPlanetarySurface(planetId as LandableWorld, this.textures);
-      this.activePlanetSurface = surface;
-      this.landedPlanet = planetId;
-      this.leaveSpace();
-      this.shadowKey.age = 1e3;
-      this.planetRoot.add(surface.group);
-      this.planetRoot.visible = true;
-      this.heroRoot.visible = false;
-      this.infiniteWorld.group.visible = false;
-      this.atmosphere.setPlanetOverride({
-        skyZenith: surface.skyZenith,
-        skyHorizon: surface.skyHorizon,
-        fogColor: surface.fogColor,
-        sunColor: surface.sunColor,
-        airless: surface.airless,
-        fog: surface.fog,
-        cloudCover: surface.airless ? 0 : planetId === 'mars' ? 0.08 : planetId === 'venus' ? 0.35 : 0,
-      });
-      const { x, z, yaw } = surface.spawn;
-      this._scratchVec.set(x, surface.getGroundHeightAt(x, z) + (this.xrSession ? 0 : this.getEffectiveEyeHeight(false)), z);
-      this.placeRig(this._scratchVec, yaw, 0);
+      const surface = createPlanetarySurface(planetId, this.textures);
+      this.standOn(surface);
+      const { x, z, yaw } = surface.spawn, ground = surface.getGroundHeightAt(x, z) + (this.xrSession ? 0 : this.getEffectiveEyeHeight(false)), high = flying ? 1500 : 420;
+      this.placeRig(this._scratchVec.set(x, ground + high, z), flying ? heading : yaw, flying ? -0.5 : -0.22);
+      if (flying) this.velocity.copy(wasGoing);
+      else this.descent = { from: ground + high, to: ground, t: 0 };
     });
+  }
+
+  private standOn(surface: PlanetarySurfaceHandle): void {
+    this.leavePlanetSurface();
+    this.activePlanetSurface = surface;
+    this.landedPlanet = surface.planetId;
+    this.leaveSpace();
+    this.shadowKey.age = 1e3;
+    this.planetRoot.add(surface.group);
+    this.planetRoot.visible = true;
+    this.heroRoot.visible = false;
+    this.infiniteWorld.group.visible = false;
+    this.atmosphere.setPlanetOverride({
+      skyZenith: surface.skyZenith,
+      skyHorizon: surface.skyHorizon,
+      fogColor: surface.fogColor,
+      sunColor: surface.sunColor,
+      airless: surface.airless,
+      fog: surface.fog,
+      cloudCover: surface.airless ? 0 : CLOUDS[surface.kind ?? surface.planetId] ?? 0,
+    });
+  }
+
+  /** Past the horizon, where the inside of the hole is a place. The way out leads to Saturn. */
+  private enterTesseract(): void {
+    this.fadeTo('Past the horizon', () => {
+      this.standOn(createTesseract(() => this.flyToSpace('saturn', 'Through the wormhole')));
+      this.placeRig(this._scratchVec.set(0.7, 0, 0.4), 0, 0);
+    });
+  }
+
+  private updateDescent(dt: number): void {
+    const { descent } = this;
+    if (!descent) return;
+    // A push on the stick takes over.
+    if (this.portalDissolve && !this.portalDissolve.swapped) return;
+    if (this.landedPlanet === 'earth' || this.velocity.lengthSq() > 9) { this.descent = null; return; }
+    descent.t = Math.min(1, descent.t + dt / 7);
+    // Quick at first, then settling onto the ground.
+    this.flightRig.position.y = descent.to + (descent.from - descent.to) * (1 - descent.t) ** 2.4;
+    this.targetPitch = -0.22 * (1 - descent.t);
+    if (descent.t >= 1) this.descent = null;
   }
 
   public returnToEarth(): void {
@@ -1602,9 +1668,7 @@ export class TerraFlightEngine {
     const rig = this.flightRig.position;
     if (this.landedPlanet !== 'earth') {
       const left = this.landedPlanet;
-      if (this._worldPos.y > 2000 && !this.portalDissolve) {
-        this.flyToSpace(left, 'Leaving orbit');
-      }
+      if (this._worldPos.y > 2000 && !this.portalDissolve && left !== 'tesseract') this.flyToSpace(left, 'Leaving orbit', 1.7);
       return;
     }
     if (!this.space.active) {
@@ -1635,9 +1699,9 @@ export class TerraFlightEngine {
         const dest = this.space.destinationBelow(this._worldPos);
         this.fadeTo(`Descending to ${dest.name}`, () => this.arriveOnEarth(dest, 1200));
       }
-    } else if (LANDABLE.has(id as PlanetId) && height < radius * 0.06) {
-      this.landOnPlanet(id as Exclude<PlanetId, 'earth'>);
-    }
+    } else if (id === 'blackhole') {
+      if (height < radius * 0.45) this.enterTesseract();
+    } else if (canLand(id) && height < radius * 0.06) this.landOnPlanet(id, true);
   }
 
   /** Places keep their climate, but not one endless day: each quarter of an hour brings its own weather. */
@@ -1660,7 +1724,12 @@ export class TerraFlightEngine {
         case 'mars': return { weather: 'clear', targets: { ...still, fog: 0.18, sand: 0.2, windStrength: 1 } };
         case 'venus': return { weather: 'overcast', targets: { ...still, fog: 0.5, windStrength: 0.3 } };
         case 'titan': return { weather: 'fog', targets: { ...still, fog: 0.55, windStrength: 0.4 } };
-        default: return { weather: 'clear', targets: still };
+      }
+      switch (this.activePlanetSurface?.kind) {
+        case 'toxic': return { weather: 'fog', targets: { ...still, fog: 0.45, windStrength: 0.4 } };
+        case 'dunes': return { weather: 'clear', targets: { ...still, sand: 0.22, windStrength: 1.1 } };
+        case 'ice': return this.activePlanetSurface.airless ? { weather: 'clear', targets: still } : { weather: 'snow', targets: { ...still, snow: 0.45, windStrength: 0.7 } };
+        default: return { weather: 'clear', targets: { ...still, windStrength: this.activePlanetSurface?.airless ? 0 : 0.4 } };
       }
     }
     if (this.atmosphereConfig.weather !== 'auto') {
@@ -1825,6 +1894,10 @@ export class TerraFlightEngine {
     else if (realm === 'asteroids') this.flyToSpace('asteroids', 'To the asteroid belt');
     else if (realm === 'blackhole') this.flyToSpace('blackhole', 'To the centre of the galaxy');
     else if (realm === 'galaxies') this.flyToSpace('galaxies', 'Out of the Milky Way');
+    else if (realm === 'andromeda') this.flyToSpace('andromeda', 'To Andromeda');
+    else if (realm === 'stars') this.flyToSpace(worldAt('TRAPPIST-1') ?? 'neptune', 'To TRAPPIST-1');
+    else if (realm === 'random-world') this.landOnPlanet(anyWorld());
+    else if (realm === 'tesseract') this.enterTesseract();
     else {
       // Open water between New York and London.
       this.fadeTo('Out to sea', () => {
@@ -2119,6 +2192,22 @@ export class TerraFlightEngine {
       this.audio.setTimeScale(this.godConfig.timeScale);
     }
     this.vrMenu.markDirty();
+  }
+
+  /** Carried off by the blast, quickly at first. */
+  private updateFlung(dt: number): void {
+    const { flung } = this;
+    if (!flung) return;
+    if (!this.space.active) { this.flung = null; return; }
+    flung.t = Math.min(1, flung.t + dt / 6);
+    this.flightRig.position.lerpVectors(flung.from, flung.to, 1 - (1 - flung.t) ** 3).add(this.space.earthAt);
+    if (flung.t >= 1) this.flung = null;
+  }
+
+  private startIncursion(): void {
+    if (this.landedPlanet !== 'earth' || this.space.active || this.activeInterior !== 'none') return;
+    const at = this.heroCity && this.loadedHubOrigin;
+    this.incursion.start(at ? this.heroCity : null, at || [this._worldPos.x, this._worldPos.z]);
   }
 
   public rebuildWorld(): void {
@@ -2982,7 +3071,7 @@ export class TerraFlightEngine {
 
       if (isWalking) {
         if (!this.walkGrounded || this.walkVerticalVel > 0) {
-          const gravity = 19.6 * (GRAVITY[this.landedPlanet] ?? 1) * Math.sqrt(Math.max(0.25, this.vrConfig.playerScale));
+          const gravity = 19.6 * gravityOn(this.landedPlanet) * Math.sqrt(Math.max(0.25, this.vrConfig.playerScale));
           this.walkVerticalVel -= gravity * dt;
           this.flightRig.position.y += this.walkVerticalVel * dt;
           if (this.flightRig.position.y <= floorY) {
@@ -3515,7 +3604,7 @@ export class TerraFlightEngine {
       this.updateFlightAndOutdoorWalk(dt, elapsed, menuPointing);
     }
     this.camera.getWorldPosition(this._worldPos);
-    if (this.activeInterior === 'none') this.updateSpaceTravel();
+    if (this.activeInterior === 'none') { this.updateSpaceTravel(); this.updateDescent(dt); }
 
     const simDt = this.paused
       ? 0
@@ -3558,6 +3647,14 @@ export class TerraFlightEngine {
         place: this.spacePlace, travel: this.velocity, dt, pixel: this.renderer.getPixelRatio(), pace: this.gameMode === 'god-mode' ? this.godConfig.timeScale : 1,
       });
       const inSpace = this.space.active;
+      if (!inSpace && (this.incursion.running || this._worldPos.y > 700)) this.space.prepare();
+      this.updateFlung(dt);
+      if (inSpace && this.incursion.running) {
+        // Got away in time: from up here it is two globes falling together.
+        const { left } = this.incursion;
+        this.incursion.reset();
+        this.space.meetTwin(left);
+      }
       this.nearPlanetName = inSpace ? this.space.nearest.name : null;
 
       if (this.landedPlanet !== 'earth') {
@@ -3888,6 +3985,7 @@ export class TerraFlightEngine {
             this.godConfig,
             this.godBridge
           );
+          this.incursion.update(dt * this.godConfig.timeScale, elapsed, this._worldPos);
           this.buildingDestruction.syncIfDirty();
 
           this.updateSunShadow(dt);
@@ -3905,7 +4003,7 @@ export class TerraFlightEngine {
           );
         } else {
           this.currentRealm = this.space.realm;
-          this.currentBiomeName = this.space.realm === 'orbit' ? 'Low Earth Orbit' : this.space.realm === 'asteroids' ? 'Asteroid Belt' : this.space.realm === 'galaxies' ? 'Intergalactic Space' : `Near ${this.space.nearest.name}`;
+          this.currentBiomeName = this.space.realm === 'orbit' ? 'Low Earth Orbit' : this.space.realm === 'asteroids' ? 'Asteroid Belt' : this.space.realm === 'galaxies' ? 'Intergalactic Space' : this.space.realm === 'andromeda' ? 'Outside Andromeda' : this.space.nearest.height > 6e9 ? 'Between the Stars' : `Near ${this.space.nearest.name}`;
           this.oceanHeadingCountry = null;
           this.oceanProgress = 0;
           this.nearPortal = null;
@@ -4196,6 +4294,7 @@ export class TerraFlightEngine {
     this.space.dispose();
     this.wildlife.dispose();
     this.worldEvents.dispose();
+    this.incursion.dispose();
     this.godPhysics.dispose();
     this.buildingDestruction.dispose();
     this.activeInteriorHandle?.dispose();
