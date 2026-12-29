@@ -36,7 +36,7 @@ export function getTerrainDamageOffset(x: number, z: number): number {
   for (const crater of bin) {
     const far = Math.hypot(x - crater.x, z - crater.z) / crater.radius;
     if (far >= 1.18) continue;
-    const bowl = Math.pow(Math.max(0, 1 - (far / 0.86) ** 2), 1.45);
+    const bowl = Math.pow(Math.max(0, 1 - (far / 0.86) ** 2), 1.15);
     const rim = Math.exp(-((far - 0.91) ** 2) / 0.012) * 0.19;
     offset += crater.depth * (rim - bowl);
   }

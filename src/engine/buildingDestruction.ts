@@ -46,6 +46,8 @@ interface VoxelBuilding {
   skin: RuinSkin | null;
   stale: boolean;
   boxy: boolean;
+  /** Where the walls really are: how far each row of cells reaches along x, then each along z. Known once the skin is. */
+  outline: { x: Float32Array; z: Float32Array } | null;
   /** How much of the building lies in a heap on its site, 0 to 1. */
   heap: number;
   color: THREE.Color;
@@ -518,6 +520,7 @@ export class BuildingDestructionSystem {
       skin: null,
       stale: true,
       boxy,
+      outline: null,
       heap: 0,
       color: col,
       colorHex,
@@ -918,6 +921,51 @@ export class BuildingDestructionSystem {
     return false;
   }
 
+  /** A stand-in box is wider than what is drawn in it. Slices the drawn walls storey by storey and drops the rooms outside them. */
+  private fitOutline(vb: VoxelBuilding, { geometry, matrix }: SkinPart): void {
+    const { nx, ny, nz, cellW, cellH, cellD, minX, minY, minZ } = vb, p = geometry.attributes.position, index = geometry.index;
+    const x = new Float32Array(ny * nz * 2), z = new Float32Array(ny * nx * 2);
+    for (const reach of [x, z]) for (let i = 0; i < reach.length; i += 2) { reach[i] = Infinity; reach[i + 1] = -Infinity; }
+    const widen = (reach: Float32Array, at: number, value: number) => {
+      reach[at] = Math.min(reach[at], value);
+      reach[at + 1] = Math.max(reach[at + 1], value);
+    };
+    const corner = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], cut: number[] = [];
+    for (let t = 0, n = index ? index.count : p.count; t + 2 < n; t += 3) {
+      for (let k = 0; k < 3; k++) corner[k].fromBufferAttribute(p, index ? index.getX(t + k) : t + k).applyMatrix4(matrix);
+      const low = Math.min(corner[0].y, corner[1].y, corner[2].y), high = Math.max(corner[0].y, corner[1].y, corner[2].y);
+      for (let iy = Math.max(0, Math.ceil((low - minY) / cellH - 0.5)), y; iy < ny && (y = minY + (iy + 0.5) * cellH) < high; iy++) {
+        cut.length = 0;
+        for (let k = 0; k < 3; k++) {
+          const a = corner[k], b = corner[(k + 1) % 3];
+          if (a.y > y === b.y > y) continue;
+          const s = (y - a.y) / (b.y - a.y);
+          cut.push(a.x + (b.x - a.x) * s, a.z + (b.z - a.z) * s);
+        }
+        if (cut.length < 4) continue;
+        const [ax, az, bx, bz] = cut;
+        for (let iz = 0; iz < nz; iz++) {
+          const at = minZ + (iz + 0.5) * cellD;
+          if (az > at !== bz > at) widen(x, (iy * nz + iz) * 2, ax + ((bx - ax) * (at - az)) / (bz - az));
+        }
+        for (let ix = 0; ix < nx; ix++) {
+          const at = minX + (ix + 0.5) * cellW;
+          if (ax > at !== bx > at) widen(z, (iy * nx + ix) * 2, az + ((bz - az) * (at - ax)) / (bx - ax));
+        }
+      }
+    }
+    vb.outline = { x, z };
+    for (let i = 0; i < vb.cells.length; i++) {
+      const iy = Math.floor(i / (nx * nz)), k = i - iy * nx * nz, ix = k % nx, iz = Math.floor(k / nx);
+      const px = minX + (ix + 0.5) * cellW, pz = minZ + (iz + 0.5) * cellD, a = (iy * nz + iz) * 2, b = (iy * nx + ix) * 2;
+      if (!vb.born[i] || (px > x[a] && px < x[a + 1] && pz > z[b] && pz < z[b + 1])) continue;
+      vb.born[i] = 0;
+      vb.bornOnLayer[iy]--;
+      if (vb.cells[i]) vb.aliveCells--;
+      vb.cells[i] = 0;
+    }
+  }
+
   /** Swaps the original for a copy that can have holes in it. */
   private ensureSkin(vb: VoxelBuilding): void {
     if (vb.skin) return;
@@ -936,6 +984,7 @@ export class BuildingDestructionSystem {
     }
     vb.skin = new RuinSkin(parts, vb);
     this.group.add(vb.skin.group);
+    if (skinOf && parts.length) this.fitOutline(vb, parts[0]);
     if (source.instancedMesh) {
       source.instancedMesh.setMatrixAt(source.instanceId!, this._zeroMatrix);
       source.instancedMesh.instanceMatrix.needsUpdate = true;
@@ -1188,11 +1237,22 @@ export class BuildingDestructionSystem {
         this.heaps.setMatrixAt(this.heaps.count, this._dummy.matrix);
         this.heaps.setColorAt(this.heaps.count++, this._color.set('#ffffff').lerp(vb.color, 0.35));
       }
-      this._dummy.scale.set(vb.cellW, vb.cellH, vb.cellD);
       for (let i = 0; i < vb.cells.length && rooms < MAX_ROOMS; i++) {
         if (vb.cells[i] !== 2) continue;
         const layer = vb.nx * vb.nz, iy = Math.floor(i / layer), k = i % layer;
-        this._dummy.position.set(vb.minX + ((k % vb.nx) + 0.5) * vb.cellW, vb.minY + (iy + 0.5) * vb.cellH, vb.minZ + (Math.floor(k / vb.nx) + 0.5) * vb.cellD);
+        const ix = k % vb.nx, iz = Math.floor(k / vb.nx);
+        let x0 = vb.minX + ix * vb.cellW, z0 = vb.minZ + iz * vb.cellD, x1 = x0 + vb.cellW, z1 = z0 + vb.cellD;
+        if (vb.outline) {
+          // Kept just inside the walls, which are rarely a whole number of rooms apart.
+          const { x, z } = vb.outline, a = (iy * vb.nz + iz) * 2, b = (iy * vb.nx + ix) * 2;
+          x0 = Math.max(x0, x[a] + 0.35);
+          x1 = Math.min(x1, x[a + 1] - 0.35);
+          z0 = Math.max(z0, z[b] + 0.35);
+          z1 = Math.min(z1, z[b + 1] - 0.35);
+          if (x1 - x0 < 0.6 || z1 - z0 < 0.6) continue;
+        }
+        this._dummy.position.set((x0 + x1) / 2, vb.minY + (iy + 0.5) * vb.cellH, (z0 + z1) / 2);
+        this._dummy.scale.set(x1 - x0, vb.cellH, z1 - z0);
         this._dummy.rotation.set(0, (i * 7 + vb.id) % 3 === 0 ? Math.PI : 0, 0);
         this._dummy.updateMatrix();
         this.rooms.setMatrixAt(rooms, this._dummy.matrix);

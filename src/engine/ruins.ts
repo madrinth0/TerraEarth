@@ -26,6 +26,8 @@ varying vec3 vTfCut;
 /** Makes a copy of any surface that disappears where the building has been broken away. */
 function cuttable(source: THREE.Material, matrix: THREE.Matrix4, cut: THREE.Data3DTexture, grid: Grid, tint?: THREE.Color): THREE.Material {
   const material = source.clone() as THREE.MeshStandardMaterial;
+  // Three's own copy forgets these, and with them the colours of each building.
+  material.defines = { ...(source as THREE.MeshStandardMaterial).defines };
   if (tint) material.color?.multiply(tint);
   material.side = THREE.DoubleSide;
   material.shadowSide = THREE.FrontSide;
@@ -139,8 +141,8 @@ export function storeyGeometry(): THREE.BufferGeometry {
   box(0.98, 0.075, 0.98, 0, -0.46, 0, '#a9a49a', 0.1);
   box(0.98, 0.03, 0.98, 0, 0.44, 0, '#d2cec4', 0.1);
   for (const [x, z] of [[-0.41, -0.41], [0.41, 0.41]]) box(0.09, 0.9, 0.09, x, 0, z, '#98938a');
-  box(0.62, 0.86, 0.03, -0.16, 0, 0.08, '#cdbfa6');
-  box(0.03, 0.86, 0.42, 0.16, 0, -0.24, '#b9c0bd');
+  box(0.4, 0.86, 0.03, -0.24, 0, 0.08, '#cdbfa6');
+  box(0.03, 0.5, 0.42, 0.16, -0.2, -0.24, '#b9c0bd');
   for (let i = 0; i < 7; i++) {
     const size = 0.04 + noise(i, 4) * 0.07;
     box(size, size * 0.5, size * 1.3, noise(i, 5) * 0.8 - 0.4, -0.4, noise(i, 6) * 0.8 - 0.4, ['#8f8a80', '#b5aea1', '#7c5a48'][i % 3]);

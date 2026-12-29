@@ -1431,7 +1431,7 @@ export function createInfiniteWorld(
         const z = object.position.z + positions.getZ(i);
         // The grid is too coarse for the shape of a pit, so it dips under the finer patch laid in there.
         const pit = getTerrainDamageOffset(x, z);
-        positions.setY(i, sampleInfiniteGroundHeight(x, z) + Math.min(0, pit) * 0.4);
+        positions.setY(i, sampleInfiniteGroundHeight(x, z) + Math.min(0, pit) * 0.9);
       }
       // Skirts are appended as top/bottom pairs after the terrain grid.
       for (let i = vertexCount; i + 1 < positions.count; i += 2) {

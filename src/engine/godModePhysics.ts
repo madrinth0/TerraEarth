@@ -296,6 +296,7 @@ export class GodModePhysicsSystem {
 
   // Targeting highlight ring + VR Energy Gauntlet helpers
   private targetRingMesh: THREE.Mesh;
+  private readonly _aimBack = new THREE.Vector3();
 
   // Gravity Well state
   private readonly aims = [0, 1, 2].map(() => ({ at: -1e9, point: new THREE.Vector3(), onWall: false }));
@@ -523,12 +524,12 @@ export class GodModePhysicsSystem {
     this.ragLegRInst = makeInst(person.leg, bodyMat, RAGDOLL_POOL_MAX);
 
     // 9. Targeting Highlight Ring (shows grabbable/power focus point)
-    const ringGeo = new THREE.RingGeometry(0.75, 1.0, 28);
+    const ringGeo = new THREE.RingGeometry(0.88, 1.0, 40);
     ringGeo.rotateX(-Math.PI / 2);
     const ringMat = new THREE.MeshBasicMaterial({
       color: '#f59e0b',
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.6,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
@@ -973,7 +974,7 @@ export class GodModePhysicsSystem {
       puffs.add({
         x: res.hitX + (Math.random() - 0.5) * 6, y: res.hitY + (Math.random() - 0.5) * 5, z: res.hitZ + (Math.random() - 0.5) * 6,
         vx: -impactVx * 0.1 + (Math.random() - 0.5) * 6, vy: Math.random() * 2, vz: -impactVz * 0.1 + (Math.random() - 0.5) * 6,
-        size: 2 + Math.random() * 2, grow: 2.2, life: 3.5 + Math.random() * 2.5, alpha: 0.5, color: '#b8a486', gravity: 0.4, drag: 1.2,
+        size: 2 + Math.random() * 2, grow: 2.2, life: 3.5 + Math.random() * 2.5, alpha: 0.5, color: '#b8a797', gravity: 0.4, drag: 1.2,
       });
     }
     if (res.carvedCount >= 8) {
@@ -1649,7 +1650,7 @@ export class GodModePhysicsSystem {
       const a = Math.random() * Math.PI * 2;
       puffs.add({
         x: x + Math.cos(a) * width * 0.52, y, z: z + Math.sin(a) * depth * 0.52, vx: Math.cos(a) * 9, vy: -event.speed * 0.25, vz: Math.sin(a) * 9,
-        size: 3 + across * 0.13, grow: 1.8, life: 3 + Math.random() * 2, alpha: 0.6, color: '#b8a486', gravity: 0.6, drag: 1,
+        size: 3 + across * 0.13, grow: 1.8, life: 3 + Math.random() * 2, alpha: 0.6, color: '#b8a797', gravity: 0.6, drag: 1,
       });
     }
     const flung = Math.min(4, Math.ceil(volume / 500));
@@ -1848,8 +1849,15 @@ export class GodModePhysicsSystem {
     const aim = this.aimPoint(handIdx, origin, rayDir, bridge);
     this.targetRingMesh.visible = true;
     this.targetRingMesh.position.copy(aim);
-    if (!this.aims[handIdx].onWall) this.targetRingMesh.position.y += 0.14;
-    const s = 2.6 + Math.sin(elapsed * 6) * 0.35;
+    // Flat on the ground, facing the hand on a wall, and about as large to the eye near or far.
+    if (this.aims[handIdx].onWall) {
+      this.targetRingMesh.position.addScaledVector(rayDir, -0.3);
+      this.targetRingMesh.quaternion.setFromUnitVectors(this.targetRingMesh.up, this._aimBack.copy(rayDir).negate());
+    } else {
+      this.targetRingMesh.position.y += 0.14;
+      this.targetRingMesh.quaternion.identity();
+    }
+    const s = THREE.MathUtils.clamp(origin.distanceTo(aim) * 0.035, 0.12, 4) * (1 + Math.sin(elapsed * 6) * 0.08);
     this.targetRingMesh.scale.set(s, 1, s);
   }
 

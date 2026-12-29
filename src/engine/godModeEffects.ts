@@ -1,6 +1,6 @@
 import type { WaterSurface } from './waterSurface';
 import { moverUniforms } from './moverGround';
-import { createFunnel, createPuffNoise, Puffs } from './puffs';
+import { createBlackHole, createFunnel, createPuffNoise, Puffs } from './puffs';
 import * as THREE from 'three';
 import { aircraftMaterial, buildHelicopter, buildRotor, rotorBlurMaterial } from './aircraft';
 import { dye, join } from './skin';
@@ -144,7 +144,7 @@ export function buildCraterGeo(): THREE.BufferGeometry {
   ground.computeVertexNormals();
   const bowl = dye(ground, '#ffffff');
   const at = bowl.attributes.position, color = bowl.attributes.color as THREE.BufferAttribute;
-  const burnt = new THREE.Color('#17140f'), dust = new THREE.Color('#7d776c'), mix = new THREE.Color();
+  const burnt = new THREE.Color('#2a251e'), dust = new THREE.Color('#7d776c'), mix = new THREE.Color();
   for (let i = 0; i < at.count; i++) {
     const r = Math.hypot(at.getX(i), at.getZ(i));
     mix.lerpColors(burnt, dust, THREE.MathUtils.smoothstep(r, 0.25, 0.95)).multiplyScalar(0.82 + noise(i, 3) * 0.3);
@@ -417,10 +417,7 @@ export class GodModeEffectsSystem {
   private lightningPositions: Float32Array[];
   private lightningForkLines: THREE.Line[];
   private lightningForkPositions: Float32Array[];
-  private gravityWellGroup: THREE.Group;
-  private gravityWellCore: THREE.Mesh;
-  private gravityWellRing: THREE.Mesh;
-  private gravityWellHalo: THREE.Mesh;
+  private blackHole: ReturnType<typeof createBlackHole>;
 
   // New Iconic God Power Visuals: Dual-Core Heat Vision Laser, Cryo Freeze Ray & EF5 Supercell Tornado
   private laserBeamGroups: THREE.Group[] = [];
@@ -591,10 +588,16 @@ export class GodModeEffectsSystem {
     const craterMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96 });
     this.craterInst = makeInst(buildCraterGeo(), craterMat, CRATER_MAX);
     this.craterInst.receiveShadow = true;
-    const earth = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.97, color: '#a88a66' });
+    const earth = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.97, color: '#a88a66', transparent: true });
+    // The rim fades into whatever ground it was dug from.
+    const shape = this.craterInst.geometry.attributes.position, tone = this.craterInst.geometry.attributes.color, soft = new Float32Array(shape.count * 4);
+    for (let i = 0; i < shape.count; i++) {
+      soft.set([tone.getX(i), tone.getY(i), tone.getZ(i), 1 - THREE.MathUtils.smoothstep(Math.hypot(shape.getX(i), shape.getZ(i)), 0.98, 1.28)], i * 4);
+    }
     this.disposables.push(earth);
     for (let i = 0; i < 12; i++) {
       const pit = new THREE.Mesh(this.craterInst.geometry.clone(), earth);
+      pit.geometry.setAttribute('color', new THREE.BufferAttribute(soft, 4));
       pit.visible = false;
       pit.receiveShadow = true;
       pit.raycast = () => {};
@@ -673,38 +676,9 @@ export class GodModeEffectsSystem {
       }
     }
 
-    // 6. Relativistic Gravity Well / Black Hole (Event Horizon + Swirling Accretion Disk + Photon Lensing Halo)
-    this.gravityWellGroup = new THREE.Group();
-    this.gravityWellGroup.visible = false;
-    const coreGeo = new THREE.SphereGeometry(2.4, 18, 14);
-    const coreMat = new THREE.MeshBasicMaterial({ color: '#020108' });
-    const accGeo = new THREE.PlaneGeometry(14.5, 14.5);
-    accGeo.rotateX(-Math.PI * 0.44);
-    const accMat = new THREE.MeshBasicMaterial({
-      color: '#ffffff',
-      map: textures.accretionDisk,
-      transparent: true,
-      opacity: 0.95,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const haloGeo = new THREE.PlaneGeometry(11.2, 11.2);
-    const haloMat = new THREE.MeshBasicMaterial({
-      color: '#fdba74',
-      map: textures.accretionDisk,
-      transparent: true,
-      opacity: 0.65,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    this.disposables.push(coreGeo, coreMat, accGeo, accMat, haloGeo, haloMat);
-    this.gravityWellCore = new THREE.Mesh(coreGeo, coreMat);
-    this.gravityWellRing = new THREE.Mesh(accGeo, accMat);
-    this.gravityWellHalo = new THREE.Mesh(haloGeo, haloMat);
-    this.gravityWellGroup.add(this.gravityWellCore, this.gravityWellRing, this.gravityWellHalo);
-    this.group.add(this.gravityWellGroup);
+    this.blackHole = createBlackHole(noise);
+    this.disposables.push(this.blackHole.geometry, this.blackHole.material);
+    this.group.add(this.blackHole);
 
     // 7. World Life Expansion: Sculpted Sky Traffic (Planes, Helicopters, Blimps)
     const craftMat = aircraftMaterial();
@@ -914,7 +888,7 @@ export class GodModeEffectsSystem {
     this.flash(x, y + 2 * s, z, 420 * s, '#ffb066', 190 * s);
     const ground = !isSpace && y - groundY < 6 * s;
     for (let i = 0; i < 2; i++) {
-      this.puffs.add({ x, y: y + s * 0.6, z, size: 2.6 * s, grow: 1.5, life: 0.28 + i * 0.12, alpha: 1, heat: 2.2, cool: 2.5, color: '#2a2521', drag: 3 });
+      this.puffs.add({ x, y: y + s * 0.6, z, size: 2.6 * s, grow: 1.5, life: 0.2 + i * 0.1, alpha: 0.95, heat: 1.7, cool: 4.5, color: '#2a2521', drag: 3 });
     }
     // Flame bursts out, slows at once, cools to soot and then rises.
     for (let i = 0, n = Math.min(12, Math.round(7 * s)); i < n; i++) {
@@ -923,7 +897,7 @@ export class GodModeEffectsSystem {
         x: x + Math.cos(a) * s * 0.6, y: y + 0.6 * s, z: z + Math.sin(a) * s * 0.6,
         vx: Math.cos(a) * pace, vy: up * pace, vz: Math.sin(a) * pace,
         size: (1.1 + Math.random() * 0.8) * s, grow: 1.9, life: 1.6 + Math.random() * 1.6, alpha: 0.9,
-        heat: 1.25 + Math.random() * 0.4, cool: 1.1 + Math.random() * 0.8, color: '#2b2622', gravity: isSpace ? 0 : -3.5, drag: 3.2,
+        heat: 0.85 + Math.random() * 0.45, cool: 0.9 + Math.random() * 0.8, color: '#4a4038', gravity: isSpace ? 0 : -3.5, drag: 3.2,
       });
     }
     for (let i = 0, n = Math.min(10, Math.round(5 * s)); i < n; i++) {
@@ -931,7 +905,7 @@ export class GodModeEffectsSystem {
       this.puffs.add({
         x: x + Math.cos(a) * s, y: y + (1 + Math.random()) * s, z: z + Math.sin(a) * s,
         vx: Math.cos(a) * pace, vy: isSpace ? (Math.random() - 0.5) * pace : (3 + Math.random() * 5) * s, vz: Math.sin(a) * pace,
-        size: (1.6 + Math.random()) * s, grow: 2.6, life: 4 + Math.random() * 3.5, alpha: 0.6, color: i % 2 ? '#4a443e' : '#6d665d', gravity: isSpace ? 0 : -1.3, drag: 1.1,
+        size: (1.6 + Math.random()) * s, grow: 2.6, life: 4 + Math.random() * 3.5, alpha: 0.6, color: i % 2 ? '#665d55' : '#857b71', gravity: isSpace ? 0 : -1.3, drag: 1.1,
       });
     }
 
@@ -1292,6 +1266,8 @@ export class GodModeEffectsSystem {
   public stampScorchDecal(x: number, y: number, z: number, radius: number): void {
     // Do not stamp permanent black scorch craters onto ocean/river water surfaces
     if (y < -1.2) return;
+    // A flat mark only fits flat paving; open ground gets a dug pit instead.
+    if (!this.urban) return;
     const idx = this.scorchDecalCursor % SCORCH_DECAL_MAX;
     this.scorchDecalCursor = (idx + 1) % SCORCH_DECAL_MAX;
     this.scorchDecalCount = Math.min(SCORCH_DECAL_MAX, this.scorchDecalCount + 1);
@@ -1393,17 +1369,12 @@ export class GodModeEffectsSystem {
   }
 
   public setGravityWellVisual(active: boolean, x = 0, y = 0, z = 0, elapsed = 0, strength = 1): void {
-    this.gravityWellGroup.visible = active;
+    this.blackHole.visible = active;
     if (!active) return;
-    this.gravityWellGroup.position.set(x, y, z);
-    const pulse = (0.94 + Math.sin(elapsed * 8.5) * 0.1) * Math.max(0.65, strength);
-    this.gravityWellCore.scale.setScalar(pulse);
-    this.gravityWellRing.scale.setScalar(pulse * 1.25);
-    this.gravityWellRing.rotation.y = elapsed * 4.8;
-    this.gravityWellRing.rotation.x = Math.sin(elapsed * 1.9) * 0.22;
-    this.gravityWellHalo.scale.setScalar(pulse * 1.15);
-    this.gravityWellHalo.rotation.z = -elapsed * 3.2;
-    this.gravityWellHalo.rotation.y = elapsed * 1.4;
+    this.blackHole.position.set(x, y, z);
+    const pulse = Math.max(0.65, strength);
+    this.blackHole.scale.setScalar(pulse * 2.4);
+    this.blackHole.material.uniforms.uTime.value = elapsed;
     if (Math.random() < 0.35) {
       const a = Math.random() * Math.PI * 2;
       const r = 10 * pulse;
@@ -2187,7 +2158,7 @@ export class GodModeEffectsSystem {
     this.freezeImpactFlares.forEach((f) => {
       f.visible = false;
     });
-    this.gravityWellGroup.visible = false;
+    this.blackHole.visible = false;
     this.funnel.visible = false;
     this.puffs.clear();
 

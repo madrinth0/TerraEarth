@@ -161,7 +161,7 @@ export class Puffs {
   }
 
   /** Dust pushed out low along the ground from something that has come down. */
-  skirt(x: number, y: number, z: number, radius: number, speed: number, count: number, color: THREE.ColorRepresentation = '#b8a486'): void {
+  skirt(x: number, y: number, z: number, radius: number, speed: number, count: number, color: THREE.ColorRepresentation = '#b8a797'): void {
     for (let i = 0; i < count; i++) {
       const a = ((i + Math.random()) / count) * Math.PI * 2, pace = speed * (0.6 + Math.random() * 0.6);
       this.add({
@@ -182,11 +182,11 @@ export class Puffs {
       this.add({ x: e.x + spread, y: e.y, z: e.z + across, vy: -1.5, size: e.size * 0.35, grow: 2.2, life: 3, alpha: 0.4 * fading, color: '#b9ae9a', gravity: 1.6, drag: 0.9 });
       return;
     }
-    e.due = 0.13;
-    if (e.kind === 'fire') this.add({ x: e.x + spread * 0.7, y: e.y, z: e.z + across * 0.7, vy: 2.2 + e.size * 0.6, size: e.size * 0.42, grow: 0.7, life: 0.75, alpha: 0.85 * fading, heat: 1.1, cool: 1.1, color: '#1d1a17', gravity: -2 });
+    e.due = e.kind === 'fire' ? 0.13 : 0.26;
+    if (e.kind === 'fire') this.add({ x: e.x + spread * 0.7, y: e.y, z: e.z + across * 0.7, vy: 2.2 + e.size * 0.6, size: e.size * 0.42, grow: 0.7, life: 0.75, alpha: 0.75 * fading, heat: 1.1, cool: 0.9, color: '#5b524a', gravity: -2 });
     if (e.kind === 'smoke' || Math.random() < 0.4) this.add({
       x: e.x + spread * 0.5, y: e.y + e.size * 0.6, z: e.z + across * 0.5, vx: 1.4, vy: 4 + e.size * 0.5, vz: 0.6,
-      size: e.size * 0.5, grow: 3.4, life: 5.5, alpha: 0.42 * fading, color: '#5d554d', gravity: -0.9, drag: 0.5,
+      size: e.size * 0.5, grow: 3.4, life: 5.5, alpha: 0.34 * fading, color: '#8d857c', gravity: -0.9, drag: 0.5,
     });
   }
 
@@ -299,6 +299,69 @@ export function createFunnel(noise: THREE.Texture): THREE.Mesh<THREE.BufferGeome
   const mesh = new THREE.Mesh(geometry, material);
   mesh.frustumCulled = false;
   mesh.renderOrder = 19;
+  mesh.visible = false;
+  mesh.raycast = () => {};
+  return mesh;
+}
+
+/** A black hole on one card that faces the eye: shadow, light ring, and a disc whose far side is bent up over the top. */
+export function createBlackHole(noise: THREE.Texture): THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> {
+  const material = new THREE.ShaderMaterial({
+    uniforms: { uNoise: { value: noise }, uTime: { value: 0 } },
+    vertexShader: /* glsl */ `
+      varying vec2 vAt; varying float vTilt;
+      void main() {
+        vAt = position.xy * 5.2;
+        vec3 at = modelMatrix[3].xyz, away = normalize( cameraPosition - at );
+        // Kept upright in the world, so that a tilted head does not turn the disc.
+        vec3 side = normalize( cross( abs( away.y ) > 0.99 ? vec3( 0.0, 0.0, 1.0 ) : vec3( 0.0, 1.0, 0.0 ), away ) );
+        vTilt = clamp( abs( away.y ), 0.13, 1.0 );
+        vec3 up = cross( away, side );
+        float size = length( modelMatrix[0].xyz );
+        gl_Position = projectionMatrix * viewMatrix * vec4( at + ( side * vAt.x + up * vAt.y ) * size, 1.0 );
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uNoise; uniform float uTime;
+      varying vec2 vAt; varying float vTilt;
+      float tfNoise( vec2 p ) { return textureLod( uNoise, p, 1.0 ).r; }
+      vec3 disc( vec2 q, float inner, float outer ) {
+        float r = length( q ), a = atan( q.y, q.x ) / 6.28318;
+        // Inner gas goes round faster. Two offset copies fade into each other, so the winding never builds up.
+        float pace = 0.5 / ( 0.4 + r * 0.45 ), t = uTime * 0.25, f = fract( t ), g = fract( t + 0.5 );
+        float n1 = tfNoise( vec2( a * 3.0 + f * pace * 4.0, r * 0.55 ) );
+        float n2 = tfNoise( vec2( a * 3.0 + g * pace * 4.0, r * 0.55 + 0.37 ) );
+        float n = mix( n1, n2, abs( f * 2.0 - 1.0 ) );
+        float band = smoothstep( inner, inner + 0.35, r ) * smoothstep( outer, inner + 0.6, r );
+        float heat = band * smoothstep( 0.22, 0.75, n );
+        return mix( vec3( 1.5, 0.28, 0.05 ), vec3( 2.6, 1.7, 0.9 ), smoothstep( outer, inner, r ) * n * 1.3 ) * heat * 1.9;
+      }
+      void main() {
+        float r = length( vAt );
+        float edge = smoothstep( 5.2, 3.4, r );
+        // The side coming towards the eye is brighter.
+        float beam = 1.0 - 0.45 * vAt.x / max( r, 0.6 );
+        float shadow = smoothstep( 1.06, 0.98, r );
+        vec3 light = vec3( 2.4, 1.7, 1.0 ) * exp( - pow( ( r - 1.1 ) * 13.0, 2.0 ) );
+        light += disc( vAt, 1.12, 1.95 ) * ( 1.0 - vTilt ) * 0.9 * smoothstep( -1.3, 0.4, vAt.y );
+        light += vec3( 0.5, 0.2, 0.07 ) * exp( - max( r - 1.0, 0.0 ) * 1.5 ) * 0.5;
+        light *= 1.0 - shadow;
+        vec2 flat_ = vec2( vAt.x, vAt.y / vTilt );
+        // The near half passes in front of the shadow, the far half behind it.
+        light += disc( flat_, 1.35, 4.4 ) * ( vAt.y < 0.0 ? 1.0 : 1.0 - shadow );
+        gl_FragColor = vec4( light * beam, 1.0 );
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        gl_FragColor = vec4( gl_FragColor.rgb * edge, max( shadow, clamp( max( light.r, light.g ) * 0.5, 0.0, 0.85 ) * edge ) );
+      }`,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneMinusSrcAlphaFactor,
+  });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 21;
   mesh.visible = false;
   mesh.raycast = () => {};
   return mesh;
