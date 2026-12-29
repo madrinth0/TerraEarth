@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { craterTile } from './craterTile';
 import { DESTINATIONS } from '../data/destinations';
 
 /**
@@ -13,7 +14,7 @@ const SHOWN_AT = 60_000;
 /** Bodies never shrink below this angular radius, so a far planet is still a bright dot. */
 const MIN_ANGLE = 0.0011;
 
-export type BodyLook = 'rock' | 'gas' | 'ice' | 'desert' | 'earth' | 'sulphur' | 'garden';
+export type BodyLook = 'rock' | 'gas' | 'ice' | 'desert' | 'earth' | 'sulphur' | 'garden' | 'plasma';
 
 export interface BodyStyle {
   look: BodyLook;
@@ -73,6 +74,8 @@ void main() {
     float ray = craters( s * 5.0 + 40.0, 0.12 );
     c = mix( c, uAccent, clamp( ray * 0.6 + ( height - 0.52 ) * 0.9, 0.0, 0.6 ) );
     c *= 0.82 + height * 0.36;
+  } else if ( uLook == 7 ) {
+    height = 0.5 + ( mid - 0.5 ) * 0.9 + ( fine - 0.5 ) * 0.7 + ( big - 0.5 ) * 0.5;
   } else if ( uLook == 1 ) {
     float warp = fbm( vec3( s.x * 3.0, s.y * 9.0, s.z * 3.0 ) ) - 0.5;
     float eddy = fbm( vec3( s.x * 7.0, s.y * 26.0, s.z * 7.0 ) + warp * 3.0 ) - 0.5;
@@ -203,7 +206,7 @@ function earthMask(): THREE.CanvasTexture {
   return texture;
 }
 
-const LOOKS: BodyLook[] = ['rock', 'gas', 'ice', 'desert', 'earth', 'sulphur', 'garden'];
+const LOOKS: BodyLook[] = ['rock', 'gas', 'ice', 'desert', 'earth', 'sulphur', 'garden', 'plasma'];
 
 /** Paints planet surfaces once on the GPU, so no body costs CPU time or noise at run time. */
 export class SurfaceBaker {
@@ -326,7 +329,9 @@ uniform vec4 uScars[ ${MAX_SCARS} ];
 uniform float uNear, uTime, uBump, uFade;
 uniform vec2 uRing;
 uniform vec4 uTide, uHit, uBlow;
-uniform float uCool;
+uniform float uCool, uPitted;
+uniform mat4 modelMatrix;
+uniform sampler2D uPits;
 ${NOISE_GLSL}
 ${FIRE_GLSL}
 void main() {
@@ -335,10 +340,25 @@ void main() {
   vec3 color = map.rgb * map.rgb;
   float height = map.a;
   // Close in, the map repeats on itself at smaller sizes instead of turning to mush.
+  vec3 pitted = vec3( 0.0 );
   if ( uNear > 0.0 ) {
     float d1 = texture2D( uMap, vUv * vec2( 11.0, 11.0 ) ).a, d2 = texture2D( uMap, vUv * vec2( 67.0, 67.0 ) + 0.31 ).a;
     float detail = ( d1 - 0.5 ) * 0.7 + ( d2 - 0.5 ) * 0.6;
     color *= 1.0 + detail * uNear; height += detail * 0.12 * uNear;
+    if ( uPitted > 0.0 ) {
+      // Craters below the size of the map, laid on from three sides so that nothing stretches at the
+      // poles. Thinned out here and there, which hides that they repeat.
+      vec3 q = normalize( vLocal ), side = pow( abs( q ), vec3( 6.0 ) ); side /= side.x + side.y + side.z;
+      float some = smoothstep( 0.3, 0.6, vnoise( q * 5.0 + 3.0 ) );
+      for ( int i = 0; i < 2; i++ ) {
+        float size = i == 0 ? 3.1 : 17.0, k = ( i == 0 ? some : 1.0 - some * 0.6 ) * uNear * uPitted;
+        vec4 a = texture2D( uPits, q.yz * size ), b = texture2D( uPits, q.zx * size + 0.3 ), c = texture2D( uPits, q.xy * size + 0.6 );
+        vec2 sa = a.xy * 2.0 - 1.0, sb = b.xy * 2.0 - 1.0, sc = c.xy * 2.0 - 1.0;
+        pitted += ( vec3( 0.0, sa ) * side.x + vec3( sb.y, 0.0, sb.x ) * side.y + vec3( sc, 0.0 ) * side.z ) * k;
+        vec4 mean = a * side.x + b * side.y + c * side.z;
+        color *= 1.0 + ( ( mean.z - 0.6 ) * 0.6 + mean.w * 0.16 ) * k;
+      }
+    }
   }
   vec3 local = normalize( vLocal );
   for ( int i = 0; i < ${MAX_SCARS}; i++ ) if ( uScars[ i ].w > 0.0 ) {
@@ -353,6 +373,7 @@ void main() {
   float det = dot( px, r1 ), span = max( length( px ), length( py ) );
   vec3 grad = sign( det ) * ( dFdx( height ) * r1 + dFdy( height ) * r2 );
   vec3 bumped = normalize( abs( det ) * n - grad * uBump * span * 14.0 );
+  if ( uPitted * uNear > 0.0 ) bumped = normalize( bumped - normalize( mat3( modelMatrix )[ 0 ] ) * pitted.x - normalize( mat3( modelMatrix )[ 1 ] ) * pitted.y - normalize( mat3( modelMatrix )[ 2 ] ) * pitted.z );
   float day = dot( n, uSun ), lit = clamp( dot( bumped, uSun ), 0.0, 1.0 ) * smoothstep( -0.06, 0.12, day );
   #ifdef CLOUDS
     vec4 aux = texture2D( uAux, vUv );
@@ -458,24 +479,42 @@ void main() {
 
 const STAR_FRAGMENT = /* glsl */ `
 varying vec2 vUv; varying vec3 vN, vWorld;
-uniform sampler2D uMap; uniform vec3 uTint; uniform float uTime;
+uniform sampler2D uMap; uniform vec3 uTint; uniform float uTime, uClose;
+// Repeats the middle of the map back and forth: its poles are smeared and do not join.
+float tap( vec2 p ) { return texture2D( uMap, vec2( p.x, 0.22 + 0.56 * abs( fract( p.y * 0.5 ) * 2.0 - 1.0 ) ) ).a; }
 void main() {
   float mu = max( dot( normalize( vN ), normalize( cameraPosition - vWorld ) ), 0.0 );
-  float a = texture2D( uMap, vUv * vec2( 6.0, 4.0 ) + uTime * 0.0006 ).a, b = texture2D( uMap, vUv * vec2( 19.0, 12.0 ) - uTime * 0.0011 ).a;
-  float grain = 0.72 + ( a - 0.5 ) * 1.1 + ( b - 0.5 ) * 1.2;
-  vec3 c = mix( uTint * uTint, vec3( 1.0, 0.95, 0.84 ), clamp( mu * 0.75 + grain * 0.25, 0.0, 1.0 ) );
-  gl_FragColor = vec4( c * ( 0.35 + 0.65 * mu ) * grain * 5.0, 1.0 );
+  // Two layers sliding against each other, bent by a third, boil without ever repeating.
+  vec2 bend = vec2( tap( vUv * vec2( 3.0, 5.0 ) + uTime * 0.0004 ), tap( vUv * vec2( 3.0, 5.0 ) + uTime * 0.0004 + 0.5 ) ) - 0.5;
+  float broad = tap( vUv * vec2( 6.0, 11.0 ) + bend * 0.09 + uTime * 0.0006 );
+  float cells = tap( vUv * vec2( 28.0, 50.0 ) + bend * vec2( 0.25, 0.45 ) - uTime * 0.0021 );
+  float fine = tap( vUv.yx * vec2( 30.0, 216.0 ) - bend * 0.5 + uTime * 0.004 );
+  float grain = 0.72 + ( broad - 0.5 ) * 1.1 + ( cells - 0.5 ) * 1.2;
+  vec3 far = mix( uTint * uTint, vec3( 1.0, 0.95, 0.84 ), clamp( mu * 0.75 + grain * 0.25, 0.0, 1.0 ) ) * ( 0.35 + 0.65 * mu ) * grain * 5.0;
+  // Close by, the eye adapts: a dimmer picture that shows the granules, the bright network and the spots.
+  float heat = 0.42 + ( cells - 0.5 ) * 0.62 + ( fine - 0.5 ) * 0.4 + ( broad - 0.5 ) * 0.5;
+  float zone = abs( vUv.y - 0.5 );
+  float spot = smoothstep( 0.66, 0.8, tap( vUv * vec2( 5.0, 9.0 ) + 0.37 + bend * 0.03 ) ) * smoothstep( 0.04, 0.09, zone ) * smoothstep( 0.28, 0.2, zone );
+  float arc = 1.0 - smoothstep( 0.0, 0.045, abs( broad - 0.62 ) );
+  heat = clamp( heat + arc * 0.3, 0.0, 1.15 ) * ( 1.0 - spot * 0.9 );
+  vec3 close = mix( vec3( 0.2, 0.018, 0.002 ), vec3( 1.05, 0.26, 0.03 ), smoothstep( 0.0, 0.5, heat ) );
+  close = mix( close, vec3( 2.1, 1.25, 0.42 ), smoothstep( 0.45, 1.1, heat ) );
+  close = close * ( 0.55 + 0.45 * mu ) + vec3( 1.3, 0.34, 0.05 ) * pow( 1.0 - mu, 5.0 );
+  gl_FragColor = vec4( mix( far, close, uClose ), 1.0 );
   ${OUTPUT}
 }`;
 
 const GLOW_FRAGMENT = /* glsl */ `
-varying vec2 vUv; uniform vec3 uTint; uniform float uCore;
+varying vec2 vUv; uniform vec3 uTint; uniform float uCore, uClose;
 void main() {
   vec2 p = vUv * 2.0 - 1.0; float r = length( p );
   float halo = pow( max( 1.0 - r, 0.0 ), 2.0 ) * uCore / max( r, uCore ) * 1.5;
   float a = atan( p.y, p.x );
-  halo *= 0.86 + 0.14 * sin( a * 7.0 + 1.0 ) * sin( a * 13.0 );
-  gl_FragColor = vec4( mix( uTint, vec3( 1.0 ), exp( -r * 9.0 ) ) * halo, 1.0 );
+  // Uneven streamers, longer in some directions than in others, rather than a regular star.
+  float rays = sin( a * 3.0 + 0.7 ) * 0.5 + sin( a * 7.0 + 2.1 ) * 0.3 + sin( a * 17.0 + sin( a * 5.0 ) * 2.0 ) * 0.2;
+  halo *= 0.9 + 0.22 * rays * smoothstep( uCore, uCore * 4.0, r );
+  vec3 c = mix( mix( uTint, vec3( 1.0, 0.86, 0.68 ), 0.6 ), vec3( 1.0 ), exp( -r * 9.0 ) );
+  gl_FragColor = vec4( mix( c, vec3( 1.0, 0.5, 0.2 ), uClose * 0.6 ) * halo * mix( 1.0, 0.16, uClose ), 1.0 );
   ${OUTPUT}
 }`;
 
@@ -569,9 +608,9 @@ function flatColor(hex: string, height = 128): THREE.DataTexture {
 export function createStar(baker: SurfaceBaker, name: string, radius: number, tint: string): SpaceBody {
   const plain = flatColor('#ffffff'), uMap: { value: THREE.Texture } = { value: plain };
   let map: THREE.WebGLRenderTarget | null = null;
-  const uTint = { value: new THREE.Color(tint) }, uTime = { value: 0 };
-  const face = new THREE.ShaderMaterial({ ...PAINTED, uniforms: { uMap, uTint, uTime }, vertexShader: WORLD_VERTEX, fragmentShader: STAR_FRAGMENT });
-  const halo = new THREE.ShaderMaterial({ ...PAINTED, blending: THREE.AdditiveBlending, uniforms: { uTint, uCore: { value: 1 / 9 } }, vertexShader: WORLD_VERTEX, fragmentShader: GLOW_FRAGMENT });
+  const uTint = { value: new THREE.Color(tint) }, uTime = { value: 0 }, uClose = { value: 0 };
+  const face = new THREE.ShaderMaterial({ ...PAINTED, uniforms: { uMap, uTint, uTime, uClose }, vertexShader: WORLD_VERTEX, fragmentShader: STAR_FRAGMENT });
+  const halo = new THREE.ShaderMaterial({ ...PAINTED, blending: THREE.AdditiveBlending, uniforms: { uTint, uClose, uCore: { value: 1 / 9 } }, vertexShader: WORLD_VERTEX, fragmentShader: GLOW_FRAGMENT });
   const mesh = new THREE.Group(), ball = new THREE.Mesh(BALL, face), glow = new THREE.Mesh(CARD, halo);
   mesh.add(ball, glow);
   mesh.traverse((o) => { o.frustumCulled = false; });
@@ -581,11 +620,12 @@ export function createStar(baker: SurfaceBaker, name: string, radius: number, ti
       const { distance } = this;
       if (!map && baker.budget > 0 && distance < radius * PAINT_WITHIN) {
         baker.budget--;
-        map = baker.surface({ look: 'rock', colors: ['#000', '#fff', '#fff'], seed: 5 }, 0, 512);
+        map = baker.surface({ look: 'plasma', colors: ['#000', '#fff', '#fff'], seed: 5 }, 0, 512);
         uMap.value = map.texture;
       }
       placeFar(mesh, this.position, eye, radius * Math.max(1, (distance * MIN_ANGLE) / radius));
       uTime.value = elapsed % 5000;
+      uClose.value = 1 - THREE.MathUtils.smoothstep(distance / radius, 3, 11);
       glow.quaternion.copy(camera);
       // Far off, a star is mostly glare.
       glow.scale.setScalar(9 * Math.max(1, (distance * 0.012) / Math.max(radius, distance * MIN_ANGLE)));
@@ -614,7 +654,7 @@ export function createWorld(baker: SurfaceBaker, name: string, radius: number, s
     defines: cloudy ? { CLOUDS: '' } : {},
     blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
     vertexShader: GLOBE_VERTEX,
-    uniforms: { uTide, uHit, uBlow, uCool, uMap, uAux, uSun, uTime, uNear, uBump: { value: style.look === 'gas' ? 0 : 1 }, uScars: { value: scars }, uRing, uRingMap, uRingAxis: uAxis, uFade },
+    uniforms: { uPits: { value: craterTile() }, uPitted: { value: { rock: 1, ice: 0.35, desert: 0.4 }[style.look as string] ?? 0 }, uTide, uHit, uBlow, uCool, uMap, uAux, uSun, uTime, uNear, uBump: { value: style.look === 'gas' ? 0 : 1 }, uScars: { value: scars }, uRing, uRingMap, uRingAxis: uAxis, uFade },
     fragmentShader: SURFACE_FRAGMENT,
   }));
   if (style.lumpy) ball.scale.set(1.3, 0.86, 0.98);

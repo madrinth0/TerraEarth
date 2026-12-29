@@ -40,6 +40,7 @@ import {
 import { DESTINATIONS } from '../data/destinations';
 import { TIME_OF_DAY_PRESETS } from '../engine/atmosphere';
 import { SMASH_INTO, SMASH_THROW, SPACE_VIEWS, SPACE_WORLDS } from '../data/spacePlaces';
+import { formatAltitude, formatSpeed } from '../engine/units';
 import type {
   ActiveInterior,
   AtmosphereConfig,
@@ -159,14 +160,6 @@ interface FlightHUDProps {
   onTalkToNearestNpc: () => void;
   onSelectDialogueChoice: (choiceId: string) => void;
   onCloseDialogue: () => void;
-}
-
-function formatAltitude(m: number): string {
-  if (m >= 1e12) return `${(m / 1e12).toFixed(1)} billion km`;
-  if (m >= 1e9) return `${(m / 1e9).toFixed(1)} million km`;
-  if (m >= 8500) return `${Math.round(m / 1000).toLocaleString('en-US')} km`;
-  if (m >= 1800) return `${(m / 1000).toFixed(1)} km · Orbit`;
-  return `${m} m`;
 }
 
 export const FlightHUD: React.FC<FlightHUDProps> = ({
@@ -320,7 +313,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
             <span>
               {activeInterior !== 'none' || vrConfig.movementMode === 'walk'
                 ? `Walk (${vrConfig.playerScale.toFixed(1)}x)`
-                : `${telemetry.speedKmh} km/h · Size ${vrConfig.playerScale.toFixed(1)}x`}
+                : `${formatSpeed(telemetry.speedKmh)} · Size ${vrConfig.playerScale.toFixed(1)}x`}
             </span>
             {activeInterior === 'none' && telemetry.realm === 'city' && telemetry.landedPlanet === 'earth' && (
               <>

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { buildFlag, buildLunarModule, buildLunarRover, buildMarsRover, buildPrint, buildVenera, relicMaterial } from './spaceRelics';
+import { craterTile } from './craterTile';
 import { deepen } from './surfaceTextures';
 import type { ProceduralTextureBundle } from './proceduralTextures';
 import { fbm as signedFbm, noise2 as signedNoise, ridged } from './rockForms';
@@ -63,6 +64,10 @@ interface World {
   /** Dark, base and light ground colours. */
   ground: [string, string, string];
   height: (x: number, z: number) => number;
+  /** The same land without the small craters, for ground too coarse to carry them. */
+  broad?: (x: number, z: number) => number;
+  /** Share of craters painted on where none are modelled, 0 to 1. */
+  pits?: number;
   /** GLSL that shapes `ground` (a colour) from `w`, the position in metres. */
   pattern: string;
   /** How far out the ground stays level around the landing site. */
@@ -79,14 +84,17 @@ const cratered = (seed: number, relief: number) => (x: number, z: number): numbe
   (fbm(x * 0.0012, z * 0.0012, seed, 4) - 0.5) * relief + (fbm(x * 0.02, z * 0.02, seed + 3, 2) - 0.5) * 1.6
   + craters(x, z, 620, 0.55, seed) + craters(x, z, 210, 0.45, seed + 20) + craters(x, z, 70, 0.4, seed + 40) + craters(x, z, 27, 0.35, seed + 60);
 
+const crateredBroad = (seed: number, relief: number) => (x: number, z: number): number => (fbm(x * 0.0012, z * 0.0012, seed, 4) - 0.5) * relief + craters(x, z, 620, 0.55, seed);
+
 /** The rim runs across the view north of the landing site; the floor lies 300 m down. */
 const canyonEdge = (x: number, z: number) => -z - 20 + (fbm(x * 0.004, 3, 8, 3) - 0.5) * 230 * smoothstep(Math.abs(x), 0, 260) + (noise2(x * 0.03, z * 0.03, 12) - 0.5) * 16;
+const mercuryCliff = (x: number, z: number) => smoothstep(z * 0.8 + x * 0.35 + (fbm(x * 0.003, z * 0.003, 7, 2) - 0.5) * 300, -260, -205) * -70;
 const LAKE_LEVEL = -3.2;
 
 const WORLDS: Record<LandableWorld, World> = {
   moon: {
     relief: 0.06, name: 'The Moon · Sea of Tranquility', airless: true, sky: ['#000000', '#000000', '#000000', '#fff7ea'],
-    ground: ['#4b4a49', '#7b7873', '#a8a49c'], height: cratered(11, 70), level: 42,
+    ground: ['#4b4a49', '#7b7873', '#a8a49c'], height: cratered(11, 70), broad: crateredBroad(11, 70), pits: 1, level: 42,
     pattern: 'ground *= 0.86 + 0.28 * n2( w * 0.9 ) * n2( w * 0.11 );',
     rocks: { perChunk: 26, size: 0.9, color: '#8b8780' },
   },
@@ -94,12 +102,12 @@ const WORLDS: Record<LandableWorld, World> = {
     relief: 0.09, name: 'Mercury · Caloris Basin', airless: true, sky: ['#000000', '#000000', '#000000', '#fffaf0'],
     ground: ['#4a413a', '#83776a', '#b9aa97'], level: 40,
     // Long cliffs, raised when the planet cooled and shrank.
-    height: (x, z) => cratered(41, 90)(x, z) + smoothstep(z * 0.8 + x * 0.35 + (fbm(x * 0.003, z * 0.003, 7, 2) - 0.5) * 300, -260, -205) * -70,
+    height: (x, z) => cratered(41, 90)(x, z) + mercuryCliff(x, z), broad: (x, z) => crateredBroad(41, 90)(x, z) + mercuryCliff(x, z), pits: 1,
     pattern: 'ground *= 0.84 + 0.32 * n2( w * 0.7 ) * n2( w * 0.09 );',
     rocks: { perChunk: 34, size: 1.2, color: '#8d8072' },
   },
   mars: {
-    relief: 0.13, fog: [0, 0.001, 0.00008, 9500], name: 'Mars · Valles Marineris', airless: false, sky: ['#8f7157', '#cfa883', '#c89c76', '#fff1dd'],
+    pits: 0.4, relief: 0.13, fog: [0, 0.001, 0.00008, 9500], name: 'Mars · Valles Marineris', airless: false, sky: ['#8f7157', '#cfa883', '#c89c76', '#fff1dd'],
     ground: ['#6b4634', '#a57355', '#cba685'], level: 8,
     height: (x, z) => {
       const d = canyonEdge(x, z), t = clamp(d / 260, 0, 1);
@@ -176,16 +184,23 @@ vec2 cells( vec2 p ) { vec2 i = floor( p ), f = fract( p ); float a = 9.0, b = 9
 /** One copy of the ground texture covers this many metres. */
 const TILE = 5;
 
-function groundMaterial(world: LandableWorld, textures: ProceduralTextureBundle): THREE.MeshStandardMaterial {
+function groundMaterial(world: LandableWorld, textures: ProceduralTextureBundle, far: boolean): THREE.MeshStandardMaterial {
   const def = WORLDS[world];
   const material = deepen(new THREE.MeshStandardMaterial({ map: def.plates ? textures.cracked : textures.planetRegolith, normalMap: def.plates ? textures.crackedNormal : textures.planetRegolithNormal, vertexColors: true, roughness: def.roughness ?? 0.95, metalness: 0 }), def.relief);
   material.normalScale.set(0.8, 0.8);
-  material.customProgramCacheKey = () => `tf-world-${world}`;
+  material.customProgramCacheKey = () => `tf-world-${world}-${far}`;
+  const pits = def.pits ?? 0;
+  // Underfoot, craters a pace across; on the far ground, those the coarse grid cannot hold.
+  const sizes = far ? [[1 / 830, 0.75], [1 / 3900, 0.6]] : [[1 / 23, 0.3]];
+  const slopes = sizes.map(([scale, weight], i) => `{ vec4 t = texture2D( uPits, ${i % 2 ? 'mat2( 0.8, 0.6, -0.6, 0.8 ) * ' : ''}w * ${scale.toFixed(6)} + ${(i * 0.37).toFixed(2)} );
+      vec2 s = t.xy * 2.0 - 1.0; ${i % 2 ? 's = mat2( 0.8, -0.6, 0.6, 0.8 ) * s;' : ''} float k = ${(weight * pits).toFixed(2)}${far ? '' : ' * ( 1.0 - smoothstep( 12.0, 70.0, length( vViewPosition ) ) )'};
+      pitSlope += s * k; ground *= 1.0 + ( ( t.z - 0.6 ) * 0.5 + t.w * 0.22 ) * k; }`).join('\n');
   material.onBeforeCompile = (shader) => {
+    if (pits) shader.uniforms.uPits = { value: craterTile() };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying float vHeight; varying float vUp;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvHeight = position.y; vUp = normal.y;');
-    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\n${PATTERN_HEAD}`).replace(
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\n${PATTERN_HEAD}\n${pits ? 'uniform sampler2D uPits; vec2 pitSlope = vec2( 0.0 );' : ''}`).replace(
       '#include <map_fragment>',
       // The texture only supplies grain: its own tint and its repeat are both taken out.
       `const vec3 grey = vec3( 0.2126, 0.7152, 0.0722 );
@@ -193,7 +208,8 @@ function groundMaterial(world: LandableWorld, textures: ProceduralTextureBundle)
       float fineGrain = dot( texture2D( map, vMapUv ).rgb, grey ) / mean, wideGrain = dot( texture2D( map, mat2( 0.139, 0.073, -0.073, 0.139 ) * vMapUv ).rgb, grey ) / mean;
       diffuseColor.rgb *= mix( 1.0, fineGrain, 0.3 + 0.6 * fade ) * mix( 1.0, wideGrain, 0.6 );
       vec2 w = vMapUv * ${TILE.toFixed(1)}; vec3 ground = vec3( 1.0 );`,
-    ).replace('#include <color_fragment>', `ground = vColor.rgb;\n${def.pattern}\ndiffuseColor.rgb *= ground;`);
+    ).replace('#include <color_fragment>', `ground = vColor.rgb;\n${def.pattern}\n${pits ? slopes : ''}\ndiffuseColor.rgb *= ground;`);
+    if (pits) shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize( normal - ( viewMatrix * vec4( pitSlope.x, 0.0, pitSlope.y, 0.0 ) ).xyz );');
   };
   return material;
 }
@@ -244,26 +260,31 @@ export function createPlanetarySurface(planetId: LandableWorld, textures: Proced
     const d = Math.hypot(x, z), free = smoothstep(d, def.level * 0.4, def.level * 1.8);
     return free <= 0 ? 0 : (def.height(x, z) - base) * free;
   };
-  const material = groundMaterial(planetId, textures);
+  const broad = (x: number, z: number): number => {
+    const d = Math.hypot(x, z), free = smoothstep(d, def.level * 0.4, def.level * 1.8);
+    return free <= 0 ? 0 : ((def.broad ?? def.height)(x, z) - base) * free;
+  };
+  const material = groundMaterial(planetId, textures, false), farMaterial = groundMaterial(planetId, textures, true);
   const [dark, mid, light] = def.ground.map((c) => new THREE.Color(c));
   const tint = new THREE.Color(), normal = new THREE.Vector3();
 
-  /** Fills positions, normals and colours for a grid of world points; `drop` bends distant ground away. */
-  const shape = (geometry: THREE.BufferGeometry, ox: number, oz: number, step: number, drop: (d: number) => number, grid?: { at: (lx: number, lz: number) => number }) => {
-    const at = geometry.attributes.position, n = geometry.attributes.normal, uv = geometry.attributes.uv, colors = new Float32Array(at.count * 3);
-    for (let i = 0; i < at.count; i++) {
-      const lx = at.getX(i), lz = at.getZ(i), x = ox + lx, z = oz + lz, h = grid ? grid.at(lx, lz) : height(x, z);
-      normal.set(h - (grid ? grid.at(lx + step, lz) : height(x + step, z)), step, h - (grid ? grid.at(lx, lz + step) : height(x, z + step))).normalize();
-      at.setY(i, h - drop(Math.hypot(lx, lz)));
+  /** Heights, slopes and colours of a patch, worked out a row at a time so that no frame waits for all of it. */
+  function* shape(geometry: THREE.BufferGeometry, ox: number, oz: number, at: (i: number, lx: number, lz: number) => [h: number, sx: number, sz: number]): Generator<void, void> {
+    const spots = geometry.attributes.position, n = geometry.attributes.normal, uv = geometry.attributes.uv, colors = new Float32Array(spots.count * 3);
+    for (let i = 0; i < spots.count; i++) {
+      const lx = spots.getX(i), lz = spots.getZ(i), x = ox + lx, z = oz + lz, [h, sx, sz] = at(i, lx, lz);
+      normal.set(-sx, 1, -sz).normalize();
+      spots.setY(i, h);
       n.setXYZ(i, normal.x, normal.y, normal.z);
       uv.setXY(i, x / (TILE * 16), z / (TILE * 16)); // the maps repeat 16 times per unit
       const tone = fbm(x * 0.006, z * 0.006, 90, 3) * 0.75 + fbm(x * 0.05, z * 0.05, 91, 2) * 0.25;
       tint.copy(mid).lerp(tone < 0.5 ? dark : light, Math.min(1, Math.abs(tone - 0.5) * 2.6));
       colors.set([tint.r, tint.g, tint.b], i * 3);
+      if (i % 60 === 59) yield;
     }
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geometry.computeBoundingSphere();
-  };
+  }
 
   const rock = rockGeometry(7, Boolean(def.rocks.round)), farRock = rockGeometry(7, Boolean(def.rocks.round), 7), pebble = rockGeometry(3, true, 6);
   const rockMat = new THREE.MeshStandardMaterial({ color: def.rocks.color, normalMap: textures.planetRegolithNormal, roughness: def.roughness ?? 1 });
@@ -271,13 +292,19 @@ export function createPlanetarySurface(planetId: LandableWorld, textures: Proced
   interface Chunk { cx: number; cz: number; near: boolean; mesh: THREE.Mesh; rocks: THREE.InstancedMesh }
   const chunks = new Map<string, Chunk>();
   const drop = (chunk: Chunk) => { group.remove(chunk.mesh, chunk.rocks); chunk.mesh.geometry.dispose(); chunk.rocks.dispose(); };
-  const buildChunk = (cx: number, cz: number, near: boolean): Chunk => {
-    const segments = near ? 96 : 26, ox = cx * CHUNK, oz = cz * CHUNK;
+  function* buildChunk(cx: number, cz: number, near: boolean): Generator<void, Chunk> {
+    const segments = near ? 96 : 40, ox = cx * CHUNK, oz = cz * CHUNK;
     const geometry = new THREE.PlaneGeometry(CHUNK, CHUNK, segments, segments).rotateX(-Math.PI / 2);
     // Each height serves its own vertex and its neighbours' slopes.
     const step = CHUNK / segments, side = segments + 2, heights = new Float32Array(side * side);
-    for (let j = 0; j < side; j++) for (let i = 0; i < side; i++) heights[j * side + i] = height(ox - CHUNK / 2 + i * step, oz - CHUNK / 2 + j * step);
-    shape(geometry, ox, oz, step, () => 0, { at: (lx, lz) => heights[Math.round((lz + CHUNK / 2) / step) * side + Math.round((lx + CHUNK / 2) / step)] });
+    for (let j = 0; j < side; j++) {
+      for (let i = 0; i < side; i++) heights[j * side + i] = height(ox - CHUNK / 2 + i * step, oz - CHUNK / 2 + j * step);
+      yield;
+    }
+    yield* shape(geometry, ox, oz, (_, lx, lz) => {
+      const k = Math.round((lz + CHUNK / 2) / step) * side + Math.round((lx + CHUNK / 2) / step), h = heights[k];
+      return [h, (heights[k + 1] - h) / step, (heights[k + side] - h) / step];
+    });
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.set(ox, 0, oz);
     mesh.receiveShadow = true;
@@ -296,6 +323,7 @@ export function createPlanetarySurface(planetId: LandableWorld, textures: Proced
       dummy.updateMatrix();
       rocks.setMatrixAt(n, dummy.matrix);
       rocks.setColorAt(n++, tint.setScalar(0.7 + rand() * 0.55));
+      if (n % 40 === 39) yield;
     }
     rocks.count = n;
     rocks.castShadow = near;
@@ -303,7 +331,7 @@ export function createPlanetarySurface(planetId: LandableWorld, textures: Proced
     rocks.computeBoundingSphere();
     group.add(mesh, rocks);
     return { cx, cz, near, mesh, rocks };
-  };
+  }
 
   // Loose stones around the visitor's feet, wrapped to follow them.
   const STONES = 1400, SPAN = 64, stones = new THREE.InstancedMesh(pebble, rockMat, STONES), strewn = new Float32Array(STONES * 4).map(rng(91));
@@ -328,23 +356,43 @@ export function createPlanetarySurface(planetId: LandableWorld, textures: Proced
     stones.instanceMatrix.needsUpdate = true;
   };
 
-  // Coarse ground from the last chunk to the horizon, curving away with the small globe.
-  const farGeometry = new THREE.RingGeometry(1, 2, 72, 22).rotateX(-Math.PI / 2);
-  const farAt = farGeometry.attributes.position, farHome = new Float32Array(farAt.count * 2), INNER = CHUNK * (REACH + 0.5) - 60;
-  for (let i = 0; i < farAt.count; i++) {
-    const x = farAt.getX(i), z = farAt.getZ(i), r = Math.hypot(x, z), out = INNER * Math.pow(9, r - 1);
-    farHome.set([(x / r) * out, (z / r) * out], i * 2);
+  // Coarse ground out to the horizon, curving away with the small globe. It carries on under the
+  // chunks, sunk out of the way, so that flying faster than they are built never opens a hole.
+  const SPOKES = 120, RINGS = 46, INNER = CHUNK * (REACH + 0.5) - 60;
+  const reach = (ring: number) => { const t = ring / RINGS; return t < 0.2 ? 2 + (t / 0.2) * (INNER - 2) : INNER * Math.pow(9, (t - 0.2) / 0.8); };
+  function* buildFar(cx: number, cz: number): Generator<void, void> {
+    const geometry = new THREE.RingGeometry(1, 2, SPOKES, RINGS).rotateX(-Math.PI / 2), at = geometry.attributes.position, row = SPOKES + 1;
+    const heights = new Float32Array(at.count);
+    for (let i = 0; i < at.count; i++) {
+      const x = at.getX(i), z = at.getZ(i), r = Math.hypot(x, z), out = reach(Math.floor(i / row));
+      at.setXYZ(i, (x / r) * out, 0, (z / r) * out);
+      heights[i] = broad(cx * CHUNK + at.getX(i), cz * CHUNK + at.getZ(i));
+      if (i % 40 === 39) yield;
+    }
+    yield* shape(geometry, cx * CHUNK, cz * CHUNK, (i, lx, lz) => {
+      const ring = Math.floor(i / row), spoke = i % row, d = Math.hypot(lx, lz), ux = lx / d, uz = lz / d;
+      const a = Math.max(0, ring - 1), b = Math.min(RINGS, ring + 1), k = spoke % SPOKES;
+      const along = (heights[b * row + spoke] - heights[a * row + spoke]) / (reach(b) - reach(a)) - d / 45_000;
+      const turn = 2 * d * Math.sin((2 * Math.PI) / SPOKES), next = ring * row + ((k + 1) % SPOKES), last = ring * row + ((k + SPOKES - 1) % SPOKES);
+      // The spokes run from +x round to -z.
+      const around = (heights[next] - heights[last]) / turn;
+      return [heights[i] - 9 - (d * d) / 90_000 - 60 * (1 - smoothstep(d, INNER * 0.86, INNER)), along * ux + around * uz, along * uz - around * ux];
+    });
+    farMesh.geometry.dispose();
+    farMesh.geometry = geometry;
+    farMesh.position.set(cx * CHUNK, 0, cz * CHUNK);
+    group.add(farMesh);
   }
-  const farMesh = new THREE.Mesh(farGeometry, material);
+  const farMesh = new THREE.Mesh(new THREE.BufferGeometry(), farMaterial);
   farMesh.frustumCulled = false;
-  group.add(farMesh);
 
-  let homeX = NaN, homeZ = NaN;
+  let homeX = NaN, homeZ = NaN, work: Generator<void, void> | null = null;
   const pending: Array<[number, number, boolean]> = [];
   const sync = (px: number, pz: number) => {
     const cx = Math.round(px / CHUNK), cz = Math.round(pz / CHUNK);
     if (cx === homeX && cz === homeZ) return;
     homeX = cx; homeZ = cz;
+    farDue = true;
     pending.length = 0;
     for (let i = -REACH; i <= REACH; i++) for (let j = -REACH; j <= REACH; j++) {
       const near = Math.max(Math.abs(i), Math.abs(j)) <= 1, had = chunks.get(`${cx + i},${cz + j}`);
@@ -352,17 +400,23 @@ export function createPlanetarySurface(planetId: LandableWorld, textures: Proced
     }
     pending.sort((a, b) => Math.hypot(a[0] - cx, a[1] - cz) - Math.hypot(b[0] - cx, b[1] - cz));
     chunks.forEach((chunk, key) => { if (Math.max(Math.abs(chunk.cx - cx), Math.abs(chunk.cz - cz)) > REACH + 1) { drop(chunk); chunks.delete(key); } });
-    for (let i = 0; i < farAt.count; i++) farAt.setXYZ(i, farHome[i * 2], 0, farHome[i * 2 + 1]);
-    shape(farGeometry, cx * CHUNK, cz * CHUNK, 60, (d) => 9 + (d * d) / 90_000);
-    farAt.needsUpdate = farGeometry.attributes.normal.needsUpdate = farGeometry.attributes.uv.needsUpdate = true;
-    farMesh.position.set(cx * CHUNK, 0, cz * CHUNK);
   };
-  const buildNext = () => {
-    const next = pending.shift();
-    if (!next) return;
-    const key = `${next[0]},${next[1]}`, had = chunks.get(key);
-    chunks.set(key, buildChunk(...next));
+  let farDue = true;
+  function* buildInto(cx: number, cz: number, near: boolean): Generator<void, void> {
+    const key = `${cx},${cz}`, chunk = yield* buildChunk(cx, cz, near), had = chunks.get(key);
+    chunks.set(key, chunk);
     if (had) drop(had);
+  }
+  /** Spends up to `ms` on ground that is still missing. */
+  const build = (ms: number) => {
+    for (const end = performance.now() + ms; performance.now() < end; ) {
+      if (!work) {
+        if (farDue) { farDue = false; work = buildFar(homeX, homeZ); }
+        else if (pending.length) work = buildInto(...pending.shift()!);
+        else return;
+      }
+      if (work.next().done) work = null;
+    }
   };
 
   const relics = relicMaterial();
@@ -434,7 +488,7 @@ export function createPlanetarySurface(planetId: LandableWorld, textures: Proced
 
   sync(0, 0);
   // Everything within a few hundred metres is ready before the visitor opens their eyes.
-  for (let i = 0; i < 9; i++) buildNext();
+  while (work || farDue || pending.length > 40) build(1e3);
 
   return {
     planetId, name: def.name, group, airless: def.airless, fog: def.fog,
@@ -445,7 +499,7 @@ export function createPlanetarySurface(planetId: LandableWorld, textures: Proced
     update: (elapsed, playerPos) => {
       sync(playerPos.x, playerPos.z);
       strew(playerPos.x, playerPos.z);
-      buildNext();
+      build(2.5);
       animated.forEach((run) => run(elapsed));
     },
     dispose: () => {
@@ -455,7 +509,7 @@ export function createPlanetarySurface(planetId: LandableWorld, textures: Proced
         mesh.geometry?.dispose();
         if (mesh.material) (mesh.material as THREE.Material).dispose();
       });
-      relics.dispose(); material.dispose(); rock.dispose(); farRock.dispose(); pebble.dispose(); rockMat.dispose();
+      relics.dispose(); material.dispose(); farMaterial.dispose(); rock.dispose(); farRock.dispose(); pebble.dispose(); rockMat.dispose();
     },
   };
 }

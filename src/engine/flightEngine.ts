@@ -83,6 +83,7 @@ import {
   syncUrbanShaderUniforms,
   type UrbanShaderUniforms,
 } from './urbanShader';
+import { formatAltitude, formatSpeed } from './units';
 import { VrDialoguePanel } from './vrDialoguePanel';
 import { drawOverWorld, VrInteractiveMenu } from './vrMenu';
 import {
@@ -947,7 +948,9 @@ export class TerraFlightEngine {
         ? `INSIDE · FLOOR ${this.activeInteriorHandle?.getFloorIndex(this.flightRig.position.y) ?? 1}`
         : this.landedPlanet !== 'earth'
           ? `PLANET · ${this.activePlanetSurface?.name.toUpperCase() ?? ''}`
-          : `EXPLORE · ${this.destination.name.toUpperCase()}`;
+          : this.space?.active
+            ? `SPACE · ${this.space.nearest.name.toUpperCase()}`
+            : `EXPLORE · ${this.destination.name.toUpperCase()}`;
     ctx.fillText(title, 20, 34, 360);
 
     ctx.fillStyle = '#f8fafc';
@@ -957,8 +960,8 @@ export class TerraFlightEngine {
       ctx.fillStyle = '#fbbf24';
       ctx.fillText(`x${godStats.chaosCombo}`, 296, 72);
     } else {
-      ctx.fillText(`ALT ${Math.round(alt)}m`, 20, 72);
-      ctx.fillText(`SPD ${Math.round(spd)}km/h`, 204, 72);
+      ctx.fillText(`ALT ${formatAltitude(alt)}`, 20, 72, 176);
+      ctx.fillText(`SPD ${formatSpeed(spd)}`, 204, 72, 176);
     }
 
     ctx.fillStyle = isGod
