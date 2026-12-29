@@ -1612,6 +1612,77 @@ export class GodModePhysicsSystem {
     return cavity;
   }
 
+  private readonly wellWas = new THREE.Vector3();
+  private wellAppetite = 0;
+  private get wellSize(): number { return 1 + Math.min(0.5, this.gravityWellAge * 0.2) + this.swallowed * 0.015; }
+  /** Everything loose falls round the well in a spiral that tightens as it nears, wherever the hand carries it. */
+  private stepWell(dt: number, bridge: GodModeWorldBridge): void {
+    this.effects.pull = this.gravityWellActive ? this.gravityWellPos : null;
+    if (!this.gravityWellActive) return;
+    const { gravityWellPos: at, blackHoleActive: hole, wellWas: was } = this;
+    const reach = hole ? 165 : 85, before = this.gravityWellAge;
+    if (before === 0) was.copy(at);
+    const hx = (at.x - was.x) / dt, hy = (at.y - was.y) / dt, hz = (at.z - was.z) / dt;
+    was.copy(at);
+    this.gravityWellAge += dt;
+    this.wellAppetite += dt * (hole ? Math.min(18, 7 + this.gravityWellAge * 4) : 6);
+    let loose = 0;
+    for (const b of this.bodies) if (b.active) loose++;
+    for (let n = 0; n < 2 && this.wellAppetite >= 1; n++) {
+      this.wellAppetite--;
+      if (loose + n > 130) continue;
+      const spec = bridge.hijackNearestWorldEntity(at, null, hole ? 110 : 58);
+      if (!spec) break;
+      this.spawnBodyFromSpec(spec);
+    }
+    this.wellAppetite = Math.min(this.wellAppetite, 2);
+    if (hole && Math.floor(this.gravityWellAge * 4) !== Math.floor(before * 4)) this.tearTowardWell(bridge);
+
+    this.bodies.forEach((b, i) => {
+      if (!b.active || b.heldByHand !== -1) return;
+      const dx = at.x - b.x, dy = at.y - b.y, dz = at.z - b.z, dist = Math.hypot(dx, dy, dz) || 1;
+      if (dist > reach) return;
+      b.sleeping = false;
+      b.sleepTimer = 0;
+      if (hole && dist < 5.4 * this.wellSize) {
+        // Gone, and the hole is the heavier for it.
+        this.swallowed = Math.min(40, this.swallowed + Math.cbrt(b.mass));
+        this.effects.flash(at.x, at.y, at.z, 160, '#a8c8ff', 160);
+        this.releaseBodySlot(i);
+        return;
+      }
+      const flat = Math.hypot(dx, dz) || 1, near = 1 - dist / reach;
+      const round = Math.min(44, (hole ? 230 : 110) / Math.sqrt(dist + 6)) * Math.min(1, flat / 5), inward = hole ? 5 + 13 * Math.min(1, dist / 45) : 14 * Math.min(1, dist / 14);
+      // What it takes to keep a body turning, or the spin would hold it off for good.
+      const turn = (round * round * dt) / dist;
+      const grip = 1 - Math.exp(-dt * (0.9 + 4.5 * near * near)), follow = near * near;
+      b.vx += ((dx / dist) * inward - (dz / flat) * round + hx * follow - b.vx) * grip + (dx / dist) * turn;
+      b.vy += ((dy / dist) * inward * 1.5 + hy * follow - b.vy) * grip + gravityOf(b) * dt * Math.min(1, near * 2.5);
+      b.vz += ((dz / dist) * inward + (dx / flat) * round + hz * follow - b.vz) * grip + (dz / dist) * turn;
+    });
+  }
+
+  /** Pulls a bite out of a building in reach, on the side that faces the hole. */
+  private tearTowardWell(bridge: GodModeWorldBridge): void {
+    const { x, y, z } = this.gravityWellPos, bounds = bridge.getBuildingBounds();
+    bridge.triggerCityPanic(x, z, 120);
+    let px = x, py = y, pz = z, best = 75;
+    for (const block of bounds ? this.blocksNear(bounds, x - bounds.originX, z - bounds.originZ, 0) : NO_BLOCKS) {
+      const half = Math.max(block.width, block.depth) / 2, ox = bounds!.originX + block.x, oz = bounds!.originZ + block.z;
+      const fx = THREE.MathUtils.clamp(x, ox - half, ox + half), fz = THREE.MathUtils.clamp(z, oz - half, oz + half);
+      const far = Math.hypot(fx - x, fz - z) * (0.4 + Math.random());
+      if (far >= best) continue;
+      best = far;
+      px = fx + (Math.random() - 0.5) * half;
+      pz = fz + (Math.random() - 0.5) * half;
+      py = THREE.MathUtils.clamp(y + (Math.random() - 0.5) * 36, 3, block.height - 1);
+    }
+    const torn = bridge.carveBuildingAtImpact?.(px, py, pz, 7, 0, 0, 0, 5);
+    if (!torn?.hit) return;
+    const dx = x - torn.hitX, dy = y - torn.hitY, dz = z - torn.hitZ, d = Math.hypot(dx, dy, dz) || 1;
+    this.spawnCarvedBuildingChunks(torn, (dx / d) * 90, (dy / d) * 90, (dz / d) * 90, bridge);
+  }
+
   public releaseGravityWell(config: GodModeConfig, bridge: GodModeWorldBridge): void {
     if (!this.gravityWellActive) return;
     this.gravityWellActive = false;
@@ -2072,45 +2143,7 @@ export class GodModePhysicsSystem {
     this.stepTornado(dt, bridge);
     this.stepBlasts(dt, bridge);
 
-    // 1. Update Gravity Well suction on nearby bodies & hijack fresh ones!
-    if (this.gravityWellActive) {
-      this.gravityWellAge += dt;
-      if (Math.floor(this.gravityWellAge * 4) !== Math.floor((this.gravityWellAge - dt) * 4)) {
-        const spec = bridge.hijackNearestWorldEntity(this.gravityWellPos, null, this.blackHoleActive ? 110 : 58);
-        if (spec) {
-          this.spawnBodyFromSpec(spec);
-        }
-        if (this.blackHoleActive) {
-          const a = this.gravityWellAge * 2.4, r = 6 + this.gravityWellAge * 4, { x, y, z } = this.gravityWellPos;
-          const torn = bridge.carveBuildingAtImpact?.(x + Math.cos(a) * r, y + Math.sin(a * 1.7) * r * 0.6, z + Math.sin(a) * r, 7, 0, 0, 0, 4);
-          if (torn?.hit) this.spawnCarvedBuildingChunks(torn, -Math.cos(a) * 30, 10, -Math.sin(a) * 30, bridge);
-        }
-      }
-      for (let i = 0; i < BODY_POOL_MAX; i++) {
-        const b = this.bodies[i];
-        if (!b.active || b.heldByHand !== -1) continue;
-        const dx = this.gravityWellPos.x - b.x;
-        const dy = this.gravityWellPos.y - b.y;
-        const dz = this.gravityWellPos.z - b.z;
-        const dist = Math.hypot(dx, dy, dz) || 1;
-        const wellRadius = this.blackHoleActive ? 165 : 85;
-        if (dist < wellRadius) {
-          b.sleeping = false;
-          b.sleepTimer = 0;
-          if (this.blackHoleActive && dist < 4 + this.swallowed * 0.06) {
-            // Gone, and the hole is the heavier for it.
-            this.swallowed = Math.min(40, this.swallowed + Math.cbrt(b.mass));
-            this.effects.flash(this.gravityWellPos.x, this.gravityWellPos.y, this.gravityWellPos.z, 160, '#a8c8ff', 160);
-            this.releaseBodySlot(i);
-            continue;
-          }
-          const pull = Math.min(130, ((this.blackHoleActive ? 42000 + this.swallowed * 900 : 9000) / (dist * dist + 90)) + (this.blackHoleActive ? 26 : 14)) * dt;
-          b.vx += (dx / dist) * pull - (dz / dist) * pull * 0.45;
-          b.vy += (dy / dist) * pull + 4 * dt;
-          b.vz += (dz / dist) * pull + (dx / dist) * pull * 0.45;
-        }
-      }
-    }
+    this.stepWell(dt, bridge);
 
     // 2. Step meteors
     let meteorsDirty = false;
@@ -2868,7 +2901,7 @@ export class GodModePhysicsSystem {
         this.gravityWellPos.y,
         this.gravityWellPos.z,
         elapsed,
-        1.0 + Math.min(0.8, this.gravityWellAge * 0.25) + this.swallowed * 0.03,
+        this.wellSize,
         this.blackHoleActive
       );
     }

@@ -1559,6 +1559,19 @@ export class GodModeEffectsSystem {
   private seaLevel = 0;
   private dropsLeft = 0;
 
+  /** Where a gravity well stands: dust and splinters fall round it like everything else. */
+  public pull: THREE.Vector3 | null = null;
+  /** True once it is swallowed. */
+  private drawIn(p: { x: number; y: number; z: number; vx: number; vy: number; vz: number }, dt: number): boolean {
+    const at = this.pull!, dx = at.x - p.x, dy = at.y - p.y, dz = at.z - p.z, d = Math.hypot(dx, dy, dz) || 1;
+    if (d > 90) return false;
+    const near = 1 - d / 90, grip = 1 - Math.exp(-dt * (1 + 6 * near)), inward = 10 + 26 * near, round = Math.min(40, 170 / Math.sqrt(d + 6));
+    p.vx += ((dx * inward - dz * round) / d - p.vx) * grip;
+    p.vy += ((dy * inward) / d - p.vy) * grip;
+    p.vz += ((dz * inward + dx * round) / d - p.vz) * grip;
+    return d < 4;
+  }
+
   private stepDebrisPool(
     pool: DebrisParticle[],
     inst: THREE.InstancedMesh,
@@ -1577,6 +1590,10 @@ export class GodModeEffectsSystem {
       const p = pool[i];
       if (!p.active) continue;
       p.age += dt;
+      if (this.pull) {
+        if (this.drawIn(p, dt)) p.age = p.maxAge;
+        else if (p.settled && Math.hypot(p.vx, p.vy, p.vz) > 2) p.settled = false;
+      }
       // Lying still: nothing to do until it is time to sink out of sight.
       if (p.settled && p.age < p.maxAge - 1.5) continue;
       anyChanged = true;
@@ -1695,6 +1712,7 @@ export class GodModeEffectsSystem {
     this.stepDebrisPool(this.sparkPool, this.sparkInst, dt, ctx.getGroundHeightAt, ctx.goreLevel, gScale, bouncy, isSpace);
     this.stepDebrisPool(this.bloodPool, this.bloodInst, dt, ctx.getGroundHeightAt, ctx.goreLevel, gScale, false, isSpace);
 
+    if (this.pull) for (const p of this.puffs.live) if (this.drawIn(p, dt)) p.age = p.life;
     this.puffs.update(dt, ctx.playerPos, ctx.getGroundHeightAt, this.landSpray);
 
     // 2. Feathered radial blast shockwaves (supports horizontal ground waves + tilted 3D cosmic rings!)

@@ -62,7 +62,7 @@ export function createPuffNoise(): THREE.DataTexture {
 /** Fire, smoke, dust and spray: soft lit billows, one quad each, all in a single draw. */
 export class Puffs {
   readonly mesh: THREE.Mesh;
-  private readonly live: Puff[] = [];
+  readonly live: Puff[] = [];
   private readonly emitters: Emitter[] = [];
   private readonly at = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4).setUsage(THREE.DynamicDrawUsage);
   private readonly look = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4).setUsage(THREE.DynamicDrawUsage);
@@ -321,8 +321,8 @@ export function createBlackHole(noise: THREE.Texture): THREE.Mesh<THREE.BufferGe
         vEye = away / vSize;
         float far = length( vEye ); away = normalize( away );
         vec3 side = normalize( cross( abs( away.y ) > 0.99 ? vec3( 0.0, 0.0, 1.0 ) : vec3( 0.0, 1.0, 0.0 ), away ) ), up = cross( away, side );
-        // Drawn on the near side of the lens, so that walls inside its reach do not cut the disc; larger when close, to cover it.
-        float lift = min( ${LENS.toFixed(1)}, far * 0.6 ), wide = ${LENS.toFixed(1)} * ( far - lift ) / sqrt( max( far * far - ${(LENS * LENS).toFixed(1)}, far * far * 0.12 ) );
+        // Drawn a little to the near side, where what circles it can still pass in front; larger when close, to cover the lens.
+        float lift = min( 3.0, far * 0.6 ), wide = ${LENS.toFixed(1)} * ( far - lift ) / sqrt( max( far * far - ${(LENS * LENS).toFixed(1)}, far * far * 0.12 ) );
         vWorld = at + ( away * lift + ( side * position.x + up * position.y ) * wide ) * vSize;
         gl_Position = projectionMatrix * viewMatrix * vec4( vWorld, 1.0 );
       }`,
