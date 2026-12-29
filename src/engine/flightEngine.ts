@@ -52,7 +52,7 @@ import { finishMap, mapStreets, pavedStreets, street, type StreetMap } from './s
 import { clearTerrainDamage } from './terrainDamage';
 import { BuildingDestructionSystem } from './buildingDestruction';
 import { NEARBY } from './alienWorlds';
-import { anyWorld, isAlien, lookUp, worldAt } from './galaxyMap';
+import { anyWorld, capital, isAlien, lookUp, worldAt } from './galaxyMap';
 import { createPlanetarySurface, type PlanetarySurfaceHandle } from './planetSurface';
 import { createTesseract } from './tesseract';
 import { canLand, createSpace, LEAVE_EARTH_AT, REJOIN_EARTH_AT, type BodyId, type SpaceSystem } from './space';
@@ -2009,6 +2009,7 @@ export class TerraFlightEngine {
     else if (realm === 'galaxies') this.flyToSpace('galaxies', 'Out of the Milky Way');
     else if (realm === 'andromeda') this.flyToSpace('andromeda', 'To Andromeda');
     else if (realm === 'stars') this.flyToSpace(worldAt('TRAPPIST-1') ?? 'neptune', 'To TRAPPIST-1');
+    else if (realm === 'empire') this.flyToSpace(`${capital().id}.ring`, 'To a galaxy with one owner');
     else if (realm === 'random-world') this.landOnPlanet(anyWorld());
     else if (realm === 'tesseract') this.enterTesseract();
     else {

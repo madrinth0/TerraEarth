@@ -28,7 +28,12 @@ export interface AlienWorld {
   gravity: number;
   style: BodyStyle;
   tilt: number;
+  /** Set when it was built rather than born. */
+  structure?: Shape;
 }
+/** Mirrors round a star, a ribbon of country, a gun the size of a moon, a planet still being put together. */
+export type Shape = 'swarm' | 'ring' | 'station' | 'forge';
+export interface Structure { name: string; shape: Shape; radius: number; seed: number }
 export interface AlienStar { id: AlienId; name: string; seed: number; radius: number; color: string; light: number; at: THREE.Vector3 }
 
 /** A stream of numbers in [0, 1) from a seed. */
@@ -162,7 +167,26 @@ export function worldsOf(star: AlienStar): AlienWorld[] {
     }
     orbit *= 1.45 + rand() * 0.5;
   }
-  return [...planets, ...moons];
+  return [...planets, ...moons, ...builtRound(star, planets)];
+}
+
+const WONDERS: Record<Shape, string> = { swarm: 'Mirror Swarm', ring: 'Ringworld', station: 'Battle Station', forge: 'Forge World' };
+/** What the people of the ruled galaxy have raised round a star: one great work or two, and all four at their capital. */
+function builtRound(star: AlienStar, planets: AlienWorld[]): AlienWorld[] {
+  if (!star.id.startsWith(`x:${RULED_GALAXY}.`)) return [];
+  const rand = stream(star.seed ^ 0x1f83d9ab), first = Math.floor(rand() * 4), all = star.id === capital().id, shapes = (['ring', 'swarm', 'station', 'forge'] as const).filter((_, i) => all || i === first || rand() < 0.22);
+  return shapes.map((shape, i) => {
+    const seed = mix(star.seed, 91, i), host = planets.reduce((big, p, k) => (p.radius < 2e5 && k !== first ? k : big), 0);
+    // The gun hangs over the world it is trained on; the rest have orbits to themselves.
+    const place = shape === 'swarm' ? { radius: star.radius * 5.5, orbit: 0 } : shape === 'station' ? { radius: 2.6e4, orbit: 5.5, parent: host } : { radius: shape === 'ring' ? 4.2e5 : 1.3e5, orbit: planets[0].orbit * (shape === 'ring' ? 1.22 : 0.86) };
+    return { id: `${star.id}.${shape}`, name: `${star.name} ${WONDERS[shape]}`, kind: shape === 'ring' ? 'forest' : 'barren', seed, bearing: planets[0].bearing + 40 + i * 70, lift: 4, gravity: 0.9, style: styleOf('barren', seed), tilt: shape === 'ring' ? 38 : 12, structure: shape, ...place };
+  });
+}
+let throne: AlienStar | null = null;
+/** The star the ruled galaxy is ruled from. */
+export function capital(): AlienStar {
+  for (let x = 48; !throne; x++) throne = starIn(RULED_GALAXY, x, 0, 6);
+  return throne;
 }
 
 /** Finds a star or a world again from its id. */

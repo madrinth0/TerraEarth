@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { CosmicRealm, PlanetId } from '../types';
 import { createStar, createWorld, destinationUnder, PAINTED, placeFar, SurfaceBaker, turnToPlace, type BodyStyle, type SpaceBody } from './spaceBodies';
-import { cellOf, GALAXIES, GALAXY_RADIUS, isAlien, lookUp, starsNear, worldsOf, type AlienStar } from './galaxyMap';
+import { createBeam, createMegastructure, isMega, type MegaBody } from './megastructures';
+import { cellOf, type Shape, GALAXIES, GALAXY_RADIUS, isAlien, lookUp, starsNear, worldsOf, type AlienStar } from './galaxyMap';
 import { PlanetCrash, type CrashEvent } from './planetCrash';
 import { createAsteroidField, createSpaceStation, FIELD_RADIUS } from './spaceStation';
 
@@ -72,7 +73,7 @@ const COMPANIONS: Partial<Record<PlanetId, ReadonlyArray<readonly [BodyId, numbe
 };
 
 /** Everything but home and the hole is somewhere to come down. */
-export const canLand = (id: BodyId): id is Exclude<PlanetId, 'earth' | 'tesseract'> => id !== 'earth' && id !== 'blackhole' && id !== 'tesseract' && id !== 'twin';
+export const canLand = (id: BodyId): id is Exclude<PlanetId, 'earth' | 'tesseract'> => id !== 'earth' && id !== 'blackhole' && id !== 'tesseract' && id !== 'twin' && !id.endsWith('.swarm');
 
 const DEG = Math.PI / 180;
 const NOISE = /* glsl */ `
@@ -282,6 +283,8 @@ export interface SpaceSystem {
   /** Every globe whole again and back in its place. */
   restore: () => void;
   wrecked: (id: BodyId) => boolean;
+  /** A great work of the ruled galaxy came into view, or was brought down. */
+  onWonder: ((shape: Shape, fallen: boolean) => void) | null;
   onCrash: ((what: CrashEvent, size: number, distance: number) => void) | null;
   damageAt: (x: number, y: number, z: number, impactRadius: number) => boolean;
   update: (elapsed: number, eye: THREE.Vector3, camera: THREE.Quaternion, sky: { landed: PlanetId; airless: boolean; sun: THREE.Vector3; place: { lat: number; lng: number; x: number; z: number }; travel: THREE.Vector3; dt: number; pixel: number; pace: number }) => void;
@@ -409,6 +412,9 @@ export function createSpace(renderer: THREE.WebGLRenderer): SpaceSystem {
   const starAt = (star: AlienStar, galaxy: number, out: THREE.Vector3) => out.copy(star.at).applyQuaternion(galaxies[galaxy].turn).add(galaxies[galaxy].at);
 
   /** The star whose planets are out there now. Its bodies sit among the others under their own ids. */
+  let battery: { gun: MegaBody; target: BodyId; clock: number } | null = null;
+  const bolts: SpaceBody[] = [], beam = createBeam('#4dff6a');
+  group.add(beam.mesh);
   let system: { star: AlienStar; sun: SpaceBody; ids: BodyId[] } | null = null;
   const sunOf = (body: SpaceBody): SpaceBody => (system && body !== sun && system.ids.some((id) => bodies.get(id) === body) ? system.sun : sun);
   const expel = (id: BodyId) => {
@@ -425,6 +431,9 @@ export function createSpace(renderer: THREE.WebGLRenderer): SpaceSystem {
     for (let i = crashes.length - 1; i >= 0; i--) if (system.ids.some((id) => [crashes[i].a, crashes[i].b].includes(bodies.get(id)!))) crashes.splice(i, 1)[0].dispose();
     system.ids.forEach(expel);
     system = null;
+    battery = null;
+    bolts.splice(0).forEach((b) => b.dispose());
+    beam.mesh.visible = false;
     sorted = [...bodies.values()];
   };
   const openSystem = (star: AlienStar) => {
@@ -434,7 +443,7 @@ export function createSpace(renderer: THREE.WebGLRenderer): SpaceSystem {
     starAt(star, galaxy, own.position);
     admit(star.id, own);
     for (const world of worlds) {
-      const body = createWorld(baker, world.name, world.radius, world.style), host = world.parent === undefined ? null : worlds[world.parent];
+      const body = world.structure ? createMegastructure({ ...world, shape: world.structure }, star.color, star.radius) : createWorld(baker, world.name, world.radius, world.style), host = world.parent === undefined ? null : worlds[world.parent];
       if (host) parents.set(world.id, host.id);
       const bearing = world.bearing * DEG, lift = world.lift * DEG;
       _v.set(Math.sin(bearing) * Math.cos(lift), Math.sin(lift), Math.cos(bearing) * Math.cos(lift));
@@ -446,7 +455,32 @@ export function createSpace(renderer: THREE.WebGLRenderer): SpaceSystem {
     }
     ids.forEach((id) => sizes.set(id, bodies.get(id)!.radius));
     system = { star, sun: own, ids };
+    const gun = worlds.find((w) => w.structure === 'station');
+    battery = gun ? { gun: bodies.get(gun.id) as MegaBody, target: worlds[gun.parent!].id, clock: 0 } : null;
     sorted = [...bodies.values()];
+  };
+  const met = new Set<SpaceBody>(), ruined = new Set<SpaceBody>();
+  /** Come near a battle station and it shows what it is for, unless somebody stops it. */
+  const fireControl = (dt: number, elapsed: number, eye: THREE.Vector3) => {
+    if (!battery) return;
+    const { gun, target } = battery, prey = bodies.get(target);
+    if (gun.bursting || gun.strain || !prey || (battery.clock < 26 && prey.strain)) { gun.charge = 0; beam.mesh.visible = false; return; }
+    if (battery.clock === 0 && gun.distance > gun.radius * 16) return;
+    const t = (battery.clock += dt), aim = _v.subVectors(prey.position, gun.position).normalize();
+    // Quarter of a minute to turn and charge, four seconds of light, then the planet goes.
+    gun.spin.slerp(_q.setFromUnitVectors(_w.copy(gun.muzzle).applyQuaternion(_q.copy(gun.spin).invert()), aim), 1 - Math.exp(-dt * 0.5));
+    gun.charge = t < 26 ? THREE.MathUtils.smoothstep(t, 9, 20) : Math.max(0, 1 - (t - 26) / 2);
+    const lit = t > 20 && t < 26 ? Math.min(1, (t - 20) * 5) * Math.min(1, (26 - t) * 2) : 0;
+    beam.show(_w.copy(gun.position).addScaledVector(gun.muzzle, gun.radius * 0.9), prey.position, eye, gun.radius * 0.055, lit, elapsed);
+    beam.mesh.renderOrder = -8.2;
+    if (t > 21.2 && !bolts.length) {
+      const bolt = createWorld(baker, '', prey.radius * 0.72, SPECS.moon!.style), touch = prey.radius * 1.72;
+      bolt.position.copy(prey.position).addScaledVector(aim, -touch * 1.02);
+      bolts.push(bolt);
+      const crash = new PlanetCrash(bolt, prey, aim.clone().multiplyScalar(touch * 1.6), (what, it) => onCrash?.(what, 0.8, it.b.distance / touch));
+      crashes.push(crash);
+      group.add(crash.group);
+    }
   };
   const drawNearStars = () => {
     const key = cellOf(now, local);
@@ -476,7 +510,7 @@ export function createSpace(renderer: THREE.WebGLRenderer): SpaceSystem {
 
   const crashes: PlanetCrash[] = [], held: Array<{ id: BodyId; reach: number; home: number; velocity: THREE.Vector3 } | null> = [null, null, null];
   const sizes = new Map([...bodies].map(([id, body]) => [id, body.radius]));
-  let onCrash: SpaceSystem['onCrash'] = null;
+  let onCrash: SpaceSystem['onCrash'] = null, onWonder: SpaceSystem['onWonder'] = null;
   const heal = () => {
     if (!crashes.length) return;
     crashes.splice(0).forEach((crash) => crash.dispose());
@@ -485,6 +519,8 @@ export function createSpace(renderer: THREE.WebGLRenderer): SpaceSystem {
   };
   const collide = (a: BodyId, b: BodyId, velocity: THREE.Vector3) => {
     const one = bodies.get(a)!, two = bodies.get(b)!;
+    // Whatever is flung into a swarm goes through it on its way to the star.
+    for (const body of [one, two]) if (isMega(body) && body.structure === 'swarm') { body.burst(); return; }
     // Next to the hole at the centre of the galaxy any planet is a speck: enlarge it so its end can be seen.
     if (b === 'blackhole') one.radius = Math.max(one.radius, two.radius * 0.55);
     // Wreckage of an earlier crash gives way to the new one; the marks on the globe stay.
@@ -497,7 +533,7 @@ export function createSpace(renderer: THREE.WebGLRenderer): SpaceSystem {
   const pick = (origin: THREE.Vector3, dir: THREE.Vector3, slack: number, except: BodyId | null): BodyId | null => {
     let best: BodyId | null = null, least = slack;
     bodies.forEach((body, id) => {
-      if (body.gone || (except && (id === except || parents.get(id) === except))) return;
+      if (body.gone || id.endsWith('.swarm') || (except && (id === except || parents.get(id) === except))) return;
       const d = _v.subVectors(body.position, origin).length();
       const miss = Math.acos(THREE.MathUtils.clamp(_v.dot(dir) / d, -1, 1)) - Math.asin(Math.min(1, body.radius / d));
       if (miss < least) { least = Math.max(miss, 0) + d * 1e-13; best = id; }
@@ -546,7 +582,7 @@ export function createSpace(renderer: THREE.WebGLRenderer): SpaceSystem {
     // Stand on the sunlit side, a little round from full, level with the target.
     const light = sunOf(body);
     _v.subVectors(light.position, body.position);
-    if (body === light) _v.set(0.3, 0, 1);
+    if (_v.lengthSq() < 1) _v.set(0.3, 0, 1);
     if (body.position === core) _v.copy(toCore).negate();
     _v.y = 0;
     _v.normalize().applyAxisAngle(_up, swing);
@@ -563,7 +599,7 @@ export function createSpace(renderer: THREE.WebGLRenderer): SpaceSystem {
     if (away < 0.5) for (const star of near) {
       if (system?.star.id === star.id || star.at.distanceToSquared(local) > 1.7e10 ** 2) continue;
       const to = starAt(star, now, new THREE.Vector3()).sub(eye), d = to.length(), facing = to.divideScalar(d).dot(ahead);
-      if (facing > 0.86) wanted.push([star.id, `${star.name} · ${(d / LIGHT_YEAR).toFixed(1)} ly`, to, d * (1.4 - facing)]);
+      if (facing > 0.86 && !sorted.some((o) => { const along = _w.subVectors(o.position, eye).dot(to); return o.mesh.visible && along > 0 && _w.lengthSq() - along * along < o.radius * o.radius; })) wanted.push([star.id, `${star.name} · ${(d / LIGHT_YEAR).toFixed(1)} ly`, to, d * (1.4 - facing)]);
     }
     galaxies.forEach((g, i) => { if (i === now) return; const to = new THREE.Vector3().subVectors(g.at, eye).normalize(), facing = to.dot(ahead); if (facing > 0.8) wanted.push([g.name, g.name, to, 2e10 * (2 - facing) * (1.2 - away)]); });
     wanted.sort((a, b) => a[3] - b[3]).length = Math.min(wanted.length, 5);
@@ -650,6 +686,14 @@ export function createSpace(renderer: THREE.WebGLRenderer): SpaceSystem {
       }
       if (isAlien(target)) openSystem(lookUp(target)!.star);
       const body = bodies.get(target)!;
+      if (isMega(body) && body.structure === 'station') {
+        // From the side, with the gun's prey in the same picture.
+        const to = _v.subVectors(bodies.get(parents.get(target)!)!.position, body.position).setY(0).normalize(), side = new THREE.Vector3(-to.z, 0.12, to.x), lit = Math.sign(side.dot(_w.subVectors(sunOf(body).position, body.position))) || 1;
+        side.set(side.x * lit, side.y, side.z * lit).addScaledVector(to, -0.05).normalize();
+        view.position.copy(body.position).addScaledVector(side, body.radius * (radii ?? 4));
+        view.yaw = Math.atan2(side.x, side.z) - lit * 0.42;
+        return view;
+      }
       return inFrontOf(body, radii ?? (target === 'blackhole' ? 19 : target === 'saturn' ? 4.6 : body.star ? 5 : 3.2), target === 'saturn' ? 0.45 : 0.7, view);
     },
     keepOut(eye) {
@@ -685,6 +729,7 @@ export function createSpace(renderer: THREE.WebGLRenderer): SpaceSystem {
       hold.velocity.lerp(_w.divideScalar(dt), Math.min(1, dt * 8));
       for (const [id, other] of bodies) {
         if (other === body || other.gone || parents.get(id) === hold.id || other.position.distanceTo(body.position) > (body.radius + other.radius) * 1.3) continue;
+        if (isMega(other) && other.structure === 'swarm') { if (!other.bursting) other.burst(); continue; }
         held[hand] = null;
         collide(hold.id, id, hold.velocity.clampLength(0, (body.radius + other.radius) * 1.6));
         return;
@@ -697,7 +742,7 @@ export function createSpace(renderer: THREE.WebGLRenderer): SpaceSystem {
       const body = bodies.get(hold.id)!;
       let best: BodyId | null = null, least = Infinity;
       bodies.forEach((other, id) => {
-        if (other === body || other.gone || parents.get(id) === hold.id) return;
+        if (other === body || other.gone || id.endsWith('.swarm') || parents.get(id) === hold.id) return;
         const touch = body.radius + other.radius, d = _v.subVectors(other.position, body.position).length();
         const thrown = hold.velocity.length() > touch * 0.15 ? _v.dot(hold.velocity) / (d * hold.velocity.length()) : 0;
         const want = (d / touch) * (thrown > 0.92 ? 0.25 : 1);
@@ -756,13 +801,15 @@ export function createSpace(renderer: THREE.WebGLRenderer): SpaceSystem {
     wrecked: (id) => Boolean(bodies.get(id)?.strain),
     get onCrash() { return onCrash; },
     set onCrash(to) { onCrash = to; },
+    get onWonder() { return onWonder; },
+    set onWonder(to) { onWonder = to; },
     damageAt(x, y, z, impactRadius) {
       if (!active) return false;
       _w.set(x, y, z);
       for (const body of bodies.values()) {
         if (body.star || _w.distanceTo(body.position) > body.radius * 1.05 + impactRadius) continue;
         body.scar(_w, impactRadius);
-        return true;
+        if (!isMega(body) || body.structure !== 'swarm') return true;
       }
       return false;
     },
@@ -836,7 +883,14 @@ export function createSpace(renderer: THREE.WebGLRenderer): SpaceSystem {
         body.distance = eye.distanceTo(body.position);
         body.mesh.visible = !body.gone && (!rising || body === earth) && (home || SPECS[id] === undefined);
         if (body.gone) return;
-        const height = body.distance - body.radius * (id === 'blackhole' ? 0.6 : 1);
+        const mega = isMega(body) ? body : null, height = mega ? mega.gap(eye) : body.distance - body.radius * (id === 'blackhole' ? 0.6 : 1);
+        if (mega) {
+          // Its mirrors stand before and behind the star, so they are drawn right after it.
+          if (mega.structure === 'swarm') mega.distance -= 1;
+          const seen = met.has(mega);
+          if (!seen && active && height < mega.radius * 4) { met.add(mega); onWonder?.(mega.structure, false); }
+          if (mega.bursting && !ruined.has(mega)) { ruined.add(mega); onWonder?.(mega.structure, true); }
+        }
         if (height < closest) { closest = height; Object.assign(nearest, { id, name: body.name, height, radius: body.radius }); }
         body.fade = rising ? ascent : 1;
       });
@@ -846,6 +900,7 @@ export function createSpace(renderer: THREE.WebGLRenderer): SpaceSystem {
       for (const body of sorted) if (body.mesh.visible) body.update(elapsed, eye, sunOf(body).position, camera, -9.8 + 0.12 * layer++);
       for (const crash of crashes) crash.update(sky.dt * sky.pace, eye, sun.position, camera, crash.b.mesh.children[0].renderOrder);
       if (rising) return;
+      fireControl(sky.dt * sky.pace, elapsed, eye);
 
       // From within the disc or the bulge the galaxy is a band across the sky; it shows its shape from above or beyond.
       const rim = Math.hypot(local.x, local.z) / GALAXY_RADIUS, above = Math.abs(local.y) / GALAXY_RADIUS / (0.11 + 0.16 * Math.exp(-((rim * 6) ** 2)));
@@ -899,6 +954,7 @@ export function createSpace(renderer: THREE.WebGLRenderer): SpaceSystem {
       station.dispose();
       field.dispose();
       for (const o of [dome, stars, nearPoints, disc, arms, dust, ...others.children] as THREE.Mesh[]) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); }
+      beam.dispose();
       baker.dispose();
     },
   };

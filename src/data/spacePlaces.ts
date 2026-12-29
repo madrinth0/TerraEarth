@@ -11,6 +11,7 @@ export const SPACE_VIEWS: ReadonlyArray<{ id: CosmicRealm; label: string }> = [
   { id: 'random-world', label: 'Any world' },
   { id: 'galaxies', label: 'Milky Way' },
   { id: 'andromeda', label: 'Andromeda' },
+  { id: 'empire', label: "Hoag's Object" },
   { id: 'blackhole', label: 'Black hole' },
   { id: 'tesseract', label: '4th dimension' },
 ];
