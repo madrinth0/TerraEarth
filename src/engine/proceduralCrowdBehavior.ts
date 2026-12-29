@@ -429,6 +429,28 @@ export class ProceduralCrowdBehavior {
     districtType: 'rural',
   };
 
+  /** People who walk after the player, by index. */
+  private readonly followers = new Set<number>();
+  /** Those round a point start to follow; if anybody does already, they are let go instead. */
+  public follow(x: number, z: number): number {
+    if (this.followers.size) { this.followers.clear(); return 0; }
+    this.agents.forEach((a, i) => { if (this.followers.size < 24 && a.mode === 'walk' && !a.away && !a.hijacked && Math.hypot(a.x - x, a.z - z) < 14) this.followers.add(i); });
+    return this.followers.size;
+  }
+  /** Each keeps a place of their own in a loose crescent behind the player. */
+  private trail(i: number, ag: CrowdAgentView, st: AgentPathState, player: { x: number; z: number }, dt: number): void {
+    const a = i * 2.4, r = 2.6 + (i % 5) * 0.9, dx = player.x + Math.sin(a) * r - ag.x, dz = player.z + Math.cos(a) * r - ag.z, d = Math.hypot(dx, dz);
+    this.leaveSpot(i, ag, st);
+    if (st.groupId >= 0) this.removeAgentFromGroup(i, st);
+    ag.crowdMoving = d > 0.9;
+    ag.crowdSpeaking = ag.crowdWaiting = false;
+    if (d > 0.9) {
+      const step = Math.min(d, Math.min(5.5, 1.3 + d * 0.35) * dt);
+      slideTo(ag, ag.x + (dx / d) * step, ag.z + (dz / d) * step);
+    }
+    ag.yaw = lerpAngle(ag.yaw, d > 0.9 ? Math.atan2(dx, dz) : Math.atan2(player.x - ag.x, player.z - ag.z), Math.min(1, dt * 7));
+  }
+
   constructor() {
     const MAX_GROUPS = 28;
     for (let i = 0; i < MAX_GROUPS; i++) {
@@ -531,6 +553,7 @@ export class ProceduralCrowdBehavior {
   }
 
   public unbindCity(): void {
+    this.followers.clear();
     this.densityMap = null;
     this.metadata = null;
     this.agents = [];
@@ -1461,6 +1484,8 @@ export class ProceduralCrowdBehavior {
         ag.crowdSpeaking = false;
         continue;
       }
+
+      if (this.followers.has(i) && playerLocalPos && !ag.hijacked) { this.trail(i, ag, st, playerLocalPos, safeDt); continue; }
 
       // The pavements around the player stay busy: walkers who are far away rejoin one nearby.
       if (playerLocalPos && st.groupId < 0 && (ag.panicTimer ?? 0) <= 0 && Math.hypot(ag.x - playerLocalPos.x, ag.z - playerLocalPos.z) > 215) {

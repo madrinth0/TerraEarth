@@ -436,6 +436,8 @@ export interface WildlifeUpdateContext {
   visible: boolean;
   /** 0 in daylight, 1 after dark. */
   readonly nightFactor: number;
+  /** Share of the animals that are about. */
+  readonly share: number;
   sampleBiomeAt: (x: number, z: number) => InfiniteBiomeKind;
   getGroundHeightAt: (x: number, z: number) => number;
   getNearestHubAt: (x: number, z: number) => { dest: DestinationConfig; distance: number };
@@ -1893,7 +1895,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
       }
 
       // Birds roost after dark; one flock in eight is out hunting.
-      if (b.hijacked || (ctx.nightFactor > 0.6 && Math.floor(i / 8) % 8 !== 0)) {
+      if (b.hijacked || (i * 0.618034) % 1 >= ctx.share || (ctx.nightFactor > 0.6 && Math.floor(i / 8) % 8 !== 0)) {
         this._dummy.scale.setScalar(0.0001);
         this._dummy.position.set(0, -500, 0);
         this._dummy.updateMatrix();
@@ -2249,7 +2251,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
       for (let i = 0; i < this.LAND_COUNT; i++) {
         const a = this.landAnimals[i];
 
-        if (!a.active) continue;
+        if (!a.active || (i * 0.618034) % 1 >= ctx.share) continue;
 
         const rule = WILDLIFE_HABITAT_RULES[a.species];
         // Seasonal range drift for naturally migratory grazers. The waypoint remains

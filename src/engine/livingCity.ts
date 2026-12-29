@@ -51,6 +51,8 @@ export interface LivingCityHandle {
   ) => GrabbableEntitySpec | null;
   triggerPanic: (localX: number, localZ: number, radius: number) => void;
   restoreAllHijacked: () => void;
+  /** Puts one of those carried off back on their feet at a place. */
+  standUp: (localX: number, localZ: number) => boolean;
   dispose: () => void;
 }
 
@@ -376,6 +378,7 @@ export function createLivingCity(
       hijackNearestEntity: () => null,
       triggerPanic: () => {},
       restoreAllHijacked: () => {},
+      standUp: () => false,
       dispose: () => {},
     };
   }
@@ -2528,6 +2531,13 @@ export function createLivingCity(
     if (moodInst.instanceColor) moodInst.instanceColor.needsUpdate = true;
   };
 
+  const standUp = (localX: number, localZ: number): boolean => {
+    const p = pedestrians.find((o) => o.hijacked);
+    if (!p) return false;
+    Object.assign(p, { hijacked: false, panicTimer: 0, x: localX, z: localZ });
+    return true;
+  };
+
   return {
     group,
     carCount: carN,
@@ -2543,6 +2553,7 @@ export function createLivingCity(
     hijackNearestEntity,
     triggerPanic,
     restoreAllHijacked,
+    standUp,
     dispose,
   };
 }
