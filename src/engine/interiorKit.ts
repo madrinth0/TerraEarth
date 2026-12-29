@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { goodsTexture, labelled, packet, plainUv, STOCK, type Cell, type PrintSheet } from './goods';
 import { INDOOR_NAMES, INDOOR_ROWS, indoorSigns } from './venueSigns';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -8,13 +9,16 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
  * folded into a handful of meshes, so a fully furnished hall costs six or seven draw calls.
  */
 
-type Finish = 'matte' | 'fabric' | 'polished' | 'metal' | 'glass' | 'glow' | 'sign';
-const FINISHES: readonly Finish[] = ['matte', 'fabric', 'polished', 'metal', 'glass', 'glow', 'sign'];
+type Finish = 'matte' | 'fabric' | 'polished' | 'metal' | 'glass' | 'glow' | 'sign' | 'goods' | 'print';
+const FINISHES: readonly Finish[] = ['matte', 'fabric', 'polished', 'metal', 'glass', 'glow', 'sign', 'goods', 'print'];
 
 export class Furnisher {
   private readonly buckets = new Map<Finish, THREE.BufferGeometry[]>();
   private readonly place = new THREE.Matrix4();
   private readonly ink = new THREE.Color();
+
+  /** Signs and posters of one building, for `print`. */
+  constructor(private readonly sheet?: PrintSheet) {}
 
   /** Moves the origin that later pieces are placed from. */
   at(x: number, y: number, z: number, yaw = 0): this {
@@ -63,6 +67,56 @@ export class Furnisher {
     return this.add(g.translate(x, y, z), '#ffffff', 'sign');
   }
 
+  /** Flat print from the building's own sheet, lit from behind, facing +z. */
+  print(cell: Cell, w: number, h: number, x: number, y: number, z: number, yaw = 0): this {
+    const g = this.sheet!.map(new THREE.PlaneGeometry(w, h), cell);
+    if (yaw) g.rotateY(yaw);
+    return this.add(g.translate(x, y, z), '#ffffff', 'print');
+  }
+
+  /** Printed packet with its foot at x, y, z. */
+  pack(cell: number, w: number, h: number, d: number, x: number, y: number, z: number, yaw = 0): this {
+    const g = packet(cell, w, h, d);
+    if (yaw) g.rotateY(yaw);
+    return this.add(g.translate(x, y, z), '#ffffff', 'goods');
+  }
+
+  tin(cell: number, r: number, h: number, x: number, y: number, z: number): this {
+    return this.add(labelled(cell, r, h).translate(x, y, z), '#ffffff', 'goods').add(plainUv(new THREE.CircleGeometry(r, 9).rotateX(-Math.PI / 2)).translate(x, y + h, z), '#cfd4d8', 'goods');
+  }
+
+  /** Bottle: shoulder, neck and cap in `glass`, label round the body. */
+  bottle(cell: number, r: number, h: number, x: number, y: number, z: number, glass: string, cap = '#e9e6df'): this {
+    this.add(labelled(cell, r, h * 0.62, 8).translate(x, y, z), '#ffffff', 'goods');
+    this.add(plainUv(new THREE.CylinderGeometry(r * 0.36, r, h * 0.2, 8, 1, true)).translate(x, y + h * 0.72, z), glass, 'goods');
+    return this.add(plainUv(new THREE.CylinderGeometry(r * 0.38, r * 0.36, h * 0.18, 7)).translate(x, y + h * 0.91, z), cap, 'goods');
+  }
+
+  /** A run of shelving along x with its back at z = 0, stocked from `cells`; goods face +z. */
+  rack(run: number, levels: number, cells: readonly number[], o: { how?: 'pack' | 'tin' | 'bottle' | 'mixed'; size?: number; seed?: number; wood?: string; gap?: number; depth?: number; base?: number; lit?: boolean } = {}): this {
+    const { how = 'pack', size = 1, seed = 0, wood = '#e9e6df', gap = 0.42, depth = 0.36, base = 0.18, lit = false } = o, top = base + levels * gap;
+    this.box(run, top + 0.06, 0.03, 0, (top + 0.06) / 2, 0.015, wood);
+    for (const s of [-1, 1]) this.box(0.04, top + 0.06, depth, (s * run) / 2, (top + 0.06) / 2, depth / 2, wood);
+    this.box(run, base - 0.02, depth - 0.04, 0, (base - 0.02) / 2, depth / 2, wood);
+    for (let l = 0; l < levels; l++) {
+      const y = base + l * gap;
+      this.box(run, 0.028, depth, 0, y - 0.014, depth / 2, wood).box(run - 0.06, 0.035, 0.008, 0, y - 0.014, depth + 0.004, '#fbfaf5');
+      if (lit) this.box(run - 0.1, 0.012, 0.02, 0, y + gap - 0.035, depth - 0.04, '#fff3da', 'glow');
+      for (let x = -run / 2 + 0.05, k = l * 5 + seed * 3; ; k++) {
+        const kind = Math.floor(k / 3), cell = cells[(kind * 5 + l) % cells.length], t = ((kind * 37) % 11) / 11;
+        const mode = how === 'mixed' ? (['pack', 'tin', 'bottle'] as const)[kind % 3] : how, w = (mode === 'pack' ? 0.15 + t * 0.07 : 0.085 + t * 0.03) * size, h = Math.min(gap - 0.07, (mode === 'pack' ? 0.2 + t * 0.1 : mode === 'tin' ? 0.12 + t * 0.05 : 0.27) * size);
+        if (x + w > run / 2 - 0.04) break;
+        if ((k * 13 + seed) % 19) {
+          if (mode === 'pack') this.pack(cell, w - 0.012, h, 0.1 * size, x + w / 2, y, depth - 0.1);
+          else if (mode === 'tin') this.tin(cell, w * 0.47, h, x + w / 2, y, depth - 0.1);
+          else this.bottle(cell, w * 0.46, h, x + w / 2, y, depth - 0.1, ['#3f6b45', '#cfe6ee', '#7a4a22', '#e8f0f2'][kind % 4]);
+        }
+        x += w;
+      }
+    }
+    return this;
+  }
+
   finish(group: THREE.Group, textures: THREE.Texture[]): void {
     for (const kind of FINISHES) {
       const parts = this.buckets.get(kind);
@@ -75,6 +129,11 @@ export class Furnisher {
         const map = indoorSigns();
         textures.push(map);
         material = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false });
+      } else if (kind === 'goods') material = new THREE.MeshStandardMaterial({ map: goodsTexture(), vertexColors: true, roughness: 0.5 });
+      else if (kind === 'print') {
+        const map = this.sheet!.texture();
+        textures.push(map);
+        material = new THREE.MeshBasicMaterial({ map });
       } else if (kind === 'glass') material = new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, opacity: 0.24, roughness: 0.06, metalness: 0.1, depthWrite: false, side: THREE.DoubleSide });
       else material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: { matte: 0.8, fabric: 0.96, polished: 0.28, metal: 0.32 }[kind], metalness: kind === 'metal' ? 0.45 : 0 });
       const mesh = new THREE.Mesh(geometry, material);
@@ -251,18 +310,19 @@ export class Furnisher {
   }
 
   /** Double-sided shelving along Z, stocked by hand-sized packets. `size` scales the goods. */
-  aisle(run: number, packs: readonly string[], seed: number, header: string, levels = 4, size = 1, names: readonly string[] = ['CEREAL', 'BAKING', 'SNACKS', 'DRINKS', 'PASTA & RICE', 'HOUSEHOLD']): this {
+  aisle(run: number, seed: number, header: string, levels = 4, size = 1, names: readonly string[] = ['CEREAL', 'BAKING', 'SNACKS', 'DRINKS', 'PASTA & RICE', 'HOUSEHOLD']): this {
     const top = levels * 0.45 + 0.1;
     this.box(0.06, top, run, 0, top / 2, 0, '#cfd5da').box(1.1, 0.16, run, 0, 0.08, 0, '#7d868e').box(1.2, 0.34, 0.06, 0, top + 0.3, run / 2 + 0.05, header).sign(names[Math.abs(seed) % names.length], 1.1, 0.275, 0, top + 0.3, run / 2 + 0.085);
     for (const s of [-1, 1]) for (let row = 0; row < levels; row++) {
       const y = 0.2 + row * 0.45;
       this.box(0.46, 0.03, run, s * 0.27, y, 0, '#dfe4e8', 'metal').box(0.012, 0.05, run, s * 0.505, y, 0, '#f2c84b');
+      const cells = names.includes('VITAMINS') ? STOCK.care : names.includes('ELECTRICAL') ? STOCK.kit : [STOCK.boxes, STOCK.bags, STOCK.tins, STOCK.drinks][(Math.abs(seed) + row) % 4];
       for (let z = -run / 2 + 0.12, k = row * 11 + seed * 5 + (s > 0 ? 3 : 0); z < run / 2 - 0.15; k++) {
         // Facings repeat: a product fills several slots before the next begins.
-        const kind = Math.floor(k / 4), h = (0.17 + ((kind * 7) % 5) * 0.045) * Math.min(size, 1), d = (0.13 + ((kind * 3) % 4) * 0.035) * size, ink = packs[(kind + seed) % packs.length];
+        const kind = Math.floor(k / 4), h = (0.17 + (Math.abs(kind * 7) % 5) * 0.045) * Math.min(size, 1), d = (0.13 + (Math.abs(kind * 3) % 4) * 0.035) * size, cell = cells[Math.abs(kind + seed) % cells.length];
         if ((k * 13) % 17) {
-          if (kind % 3 === 0) this.rod(d * 0.42, d * 0.42, h, s * 0.36, y + h / 2 + 0.015, z + d / 2, ink, 'polished', 7);
-          else this.box(0.24, h, d * 0.9, s * 0.36, y + h / 2 + 0.015, z + d / 2, ink).box(0.005, h * 0.4, d * 0.6, s * 0.482, y + h * 0.55, z + d / 2, '#fffaf0');
+          if (cells === STOCK.tins || cells === STOCK.drinks) this.tin(cell, d * 0.44, h, s * 0.36, y + 0.015, z + d / 2);
+          else this.pack(cell, d * 0.94, h, 0.24, s * 0.36, y + 0.015, z + d / 2, (s * Math.PI) / 2);
         }
         z += d;
       }
@@ -273,7 +333,7 @@ export class Furnisher {
   /** Glass-door drinks fridge, 1.7 m wide. */
   fridge(packs: readonly string[], seed: number): this {
     this.box(1.66, 2.3, 0.7, 0, 1.15, -0.1, '#e9eef1').box(1.5, 1.95, 0.02, 0, 1.2, 0.26, '#dff3ff', 'glow').box(1.6, 2.1, 0.03, 0, 1.18, 0.42, '#cfe6ee', 'glass').box(0.04, 1.3, 0.05, 0.7, 1.2, 0.46, '#8a959d', 'metal');
-    for (let r = 0; r < 4; r++) for (let k = 0; k < 7; k++) this.rod(0.07, 0.07, 0.28, -0.62 + k * 0.2, 0.46 + r * 0.45, 0.33, packs[(seed + r) % packs.length], 'polished', 7);
+    for (let r = 0; r < 4; r++) for (let k = 0; k < 7; k++) this.bottle(STOCK.drinks[Math.abs(seed + r * 3 + (k >> 1)) % 8], 0.07, 0.34, -0.62 + k * 0.2, 0.32 + r * 0.45, 0.33, packs[Math.abs(seed + r) % packs.length]);
     return this;
   }
 
@@ -292,9 +352,9 @@ export class Furnisher {
   }
 
   /** Checkout with belt, screen and a lane light. */
-  till(color: string, packs: readonly string[], seed: number): this {
+  till(color: string, seed: number): this {
     this.soft(0.8, 0.86, 3, 0, 0.43, 0, color, 'polished', 0.05).box(0.56, 0.03, 2, 0, 0.88, 0.45, '#23272c').box(0.8, 0.05, 0.9, 0, 0.89, -1, '#dfe4e8', 'metal').box(0.34, 0.26, 0.04, 0.28, 1.25, -0.75, '#171b20', 'polished').box(0.03, 0.3, 0.03, 0.28, 1, -0.75, '#171b20').rod(0.02, 0.02, 2.1, -0.36, 1.05, -1.4, '#aeb8c0', 'metal', 6).box(0.34, 0.34, 0.12, -0.36, 2.2, -1.4, seed % 2 ? '#48c774' : '#fff4d8', 'glow');
-    for (let k = 0; k < 5; k++) this.box(0.16, 0.12 + (k % 3) * 0.07, 0.14, -0.1 + (k % 2) * 0.2, 0.95 + (k % 3) * 0.035, 1.2 - k * 0.32, packs[(seed * 3 + k) % packs.length]);
+    for (let k = 0; k < 5; k++) this.pack([...STOCK.boxes, ...STOCK.bags][Math.abs(seed * 3 + k * 5) % 16], 0.16, 0.16 + (k % 3) * 0.06, 0.12, -0.1 + (k % 2) * 0.2, 0.9, 1.2 - k * 0.32);
     return this;
   }
 
@@ -550,7 +610,7 @@ export function furnishVenue(f: Furnisher, venue: PublicVenue, hall: Hall, seed:
     const aisles = Math.floor((spanX - 6) / 3.3), run = D - 15;
     for (let a = 0; a < aisles; a++) {
       f.at(cx + (a - (aisles - 1) / 2) * 3.3, 0, back + 4.5 + run / 2);
-      f.aisle(run, packs, a, ['#b93228', '#2d6a4d', '#2c5b8c', '#c27a1e'][a % 4]);
+      f.aisle(run, a, ['#b93228', '#2d6a4d', '#2c5b8c', '#c27a1e'][a % 4]);
     }
     // Fridges along the back, produce stands by the door, then the tills.
     for (let i = 0; i < Math.floor((spanX - 2) / 1.7); i++) {
@@ -562,7 +622,7 @@ export function furnishVenue(f: Furnisher, venue: PublicVenue, hall: Hall, seed:
     f.at(cx, 0, back + 0.36).sign('FRESH PRODUCE', 3.4, 0.85, 0, 3.4, 0);
     for (let i = 0; i < 4; i++) {
       const x = cx + (i - 1.5) * 3.1;
-      f.at(x, 0, D / 2 - 7.6).till('#b93228', packs, i);
+      f.at(x, 0, D / 2 - 7.6).till('#b93228', i);
       if (i !== 2) person(x + 0.85, 0, D / 2 - 8.4, -Math.PI / 2, 'serve', false, '#b93228');
       if (i % 2) person(x - 0.75, 0, D / 2 - 7.2, Math.PI / 2, 'talk');
     }

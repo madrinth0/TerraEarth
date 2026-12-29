@@ -64,7 +64,8 @@ import {
   type InfiniteBiomeKind,
   type InfiniteWorldHandle,
 } from './infiniteWorld';
-import { createInteriorScene, type InteriorSceneHandle } from './interiors';
+import { stopAtWalls } from './grandVenue';
+import { createInteriorScene, DOORSTEP, type InteriorSceneHandle } from './interiors';
 import type { NearestNpcSnapshot } from './livingCity';
 import {
   advanceNpcDialogue,
@@ -291,6 +292,7 @@ export class TerraFlightEngine {
   private activeBuildingLabel: string | null = null;
   private nearPortal: NearPortalInfo | null = null;
   /** The door that goes with `nearPortal`, and the one the player last went in by. */
+  private readonly _indoorStep = { x: 0, z: 0 };
   private nearDoor: { at: THREE.Vector3; yaw: number } | null = null;
   private enteredBy: { at: THREE.Vector3; yaw: number } | null = null;
   private doorCooldown = 0;
@@ -1327,6 +1329,7 @@ export class TerraFlightEngine {
 
   private applyEnterInteriorImmediate(type: InteriorArchetype, seed = 1, label?: string): void {
     const nextLabel = label ?? null;
+    const cameIn = this.activeInterior === 'none' ? this.nearDoor : null;
     if (this.activeInterior === 'none') {
       this.savedOutdoorPos.copy(this.flightRig.position);
       this.savedOutdoorYaw = this.yaw;
@@ -1362,7 +1365,7 @@ export class TerraFlightEngine {
       distanceToCity: nearest.distance,
     };
 
-    const handle = createInteriorScene(type, this.textures, seed, label, geoContext);
+    const handle = createInteriorScene(type, this.textures, seed, label, geoContext, cameIn ? this.photographDoorstep(cameIn) : null);
     applyWorldQualityPass(handle.group, { maxAnisotropy: this.renderer.capabilities.getMaxAnisotropy(), castShadows: !this.isSoftwareGl });
     this.activeInteriorHandle = handle;
     this.activeInterior = type;
@@ -1447,6 +1450,26 @@ export class TerraFlightEngine {
     });
   }
 
+
+  /** One picture of the street from the step of a door, for the room behind it to show through its glass. */
+  private photographDoorstep(door: { at: THREE.Vector3; yaw: number }): THREE.Texture | null {
+    if (door.at.distanceTo(this._worldPos) > 40) return null;
+    const { renderer } = this, target = new THREE.WebGLRenderTarget(1024, 1024 / DOORSTEP.aspect, { type: THREE.HalfFloatType });
+    const lens = new THREE.PerspectiveCamera(THREE.MathUtils.radToDeg(Math.atan(DOORSTEP.tanY)) * 2, DOORSTEP.aspect, 0.3, 4000);
+    lens.position.set(door.at.x + Math.sin(door.yaw) * 1.2, door.at.y + DOORSTEP.eye, door.at.z + Math.cos(door.yaw) * 1.2);
+    lens.rotation.y = door.yaw + Math.PI;
+    lens.layers.mask = this.camera.layers.mask;
+    const before = renderer.getRenderTarget(), xr = renderer.xr.enabled, shadows = renderer.shadowMap.autoUpdate;
+    renderer.xr.enabled = renderer.shadowMap.autoUpdate = false;
+    renderer.setRenderTarget(target);
+    renderer.render(this.scene, lens);
+    renderer.setRenderTarget(before);
+    renderer.xr.enabled = xr;
+    renderer.shadowMap.autoUpdate = shadows;
+    // The room keeps only the texture; dropping it drops the target.
+    target.texture.addEventListener('dispose', () => target.dispose());
+    return target.texture;
+  }
 
   /** Stands the player a few metres outside a door, facing it; `yaw` is the way the door looks out. */
   private setDownBefore(door: THREE.Vector3, yaw: number, metres: number, leaving = false): void {
@@ -2854,12 +2877,16 @@ export class TerraFlightEngine {
       interior.bounds.minZ,
       interior.bounds.maxZ
     );
-    this.flightRig.position.x = nextX;
-    this.flightRig.position.z = nextZ;
+    const step = this._indoorStep;
+    step.x = nextX;
+    step.z = nextZ;
+    if (interior.walls) stopAtWalls(interior.walls, this.flightRig.position.x, this.flightRig.position.z, nextX, nextZ, this.flightRig.position.y - (this.xrSession ? 0 : this.getEffectiveEyeHeight(true)), step);
+    this.flightRig.position.x = step.x;
+    this.flightRig.position.z = step.z;
 
     const eyeH = this.xrSession ? 0 : this.getEffectiveEyeHeight(true);
     const currentFloorY = Math.max(0, this.flightRig.position.y - eyeH);
-    const targetFloorY = interior.getFloorHeightAt(nextX, nextZ, currentFloorY);
+    const targetFloorY = interior.getFloorHeightAt(step.x, step.z, currentFloorY);
     this.flightRig.position.y = THREE.MathUtils.damp(this.flightRig.position.y, targetFloorY + eyeH, 10, dt);
 
     if (this.doorCooldown <= 0 && interior.isAtExitDoor(this.flightRig.position)) {

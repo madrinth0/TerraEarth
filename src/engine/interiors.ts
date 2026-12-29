@@ -14,6 +14,10 @@ import {
   resolveProceduralInteriorBlueprint,
   type GeographicInteriorContext,
 } from './proceduralInteriorGen';
+import type { Wall } from './grandVenue';
+import { buildCastleHall } from './castleHall';
+import { buildMall } from './mall';
+import { buildMultiplex } from './multiplex';
 import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
 
 export interface InteriorSceneHandle {
@@ -24,6 +28,8 @@ export interface InteriorSceneHandle {
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   floorHeights: number[];
   floorLabels: string[];
+  /** Partitions the player cannot walk through, where the outer bounds are not enough. */
+  walls?: readonly Wall[];
   getFloorHeightAt: (x: number, z: number, currentFloorY: number) => number;
   getFloorIndex: (y: number) => number;
   isAtExitDoor: (pos: THREE.Vector3) => boolean;
@@ -355,7 +361,7 @@ function createWaterCoolingUnit(
 let personParts: ReturnType<typeof buildPersonGeometries> | null = null;
 
 /** The same sculpted people as on the streets, folded into four meshes: body, head and two arms. */
-function createAnimatedPerson(opts: {
+export function createAnimatedPerson(opts: {
   shirtColor: string;
   pantsColor: string;
   skinColor: string;
@@ -483,6 +489,22 @@ function addWalkableStaircase(
   }
 }
 
+/** What stood outside the door the player came in by, photographed on the way in; null when there was no door. */
+let doorstep: THREE.Texture | null = null;
+/** How the picture was taken: height of the lens over the step, half angles of view, and how far off to hang it. */
+export const DOORSTEP = { eye: 1.6, tanY: 1, aspect: 2, away: 14 } as const;
+const DOORSTEP_VERTEX = `varying vec3 vSpot, vEye;
+void main() { vSpot = position; vEye = (inverse(modelViewMatrix) * vec4(0.0, 0.0, 0.0, 1.0)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+// Each ray is carried on past the glass to a picture hung well beyond it, so the street shifts behind the frames as the player moves.
+const DOORSTEP_FRAGMENT = `uniform sampler2D uView; uniform float uLift; varying vec3 vSpot, vEye;
+void main() {
+  vec3 ray = vSpot - vEye; vec2 at = vSpot.xy + ray.xy / max(ray.z, 0.02) * ${DOORSTEP.away.toFixed(1)};
+  vec2 s = vec2(-at.x, at.y + uLift) / ${DOORSTEP.away.toFixed(1)} / vec2(${(DOORSTEP.tanY * DOORSTEP.aspect).toFixed(1)}, ${DOORSTEP.tanY.toFixed(1)});
+  gl_FragColor = vec4(texture2D(uView, clamp(s, -0.995, 0.995) * 0.5 + 0.5).rgb * 0.92, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+
 /** Street seen from inside: sky, house fronts out of focus, trees, kerb and pavement. */
 function streetView(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -495,7 +517,7 @@ function streetView(): THREE.CanvasTexture {
   sky.addColorStop(1, '#eaf0f1');
   c.fillStyle = sky;
   c.fillRect(0, 0, 1024, 256);
-  c.filter = 'blur(2.5px)';
+  c.filter = 'blur(0.6px)';
   const fronts = ['#b59a7f', '#8f6a58', '#cfc5b4', '#7d8790', '#a98a6a', '#c9b79a', '#94786a'];
   for (let x = -20, i = 0; x < 1040; i++) {
     const w = 96 + ((i * 53) % 70), top = 8 + ((i * 37) % 34);
@@ -532,29 +554,34 @@ function streetView(): THREE.CanvasTexture {
   return texture;
 }
 
+/** The street behind the glass of the +z wall, `half` metres either side of the middle. */
+function lookOut(group: THREE.Group, half: number, top: number, at: number, textures: THREE.Texture[]): void {
+  const outside = doorstep ?? streetView();
+  textures.push(outside);
+  const view = new THREE.PlaneGeometry(half * 2, top).rotateY(Math.PI), uv = view.attributes.uv;
+  // Same scale whatever the width, centred on the door.
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.5 + (uv.getX(i) - 0.5) * (half / 7.4), uv.getY(i) * (top / 2.95));
+  const pane = new THREE.Mesh(view, doorstep ? new THREE.ShaderMaterial({ uniforms: { uView: { value: outside }, uLift: { value: top / 2 - DOORSTEP.eye } }, vertexShader: DOORSTEP_VERTEX, fragmentShader: DOORSTEP_FRAGMENT }) : new THREE.MeshBasicMaterial({ map: outside, color: new THREE.Color().setScalar(1 - 0.85 * moverUniforms.uNight.value) }));
+  pane.position.set(0, top / 2, at - 0.005);
+  group.add(pane);
+}
+
 /**
  * The way back to the street: glazed doors with the pavement showing through them, shop windows on
  * either side where there would be some, and the running figure every public building hangs over its door.
  */
-function addWayOut(group: THREE.Group, f: Furnisher, W: number, D: number, o: { door: boolean; windows: boolean; exitSign: boolean; frame: string }, textures: THREE.Texture[]): void {
+export function addWayOut(group: THREE.Group, f: Furnisher, W: number, D: number, o: { door: boolean; windows: boolean; exitSign: boolean; frame: string }, textures: THREE.Texture[]): void {
   const at = D / 2 - 0.19, half = o.windows ? Math.min(W / 2 - 1.2, 7.4) : 1.05, top = o.windows ? 2.95 : 2.4;
   if (o.door) {
-    const outside = streetView();
-    textures.push(outside);
-    const view = new THREE.PlaneGeometry(half * 2, top).rotateY(Math.PI), uv = view.attributes.uv;
-    // Same scale whatever the width, centred on the door.
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.5 + (uv.getX(i) - 0.5) * (half / 7.4), uv.getY(i) * (top / 2.95));
-    const pane = new THREE.Mesh(view, new THREE.MeshBasicMaterial({ map: outside, color: new THREE.Color().setScalar(1 - 0.85 * moverUniforms.uNight.value) }));
-    pane.position.set(0, top / 2, at - 0.005);
-    group.add(pane);
+    lookOut(group, half, top, at, textures);
     f.at(0, 0, at, Math.PI);
     for (const s of [-1, 1]) {
-      f.box(0.09, 2.36, 0.16, s * 1, 1.18, 0.03, o.frame, 'metal').box(0.07, 2.2, 0.06, s * 0.05, 1.12, 0.05, o.frame, 'metal').box(0.9, 0.2, 0.06, s * 0.5, 0.12, 0.05, o.frame, 'metal').box(0.9, 0.09, 0.06, s * 0.5, 2.2, 0.05, o.frame, 'metal').box(0.86, 2, 0.015, s * 0.5, 1.16, 0.05, '#dcecf1', 'glass');
+      f.box(0.09, 2.36, 0.16, s * 1, 1.18, 0.03, o.frame, 'metal').box(0.07, 2.2, 0.06, s * 0.05, 1.12, 0.05, o.frame, 'metal').box(0.9, 0.2, 0.06, s * 0.5, 0.12, 0.05, o.frame, 'metal').box(0.9, 0.09, 0.06, s * 0.5, 2.2, 0.05, o.frame, 'metal').box(0.86, 2, 0.015, s * 0.5, 1.16, 0.05, '#4d5a5e', 'glass');
       f.rod(0.016, 0.016, 0.7, s * 0.15, 1.1, 0.13, '#d3d9dd', 'metal', 10);
       for (const y of [0.8, 1.4]) f.box(0.02, 0.02, 0.07, s * 0.15, y, 0.1, '#d3d9dd', 'metal');
       if (o.windows) {
         const span = half - 1.05, mid = 1.05 + span / 2;
-        f.box(span, 0.4, 0.2, s * mid, 0.2, 0.06, o.frame, 'polished').box(span, 0.05, 0.34, s * mid, 0.42, 0.13, '#cfc8bb', 'polished').box(span, 2.5, 0.015, s * mid, 1.68, 0.05, '#dcecf1', 'glass');
+        f.box(span, 0.4, 0.2, s * mid, 0.2, 0.06, o.frame, 'polished').box(span, 0.05, 0.34, s * mid, 0.42, 0.13, '#cfc8bb', 'polished').box(span, 2.5, 0.015, s * mid, 1.68, 0.05, '#4d5a5e', 'glass');
         for (let i = 0; i <= 3; i++) f.box(0.06, 2.55, 0.12, s * (1.05 + (i / 3) * span), 1.68, 0.05, o.frame, 'metal');
       }
     }
@@ -562,6 +589,7 @@ function addWayOut(group: THREE.Group, f: Furnisher, W: number, D: number, o: { 
     if (o.windows) f.box(half * 2 + 0.12, 0.12, 0.18, 0, 2.95, 0.03, o.frame, 'metal');
     f.box(2.1, 0.018, 1.3, 0, 0.01, 0.85, '#33363a', 'fabric').box(1.94, 0.02, 1.14, 0, 0.011, 0.85, '#44484d', 'fabric');
   }
+  else lookOut(group, W / 2, 4.6, D / 2 + 0.3, textures);
   if (o.exitSign) {
     const map = exitSignTexture();
     textures.push(map);
@@ -573,7 +601,7 @@ function addWayOut(group: THREE.Group, f: Furnisher, W: number, D: number, o: { 
   }
 }
 
-function disposeGroup(group: THREE.Group, disposableTextures: THREE.Texture[]): void {
+export function disposeGroup(group: THREE.Group, disposableTextures: THREE.Texture[]): void {
   disposableTextures.forEach((t) => t.dispose());
   group.traverse((o) => {
     const m = o as THREE.Mesh;
@@ -2680,8 +2708,14 @@ export function createInteriorScene(
   textures: ProceduralTextureBundle,
   seed = 1,
   customLabel?: string,
-  geoContext?: GeographicInteriorContext
+  geoContext?: GeographicInteriorContext,
+  outside: THREE.Texture | null = null
 ): InteriorSceneHandle {
+  doorstep = outside;
+  const theme = detectSpecializedVenueTheme(customLabel);
+  if (theme === 'mall' || (!theme && type === 'mall')) return buildMall(customLabel, seed);
+  if (/castle/i.test(customLabel ?? '')) return buildCastleHall(customLabel!);
+  if (theme === 'cinema' || (!theme && type === 'cinema')) return buildMultiplex(customLabel);
   return buildProceduralUniqueInterior(type, textures, seed, customLabel, geoContext);
 }
 
