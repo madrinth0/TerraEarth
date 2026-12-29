@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { bar, blend, dye, mould, skin, solid, type P3 } from './skin';
-import type { StoneKind } from './story/types';
+import { STONE_COLOR, type StoneKind } from './story/types';
 
 /**
  * The people and things of the story. Everything stands on y = 0 facing -z, in metres, and may be
@@ -504,19 +504,19 @@ export const buildPuppet = (): Figure => {
 
 /** What each relic is called and the light it gives. */
 export const RELICS: Record<StoneKind, { name: string; color: string; deep: string }> = {
-  space: { name: 'the Waystar', color: '#bfeeff', deep: '#2b6f9c' },
-  time: { name: 'the Slow Glass', color: '#ffc46b', deep: '#8a4210' },
-  reality: { name: 'the Seam', color: '#ff9ad8', deep: '#1f8f86' },
-  power: { name: 'the First Coal', color: '#ff6a2a', deep: '#5a0d08' },
-  mind: { name: 'the Knot', color: '#8dffc9', deep: '#0c6a5c' },
-  soul: { name: 'the Last Breath', color: '#c9b4ff', deep: '#4a2f9e' },
+  star: { name: 'the Waystar', color: STONE_COLOR.star, deep: '#2b6f9c' },
+  glass: { name: 'the Slow Glass', color: STONE_COLOR.glass, deep: '#8a4210' },
+  seam: { name: 'the Seam', color: STONE_COLOR.seam, deep: '#1f8f86' },
+  coal: { name: 'the First Coal', color: STONE_COLOR.coal, deep: '#5a0d08' },
+  knot: { name: 'the Knot', color: STONE_COLOR.knot, deep: '#0c6a5c' },
+  breath: { name: 'the Last Breath', color: STONE_COLOR.breath, deep: '#4a2f9e' },
 };
 
 function relicGeometry(kind: StoneKind): THREE.BufferGeometry {
   const facet = (g: THREE.BufferGeometry) => { const flat = g.index ? g.toNonIndexed() : g; for (const n of ['uv', 'normal']) flat.deleteAttribute(n); return flat; };
   const turned = (rows: number[][], sides: number) => facet(new THREE.LatheGeometry(rows.map(([x, y]) => new THREE.Vector2(x, y)), sides));
   let shape: THREE.BufferGeometry;
-  if (kind === 'space') {
+  if (kind === 'star') {
     // Six long points, the upright pair longest, on a small waist.
     shape = facet(new THREE.OctahedronGeometry(0.022, 1));
     const p = shape.attributes.position;
@@ -524,17 +524,17 @@ function relicGeometry(kind: StoneKind): THREE.BufferGeometry {
       const up = Math.abs(p.getY(i)), tip = Math.max(Math.abs(p.getX(i)), up, Math.abs(p.getZ(i))) > 0.0219, s = tip ? (up > 0.02 ? 2.35 : 1.75) : 0.62;
       p.setXYZ(i, p.getX(i) * s, p.getY(i) * s, p.getZ(i) * s);
     }
-  } else if (kind === 'time') shape = turned([[0, -0.05], [0.026, -0.044], [0.03, -0.03], [0.006, 0], [0.03, 0.03], [0.026, 0.044], [0, 0.05]], 7);
-  else if (kind === 'reality') {
+  } else if (kind === 'glass') shape = turned([[0, -0.05], [0.026, -0.044], [0.03, -0.03], [0.006, 0], [0.03, 0.03], [0.026, 0.044], [0, 0.05]], 7);
+  else if (kind === 'seam') {
     shape = new THREE.CylinderGeometry(0.024, 0.024, 0.1, 3, 10);
     const p = shape.attributes.position;
     for (let i = 0; i < p.count; i++) { const y = p.getY(i), a = y * 22, s = 1 - (y / 0.062) ** 2 * 0.75, x = p.getX(i), z = p.getZ(i); p.setXYZ(i, (x * Math.cos(a) - z * Math.sin(a)) * s, y, (x * Math.sin(a) + z * Math.cos(a)) * s); }
     shape = facet(shape);
-  } else if (kind === 'power') {
+  } else if (kind === 'coal') {
     shape = facet(new THREE.IcosahedronGeometry(0.042, 1));
     const p = shape.attributes.position;
     for (let i = 0; i < p.count; i++) { const n = 0.86 + 0.22 * Math.sin(p.getX(i) * 131 + p.getY(i) * 77 + p.getZ(i) * 191); p.setXYZ(i, p.getX(i) * n * 1.1, p.getY(i) * n, p.getZ(i) * n * 0.9); }
-  } else if (kind === 'mind') shape = facet(new THREE.TorusKnotGeometry(0.026, 0.0095, 54, 5));
+  } else if (kind === 'knot') shape = facet(new THREE.TorusKnotGeometry(0.026, 0.0095, 54, 5));
   else shape = turned([[0, -0.036], [0.018, -0.031], [0.028, -0.016], [0.026, 0], [0.015, 0.02], [0.006, 0.038], [0, 0.054]], 9);
   shape.computeVertexNormals();
   return shape;

@@ -94,6 +94,8 @@ export interface HeroCityHandle {
   ) => GrabbableEntitySpec | null;
   triggerPanic: (localX: number, localZ: number, radius: number) => void;
   restoreAllHijacked: () => void;
+  /** Puts one of those carried off back on their feet at a place. */
+  standUp: (localX: number, localZ: number) => boolean;
   dispose: () => void;
 }
 
@@ -3112,6 +3114,7 @@ export function* buildHeroCityInStages(
       livingCity?.hijackNearestEntity(localOrigin, rayDir, maxRange) ?? null,
     triggerPanic: (localX, localZ, radius) => livingCity?.triggerPanic(localX, localZ, radius),
     restoreAllHijacked: () => livingCity?.restoreAllHijacked(),
+    standUp: (x, z) => livingCity?.standUp(x, z) ?? false,
     dispose,
   };
 }

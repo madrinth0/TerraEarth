@@ -1,4 +1,5 @@
-import { GOD_TOOLS } from '../data/godTools';
+import type { QuestView } from './story/types';
+import { godTools } from '../data/godTools';
 import * as THREE from 'three';
 import { DESTINATIONS } from '../data/destinations';
 import type {
@@ -23,7 +24,7 @@ import type {
 import { SMASH_INTO, SMASH_THROW, SPACE_VIEWS, SPACE_WORLDS } from '../data/spacePlaces';
 import { TIME_OF_DAY_PRESETS } from './atmosphere';
 
-type VrMenuTab = 'controls' | 'cosmos' | 'shader' | 'atmosphere' | 'settings' | 'spawner';
+type VrMenuTab = 'controls' | 'cosmos' | 'shader' | 'atmosphere' | 'settings' | 'spawner' | 'quests';
 
 export interface VrMenuStateSnapshot {
   destination: DestinationConfig;
@@ -39,6 +40,7 @@ export interface VrMenuStateSnapshot {
   godConfig: GodModeConfig;
   godStats: GodModeStats;
   biomeName: string;
+  quests: () => QuestView[];
 }
 
 export interface VrMenuCallbacks {
@@ -55,6 +57,7 @@ export interface VrMenuCallbacks {
   onSmashPlanets: (a: PlanetId | 'blackhole', b: PlanetId | 'blackhole') => void;
   onRestorePlanets: () => void;
   onReturnEarth: () => void;
+  onQuest: (act: 'start' | 'drop' | 'choose', id: string) => void;
   onChangeShaderConfig: (next: ShaderEnhancementConfig) => void;
   onChangeAtmosphereConfig: (next: AtmosphereConfig) => void;
   onChangeVrConfig: (next: VrPerformanceConfig) => void;
@@ -354,14 +357,15 @@ export class VrInteractiveMenu {
       { id: 'shader', label: '4. Graphics', accent: '#f59e0b' },
       { id: 'atmosphere', label: '5. Sky', accent: '#f59e0b' },
       { id: 'settings', label: '6. Settings', accent: '#38bdf8' },
+      { id: 'quests', label: '7. Quests', accent: '#f59e0b' },
     ];
     tabs.forEach((t, idx) => {
-      const tx = 18 + idx * 166;
+      const tx = 18 + idx * 142;
       this.drawButton(
         `tab_${t.id}`,
         tx,
         88,
-        158,
+        134,
         46,
         t.label,
         this.activeTab === t.id,
@@ -373,6 +377,8 @@ export class VrInteractiveMenu {
     });
 
     const contentY = 148;
+
+    if (this.activeTab === 'quests') this.drawQuests(snap.quests(), contentY);
 
     if (this.activeTab === 'controls') {
       const isGodMode = snap.gameMode === 'god-mode';
@@ -411,8 +417,8 @@ export class VrInteractiveMenu {
         ctx.fillText('GOD POWERS (Trigger fires · Grips grab/throw · Thumbstick Y reels):', 24, gy + 12);
 
         // Two rows, however many tools there are.
-        const columns = Math.ceil(GOD_TOOLS.length / 2), pitch = 984 / columns;
-        GOD_TOOLS.forEach((tool, i) =>
+        const tools = godTools(), columns = Math.ceil(tools.length / 2), pitch = 984 / columns;
+        tools.forEach((tool, i) =>
           this.drawButton(
             `god_pow_${tool.id}`,
             24 + (i % columns) * pitch,
@@ -1190,6 +1196,48 @@ export class VrInteractiveMenu {
     }
 
     this.texture.needsUpdate = true;
+  }
+
+  private questPage = 0;
+  private drawQuests(all: QuestView[], top: number): void {
+    const { ctx } = this, { onQuest } = this._callbacks, active = all.find((q) => q.state === 'active'), rest = all.filter((q) => q !== active);
+    const say = (text: string, x: number, y: number, width: number, lines: number, color: string, font: string) => {
+      ctx.fillStyle = color;
+      ctx.font = font;
+      const words = text.split(' ');
+      let line = '';
+      for (let n = 1; words.length; ) {
+        const next = line ? `${line} ${words[0]}` : words[0], fits = ctx.measureText(next).width <= width || !line;
+        if (fits) { line = next; words.shift(); }
+        if (fits && words.length) continue;
+        const cut = n === lines && words.length > 0;
+        ctx.fillText(cut ? `${line}…` : line, x, y);
+        if (cut) return;
+        y += 22; n++; line = '';
+      }
+    };
+    let y = top;
+    if (active) {
+      ctx.fillStyle = '#2a1f0a';
+      ctx.fillRect(18, y, 988, 148);
+      say(`${active.title}${active.progress ? `  ·  ${active.progress[0]} of ${active.progress[1]}` : ''}`, 34, y + 30, 760, 1, '#fde68a', '700 21px sans-serif');
+      say(active.objective ?? active.summary, 34, y + 58, 760, 2, '#f8fafc', '500 18px sans-serif');
+      this.drawButton('quest_drop', 836, y + 14, 154, 44, 'Set aside', false, '#ef4444', () => onQuest('drop', active.id));
+      active.choices?.slice(0, 3).forEach((c, i) => this.drawButton(`quest_pick_${c.id}`, 34 + i * 320, y + 96, 308, 42, c.label, false, '#f59e0b', () => onQuest('choose', c.id)));
+      y += 160;
+    }
+    const fit = active ? 2 : 4, pages = Math.max(1, Math.ceil(rest.length / fit));
+    this.questPage %= pages;
+    for (const q of rest.slice(this.questPage * fit, (this.questPage + 1) * fit)) {
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(18, y, 988, 78);
+      say(q.title, 34, y + 26, 760, 1, q.state === 'locked' ? '#64748b' : '#f8fafc', '700 19px sans-serif');
+      say(q.summary, 34, y + 49, 780, 2, q.state === 'locked' ? '#475569' : '#cbd5e1', '400 16px sans-serif');
+      if (q.state === 'open') this.drawButton(`quest_${q.id}`, 846, y + 16, 144, 46, 'Start', true, '#f59e0b', () => onQuest('start', q.id));
+      else say(q.state === 'done' ? 'Done' : 'Not yet', 880, y + 46, 120, 1, q.state === 'done' ? '#6ee7b7' : '#64748b', '600 18px sans-serif');
+      y += 84;
+    }
+    if (pages > 1) this.drawButton('quest_page', 402, 536, 220, 44, `More (${this.questPage + 1} of ${pages})`, false, '#38bdf8', () => { this.questPage++; });
   }
 
   private drawButton(

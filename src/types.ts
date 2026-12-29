@@ -108,7 +108,8 @@ export type GodPowerMode =
   | 'earthquake'
   | 'tsunami'
   | 'invasion'
-  | 'incursion';
+  | 'incursion'
+  | 'relic-star' | 'relic-glass' | 'relic-seam' | 'relic-coal' | 'relic-knot' | 'relic-breath' | 'relic-quiet';
 export type GoreLevel = 'off' | 'arcade' | 'max';
 
 export interface GodModeConfig {

@@ -1723,6 +1723,18 @@ export function createInfiniteWorld(
     }
     if (!rows.length) return;
 
+    // The city planted its outer trees before these roads were known.
+    for (const name of ['StreetTreeTrunks', 'StreetTreeCanopies']) {
+      const planted = group.parent?.getObjectByName(name) as THREE.InstancedMesh | undefined;
+      if (!planted?.isInstancedMesh) continue;
+      const at = planted.instanceMatrix.array;
+      for (let i = 0; i < planted.count * 16; i += 16) {
+        const x = at[i + 12] + origin[0], z = at[i + 14] + origin[1];
+        if (rows.some((path) => path.some((p) => Math.hypot(p.x - x, p.z - z) < p.half + 5))) at.fill(0, i, i + 11);
+      }
+      planted.instanceMatrix.needsUpdate = true;
+    }
+
     // Cross-sections: [out from the middle as a share of the half width, metres beyond it, height, texture u].
     const strip = (section: Array<[number, number, number, number]>, material: THREE.Material, scaleV: number) => {
       const positions: number[] = [], uvs: number[] = [], indices: number[] = [];
@@ -3821,6 +3833,11 @@ export function createInfiniteWorld(
     return { biomeName: BIOME_LABELS[biome], biomeKind: biome, groundHeight };
   };
 
+  const laneTaken = (i: number): boolean => {
+    const c = wildCars[i];
+    return wildCars.some((o, j) => j !== i && o.visible && o.axis === c.axis && o.corridorIdx === c.corridorIdx && o.dir === c.dir && Math.abs(o.pos - c.pos) < 14);
+  };
+
   // Surroundings-Aware AI Traffic driving continuously on wild countryside highways & winding mountain pathways!
   const updateTraffic = (
     _elapsed: number,
@@ -3863,6 +3880,7 @@ export function createInfiniteWorld(
         const ringOff = ((i % 3) - 1) * 2;
         c.corridorIdx = (c.axis === 'z' ? baseCx : baseCz) + ringOff;
         c.pos = (c.axis === 'z' ? worldZ : worldX) + ((i * 73) % 900) - 450;
+        for (let tries = 0; tries < 12 && laneTaken(i); tries++) c.pos += 16;
         c.visible = true;
         c.country = country;
       }
@@ -3907,6 +3925,7 @@ export function createInfiniteWorld(
         if (offRoad && !c.hijacked && !inHeroFlatCore) {
           c.dir = c.dir === 1 ? -1 : 1;
           c.pos += c.dir * 22;
+          for (let tries = 0; tries < 6 && laneTaken(i); tries++) c.pos += c.dir * 16;
         }
         dummy.position.set(0, -100, 0);
         dummy.scale.setScalar(0.0001);
@@ -3937,9 +3956,17 @@ export function createInfiniteWorld(
       for (let j = 0; j < WILD_CAR_COUNT; j++) {
         if (j === i) continue;
         const other = wildCars[j];
-        if (other.axis !== c.axis || other.corridorIdx !== c.corridorIdx || other.dir !== c.dir) continue;
+        if (other.axis !== c.axis) {
+          // At a crossroads whoever is nearer the crossing goes first.
+          if (!c.shown || !other.shown || Math.abs(other.lastY - c.lastY) > 3) continue;
+          const mine = (c.axis === 'z' ? other.lastZ - c.lastZ : other.lastX - c.lastX) * c.dir;
+          const theirs = (c.axis === 'z' ? c.lastX - other.lastX : c.lastZ - other.lastZ) * other.dir;
+          if (mine > 4 && mine < 20 && theirs > -7 && theirs < 24 && (theirs < mine || (theirs === mine && j < i))) targetSpeed = mine < 10 ? 0 : Math.min(targetSpeed, 5);
+          continue;
+        }
+        if (other.corridorIdx !== c.corridorIdx || other.dir !== c.dir) continue;
         const delta = (other.pos - c.pos) * c.dir;
-        if (delta > -2 && delta < 24) {
+        if ((delta > 0 || (delta === 0 && j < i)) && delta < 24) {
           targetSpeed = Math.min(targetSpeed, delta < 11.0 ? 0 : other.speed * 0.8);
         }
       }

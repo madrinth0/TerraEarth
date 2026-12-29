@@ -120,6 +120,8 @@ export interface GodModeWorldBridge {
   shake?: (amount: number) => void;
   /** Brings another Earth down on this one. */
   startIncursion?: () => void;
+  /** Hands a story relic's power on, with the point aimed at. */
+  useRelic?: (power: GodModeConfig['power'], aim: THREE.Vector3) => void;
   restoreAllWorldEntities: () => void;
   pulseHaptic?: (handIdx: 0 | 1, intensity: number, durationMs: number) => void;
 }
@@ -987,6 +989,18 @@ export class GodModePhysicsSystem {
     }
   }
 
+  /** Lets go of the people lying within reach, telling where each one was. */
+  public raise(x: number, z: number, reach: number, stand: (x: number, y: number, z: number) => void): number {
+    let n = 0;
+    this.bodies.forEach((b, i) => {
+      if (!b.active || b.kind !== 'pedestrian' || b.heldByHand !== -1 || Math.hypot(b.x - x, b.z - z) > reach) return;
+      stand(b.x, b.y, b.z);
+      this.releaseBodySlot(i);
+      n++;
+    });
+    return n;
+  }
+
   private spawnCarvedBuildingChunks(
     res: BuildingCarveResult,
     impactVx: number,
@@ -1360,6 +1374,7 @@ export class GodModePhysicsSystem {
     else if (isCalamity(power)) {
       if (justPressed && this.calamities.start(power, tx, tz, tx - origin.x, tz - origin.z) && inHand) bridge.pulseHaptic?.(handIdx, 1, 220);
     }
+    else if (power.startsWith('relic-')) { if (justPressed) bridge.useRelic?.(power, aim); }
     else if (power === 'meteor' && justPressed && this.meteorCooldown <= 0) {
       this.spawnMeteorStrike(tx, ty, tz);
       this.meteorCooldown = 0.55;

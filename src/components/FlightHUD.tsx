@@ -1,4 +1,6 @@
-import { GOD_TOOLS } from '../data/godTools';
+import type { QuestView } from '../engine/story/types';
+import { QuestList, type QuestAct } from './QuestList';
+import { godTools } from '../data/godTools';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -69,6 +71,7 @@ import type {
 
 const TOOL_ICON: Record<GodPowerMode, React.ComponentType<{ className?: string }>> = {
   'grab-throw': Hand, meteor: Flame, lightning: Zap, 'gravity-well': Orbit, shockwave: Waves, 'black-hole': Orbit, tornado: Wind, 'laser-beam': Sun, 'freeze-ray': Snowflake, nuke: Bomb, earthquake: Mountain, tsunami: Waves, invasion: Rocket, incursion: Globe,
+  'relic-star': Orbit, 'relic-glass': Snowflake, 'relic-seam': Waves, 'relic-coal': Flame, 'relic-knot': Hand, 'relic-breath': Sun, 'relic-quiet': Wind,
 };
 
 const GRAPHICS_SLIDERS = [
@@ -81,7 +84,7 @@ const GRAPHICS_SLIDERS = [
   { key: 'bloom', label: 'Bloom (screen)' },
 ] as const;
 
-type DockTab = 'controls' | 'cosmos' | 'shader' | 'atmosphere';
+type DockTab = 'controls' | 'quests' | 'cosmos' | 'shader' | 'atmosphere';
 type ContinentFilter = 'featured' | 'favorites' | 'all' | WorldContinent;
 
 const CARDINAL_TICKS: Array<{ deg: number; label: string }> = [
@@ -161,6 +164,8 @@ interface FlightHUDProps {
   onSmashPlanets: (a: PlanetId | 'blackhole', b: PlanetId | 'blackhole') => void;
   onRestorePlanets: () => void;
   onReturnEarth: () => void;
+  readQuests: () => QuestView[];
+  onQuest: QuestAct;
   onChangeShaderConfig: (next: ShaderEnhancementConfig) => void;
   onChangeAtmosphereConfig: (next: AtmosphereConfig) => void;
   onChangeVrConfig: (next: VrPerformanceConfig) => void;
@@ -205,6 +210,8 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
   onSmashPlanets,
   onRestorePlanets,
   onReturnEarth,
+  readQuests,
+  onQuest,
   onChangeShaderConfig,
   onChangeAtmosphereConfig,
   onChangeVrConfig,
@@ -776,6 +783,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                 {(
                   [
                     { id: 'controls', label: 'Move, Size & World', icon: Globe },
+                    { id: 'quests', label: 'Quests', icon: Compass },
                     { id: 'cosmos', label: 'Space & Planets', icon: Orbit },
                     { id: 'shader', label: 'Graphics', icon: Sparkles },
                     { id: 'atmosphere', label: 'Sky & Quest 3 VR', icon: Sun },
@@ -894,7 +902,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                     <div className="flex flex-col gap-2.5 rounded-lg border border-red-500/35 bg-[#160a0d]/90 p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {GOD_TOOLS.map((pow, i) => {
+                          {godTools().map((pow, i) => {
                             const Icon = TOOL_ICON[pow.id];
                             const active = godConfig.power === pow.id;
                             return (
@@ -1308,6 +1316,8 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                   </div>
                 </div>
               )}
+
+              {activeTab === 'quests' && <QuestList read={readQuests} onAct={onQuest} />}
 
               {/* TAB 2: SPACE & PLANETS */}
               {activeTab === 'cosmos' && (

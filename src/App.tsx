@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FlightHUD } from './components/FlightHUD';
+import type { QuestAct } from './components/QuestList';
 import { DESTINATIONS } from './data/destinations';
 import { TIME_OF_DAY_PRESETS } from './engine/atmosphere';
 import { TerraFlightEngine } from './engine/flightEngine';
@@ -383,6 +384,9 @@ export default function App() {
   const handleSmashPlanets = useCallback((a: PlanetId | 'blackhole', b: PlanetId | 'blackhole') => engineRef.current?.smashPlanets(a, b), []);
   const handleRestorePlanets = useCallback(() => engineRef.current?.restorePlanets(), []);
 
+  const readQuests = useCallback(() => engineRef.current?.story.list() ?? [], []);
+  const handleQuest = useCallback<QuestAct>((act, id) => engineRef.current?.questAct(act, id), []);
+
   const handleReturnEarth = useCallback(() => {
     engineRef.current?.returnToEarth();
   }, []);
@@ -482,6 +486,8 @@ export default function App() {
         onSmashPlanets={handleSmashPlanets}
         onRestorePlanets={handleRestorePlanets}
         onReturnEarth={handleReturnEarth}
+        readQuests={readQuests}
+        onQuest={handleQuest}
         onChangeShaderConfig={handleChangeShaderConfig}
         onChangeAtmosphereConfig={handleChangeAtmosphereConfig}
         onChangeVrConfig={handleChangeVrConfig}
