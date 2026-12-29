@@ -42,6 +42,8 @@ export interface PlanetAtmosphereOverride {
   cloudCover?: number;
   /** No air to scatter light: the sky stays black right down to the horizon. */
   airless?: boolean;
+  /** Haze: density at the ground, thinning with height, density of the whole column, metres to where the ground dissolves. */
+  fog?: readonly [number, number, number, number];
 }
 
 export interface AtmosphereSystem {
@@ -329,7 +331,7 @@ export function createAtmosphereSystem(
               : isClear
                 ? 0.0
                 : 0.14;
-    skyUniforms.uOvercast.value = overcastAmt;
+    skyUniforms.uOvercast.value = planetOverride ? 0 : overcastAmt;
     skyUniforms.uTurbidity.value = isSand
       ? 3.2
       : isFog
@@ -660,7 +662,8 @@ export function createAtmosphereSystem(
       w: (0.00002 + hazeStrength * 0.00009 + pooled * 0.0003 + lastLiveWeather.rain * 0.00025 + lastLiveWeather.snow * 0.0004) * thinning,
     });
 
-    coreUniforms.tfHazeLow.value.w = planetOverride ? (planetOverride.airless ? 0 : 1140) : 2880;
+    if (planetOverride?.fog) Object.assign(coreUniforms.tfFog.value, { x: planetOverride.fog[0], y: planetOverride.fog[1], w: planetOverride.fog[2] });
+    coreUniforms.tfHazeLow.value.w = planetOverride?.fog ? planetOverride.fog[3] : planetOverride ? (planetOverride.airless ? 0 : 1140) : 2880;
     coreUniforms.tfHazeHigh.value.w = 1 - THREE.MathUtils.smoothstep(camAlt, 2500, 6000);
 
     if (lastUniforms) {
@@ -678,7 +681,7 @@ export function createAtmosphereSystem(
 
     const cloudFactor = effectiveWeather === 'clear' ? 0.25 : effectiveWeather === 'partly-cloudy' ? 0.7 : 1.0;
     const desiredClouds = Math.min(MAX_CLOUDS, Math.round(activeCloudCount * cloudFactor));
-    cloudGroup.visible = currentCloudsEnabled && spaceFactor < 0.75 && planetOverride?.cloudCover !== 0;
+    cloudGroup.visible = currentCloudsEnabled && spaceFactor < 0.75 && !planetOverride;
     if (cloudGroup.visible && (elapsed - lastCloudMatrixElapsed >= 0.1 || lastCloudMatrixElapsed > elapsed)) {
       lastCloudMatrixElapsed = elapsed;
       const windMult = effectiveWeather === 'storm' ? 2.4 : effectiveWeather === 'rain' ? 1.6 : 1.0;

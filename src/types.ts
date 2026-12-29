@@ -68,7 +68,7 @@ export type ActiveInterior =
 export type InteriorArchetype = Exclude<ActiveInterior, 'none'>;
 
 export type MovementMode = 'fly' | 'walk';
-export type ControlScheme = 'standard' | 'left-handed' | 'stick-only';
+export type ControlScheme = 'standard' | 'left-handed';
 export type FlySteeringMode = 'controller' | 'head';
 export type SandboxSpawnPreset = 'human' | 'tree' | 'car' | 'helicopter' | 'meteor' | 'planet';
 export type CosmicRealm =
@@ -190,7 +190,6 @@ export interface VrPerformanceConfig {
   comfortVignette: boolean;
   snapTurn: boolean;
   turnSpeed: number;
-  invertPitch: boolean;
   controlScheme: ControlScheme;
   flySteering: FlySteeringMode;
   playerScale: number; // 0.15 (tiny) .. 1.0 (human) .. 35.0 (titan god)
@@ -198,20 +197,11 @@ export interface VrPerformanceConfig {
   movementMode: MovementMode;
   audioEnabled: boolean;
   autopilotOrbit: boolean;
-  peopleDensity: number;
-  gravityScale: number;
-  timeRate: number;
-  globalTimeScale: number;
-  experimentalHyperSpeed: boolean;
-  experimentalSuperJump: boolean;
-  experimentalBouncyPhysics: boolean;
-  experimentalDestructionScale: number;
-  experimentalWireframe: boolean;
   showPerfOverlay: boolean;
+  /** 0 keeps the edges of the headset view sharp, 1 saves the most work there. */
   foveationLevel: number;
+  /** Headset resolution, taken up the next time VR starts. */
   xrFramebufferScale: number;
-  dynamicResolution: boolean;
-  qualityPreset: 'auto' | 'low' | 'medium' | 'high';
 }
 
 export interface NearPortalInfo {

@@ -51,8 +51,8 @@ function makeMetalMat(
 export function createRioLandmarks(textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
   const graniteMat = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
-    normalMap: textures.sandstoneNormal,
+    map: textures.mountainRock,
+    normalMap: textures.mountainRockNormal,
     color: '#6b675e',
     roughness: 0.94,
   });
@@ -608,7 +608,7 @@ export function createDubaiLandmarks(
   heliSupport.position.set(8, 126.5, 0);
 
   // Curved causeway bridge connecting the private island cleanly toward mainland Dubai
-  const causeway = new THREE.Mesh(new THREE.BoxGeometry(110, 3.2, 12), new THREE.MeshStandardMaterial({ map: textures.asphalt, normalMap: getProceduralNormalMap(textures.asphalt), normalScale: new THREE.Vector2(0.24, 0.24), roughness: 0.78 }));
+  const causeway = new THREE.Mesh(new THREE.BoxGeometry(110, 3.2, 12), new THREE.MeshStandardMaterial({ map: textures.roadLanes, normalMap: getProceduralNormalMap(textures.roadLanes), normalScale: new THREE.Vector2(0.24, 0.24), roughness: 0.78 }));
   causeway.position.set(-92, 3.2, 0);
 
   sailGroup.add(island, seawallRing, sailMesh, skyRestaurant, mast, helipad, heliSupport, causeway);
@@ -1056,7 +1056,7 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
   const sDeckY = 32;
   const sDeckThick = 4;
   const sDeckTopY = sDeckY + sDeckThick * 0.5; // 34.0
-  const sRoadTex = textures.asphalt.clone();
+  const sRoadTex = textures.roadLanes.clone();
   sRoadTex.needsUpdate = true;
   sRoadTex.repeat.set(1, 14);
   const sRoadMat = new THREE.MeshStandardMaterial({ map: sRoadTex, roughness: 0.8 });

@@ -1,5 +1,6 @@
 import { venuesForCity, type StreetLife } from './placement';
 import * as THREE from 'three';
+import { deepen } from './surfaceTextures';
 import { buildSphinx, buildTowerBridgeSteel, buildTowerBridgeTower, limestone } from './landmarkForms';
 import { buildFuji, landformMaterial } from './rockForms';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -318,8 +319,8 @@ function addGrassPark(
   const grassTex = textures.grass.clone();
   grassTex.needsUpdate = true;
   grassTex.repeat.set(
-    Math.max(4, Math.round(opts.width / 20)),
-    Math.max(4, Math.round(opts.depth / 20))
+    Math.max(4, Math.round(opts.width / 1.6)),
+    Math.max(4, Math.round(opts.depth / 1.6))
   );
 
   // Layer 1: Flush stone perimeter walkway top at y = 0.02m (+0.02m step above base slab)
@@ -340,14 +341,14 @@ function addGrassPark(
   // Layer 2: Park grass lawn top at y = 0.04m (+0.02m step above stone border)
   const lawn = new THREE.Mesh(
     new THREE.BoxGeometry(opts.width, 0.08, opts.depth),
-    new THREE.MeshStandardMaterial({
-      map: grassTex,
+    deepen(new THREE.MeshStandardMaterial({
+      map: grassTex, normalMap: getProceduralNormalMap(grassTex),
       roughness: 0.92,
       metalness: 0.02,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
-    })
+    }), 0.07)
   );
   lawn.position.set(opts.x, 0.0, opts.z);
   lawn.receiveShadow = true;
@@ -657,7 +658,7 @@ function addOutskirtFarmAndHay(
   g.add(dirtPad);
 
   // Classic Red Timber Barn with Pitched Corrugated Metal Roof
-  const barnWood = new THREE.MeshStandardMaterial({ map: textures.brick, normalMap: textures.brickNormal, normalScale: new THREE.Vector2(0.28, 0.28), color: '#9c362c', roughness: 0.86 });
+  const barnWood = new THREE.MeshStandardMaterial({ map: textures.planks, normalMap: textures.planksNormal, normalScale: new THREE.Vector2(0.28, 0.28), color: '#9c362c', roughness: 0.86 });
   const roofMetal = makeMetalMat(textures, '#64748b', 0.42, 0.72);
   const barnBase = new THREE.Mesh(new THREE.BoxGeometry(26, 11, 18), barnWood);
   barnBase.position.set(-22, 5.5, -16);
@@ -1293,7 +1294,7 @@ function createTowerBridge(textures: ProceduralTextureBundle): THREE.Group {
   const deckThick = 2.8;
   const deckTopY = deckY + deckThick * 0.5; // 17.4
 
-  const deckTex = textures.asphalt.clone();
+  const deckTex = textures.roadLanes.clone();
   deckTex.needsUpdate = true;
   deckTex.repeat.set(1, 12);
   const roadMat = new THREE.MeshStandardMaterial({ map: deckTex, roughness: 0.78 });

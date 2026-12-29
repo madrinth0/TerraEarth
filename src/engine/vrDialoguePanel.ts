@@ -160,7 +160,7 @@ export class VrDialoguePanel {
 
     this._localPos.copy(this._camPos);
     flightRig.worldToLocal(this._localPos);
-    this._localTarget.copy(this._camPos).addScaledVector(this._camDir, 1.38);
+    this._localTarget.copy(this._camPos).addScaledVector(this._camDir, 1.38 * flightRig.scale.x);
     flightRig.worldToLocal(this._localTarget);
 
     this.group.position.set(
@@ -218,7 +218,7 @@ export class VrDialoguePanel {
       ctrl.getWorldQuaternion(this._rayQuat);
       this._rayDir.set(0, 0, -1).applyQuaternion(this._rayQuat).normalize();
       this._raycaster.set(this._rayOrigin, this._rayDir);
-      this._raycaster.far = 4.2;
+      this._raycaster.far = 4.2 * (this.group.parent?.scale.x ?? 1);
 
       const hits = this._raycaster.intersectObject(this.panelMesh, false);
       if (hits.length > 0 && hits[0].uv) {

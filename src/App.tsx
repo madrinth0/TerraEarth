@@ -45,7 +45,6 @@ const INITIAL_VR_CONFIG: VrPerformanceConfig = {
   comfortVignette: true,
   snapTurn: true,
   turnSpeed: 1.0,
-  invertPitch: false,
   controlScheme: 'standard',
   flySteering: 'controller',
   playerScale: 1.0,
@@ -53,20 +52,9 @@ const INITIAL_VR_CONFIG: VrPerformanceConfig = {
   movementMode: 'fly',
   audioEnabled: false,
   autopilotOrbit: true,
-  peopleDensity: 1.0,
-  gravityScale: 1.0,
-  timeRate: 0,
-  globalTimeScale: 1.0,
-  experimentalHyperSpeed: false,
-  experimentalSuperJump: false,
-  experimentalBouncyPhysics: false,
-  experimentalDestructionScale: 1.0,
-  experimentalWireframe: false,
   showPerfOverlay: false,
-  foveationLevel: 0.6,
+  foveationLevel: 0.7,
   xrFramebufferScale: 1.0,
-  dynamicResolution: true,
-  qualityPreset: 'auto',
 };
 
 const INITIAL_GOD_CONFIG: GodModeConfig = {
@@ -276,13 +264,19 @@ export default function App() {
             profile: vrConfig.profile,
             snapTurn: vrConfig.snapTurn,
             comfortVignette: vrConfig.comfortVignette,
+            turnSpeed: vrConfig.turnSpeed,
+            controlScheme: vrConfig.controlScheme,
+            flySteering: vrConfig.flySteering,
+            audioEnabled: vrConfig.audioEnabled,
+            foveationLevel: vrConfig.foveationLevel,
+            xrFramebufferScale: vrConfig.xrFramebufferScale,
           },
         })
       );
     } catch {
       // Ignore storage quota errors
     }
-  }, [shaderConfig, vrConfig.profile, vrConfig.snapTurn, vrConfig.comfortVignette]);
+  }, [shaderConfig, vrConfig]);
 
   const handleSelectDestination = useCallback(
     (dest: DestinationConfig) => {

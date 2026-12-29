@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { deepen } from './surfaceTextures';
 import { composeWatershedNetwork, getWorldSimulationInterval } from './worldSystems';
 import { DESTINATIONS, findNearestWorldDestination } from '../data/destinations';
 import type { DestinationId } from '../types';
@@ -69,6 +70,8 @@ export interface ProceduralChunkPortal {
   id: InteriorArchetype;
   label: string;
   worldPos: THREE.Vector3;
+  /** The way the door looks out. */
+  rotY: number;
   triggerRadius: number;
   seed: number;
 }
@@ -1011,32 +1014,32 @@ export function createInfiniteWorld(
 
   const makeSurface = (
     mat: THREE.MeshStandardMaterial,
-    opts?: { puddleBias?: number; allowSnow?: boolean; isRoad?: boolean }
+    opts?: Parameters<typeof applyWeatherSurfaceShader>[2]
   ) => applyWeatherSurfaceShader(mat, uniforms, opts);
 
   const sharedMats = {
     cityFacade: createCityFacadeMaterial(uniforms),
     seamlessTerrain: makeSurface(
-      new THREE.MeshStandardMaterial({
-        map: textures.mountainRock,
-        normalMap: textures.mountainRockNormal,
-        normalScale: new THREE.Vector2(0.34, 0.34),
+      deepen(new THREE.MeshStandardMaterial({
+        map: textures.grass,
+        normalMap: textures.grassNormal,
+        normalScale: new THREE.Vector2(0.7, 0.7),
         vertexColors: true,
         roughness: 0.91,
-        metalness: 0.03,
-      }),
-      { puddleBias: 0.34 }
+        metalness: 0,
+      }), 0.07),
+      { puddleBias: 0.34, ground: { rock: textures.mountainRock, rockRelief: textures.mountainRockNormal, soil: textures.dirt, soilRelief: textures.dirtNormal } }
     ),
     canyonTerrain: makeSurface(
-      new THREE.MeshStandardMaterial({
-        map: textures.sandstone,
-        normalMap: textures.sandstoneNormal,
-        normalScale: new THREE.Vector2(0.42, 0.42),
+      deepen(new THREE.MeshStandardMaterial({
+        map: textures.planetRegolith,
+        normalMap: textures.planetRegolithNormal,
+        normalScale: new THREE.Vector2(0.7, 0.7),
         vertexColors: true,
         roughness: 0.96,
         metalness: 0.0,
-      }),
-      { puddleBias: 0.04, allowSnow: false }
+      }), 0.08),
+      { puddleBias: 0.04, allowSnow: false, ground: { rock: textures.mountainRock, rockRelief: textures.mountainRockNormal } }
     ),
     oceanFloor: makeSurface(
       new THREE.MeshStandardMaterial({
@@ -1107,8 +1110,8 @@ export function createInfiniteWorld(
     }),
     sidewalk: makeSurface(
       new THREE.MeshStandardMaterial({
-        map: textures.concrete,
-        normalMap: textures.concreteNormal,
+        map: textures.slabs,
+        normalMap: textures.slabsNormal,
         normalScale: new THREE.Vector2(0.18, 0.18),
         color: '#8e96a0',
         roughness: 0.88,
@@ -1123,7 +1126,7 @@ export function createInfiniteWorld(
     brick: makeUrban('#b56e57', 0.14, textures.brick),
     sandstoneBldg: makeUrban('#d4be98', 0.18, textures.sandstone),
     stuccoBldg: makeUrban('#dfd8ce', 0.16, textures.stuccoWall),
-    barnWood: new THREE.MeshStandardMaterial({ map: textures.brick, normalMap: textures.brickNormal, normalScale: new THREE.Vector2(0.28, 0.28), color: '#9c362c', roughness: 0.86 }),
+    barnWood: new THREE.MeshStandardMaterial({ map: textures.planks, normalMap: textures.planksNormal, normalScale: new THREE.Vector2(0.28, 0.28), color: '#9c362c', roughness: 0.86 }),
     roofMetal: new THREE.MeshStandardMaterial({
       map: textures.corrugatedMetal,
       normalMap: textures.corrugatedMetalNormal,
@@ -1146,7 +1149,7 @@ export function createInfiniteWorld(
     cactusFoliage: new THREE.MeshStandardMaterial({ color: '#7f9c63', roughness: 0.8 }),
     wildflowerMat: createWildflowerMaterial(),
     fungiMat: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.7 }),
-    adobeHut: new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#c89d70', roughness: 0.93, metalness: 0.02 }),
+    adobeHut: new THREE.MeshStandardMaterial({ map: textures.stuccoWall, normalMap: textures.stuccoWallNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#c89d70', roughness: 0.93, metalness: 0.02 }),
     beaconLight: new THREE.MeshBasicMaterial({
       color: '#fbbf24',
       transparent: true,
@@ -1964,11 +1967,11 @@ export function createInfiniteWorld(
   const lampPoleMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.52, metalness: 0.68 });
   const lampGlowMat = new THREE.MeshBasicMaterial({ color: '#fef08a' });
   const hydrantMat = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.48, metalness: 0.22 });
-  const benchMat = new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: getProceduralNormalMap(textures.bark), normalScale: new THREE.Vector2(0.22, 0.22), color: '#8d6442', roughness: 0.86 });
+  const benchMat = new THREE.MeshStandardMaterial({ map: textures.planks, normalMap: textures.planksNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#8d6442', roughness: 0.86 });
   const pedBodyMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.84 });
   const pedHeadMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.82 });
   const bambooHutMat = new THREE.MeshStandardMaterial({ map: textures.hay, normalMap: getProceduralNormalMap(textures.hay), normalScale: new THREE.Vector2(0.2, 0.2), color: '#c4a66a', roughness: 0.92 });
-  const timberCabinMat = new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: getProceduralNormalMap(textures.bark), normalScale: new THREE.Vector2(0.24, 0.24), color: '#875c3c', roughness: 0.9 });
+  const timberCabinMat = new THREE.MeshStandardMaterial({ map: textures.planks, normalMap: textures.planksNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#875c3c', roughness: 0.9 });
   const geothermalOutpostMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, normalMap: textures.corrugatedMetalNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#475569', roughness: 0.62, metalness: 0.45 });
 
   /** Yields between sections so streaming can be spread over several frames. */
@@ -2539,6 +2542,7 @@ export function createInfiniteWorld(
                     ? `Nomad Adobe Desert Hut #${(chunkSeedBase + hPlaced) % 99}`
                     : `Oasis Mud-Brick Tea Hut`,
               worldPos: new THREE.Vector3(bx + Math.sin(rotY) * (sd * 0.56), by + 1.6, bz + Math.cos(rotY) * (sd * 0.56)),
+              rotY,
               triggerRadius: 8.5,
               seed: chunkSeedBase + hPlaced * 31,
             });
@@ -2658,6 +2662,7 @@ export function createInfiniteWorld(
                 by + 1.6,
                 bz + Math.cos(rotY) * (sd * 0.58)
               ),
+              rotY,
               triggerRadius: 8.5,
               seed: chunkSeedBase + wPlaced * 41,
             });
@@ -2738,6 +2743,7 @@ export function createInfiniteWorld(
               id: 'house',
               label: `Lagoon Bamboo Beach Hut #${chunkSeedBase % 99}`,
               worldPos: new THREE.Vector3(hx + Math.sin(hRot) * 4.9, hy + 1.6, hz + Math.cos(hRot) * 4.9),
+              rotY: hRot,
               triggerRadius: 8.5,
               seed: chunkSeedBase + 77,
             });
@@ -2780,6 +2786,7 @@ export function createInfiniteWorld(
             id: 'barn',
             label: `Timber Barn & Farmhouse #${(chunkSeedBase % 400) + 1}`,
             worldPos: new THREE.Vector3(bx + Math.sin(barnRot) * 9.5, minBarnY + 1.8, bz + Math.cos(barnRot) * 9.5),
+            rotY: barnRot,
             triggerRadius: 9.5,
             seed: chunkSeedBase + 7,
           });
@@ -2901,6 +2908,7 @@ export function createInfiniteWorld(
                 id: vp.id,
                 label: vp.label,
                 worldPos: new THREE.Vector3(vp.position.x, vy + 1.8, vp.position.z),
+                rotY: vp.mesh.rotation.y,
                 triggerRadius: 9.0,
                 seed: vp.seed ?? chunkSeedBase + 991,
               });
@@ -3012,6 +3020,7 @@ export function createInfiniteWorld(
             id: arch,
             label: `${INTERIOR_LABELS[arch]} #${((chunkSeedBase + index * 13) % 899) + 100}`,
             worldPos: front(2.2, baseY + 1.7),
+            rotY,
             triggerRadius: 7.5,
             seed: chunkSeedBase + index * 19,
           });

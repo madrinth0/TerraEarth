@@ -440,6 +440,19 @@ export function fitFacadeUVs(root: THREE.Object3D): void {
   });
 }
 
+/** The material's own map covers level ground; `rock` shows on slopes, and `soil` (if given) wherever no grass is painted. */
+export interface GroundLayers { rock: THREE.Texture; rockRelief: THREE.Texture; soil?: THREE.Texture; soilRelief?: THREE.Texture }
+
+const GROUND_GLSL = /* glsl */ `
+uniform sampler2D tfRock, tfRockRelief;
+#ifdef TF_SOIL
+uniform sampler2D tfSoil, tfSoilRelief;
+float tfGreen( vec3 c ) { return smoothstep( 0.02, 0.16, ( c.g - max( c.r, c.b ) ) / max( c.g, 0.02 ) ); }
+#else
+float tfGreen( vec3 c ) { return 1.0; }
+#endif
+vec3 tfGroundMix;`;
+
 /**
  * Terrain, roads, paving and general props: weathering, wetness, puddles with planar
  * reflections, snow cover and de-tiled ground textures.
@@ -447,7 +460,7 @@ export function fitFacadeUVs(root: THREE.Object3D): void {
 export function applyWeatherSurfaceShader(
   material: THREE.MeshStandardMaterial,
   uniforms: UrbanShaderUniforms,
-  options?: { puddleBias?: number; allowSnow?: boolean; isRoad?: boolean; terrain?: boolean }
+  options?: { puddleBias?: number; allowSnow?: boolean; isRoad?: boolean; terrain?: boolean; ground?: GroundLayers }
 ): THREE.MeshStandardMaterial {
   if (material.userData.tfSurface) return material;
   material.userData.tfSurface = true;
@@ -455,12 +468,15 @@ export function applyWeatherSurfaceShader(
   const snow = options?.allowSnow !== false;
   const road = Boolean(options?.isRoad);
   const terrain = options?.terrain ?? material.vertexColors;
-  const key = `tf-surface-${snow}-${road}-${terrain}`;
+  const ground = options?.ground;
+  const key = `tf-surface-${snow}-${road}-${terrain}-${ground ? (ground.soil ? 2 : 1) : 0}`;
   material.defines = { ...material.defines, TF_CURVE: '' };
+  if (ground) material.defines.TF_RELIEF_MASK = 'tfGreen( vColor.rgb ) * smoothstep( 0.80, 0.92, normalize( vTfNormal ).y )';
   material.userData.tfVariant = puddle;
   material.customProgramCacheKey = () => key;
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms, { TF_PUDDLE: { value: puddle } });
+    if (ground) Object.assign(shader.uniforms, { tfRock: { value: ground.rock }, tfRockRelief: { value: ground.rockRelief }, tfSoil: { value: ground.soil }, tfSoilRelief: { value: ground.soilRelief } });
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vTfPos;\nvarying vec3 vTfNormal;\nvarying vec2 vRoadUv;')
       .replace('#include <project_vertex>', `#include <project_vertex>\n${WORLD_VARYINGS_VERTEX}\nvRoadUv = uv;`);
@@ -479,7 +495,8 @@ export function applyWeatherSurfaceShader(
         uniform float uUfNightFactor, uUfWetness, uUfRainIntensity, uUfSnowCover, uUfTime;
         varying vec3 vTfPos;
         varying vec3 vTfNormal;
-        varying vec2 vRoadUv;`
+        varying vec2 vRoadUv;
+        ${ground ? `#define TF_GROUND${ground.soil ? '\n#define TF_SOIL' : ''}\n${GROUND_GLSL}` : ''}`
       )
       .replace(
         '#include <map_fragment>',
@@ -489,7 +506,22 @@ export function applyWeatherSurfaceShader(
         float tfFlat = smoothstep( 0.90, 0.985, tfN.y );
         vec4 tfLow = texture2D( tfNoise, vTfPos.xz * 0.0031 );
         vec4 tfMid = texture2D( tfNoise, vTfPos.zx * 0.037 + 0.31 );
-        #if defined( USE_MAP ) && defined( TF_TERRAIN )
+        #if defined( TF_GROUND )
+          // Ragged borders: each layer creeps into the next along its own noise.
+          float tfSteep = smoothstep( 0.90, 0.78, tfN.y + ( tfMid.g - 0.5 ) * 0.16 + ( tfLow.r - 0.5 ) * 0.10 );
+          float tfGrown = smoothstep( 0.30, 0.62, tfGreen( vColor.rgb ) + ( tfMid.r - 0.5 ) * 0.5 );
+          tfGroundMix = vec3( tfGrown * ( 1.0 - tfSteep ), tfSteep, ( 1.0 - tfGrown ) * ( 1.0 - tfSteep ) );
+          float tfFar = smoothstep( 25.0, 160.0, tfDist );
+          mat2 tfTurn = mat2( 0.79, 0.61, -0.61, 0.79 ) * 0.137;
+          vec2 tfRockUv = vMapUv * 0.42;
+          // Every texture is divided by its own average, so the painted ground colour stays in charge.
+          vec3 tfLayer = tfGroundMix.x * mix( sampledDiffuseColor.rgb, texture2D( map, tfTurn * vMapUv + 0.37 ).rgb, 0.25 + 0.5 * tfFar ) / textureLod( map, vMapUv, 9.0 ).rgb;
+          tfLayer += tfGroundMix.y * mix( texture2D( tfRock, tfRockUv ).rgb, texture2D( tfRock, tfTurn * tfRockUv + 0.37 ).rgb, 0.3 + 0.5 * tfFar ) / textureLod( tfRock, tfRockUv, 9.0 ).rgb;
+          #ifdef TF_SOIL
+            tfLayer += tfGroundMix.z * mix( texture2D( tfSoil, vMapUv ).rgb, texture2D( tfSoil, tfTurn * vMapUv + 0.37 ).rgb, 0.3 + 0.5 * tfFar ) / textureLod( tfSoil, vMapUv, 9.0 ).rgb;
+          #endif
+          diffuseColor.rgb = diffuse * 0.29 * tfLayer;
+        #elif defined( USE_MAP ) && defined( TF_TERRAIN )
           // Second, rotated read at an unrelated scale removes the visible texture grid.
           vec3 tfAlt = texture2D( map, mat2( 0.79, 0.61, -0.61, 0.79 ) * vMapUv * 0.231 + 0.37 ).rgb;
           diffuseColor.rgb = diffuse * mix( sampledDiffuseColor.rgb, tfAlt, 0.35 + 0.45 * tfMid.g );
@@ -536,6 +568,12 @@ export function applyWeatherSurfaceShader(
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
+        #if defined( TF_GROUND ) && defined( TF_SURFACE )
+          tfSurface = tfSurface * tfGroundMix.x + texture2D( tfRockRelief, tfRockUv ) * tfGroundMix.y;
+          #ifdef TF_SOIL
+            tfSurface += texture2D( tfSoilRelief, vMapUv ) * tfGroundMix.z;
+          #endif
+        #endif
         roughnessFactor = mix( roughnessFactor, roughnessFactor * 0.42, tfWet * ( 1.0 - tfSnow ) );
         roughnessFactor = mix( roughnessFactor, 0.05, tfPool * ( 1.0 - tfSnow ) );`
       )

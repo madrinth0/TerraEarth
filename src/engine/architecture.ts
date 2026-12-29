@@ -165,7 +165,7 @@ export function createEngineeredSuspensionBridge(opts: {
     metalness: 0.06,
   });
 
-  const deckTex = opts.textures.asphalt.clone();
+  const deckTex = opts.textures.roadLanes.clone();
   deckTex.needsUpdate = true;
   deckTex.repeat.set(1, Math.max(8, Math.round(opts.spanLength / 24)));
   const deckMat = new THREE.MeshStandardMaterial({
@@ -246,7 +246,7 @@ export function createEngineeredSuspensionBridge(opts: {
   }
 
   // 3. Open-Portal Flanking Cable Anchorages & Smooth Drivable Approach Ramps (ZERO road obstructions!)
-  const rampTex = opts.textures.asphalt.clone();
+  const rampTex = opts.textures.roadLanes.clone();
   rampTex.needsUpdate = true;
   rampTex.repeat.set(1, Math.max(4, Math.round(rampLen / 18)));
   const rampMat = new THREE.MeshStandardMaterial({
@@ -410,7 +410,7 @@ export function createStoneArchBridge(opts: {
     roughness: 0.8,
     metalness: 0.06,
   });
-  const roadTex = opts.textures.asphalt.clone();
+  const roadTex = opts.textures.roadLanes.clone();
   roadTex.needsUpdate = true;
   roadTex.repeat.set(1, Math.max(4, Math.round(opts.spanLength / 18)));
   const roadMat = new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.76 });

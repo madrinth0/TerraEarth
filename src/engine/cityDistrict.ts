@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { deepen } from './surfaceTextures';
 import { CityArchitecture, type ArchStyle } from './cityArchitecture';
 import type { CityPlan, Rect } from './cityLayout';
 import { applyFoliageShader } from './foliage';
@@ -106,9 +107,9 @@ export function buildStreetSurfaces(plan: CityPlan, textures: ProceduralTextureB
   group.add(roads.mesh('CityRoads', roadMaterial));
 
   const slabs = new SurfaceWriter();
-  for (const r of plan.slabs) slabs.slab(r, -0.1, 0.16, 5);
+  for (const r of plan.slabs) slabs.slab(r, -0.1, 0.16, 14.4);
   const slabMaterial = applyWeatherSurfaceShader(
-    new THREE.MeshStandardMaterial({ map: textures.concrete, normalMap: textures.concreteNormal, normalScale: new THREE.Vector2(0.4, 0.4), color: '#a3a19b', roughness: 0.9, ...offset(-2) }),
+    deepen(new THREE.MeshStandardMaterial({ map: textures.slabs, normalMap: textures.slabsNormal, normalScale: new THREE.Vector2(0.8, 0.8), color: '#a3a19b', roughness: 0.9, ...offset(-2) }), 0.015),
     uniforms, { puddleBias: 0.5 }
   );
   slabMaterial.color.multiplyScalar(2.1);
@@ -125,8 +126,8 @@ export function buildStreetSurfaces(plan: CityPlan, textures: ProceduralTextureB
   group.add(paint.mesh('CityCrossings', paintMaterial));
 
   const grass = new SurfaceWriter();
-  for (const r of plan.gardens) grass.slab(r, 0.1, 0.3, 6);
-  const grassMaterial = applyWeatherSurfaceShader(new THREE.MeshStandardMaterial({ map: textures.grass, normalMap: textures.grassNormal, color: '#ffffff', roughness: 0.95, ...offset(-4) }), uniforms, { puddleBias: 0.1 });
+  for (const r of plan.gardens) grass.slab(r, 0.1, 0.3, 36);
+  const grassMaterial = applyWeatherSurfaceShader(deepen(new THREE.MeshStandardMaterial({ map: textures.grass, normalMap: textures.grassNormal, color: '#ffffff', roughness: 0.95, ...offset(-4) }), 0.07), uniforms, { puddleBias: 0.1 });
   group.add(grass.mesh('CityGardens', grassMaterial));
   return group;
 }

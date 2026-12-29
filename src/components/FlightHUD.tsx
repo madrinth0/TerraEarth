@@ -540,7 +540,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
           <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-amber-400/70 bg-[#070b14]/92 px-4 py-1.5 text-xs font-medium text-amber-200 shadow-xl">
             <DoorOpen className="h-4 w-4 text-amber-400" />
             <span>
-              Fly or walk right into <strong className="text-white">{telemetry.nearPortal.label}</strong> door ({telemetry.nearPortal.distance}m) to enter automatically
+              <strong className="text-white">{telemetry.nearPortal.label}</strong> · {telemetry.nearPortal.distance} m · walk in or press F
             </span>
           </div>
         )}
