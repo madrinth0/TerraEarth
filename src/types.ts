@@ -78,11 +78,19 @@ export type CosmicRealm =
   | 'planets'
   | 'asteroids'
   | 'galaxies'
-  | 'blackhole';
+  | 'blackhole'
+  | 'stars'
+  | 'andromeda'
+  | 'random-world'
+  | 'tesseract';
 export type PlanetId =
   | 'earth' | 'mercury' | 'venus' | 'mars' | 'jupiter' | 'saturn' | 'uranus' | 'neptune' | 'pluto'
   | 'moon' | 'phobos' | 'deimos' | 'io' | 'europa' | 'ganymede' | 'callisto' | 'titan' | 'enceladus' | 'triton' | 'charon'
-  | 'sun';
+  | 'sun'
+  /** Inside the black hole. */
+  | 'tesseract'
+  /** A world of another star, found again from its place in the galaxy. */
+  | `x:${string}`;
 
 export type GameMode = 'free-flight' | 'ring-run' | 'god-mode';
 export type GodPowerMode =
@@ -94,7 +102,8 @@ export type GodPowerMode =
   | 'black-hole'
   | 'tornado'
   | 'laser-beam'
-  | 'freeze-ray';
+  | 'freeze-ray'
+  | 'incursion';
 export type GoreLevel = 'off' | 'arcade' | 'max';
 
 export interface GodModeConfig {

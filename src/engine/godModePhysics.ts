@@ -116,6 +116,8 @@ export interface GodModeWorldBridge {
   witnessed?: (x: number, z: number, heard: boolean) => boolean;
   /** Out of the player's sight behind a building. */
   hidden: (x: number, z: number) => boolean;
+  /** Brings another Earth down on this one. */
+  startIncursion?: () => void;
   restoreAllWorldEntities: () => void;
   pulseHaptic?: (handIdx: 0 | 1, intensity: number, durationMs: number) => void;
 }
@@ -1324,7 +1326,8 @@ export class GodModePhysicsSystem {
     const inHand = handIdx !== 2;
     const beam = handIdx === 1 ? 1 : 0;
 
-    if (power === 'meteor' && justPressed && this.meteorCooldown <= 0) {
+    if (power === 'incursion' && justPressed) bridge.startIncursion?.();
+    else if (power === 'meteor' && justPressed && this.meteorCooldown <= 0) {
       this.spawnMeteorStrike(tx, ty, tz);
       this.meteorCooldown = 0.55;
       if (inHand) bridge.pulseHaptic?.(handIdx, 0.75, 70);

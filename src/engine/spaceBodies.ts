@@ -165,8 +165,15 @@ const LAKES: number[][] = [[48, 45, 53, 46, 53, 38, 50, 37.5], [-92, 47, -85, 47
 const DRY = [[10, 23, 27, 8], [46, 24, 9, 8], [62, 38, 12, 7], [98, 41, 15, 5], [71, 27, 5, 5], [130, -25, 14, 6], [-110, 34, 9, 7], [20, -24, 7, 6], [-69, -42, 4, 9], [-70, -22, 3, 7]];
 const CITIES = [[-74, 40.7], [-88, 42], [-118, 34], [-122, 38], [-95, 30], [-80, 26], [-99, 19], [-47, -23], [-43, -23], [-58, -34.6], [-74, 4.6], [0, 51.5], [2, 49], [7, 51], [13, 52], [-4, 40], [12, 42], [24, 38], [37, 56], [29, 41], [31, 30], [3, 6.5], [28, -26], [37, -1], [55, 25], [45, 24], [73, 19], [77, 28.6], [88, 22.5], [100, 14], [104, 1.3], [107, -6], [121, 14.6], [114, 22.3], [121, 31], [116, 40], [127, 37.5], [135, 34.7], [139.7, 35.7], [151, -34], [145, -38]];
 
+let maskCanvas: HTMLCanvasElement | null = null;
 function earthMask(): THREE.CanvasTexture {
-  const w = 2048, h = 1024;
+  const texture = new THREE.CanvasTexture((maskCanvas ??= drawEarthMask()));
+  texture.wrapS = THREE.RepeatWrapping;
+  return texture;
+}
+
+function drawEarthMask(): HTMLCanvasElement {
+  const w = 1024, h = 512;
   const layer = (paint: (ctx: CanvasRenderingContext2D) => void, blur: number): ImageData => {
     const canvas = document.createElement('canvas');
     canvas.width = w; canvas.height = h;
@@ -174,9 +181,14 @@ function earthMask(): THREE.CanvasTexture {
     ctx.scale(w / 360, h / 180);
     ctx.translate(180, 90);
     ctx.scale(1, -1);
-    ctx.filter = `blur(${blur}px)`;
     paint(ctx);
-    return ctx.getImageData(0, 0, w, h);
+    // One blur over the whole layer: a filter on the brush runs again for every shape, which froze the game for seconds.
+    const soft = document.createElement('canvas');
+    soft.width = w; soft.height = h;
+    const out = soft.getContext('2d', { willReadFrequently: true })!;
+    out.filter = `blur(${blur}px)`;
+    out.drawImage(canvas, 0, 0);
+    return out.getImageData(0, 0, w, h);
   };
   const outline = (ctx: CanvasRenderingContext2D, points: number[]) => {
     ctx.beginPath();
@@ -188,10 +200,10 @@ function earthMask(): THREE.CanvasTexture {
     LAND.forEach((points) => outline(ctx, points));
     ctx.fillStyle = '#000';
     LAKES.forEach((points) => outline(ctx, points));
-  }, 5);
+  }, 2.5);
   const oval = (ctx: CanvasRenderingContext2D, x: number, y: number, rx: number, ry: number) => { ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, 7); ctx.fill(); };
-  const dry = layer((ctx) => { ctx.fillStyle = '#fff'; DRY.forEach(([x, y, rx, ry]) => oval(ctx, x, y, rx, ry)); }, 16);
-  const city = layer((ctx) => { ctx.fillStyle = '#fff'; CITIES.forEach(([x, y]) => oval(ctx, x, y, 2.6, 2.2)); }, 9);
+  const dry = layer((ctx) => { ctx.fillStyle = '#fff'; DRY.forEach(([x, y, rx, ry]) => oval(ctx, x, y, rx, ry)); }, 8);
+  const city = layer((ctx) => { ctx.fillStyle = '#fff'; CITIES.forEach(([x, y]) => oval(ctx, x, y, 2.6, 2.2)); }, 4.5);
   for (let i = 0; i < land.data.length; i += 4) {
     land.data[i] = (land.data[i] * land.data[i + 3]) / 255;
     land.data[i + 1] = dry.data[i + 3];
@@ -201,9 +213,7 @@ function earthMask(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = w; canvas.height = h;
   canvas.getContext('2d')!.putImageData(land, 0, 0);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.wrapS = THREE.RepeatWrapping;
-  return texture;
+  return canvas;
 }
 
 const LOOKS: BodyLook[] = ['rock', 'gas', 'ice', 'desert', 'earth', 'sulphur', 'garden', 'plasma'];
@@ -230,18 +240,23 @@ export class SurfaceBaker {
     this.scene.add(this.quad);
   }
 
-  /** Renders one full-target pass of any material and keeps the result as a texture. */
-  paint(material: THREE.ShaderMaterial, width: number, height: number): THREE.WebGLRenderTarget {
-    const target = new THREE.WebGLRenderTarget(width, height, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, anisotropy: 4 });
+  /** Renders a pass of any material and keeps the result as a texture. A costly one goes strip by strip: give the target back with the next share. */
+  paint(material: THREE.ShaderMaterial, width: number, height: number, into?: THREE.WebGLRenderTarget, strip = 0, strips = 1): THREE.WebGLRenderTarget {
+    const target = into ?? new THREE.WebGLRenderTarget(width, height, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, anisotropy: 4 });
     const { renderer } = this, before = renderer.getRenderTarget(), xr = renderer.xr.enabled, own = this.quad.material;
     renderer.xr.enabled = false;
     this.quad.material = material;
+    target.scissorTest = strips > 1;
+    target.scissor.set(0, Math.floor((height * strip) / strips), width, Math.ceil(height / strips));
+    const clears = renderer.autoClear;
+    renderer.autoClear = false;
     renderer.setRenderTarget(target);
     renderer.render(this.scene, this.camera);
     renderer.setRenderTarget(before);
+    renderer.autoClear = clears;
     renderer.xr.enabled = xr;
     this.quad.material = own;
-    this.targets.push(target);
+    if (!into) this.targets.push(target);
     return target;
   }
 

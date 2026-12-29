@@ -1,3 +1,4 @@
+import { GOD_TOOLS } from '../data/godTools';
 import * as THREE from 'three';
 import { DESTINATIONS } from '../data/destinations';
 import type {
@@ -10,7 +11,6 @@ import type {
   GameMode,
   GodModeConfig,
   GodModeStats,
-  GodPowerMode,
   GoreLevel,
   PerformanceProfile,
   PlanetId,
@@ -404,37 +404,27 @@ export class VrInteractiveMenu {
       );
 
       if (isGodMode) {
-        // Dedicated God Mode Controls Panel (8 Iconic Powers in a clean 4x2 grid)
+        // Dedicated God Mode Controls Panel 
         const gy = contentY + 54;
         ctx.fillStyle = '#f87171';
         ctx.font = '700 15px sans-serif';
         ctx.fillText('GOD POWERS (Trigger fires · Grips grab/throw · Thumbstick Y reels):', 24, gy + 12);
 
-        const powers: Array<{ id: GodPowerMode; label: string }> = [
-          { id: 'grab-throw', label: '1. Grab & Throw' },
-          { id: 'meteor', label: '2. Meteor Strike' },
-          { id: 'lightning', label: '3. Lightning' },
-          { id: 'gravity-well', label: '4. Gravity Well' },
-          { id: 'shockwave', label: '5. Shockwave' },
-          { id: 'tornado', label: '6. EF5 Tornado' },
-          { id: 'laser-beam', label: '7. Heat Laser' },
-          { id: 'freeze-ray', label: '8. Freeze Ray' },
-        ];
-        powers.forEach((p, idx) => {
-          const col = idx % 4;
-          const row = Math.floor(idx / 4);
+        // Two rows, however many tools there are.
+        const columns = Math.ceil(GOD_TOOLS.length / 2), pitch = 984 / columns;
+        GOD_TOOLS.forEach((tool, i) =>
           this.drawButton(
-            `god_pow_${p.id}`,
-            24 + col * 246,
-            gy + 20 + row * 40,
-            234,
+            `god_pow_${tool.id}`,
+            24 + (i % columns) * pitch,
+            gy + 20 + Math.floor(i / columns) * 40,
+            pitch - 12,
             34,
-            p.label,
-            snap.godConfig.power === p.id,
-            p.id === 'freeze-ray' ? '#38bdf8' : p.id === 'tornado' ? '#a855f7' : '#ef4444',
-            () => cb.onChangeGodConfig({ ...snap.godConfig, power: p.id })
-          );
-        });
+            tool.label,
+            snap.godConfig.power === tool.id,
+            tool.color,
+            () => cb.onChangeGodConfig({ ...snap.godConfig, power: tool.id })
+          )
+        );
 
         // Row 2: Slow-Mo Time Scale + Throw Force + Movement Speed
         this.drawSlider(
