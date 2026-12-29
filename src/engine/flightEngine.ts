@@ -44,6 +44,7 @@ import { PostPipeline } from './postPipeline';
 import { applyWorldQualityPass } from './qualityOverhaul';
 import { installRenderCore } from './renderCore';
 import { StaticBatcher } from './staticBatcher';
+import { finishMap, mapStreets, pavedStreets, street, type StreetMap } from './streetMap';
 import { clearTerrainDamage } from './terrainDamage';
 import { BuildingDestructionSystem } from './buildingDestruction';
 import { createPlanetarySurface, type LandableWorld, type PlanetarySurfaceHandle } from './planetSurface';
@@ -61,7 +62,7 @@ import {
   type InfiniteWorldHandle,
 } from './infiniteWorld';
 import { createInteriorScene, type InteriorSceneHandle } from './interiors';
-import type { NearestNpcSnapshot } from './livingCity';
+import type { NearestNpcSnapshot, RoadLaneSpec } from './livingCity';
 import {
   advanceNpcDialogue,
   createNpcDialogueRuntime,
@@ -229,9 +230,10 @@ export class TerraFlightEngine {
   private infiniteWorld: InfiniteWorldHandle;
   private heroCity: HeroCityHandle | null = null;
   private loadedHubId: DestinationId | null = null;
-  private heroLoad: { dest: DestinationConfig; stages: Generator<void, HeroCityHandle>; city: HeroCityHandle | null; toCompile: THREE.Object3D[]; toUpload: THREE.Mesh[]; compiling: number } | null = null;
+  private heroLoad: { dest: DestinationConfig; stages: Generator<void, HeroCityHandle>; city: HeroCityHandle | null; mapping: Generator<void, StreetMap> | null; map: StreetMap | null; toCompile: THREE.Object3D[]; toUpload: THREE.Mesh[]; compiling: number } | null = null;
   private readonly warmup = new GeometryWarmup();
   private loadedHubOrigin: [number, number] | null = null;
+  private pavedStreets: RoadLaneSpec[] = [];
   private heroRoot: THREE.Group;
 
   private planetRoot: THREE.Group;
@@ -1061,7 +1063,7 @@ export class TerraFlightEngine {
   private streamHeroHub(dest: DestinationConfig): void {
     if (this.heroLoad?.dest.id !== dest.id) {
       this.abandonHeroLoad();
-      this.heroLoad = { dest, stages: buildHeroCityInStages(dest.id, this.urbanUniforms, this.textures), city: null, toCompile: [], toUpload: [], compiling: 0 };
+      this.heroLoad = { dest, stages: buildHeroCityInStages(dest.id, this.urbanUniforms, this.textures), city: null, mapping: null, map: null, toCompile: [], toUpload: [], compiling: 0 };
     }
     const load = this.heroLoad!;
     const deadline = performance.now() + (this.warming ? 30 : HERO_LOAD_SLICE_MS);
@@ -1071,7 +1073,13 @@ export class TerraFlightEngine {
         load.city = step.value;
         load.toCompile = distinctMaterialObjects(step.value.group);
         load.toUpload = this.warmup.collect(step.value.group);
+        load.mapping = mapStreets(step.value.group, step.value.crowdMetadata);
       }
+      if (performance.now() >= deadline) return;
+    }
+    while (!load.map) {
+      const step = load.mapping!.next();
+      if (step.done) load.map = step.value;
       if (performance.now() >= deadline) return;
     }
     while (load.toCompile.length) {
@@ -1092,13 +1100,15 @@ export class TerraFlightEngine {
     }
     this.heroLoad = null;
     this.destination = dest;
-    this.installHeroCity(dest, load.city);
+    this.installHeroCity(dest, load.city, load.map);
     this.buildCourseRings(dest);
     this.callbacks.onDestinationAutoChange(dest);
   }
 
-  private installHeroCity(dest: DestinationConfig, city: HeroCityHandle): void {
+  private installHeroCity(dest: DestinationConfig, city: HeroCityHandle, map?: StreetMap): void {
     this.unmountHeroHub();
+    this.pavedStreets = pavedStreets(city.group, city.roadSpecs);
+    street.map = map ?? finishMap(mapStreets(city.group, city.crowdMetadata));
     this.heroCity = city;
     applyWorldQualityPass(this.heroCity.group, { maxAnisotropy: this.renderer.capabilities.getMaxAnisotropy(), castShadows: false });
     this.loadedHubId = dest.id;
@@ -1133,6 +1143,8 @@ export class TerraFlightEngine {
     this.buildingDestruction.resetAll();
     this.closeDialogue();
     this.crowdBehavior.unbindCity();
+    street.map = null;
+    street.cars = [];
     this.godPhysics.effects.emergency.setCity([], 0, 0, () => 1);
     this.nearNpcSnapshot = null;
     this.nearNpcInfo = null;
@@ -3606,7 +3618,7 @@ export class TerraFlightEngine {
             this._worldPos.z,
             this.loadedHubId,
             this.loadedHubOrigin,
-            this.heroCity?.roadSpecs,
+            this.pavedStreets,
             this._worldPos.y,
             simDt,
             this.heroCity?.crowdMetadata.buildings
