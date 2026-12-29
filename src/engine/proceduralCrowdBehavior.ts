@@ -101,8 +101,8 @@ export interface CrowdBehaviorStats {
 interface Edge {
   to: number;
   cost: number;
-  /** The way there, x and z in pairs, round whatever stands between. */
-  way: number[];
+  /** The way there, x and z in pairs, round whatever stands between; null until somebody first takes it. */
+  way: number[] | null;
   /** Steps on to a road, at a crossing. */
   crossing: boolean;
 }
@@ -167,7 +167,9 @@ interface EmergentSocialGroup {
   energy: number;
 }
 
-const MAX_NODES = 420;
+/** How far from the player people are put back on the street, and how far off they may wander before that. */
+const REACH = 105, STRAY = 135;
+const MAX_NODES = 2600;
 const GRID_EXTENT = 1200;
 const GRID_CELL = 40;
 const GRID_DIM = (GRID_EXTENT * 2) / GRID_CELL; // 60x60 cells
@@ -567,6 +569,7 @@ export class ProceduralCrowdBehavior {
     this.agents = [];
     this.agentStates = [];
     this.navNodes = [];
+    this.nearNodes.length = 0;
     this.rejoined = 0;
     this.walkersSettled = false;
     this.moodCountsRef = null;
@@ -594,7 +597,7 @@ export class ProceduralCrowdBehavior {
 
   private buildSidewalkNavGraph(meta: CrowdCityMetadata, densityMap: BuildingDensityMap): void {
     const nodes: NavNode[] = [];
-    const addNode = (wantedX: number, wantedZ: number, kind: NavNode['kind']): number => {
+    const addNode = (wantedX: number, wantedZ: number, kind: NavNode['kind'], apart = 14): number => {
       const spot = this.openSpotNear(wantedX, wantedZ, kind === 'portal' ? 5 : 3.4);
       if (!spot) return -1;
       const [x, z] = spot;
@@ -602,7 +605,7 @@ export class ProceduralCrowdBehavior {
       for (let i = 0; i < nodes.length; i++) {
         const dx = nodes[i].x - x;
         const dz = nodes[i].z - z;
-        if (dx * dx + dz * dz < 196) return i;
+        if (dx * dx + dz * dz < apart * apart) return i;
       }
       if (nodes.length >= MAX_NODES) return -1;
       const sample = densityMap.sample(x, z, this._tmpSample);
@@ -681,6 +684,29 @@ export class ProceduralCrowdBehavior {
       }
     }
 
+    // Side streets: the four corners of each junction, joined along the kerbs. The ways between are found when first walked.
+    const runs = (street.map?.streets ?? []).filter((r) => Math.abs(r.center) < 760);
+    const corners = new Map<string, number>();
+    for (const own of runs) {
+      const crossed = runs.filter((r) => r.axis !== own.axis && r.center > own.min - 2 && r.center < own.max + 2 && own.center > r.min - 2 && own.center < r.max + 2 && Math.abs(r.center) < 760)
+        .sort((a, b) => a.center - b.center);
+      for (const side of [-1, 1]) {
+        let before = -1;
+        for (const other of crossed) {
+          const pair = [-1, 1].map((end) => {
+            const a = own.center + side * (own.half + 2.35), b = other.center + end * (other.half + 2.35);
+            const [x, z] = own.axis === 'x' ? [b, a] : [a, b], key = `${x.toFixed(0)},${z.toFixed(0)}`;
+            let id = corners.get(key);
+            if (id === undefined) corners.set(key, (id = addNode(x, z, 'intersection', 6)));
+            return id;
+          });
+          this.linkLater(nodes, before, pair[0], false);
+          this.linkLater(nodes, pair[0], pair[1], true);
+          before = pair[1] >= 0 ? pair[1] : pair[0];
+        }
+      }
+    }
+
     // C. Enterable portal & storefront attraction nodes
     for (let i = 0; i < meta.portals.length && nodes.length < MAX_NODES - 30; i++) {
       const p = meta.portals[i];
@@ -736,6 +762,27 @@ export class ProceduralCrowdBehavior {
       b.neighbors.push({ to: a.id, cost, way: back, crossing });
     }
     return true;
+  }
+
+  private linkLater(nodes: NavNode[], a: number, b: number, crossing: boolean): void {
+    if (a < 0 || b < 0 || a === b || nodes[a].neighbors.some((e) => e.to === b)) return;
+    const cost = Math.hypot(nodes[b].x - nodes[a].x, nodes[b].z - nodes[a].z) * (crossing ? 1.15 : 1);
+    if (cost > 260) return;
+    nodes[a].neighbors.push({ to: b, cost, way: null, crossing });
+    nodes[b].neighbors.push({ to: a, cost, way: null, crossing });
+  }
+
+  /** The way along an edge. An edge that turns out to be closed off is taken out of the graph. */
+  private wayOf(from: number, edge: Edge): number[] | null {
+    if (edge.way) return edge.way;
+    const a = this.navNodes[from], b = this.navNodes[edge.to];
+    edge.way = street.map ? street.map.route(a.x, a.z, b.x, b.z, !edge.crossing) : [b.x, b.z];
+    if (!edge.way) {
+      a.neighbors.splice(a.neighbors.indexOf(edge), 1);
+      const back = b.neighbors.findIndex((e) => e.to === from);
+      if (back >= 0) b.neighbors.splice(back, 1);
+    }
+    return edge.way;
   }
 
   /** Whether the segment touches the carriageway of a street, widened by `half` either side of its centre line. */
@@ -806,7 +853,7 @@ export class ProceduralCrowdBehavior {
 
     let bestId = (currentId + 1) % count;
     let bestScore = -1;
-    const samples = Math.min(10, count);
+    const samples = Math.min(60, count);
     const cur = currentId >= 0 ? this.navNodes[currentId] : null;
 
     for (let s = 0; s < samples; s++) {
@@ -814,7 +861,7 @@ export class ProceduralCrowdBehavior {
       if (cid === currentId) continue;
       const cand = this.navNodes[cid];
       const dist = cur ? Math.hypot(cand.x - cur.x, cand.z - cur.z) : 120;
-      if (dist < 35 || dist > 560) continue;
+      if (dist < 35 || dist > 260) continue;
 
       let weight = 0.25 + this.rand() * 0.45;
       if (agent.archetype === 'business') {
@@ -863,7 +910,7 @@ export class ProceduralCrowdBehavior {
     let openLen = 1;
     this.aStarOpen[0] = startId;
     let expansions = 0;
-    const maxExpansions = 140;
+    const maxExpansions = 220;
 
     while (openLen > 0 && expansions < maxExpansions) {
       expansions++;
@@ -1020,26 +1067,36 @@ export class ProceduralCrowdBehavior {
   }
 
   private rejoinNearby(agentIdx: number, agent: CrowdAgentView, st: AgentPathState, player: THREE.Vector3): void {
-    // On arrival people are already there; afterwards they walk in from out of sight.
-    const closest = this.walkersSettled ? 75 : 6;
-    if (this.rand() < 0.5) {
-      const spot = this.findSpot(agent, player.x, player.z, closest, 170, false);
-      if (spot) {
+    // On arrival people are already there; afterwards they walk in from behind a corner or from well down the street.
+    const closest = this.walkersSettled ? 40 : 5;
+    const seen = (x: number, z: number) => this.walkersSettled && Math.hypot(x - player.x, z - player.z) < 85 && (!street.map || street.map.clear(player.x, player.z, x, z));
+    if (Math.abs(player.x - this.nearX) > 25 || Math.abs(player.z - this.nearZ) > 25 || !this.nearNodes.length) {
+      this.nearX = player.x;
+      this.nearZ = player.z;
+      this.nearNodes.length = 0;
+      for (const node of this.navNodes) if (Math.hypot(node.x - player.x, node.z - player.z) < REACH + 30) this.nearNodes.push(node.id);
+    }
+    if (!this.nearNodes.length) return;
+    if (this.rand() < 0.4) {
+      const spot = this.findSpot(agent, player.x, player.z, closest, REACH, false);
+      if (spot && !seen(spot.nearX, spot.nearZ)) {
         this.takeSpot(agent, st, spot, true);
         if (++this.rejoined > this.agents.length) this.walkersSettled = true;
         return;
       }
     }
     for (let attempt = 0; attempt < 6; attempt++) {
-      const node = this.navNodes[Math.floor(this.rand() * this.navNodes.length)];
-      if (Math.abs(node.x - player.x) > 230 || Math.abs(node.z - player.z) > 230 || !node.neighbors.length) continue;
+      const node = this.navNodes[this.nearNodes[Math.floor(this.rand() * this.nearNodes.length)]];
+      if (!node.neighbors.length) continue;
       const edge = node.neighbors[Math.floor(this.rand() * node.neighbors.length)];
       if (edge.crossing) continue;
+      const way = this.wayOf(node.id, edge);
+      if (!way) continue;
       const t = this.rand() * 0.9;
-      const x = node.x + (edge.way[0] - node.x) * t + (this.rand() - 0.5) * 1.6;
-      const z = node.z + (edge.way[1] - node.z) * t + (this.rand() - 0.5) * 1.6;
+      const x = node.x + (way[0] - node.x) * t + (this.rand() - 0.5) * 1.6;
+      const z = node.z + (way[1] - node.z) * t + (this.rand() - 0.5) * 1.6;
       const distance = Math.hypot(x - player.x, z - player.z);
-      if (distance < closest || distance > 190 || this.isBlocked(x, z, 0.95) || this.crossesRoad(x, z, x, z, 7.4)) continue;
+      if (distance < closest || distance > REACH || this.isBlocked(x, z, 0.6) || street.map?.road(x, z) || seen(x, z)) continue;
       agent.x = x;
       agent.z = z;
       st.vx = st.vz = 0;
@@ -1051,6 +1108,9 @@ export class ProceduralCrowdBehavior {
     }
   }
 
+  private readonly nearNodes: number[] = [];
+  private nearX = 0;
+  private nearZ = 0;
   private rejoined = 0;
   private walkersSettled = false;
 
@@ -1089,8 +1149,20 @@ export class ProceduralCrowdBehavior {
     const node = this.navNodes[from];
     let edge: Edge | undefined;
     for (const e of node.neighbors) if (e.to === to) edge = e;
-    if (!edge) return;
-    st.way = edge.way;
+    const way = edge && this.wayOf(from, edge);
+    if (!edge || !way) {
+      // Closed after all: here is as far as this one gets, and the next step picks another goal.
+      st.path.length = 0;
+      st.pathCursor = 0;
+      st.goalNodeId = st.currentNodeId = from;
+      st.way = [agent.x, agent.z];
+      st.wayAt = 0;
+      st.crossing = false;
+      st.targetX = agent.x;
+      st.targetZ = agent.z;
+      return;
+    }
+    st.way = way;
     st.wayAt = 0;
     st.crossing = edge.crossing;
     st.waited = 0;
@@ -1496,7 +1568,7 @@ export class ProceduralCrowdBehavior {
       if (this.followers.has(i) && playerLocalPos && !ag.hijacked) { this.trail(i, ag, st, playerLocalPos, safeDt); continue; }
 
       // The pavements around the player stay busy: walkers who are far away rejoin one nearby.
-      if (playerLocalPos && st.groupId < 0 && (ag.panicTimer ?? 0) <= 0 && Math.hypot(ag.x - playerLocalPos.x, ag.z - playerLocalPos.z) > 215) {
+      if (playerLocalPos && st.groupId < 0 && (ag.panicTimer ?? 0) <= 0 && Math.hypot(ag.x - playerLocalPos.x, ag.z - playerLocalPos.z) > STRAY) {
         this.leaveSpot(i, ag, st);
         this.rejoinNearby(i, ag, st, playerLocalPos);
       }
