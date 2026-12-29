@@ -121,6 +121,8 @@ interface SpatialPortalDissolveState {
   tintHex: string;
   label: string | null;
   onSwap: () => void;
+  /** The fade stays closed until this city stands. */
+  city?: DestinationConfig;
 }
 
 const WEATHER_DISPLAY_LABELS: Record<ResolvedWeather, string> = {
@@ -186,7 +188,11 @@ function detectSoftwareWebGL(): boolean {
 }
 
 /** Time per frame spent building an approaching city. */
+/** Metres a headset wearer may fall before the view fades instead. */
+const LONG_DROP = 12;
 const HERO_LOAD_SLICE_MS = 3;
+/** Nothing is on show behind a closed fade, so more of each frame can go into building. */
+const HERO_LOAD_HIDDEN_SLICE_MS = 8;
 
 /** One stand-in per material and mesh type: compiling the rest would only repeat the same programs. */
 function distinctMaterialObjects(root: THREE.Object3D): THREE.Object3D[] {
@@ -356,6 +362,8 @@ export class TerraFlightEngine {
   private readonly _wristDir = new THREE.Vector3();
   private readonly _wristQuat = new THREE.Quaternion();
   private rightTriggerPrevForWrist = false;
+  /** A trigger that clicked a menu does nothing else until it has been let go. */
+  private readonly trigEaten: [boolean, boolean] = [false, false];
 
   // Config State
   private destination: DestinationConfig;
@@ -382,7 +390,6 @@ export class TerraFlightEngine {
   private flung: { from: THREE.Vector3; to: THREE.Vector3; t: number } | null = null;
   private godHand0: THREE.Group;
   private godHand1: THREE.Group;
-  private readonly _xrControllers: [THREE.Group, THREE.Group];
   private readonly _xrTriggers: [boolean, boolean] = [false, false];
   private readonly _handPos0 = new THREE.Vector3();
   private readonly _handDir0 = new THREE.Vector3();
@@ -517,7 +524,7 @@ export class TerraFlightEngine {
     this.flightRig.name = 'FlightRig';
     this.flightRig.add(this.camera);
     this.comfortVignetteMaterial = new THREE.ShaderMaterial({
-      uniforms: { uOpacity: { value: 0 } },
+      uniforms: { uOpacity: { value: 0 }, uBlind: { value: 0 } },
       vertexShader: `
         varying vec2 vUv;
         void main() {
@@ -528,10 +535,11 @@ export class TerraFlightEngine {
       fragmentShader: `
         varying vec2 vUv;
         uniform float uOpacity;
+        uniform float uBlind;
         void main() {
           // Angle from straight ahead: clear within 28 degrees, closed by 45.
           float edge = smoothstep(0.53, 1.0, length((vUv - 0.5) * 4.0) / 0.72);
-          gl_FragColor = vec4(0.0, 0.0, 0.0, edge * uOpacity);
+          gl_FragColor = vec4(0.0, 0.0, 0.0, max(edge * uOpacity, uBlind));
         }
       `,
       transparent: true,
@@ -844,9 +852,8 @@ export class TerraFlightEngine {
     this.controller1.add(this.godHand1);
     this.flightRig.add(this.controller0, this.controller1);
     this.xrHands = [this.controller0, this.controller1];
-    this._xrControllers = [this.controller0, this.controller1];
     // The browser numbers controllers in the order they wake, so sort them by the hand they report.
-    this._xrControllers.forEach((controller, index) => {
+    [this.controller0, this.controller1].forEach((controller, index) => {
       (controller as unknown as THREE.EventDispatcher<{ connected: { data: XRInputSource } }>).addEventListener('connected', ({ data }) => {
         const side = data.handedness === 'left' ? 0 : data.handedness === 'right' ? 1 : index;
         this.xrHands[side] = controller;
@@ -855,6 +862,7 @@ export class TerraFlightEngine {
     });
 
     this.vrMenu = new VrInteractiveMenu(this.renderer.capabilities.getMaxAnisotropy(), {
+      onClick: (hand) => this.menuClick(hand),
       onSelectDestination: (dest) => {
         this.setDestination(dest);
         this.callbacks.onDestinationAutoChange(dest);
@@ -1065,13 +1073,13 @@ export class TerraFlightEngine {
         ? `HELD: ${godStats.grabbedLeftLabel ?? godStats.grabbedRightLabel}`
         : (this.xrSession ? 'GRIP: GRAB · TRIGGER: POWER' : 'GRIP: GRAB · TRIG: POWER · F1-F6 SPAWN');
     ctx.fillText(
-      isGod
+      isGod && !this.nearNpcInfo && !this.vehicleHint() && !this.doorInReach()
         ? heldTxt
         : this.nearNpcInfo && !this.activeDialogueSession
           ? `A-BTN: TALK TO ${this.nearNpcInfo.name.split(' ')[0].toUpperCase()}`
           : this.vehicleHint()
             ? this.vehicleHint()!
-          : this.nearPortal
+          : this.nearPortal && this.doorInReach()
             ? `A: ENTER ${this.nearPortal.label}`
             : `$${this.life.view.money.toLocaleString('en-US')} · HDG ${Math.round(hdg)}°`,
       20,
@@ -1098,8 +1106,8 @@ export class TerraFlightEngine {
     this.wristTexture.needsUpdate = true;
   }
 
-  private startSpatialPortalDissolve(tintHex: string, onSwap: () => void, duration = 0.48, label: string | null = null): void {
-    if (this.portalDissolve && !this.portalDissolve.swapped) {
+  private startSpatialPortalDissolve(tintHex: string, onSwap: () => void, duration = 0.48, label: string | null = null, city?: DestinationConfig): void {
+    if (this.portalDissolve && !this.portalDissolve.swapped && !this.portalDissolve.city) {
       this.portalDissolve.onSwap();
     }
     this.portalDissolve = {
@@ -1109,6 +1117,7 @@ export class TerraFlightEngine {
       tintHex,
       label,
       onSwap,
+      city,
     };
   }
 
@@ -1118,7 +1127,13 @@ export class TerraFlightEngine {
     pd.progress = Math.min(1, pd.progress + dt / pd.duration);
     const p = pd.progress;
 
-    if (p >= 0.48 && !pd.swapped) {
+    if (p >= 0.5 && pd.city && !pd.swapped && this.loadedHubId !== pd.city.id) {
+      pd.progress = 0.5;
+      this.atmosphere.setAtmosphereVeil(1, pd.tintHex);
+      this.streamHeroHub(pd.city);
+      return;
+    }
+    if (p >= (pd.city ? 0.5 : 0.48) && !pd.swapped) {
       pd.swapped = true;
       pd.onSwap();
     }
@@ -1156,7 +1171,7 @@ export class TerraFlightEngine {
       this.heroLoad = { dest, stages: buildHeroCityInStages(dest.id, this.urbanUniforms, this.textures), city: null, mapping: null, map: null, toCompile: [], toUpload: [], compiling: 0 };
     }
     const load = this.heroLoad!;
-    const deadline = performance.now() + (this.warming ? 30 : HERO_LOAD_SLICE_MS);
+    const deadline = performance.now() + (this.warming ? 30 : this.portalDissolve?.city ? HERO_LOAD_HIDDEN_SLICE_MS : HERO_LOAD_SLICE_MS);
     while (!load.city) {
       const step = load.stages.next();
       if (step.done) {
@@ -1408,6 +1423,12 @@ export class TerraFlightEngine {
       this.savedOutdoorPos.copy(this.flightRig.position);
       this.savedOutdoorYaw = this.yaw;
       this.savedOutdoorPitch = this.pitch;
+      if (this.xrSession) {
+        // In a headset the head stands and looks where it likes, whatever the rig says.
+        this.camera.getWorldDirection(this._forward);
+        this.savedOutdoorPos.set(this._worldPos.x, this.flightRig.position.y, this._worldPos.z);
+        this.savedOutdoorYaw = Math.atan2(-this._forward.x, -this._forward.z);
+      }
       this.enteredBy = this.nearDoor && this.nearDoor.at.distanceTo(this._worldPos) < 40 ? this.nearDoor : null;
     }
 
@@ -1443,6 +1464,7 @@ export class TerraFlightEngine {
     applyWorldQualityPass(handle.group, { maxAnisotropy: this.renderer.capabilities.getMaxAnisotropy(), castShadows: !this.isSoftwareGl });
     this.activeInteriorHandle = handle;
     this.activeInterior = type;
+    this.applyPlayerScale();
     this.activeBuildingLabel = nextLabel;
     this.interiorRoot.add(handle.group);
     this.interiorRoot.visible = true;
@@ -1463,6 +1485,7 @@ export class TerraFlightEngine {
     }
     this.interiorRoot.visible = false;
     this.activeInterior = 'none';
+    this.applyPlayerScale();
     this.activeBuildingLabel = null;
     this.life.left();
 
@@ -1470,9 +1493,7 @@ export class TerraFlightEngine {
       // Out through the same door, facing the street.
       this.setDownBefore(this.enteredBy.at, this.enteredBy.yaw, 3.5, true);
     } else {
-      this.flightRig.position.copy(this.savedOutdoorPos);
-      this.yaw = this.targetYaw = this.savedOutdoorYaw;
-      this.pitch = this.targetPitch = THREE.MathUtils.clamp(this.savedOutdoorPitch, -Math.PI * 0.45, Math.PI * 0.45);
+      this.placeRig(this.savedOutdoorPos, this.savedOutdoorYaw, THREE.MathUtils.clamp(this.savedOutdoorPitch, -Math.PI * 0.45, Math.PI * 0.45));
     }
     this.velocity.set(0, 0, 0);
     this.vrMenu.markDirty();
@@ -1481,6 +1502,7 @@ export class TerraFlightEngine {
 
   public enterInterior(type: InteriorArchetype, seed = 1, label?: string): void {
     const nextLabel = label ?? null;
+    if (this.portalDissolve?.city) return;
     if (this.activeInterior === type && this.activeBuildingLabel === nextLabel) return;
     this.closeDialogue();
     this.doorCooldown = 2.0;
@@ -1512,8 +1534,9 @@ export class TerraFlightEngine {
   }
 
   public flyToBuildingDoor(type: InteriorArchetype): void {
+    const away = this.landedPlanet !== 'earth' || this.space.active;
     this.fadeTo('On the way', () => {
-      if (this.landedPlanet !== 'earth' || this.space.active) this.arriveOnEarth(this.destination, 0);
+      if (away) this.arriveOnEarth(this.destination, 0);
       const portal = this.heroCity?.portals.find((p) => p.id === type);
       const streamed = portal ? null : this.infiniteWorld.getActivePortals().find((p) => p.id === type);
       if (!portal && !streamed) {
@@ -1523,7 +1546,7 @@ export class TerraFlightEngine {
       const yaw = portal ? portal.mesh.rotation.y : streamed!.rotY;
       const door = portal ? this._scratchVec.copy(portal.position).add(this.heroRoot.position) : this._scratchVec.copy(streamed!.worldPos);
       this.setDownBefore(door, yaw, 7);
-    });
+    }, undefined, away ? this.destination : undefined);
   }
 
 
@@ -1621,11 +1644,13 @@ export class TerraFlightEngine {
         const preset = this.atmosphereConfig.sunElevation < 5 ? 'crisp-noon' : 'night', next = { ...this.atmosphereConfig, ...TIME_OF_DAY_PRESETS[preset], preset } as AtmosphereConfig;
         this.startSpatialPortalDissolve('#020308', () => { this.updateAtmosphereConfig(next); this.callbacks.onSyncConfigs?.({ atmosphereConfig: next }); }, 1.6, preset === 'night' ? 'Later that night' : 'Good morning');
       },
-      travel: (to) => this.fadeTo('Home', () => {
+      travel: (to) => {
         const { dest } = findNearestWorldDestination(to.x, to.z);
-        if (this.landedPlanet !== 'earth' || this.space.active || this.loadedHubId !== dest.id) this.arriveOnEarth(dest, 0);
-        this.wakeAt(to);
-      }),
+        this.fadeTo('Home', () => {
+          if (this.landedPlanet !== 'earth' || this.space.active || this.destination.id !== dest.id) this.arriveOnEarth(dest, 0);
+          this.wakeAt(to);
+        }, undefined, dest);
+      },
       bring: (npc) => this.crowdBehavior.bring(npc),
       city: () => (this.heroCity && this.loadedHubOrigin && this.landedPlanet === 'earth' ? { root: this.heroCity.group, hub: this.loadedHubId!, x: this.loadedHubOrigin[0], z: this.loadedHubOrigin[1], known: this.destination.heroLandmarks[0] } : null),
       wrecked: () => this.godPhysics.wrecks,
@@ -1744,6 +1769,7 @@ export class TerraFlightEngine {
     this.yaw = this.targetYaw = yaw;
     this.pitch = this.targetPitch = pitch;
     this.velocity.set(0, 0, 0);
+    this.walkVerticalVel = 0;
     if (this.xrSession) {
       // Turn the rig so that wherever the head points now becomes the given bearing, and
       // move it so the head, not the middle of the play area, stands on the spot.
@@ -1757,14 +1783,19 @@ export class TerraFlightEngine {
 
   /** Short fade to black, the change while nothing is visible, and back. */
   private nextTrip: (() => void) | null = null;
-  private fadeTo(label: string, change: () => void, tint = '#020308'): void {
+  private fadeTo(label: string, change: () => void, tint = '#020308', city?: DestinationConfig): void {
     if (this.activeInterior !== 'none') this.exitInterior();
-    if (this.portalDissolve?.label) {
-      // Already on the way somewhere: go to the latest choice once this trip has landed.
-      this.nextTrip = () => this.fadeTo(label, change, tint);
+    const trip = this.portalDissolve;
+    if (trip?.city && !trip.swapped && city) {
+      Object.assign(trip, { label, onSwap: change, city });
       return;
     }
-    this.startSpatialPortalDissolve(tint, change, 0.9, label);
+    if (trip?.label) {
+      // Already on the way somewhere: go to the latest choice once this trip has landed.
+      this.nextTrip = () => this.fadeTo(label, change, tint, city);
+      return;
+    }
+    this.startSpatialPortalDissolve(tint, change, 0.9, label, city);
     this.audio.playTeleportWhoosh();
   }
 
@@ -1887,7 +1918,7 @@ export class TerraFlightEngine {
   }
 
   public returnToEarth(): void {
-    this.fadeTo(`Back to ${this.destination.name}`, () => this.arriveOnEarth(this.destination, 0));
+    this.fadeTo(`Back to ${this.destination.name}`, () => this.arriveOnEarth(this.destination, 0), undefined, this.destination);
   }
 
   private arriveOnEarth(dest: DestinationConfig, height: number): void {
@@ -1941,7 +1972,7 @@ export class TerraFlightEngine {
         this.leaveSpace();
       } else {
         const dest = this.space.destinationBelow(this._worldPos);
-        this.fadeTo(`Descending to ${dest.name}`, () => this.arriveOnEarth(dest, 1200));
+        this.fadeTo(`Descending to ${dest.name}`, () => this.arriveOnEarth(dest, 1200), undefined, dest);
       }
     } else if (id === 'blackhole') {
       if (height < radius * 0.45) this.enterTesseract();
@@ -2120,14 +2151,7 @@ export class TerraFlightEngine {
       if (this.activeInterior !== 'none') this.applyExitInteriorImmediate();
       if (!bm.world || bm.world === 'earth') this.leavePlanetSurface();
       this.leaveSpace();
-      this.flightRig.position.set(bm.worldX, bm.worldY, bm.worldZ);
-      this.yaw = bm.yaw;
-      this.targetYaw = bm.yaw;
-      this.pitch = THREE.MathUtils.clamp(bm.pitch, -Math.PI * 0.45, Math.PI * 0.45);
-      this.targetPitch = this.pitch;
-      this.velocity.set(0, 0, 0);
-      this.manualOverride = true;
-      this.vrMenu.markDirty();
+      this.placeRig(new THREE.Vector3(bm.worldX, bm.worldY, bm.worldZ), bm.yaw, THREE.MathUtils.clamp(bm.pitch, -Math.PI * 0.45, Math.PI * 0.45));
     });
   }
 
@@ -2154,9 +2178,7 @@ export class TerraFlightEngine {
   }
 
   public setDestination(dest: DestinationConfig): void {
-    this.audio.playTeleportWhoosh();
-    this.startSpatialPortalDissolve('#9ecdf7', () => {
-      if (this.activeInterior !== 'none') this.applyExitInteriorImmediate();
+    this.fadeTo(`On the way to ${dest.name}`, () => {
       this.leavePlanetSurface();
       this.leaveSpace();
 
@@ -2165,7 +2187,7 @@ export class TerraFlightEngine {
       this.buildCourseRings(dest);
       this.resetCameraToDestination(dest);
       this.vrMenu.markDirty();
-    });
+    }, undefined, dest);
   }
 
   public resetCameraToDestination(dest: DestinationConfig): void {
@@ -2173,20 +2195,21 @@ export class TerraFlightEngine {
     if (this.activeInterior !== 'none') this.applyExitInteriorImmediate();
     const ox = dest.worldOrigin[0];
     const oz = dest.worldOrigin[1];
-    this.flightRig.position.set(ox + dest.spawnPos[0], dest.spawnPos[1], oz + dest.spawnPos[2]);
-    this.velocity.set(0, 0, 0);
+    const at = new THREE.Vector3(ox + dest.spawnPos[0], dest.spawnPos[1], oz + dest.spawnPos[2]);
+    this._lookTarget.set(ox + dest.spawnLookAt[0], dest.spawnLookAt[1], oz + dest.spawnLookAt[2]).sub(at);
+    const yaw = Math.atan2(-this._lookTarget.x, -this._lookTarget.z);
+    // Whoever is on foot arrives on the pavement, not above the roofs.
+    const onFoot = this.vrConfig.movementMode === 'walk';
+    if (onFoot) {
+      for (let i = 0, wall; i < 8 && (wall = this.wallAt(at.x, 1, at.z, 1.2)); i++) { at.x += wall.x * (wall.depth + 0.2); at.z += wall.z * (wall.depth + 0.2); }
+      at.y = this.getOutdoorGroundHeight(at.x, at.z) + (this.xrSession ? 0 : this.getEffectiveEyeHeight(false));
+      this.walkGrounded = true;
+      this.walkVerticalVel = 0;
+    }
+    this.placeRig(at, yaw, onFoot ? 0 : Math.atan2(this._lookTarget.y, Math.max(1, Math.hypot(this._lookTarget.x, this._lookTarget.z))));
     this.targetVelocity.set(0, 0, 0);
-    this.manualOverride = false;
+    this.manualOverride = onFoot;
     this.orbitAngle = Math.atan2(dest.spawnPos[0], dest.spawnPos[2]);
-
-    this._lookTarget.set(ox + dest.spawnLookAt[0], dest.spawnLookAt[1], oz + dest.spawnLookAt[2]);
-    const dx = this._lookTarget.x - this.flightRig.position.x;
-    const dy = this._lookTarget.y - this.flightRig.position.y;
-    const dz = this._lookTarget.z - this.flightRig.position.z;
-    this.yaw = Math.atan2(-dx, -dz);
-    this.pitch = Math.atan2(dy, Math.max(1, Math.hypot(dx, dz)));
-    this.targetYaw = this.yaw;
-    this.targetPitch = this.pitch;
     this.roll = 0;
 
     if (!this.xrSession) {
@@ -2218,9 +2241,7 @@ export class TerraFlightEngine {
       1800
     );
 
-    this.audio.playTeleportWhoosh();
-    this.startSpatialPortalDissolve('#7dd3fc', () => {
-      if (this.activeInterior !== 'none') this.applyExitInteriorImmediate();
+    this.fadeTo(`On the way to ${nearest.name}`, () => {
       this.leavePlanetSurface();
       this.leaveSpace();
       this.destination = nearest;
@@ -2229,14 +2250,8 @@ export class TerraFlightEngine {
       const targetX = nearest.worldOrigin[0] + offsetX;
       const targetZ = nearest.worldOrigin[1] + offsetZ;
       const ground = this.getOutdoorGroundHeight(targetX, targetZ);
-      this.flightRig.position.set(targetX, Math.max(ground + 140, 185), targetZ);
-      this.velocity.set(0, 0, 0);
+      this.placeRig(this._scratchVec.set(targetX, Math.max(ground + 140, 185), targetZ).clone(), 0, -0.22);
       this.targetVelocity.set(0, 0, 0);
-      this.manualOverride = true;
-      this.yaw = 0;
-      this.targetYaw = 0;
-      this.pitch = -0.22;
-      this.targetPitch = -0.22;
       this.roll = 0;
       if (!this.xrSession) {
         this._euler.set(this.pitch, this.yaw, 0, 'YXZ');
@@ -2244,7 +2259,7 @@ export class TerraFlightEngine {
       }
       this.callbacks.onDestinationAutoChange(nearest);
       this.vrMenu.markDirty();
-    });
+    }, undefined, nearest);
   }
 
   public captureScreenshot(): string | null {
@@ -2308,6 +2323,7 @@ export class TerraFlightEngine {
     const prevProfile = this.vrConfig.profile;
     const prevMode = this.vrConfig.movementMode;
     this.vrConfig = { ...config };
+    this.audio.setVolume(config.volume ?? 1);
     this.audio.setEnabled(config.audioEnabled);
 
     if (!config.autopilotOrbit || config.movementMode === 'walk') {
@@ -2318,7 +2334,8 @@ export class TerraFlightEngine {
 
     if (prevMode !== config.movementMode && config.movementMode === 'walk' && this.activeInterior === 'none' && !this.space.active) {
       const groundBase = this.getOutdoorGroundHeight(this.flightRig.position.x, this.flightRig.position.z);
-      this.flightRig.position.y = groundBase + this.getEffectiveEyeHeight(false);
+      // A headset wearer falls the last few metres, or is faded down.
+      if (!this.xrSession) this.flightRig.position.y = groundBase + this.getEffectiveEyeHeight(false);
       this.velocity.y = 0;
       this.pitch = 0;
       this.targetPitch = 0;
@@ -2331,8 +2348,18 @@ export class TerraFlightEngine {
       this.applyQualityLevel();
     }
 
-    this.flightRig.scale.setScalar(THREE.MathUtils.clamp(this.vrConfig.playerScale, 0.15, 35));
+    this.applyPlayerScale();
     this.vrMenu.markDirty();
+  }
+
+  /** Rooms are built for people, so everyone is their own size indoors. */
+  private applyPlayerScale(): void {
+    const { flightRig: rig } = this, size = this.activeInterior !== 'none' ? 1 : THREE.MathUtils.clamp(this.vrConfig.playerScale, 0.15, 35);
+    if (rig.scale.x === size) return;
+    // Grow about the head's place on the floor, not the middle of the play area.
+    this._scratchVec.copy(this.camera.position).setY(0).multiplyScalar(rig.scale.x - size).applyAxisAngle(this._up, rig.rotation.y);
+    if (this.xrSession) rig.position.add(this._scratchVec);
+    rig.scale.setScalar(size);
   }
 
   private getOutdoorGroundHeight(worldX: number, worldZ: number): number {
@@ -2419,7 +2446,7 @@ export class TerraFlightEngine {
 
   private getEffectiveEyeHeight(inside: boolean): number {
     const clampedScale = inside
-      ? THREE.MathUtils.clamp(this.vrConfig.playerScale, 0.2, 1.8)
+      ? 1
       : THREE.MathUtils.clamp(this.vrConfig.playerScale, 0.15, 35);
     return 1.68 * clampedScale;
   }
@@ -2525,7 +2552,7 @@ export class TerraFlightEngine {
       this.xrSession = session;
       this.manualOverride = true;
       this.wristPanel.visible = false;
-      this.flightRig.scale.setScalar(this.vrConfig.playerScale);
+      this.applyPlayerScale();
       // The rig now carries the floor, not the eyes, and faces the way the player was looking.
       this.flightRig.position.y -= this.getEffectiveEyeHeight(this.activeInterior !== 'none');
       this.flightRig.rotation.y = this.yaw;
@@ -2550,7 +2577,7 @@ export class TerraFlightEngine {
         this.wristPanel.visible = false;
         this.vrMenu.close();
         this.vrDialoguePanel.close();
-        this.flightRig.scale.setScalar(1);
+        this.applyPlayerScale();
         this.renderer.setAnimationLoop(null);
         this.quality.reset();
         this.applyQualityLevel();
@@ -2829,12 +2856,9 @@ export class TerraFlightEngine {
     if (
       this.activeInterior === 'none' &&
       this.vrConfig.movementMode === 'walk' &&
-      code === 'Space' &&
-      this.walkGrounded
+      code === 'Space'
     ) {
-      this.walkVerticalVel = 6.6 * Math.sqrt(Math.max(0.25, this.vrConfig.playerScale));
-      this.walkGrounded = false;
-      this.audio.playJump();
+      this.jump();
     }
 
     if (
@@ -3169,29 +3193,24 @@ export class TerraFlightEngine {
       }
     }
 
-    const nextX = THREE.MathUtils.clamp(
-      this.flightRig.position.x + this.velocity.x * dt,
-      interior.bounds.minX,
-      interior.bounds.maxX
-    );
-    const nextZ = THREE.MathUtils.clamp(
-      this.flightRig.position.z + this.velocity.z * dt,
-      interior.bounds.minZ,
-      interior.bounds.maxZ
-    );
-    const step = this._indoorStep;
-    step.x = nextX;
-    step.z = nextZ;
-    if (interior.walls) stopAtWalls(interior.walls, this.flightRig.position.x, this.flightRig.position.z, nextX, nextZ, this.flightRig.position.y - (this.xrSession ? 0 : this.getEffectiveEyeHeight(true)), step);
-    this.flightRig.position.x = step.x;
-    this.flightRig.position.z = step.z;
+    // In a headset it is the head that meets the walls, wherever it is in the play area.
+    this.camera.getWorldPosition(this._turnPivot);
+    if (!this.xrSession) this._turnPivot.copy(this.flightRig.position);
+    const { x: fromX, z: fromZ } = this._turnPivot, { bounds } = interior;
+    const goX = this.velocity.x * dt, goZ = this.velocity.z * dt, step = this._indoorStep;
+    // Somebody who leaned out over the edge is not pushed back in, only stopped from going further.
+    step.x = THREE.MathUtils.clamp(fromX + goX, Math.min(bounds.minX, fromX), Math.max(bounds.maxX, fromX));
+    step.z = THREE.MathUtils.clamp(fromZ + goZ, Math.min(bounds.minZ, fromZ), Math.max(bounds.maxZ, fromZ));
+    if (interior.walls) stopAtWalls(interior.walls, fromX, fromZ, step.x, step.z, this.flightRig.position.y - (this.xrSession ? 0 : this.getEffectiveEyeHeight(true)), step);
+    this.flightRig.position.x += step.x - fromX;
+    this.flightRig.position.z += step.z - fromZ;
 
     const eyeH = this.xrSession ? 0 : this.getEffectiveEyeHeight(true);
     const currentFloorY = Math.max(0, this.flightRig.position.y - eyeH);
     const targetFloorY = interior.getFloorHeightAt(step.x, step.z, currentFloorY);
     this.flightRig.position.y = THREE.MathUtils.damp(this.flightRig.position.y, targetFloorY + eyeH, 10, dt);
 
-    if (this.doorCooldown <= 0 && interior.isAtExitDoor(this.flightRig.position)) {
+    if (this.doorCooldown <= 0 && interior.isAtExitDoor(this._scratchVec.set(step.x, this.flightRig.position.y, step.z))) {
       this.exitInterior();
     }
   }
@@ -3206,6 +3225,7 @@ export class TerraFlightEngine {
     else if (this.snapTurnCooldown <= 0) {
       this.turnRig(-Math.sign(axisX) * THREE.MathUtils.degToRad(30));
       this.snapTurnCooldown = 0.28;
+      this.menuClick(this.vrConfig.controlScheme === 'left-handed' ? 0 : 1);
     }
   }
 
@@ -3358,11 +3378,7 @@ export class TerraFlightEngine {
             if (gp.buttons[4]?.pressed) this.targetVelocity.y -= effectiveSpeed * 0.78 * boost;
           } else {
             const gpJump = Boolean(gp.buttons[0]?.pressed);
-            if (gpJump && !this.gpJumpPrev && this.walkGrounded) {
-              this.walkVerticalVel = 6.6 * Math.sqrt(Math.max(0.25, this.vrConfig.playerScale));
-              this.walkGrounded = false;
-              this.audio.playJump();
-            }
+            if (gpJump && !this.gpJumpPrev) this.jump();
             this.gpJumpPrev = gpJump;
           }
         }
@@ -3384,29 +3400,7 @@ export class TerraFlightEngine {
       const floorY = groundY + minEye;
 
       if (isWalking) {
-        if (!this.walkGrounded || this.walkVerticalVel > 0) {
-          const gravity = 19.6 * gravityOn(this.landedPlanet) * (this.landedPlanet === 'earth' ? this.story.gravity : 1) * Math.sqrt(Math.max(0.25, this.vrConfig.playerScale));
-          this.walkVerticalVel -= gravity * dt;
-          this.flightRig.position.y += this.walkVerticalVel * dt;
-          if (this.flightRig.position.y <= floorY) {
-            const impact = Math.min(1, Math.abs(this.walkVerticalVel) / 14);
-            this.flightRig.position.y = floorY;
-            this.walkVerticalVel = 0;
-            this.walkGrounded = true;
-            this.audio.playLand(impact);
-          }
-        } else {
-          this.flightRig.position.y = THREE.MathUtils.damp(this.flightRig.position.y, floorY, 12, dt);
-          const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
-          if (horizSpeed > 0.7) {
-            const stride = 2.05 * Math.sqrt(Math.max(0.25, this.vrConfig.playerScale));
-            this.footstepAccum += horizSpeed * dt;
-            if (this.footstepAccum >= stride) {
-              this.footstepAccum = 0;
-              this.audio.playFootstep(this.vrConfig.playerScale);
-            }
-          }
-        }
+        this.walkVertically(dt, floorY);
       } else {
         this.walkGrounded = true;
         this.walkVerticalVel = 0;
@@ -3449,6 +3443,69 @@ export class TerraFlightEngine {
     this.camera.quaternion.setFromEuler(this._euler);
   }
 
+  private jump(): void {
+    if (!this.walkGrounded) return;
+    this.walkVerticalVel = 6.6 * Math.sqrt(Math.max(0.25, this.vrConfig.playerScale));
+    this.walkGrounded = false;
+    this.audio.playJump();
+  }
+
+  /** Gravity, landings and footsteps for whoever is on foot, at a screen or in a headset. */
+  private walkVertically(dt: number, floorY: number): void {
+    const rig = this.flightRig.position, scale = this.vrConfig.playerScale, stride = Math.sqrt(Math.max(0.25, scale));
+    if (this.descent) { this.walkVerticalVel = 0; return; }
+    const drop = rig.y - floorY;
+    if (drop > 0.7 * Math.max(0.5, scale)) this.walkGrounded = false;
+    if (this.walkGrounded && this.walkVerticalVel <= 0) {
+      rig.y = THREE.MathUtils.damp(rig.y, floorY, 12, dt);
+      const pace = Math.hypot(this.velocity.x, this.velocity.z);
+      if (pace > 0.7 && (this.footstepAccum += pace * dt) >= 2.05 * stride) {
+        this.footstepAccum = 0;
+        this.audio.playFootstep(scale);
+      }
+      return;
+    }
+    if (this.xrSession && this.walkVerticalVel <= 0 && drop > LONG_DROP * Math.max(1, scale)) {
+      // Nobody enjoys a long fall in a headset: close the eyes and open them on the ground.
+      this.walkVerticalVel = 0;
+      this.velocity.set(0, 0, 0);
+      if (!this.portalDissolve) this.startSpatialPortalDissolve('#020308', () => {
+        rig.y = this.getOutdoorGroundHeight(this._worldPos.x, this._worldPos.z);
+        this.walkGrounded = true;
+        this.landed(1);
+      }, 0.7, 'Down to the ground');
+      return;
+    }
+    this.walkVerticalVel -= 19.6 * gravityOn(this.landedPlanet) * (this.landedPlanet === 'earth' ? this.story.gravity : 1) * stride * dt;
+    rig.y += this.walkVerticalVel * dt;
+    if (rig.y > floorY) return;
+    rig.y = floorY;
+    this.landed(Math.min(1, Math.abs(this.walkVerticalVel) / 14));
+    this.walkVerticalVel = 0;
+    this.walkGrounded = true;
+  }
+
+  private landed(impact: number): void {
+    this.audio.playLand(impact);
+    if (this.xrSession) for (const hand of [0, 1] as const) this.godBridge.pulseHaptic?.(hand, 0.2 + impact * 0.5, 45);
+  }
+
+  /** Whether a step across the real floor has put the wearer's head into a wall. */
+  private headInWall(): boolean {
+    const { x, y, z } = this._worldPos, room = this.activeInteriorHandle;
+    if (!this.xrSession || this.driver.mine) return false;
+    if (room) {
+      // Walkers are kept about a metre from the outer walls, less at the street side.
+      const { minX, maxX, minZ, maxZ } = room.bounds;
+      if (x < minX - 0.58 || x > maxX + 0.58 || z < minZ - 0.58 || z > maxZ + 0.36) return true;
+      if (room.walls) for (const [ax, az, bx, bz, low, high] of room.walls) if (y > low && y < high && x > ax - 0.08 && x < bx + 0.08 && z > az - 0.08 && z < bz + 0.08) return true;
+      return false;
+    }
+    if (this.vrConfig.movementMode !== 'walk') return false;
+    const wall = this.wallAt(x, y, z, 0.1);
+    return wall !== null && wall.depth < 1.5;
+  }
+
   private updateWebXrControls(
     dt: number,
     effectiveSpeed: number,
@@ -3466,7 +3523,7 @@ export class TerraFlightEngine {
       for (const source of session.inputSources) {
         const gp = source.gamepad;
         if (!gp) continue;
-        const trigger = gp.buttons[0]?.value ?? 0;
+        const trigger = this.trigEaten[source.handedness === 'left' ? 0 : 1] ? 0 : gp.buttons[0]?.value ?? 0;
         const axisX = gp.axes[2] ?? gp.axes[0] ?? 0;
         const axisY = gp.axes[3] ?? gp.axes[1] ?? 0;
 
@@ -3504,16 +3561,21 @@ export class TerraFlightEngine {
     }
 
     clampMovementVector(this.targetVelocity, effectiveSpeed * (isWalking ? 1 : 1.45));
-    this.velocity.x = THREE.MathUtils.damp(this.velocity.x, this.targetVelocity.x, 4.2, dt);
-    this.velocity.y = THREE.MathUtils.damp(this.velocity.y, this.targetVelocity.y, 4.2, dt);
-    this.velocity.z = THREE.MathUtils.damp(this.velocity.z, this.targetVelocity.z, 4.2, dt);
+    const settle = isWalking ? 8.5 : 4.2;
+    this.velocity.x = THREE.MathUtils.damp(this.velocity.x, this.targetVelocity.x, settle, dt);
+    this.velocity.y = isWalking ? 0 : THREE.MathUtils.damp(this.velocity.y, this.targetVelocity.y, settle, dt);
+    this.velocity.z = THREE.MathUtils.damp(this.velocity.z, this.targetVelocity.z, settle, dt);
     this.flightRig.position.addScaledVector(this.velocity, dt);
     if (isWalking) this.stopAtWalls();
 
-    const groundY = this.getOutdoorGroundHeight(this.flightRig.position.x, this.flightRig.position.z);
+    // Underfoot is under the head, wherever that is in the play area.
+    this.camera.getWorldPosition(this._turnPivot);
+    const groundY = this.getOutdoorGroundHeight(this._turnPivot.x, this._turnPivot.z);
     if (isWalking) {
-      this.flightRig.position.y = THREE.MathUtils.damp(this.flightRig.position.y, groundY, 10, dt);
+      this.walkVertically(dt, groundY);
     } else {
+      this.walkGrounded = true;
+      this.walkVerticalVel = 0;
       // ZERO ceiling in VR too!
       this.flightRig.position.y = Math.max(groundY, this.flightRig.position.y);
     }
@@ -3550,9 +3612,12 @@ export class TerraFlightEngine {
       } else if (source.handedness === 'right') {
         this.xrRightGamepad = gp;
         rightTrig = trig;
-        if (btnA && !this.vehicleButton && this.activeInterior === 'none' && !this.activeDialogueSession && (this.driver.mine || this.driver.offer)) { this.driver.use(); this.dialogueToggleCooldown = 0.6; }
+        if (btnA && !this.vehicleButton && this.activeInterior === 'none' && !this.activeDialogueSession) {
+          if (this.driver.mine || this.driver.offer) { this.driver.use(); this.dialogueToggleCooldown = 0.6; }
+          else if (this.vrConfig.movementMode === 'walk' && !this.space.active && !this.nearNpcInfo && !this.doorInReach()) this.jump();
+        }
         this.vehicleButton = btnA;
-        if (btnA && this.gameMode !== 'god-mode' && !this.driver.mine) rightTalkPressed = true;
+        if (btnA && !this.driver.mine) rightTalkPressed = true;
       }
     }
 
@@ -3563,7 +3628,7 @@ export class TerraFlightEngine {
       } else if (this.nearNpcInfo) {
         this.startDialogueWithNearestNpc();
         this.dialogueToggleCooldown = 0.45;
-      } else if (this.nearPortal && this.activeInterior === 'none') {
+      } else if (this.doorInReach() && this.activeInterior === 'none') {
         this.knock();
         this.dialogueToggleCooldown = 0.8;
       }
@@ -3584,7 +3649,7 @@ export class TerraFlightEngine {
     this._wristDir.subVectors(this._wristCamPos, this._wristWorldPos).normalize();
     const wristDist = this._wristCamPos.distanceTo(this._wristWorldPos);
     const wristFacing = this._wristForward.dot(this._wristDir);
-    this.wristPanel.visible = wristFacing > 0.36 && wristDist < 1.35 * this.vrConfig.playerScale;
+    this.wristPanel.visible = wristFacing > 0.36 && wristDist < 1.35 * this.flightRig.scale.x;
 
     // Check clicking the Wrist "OPEN VR MENU" badge with the right controller laser!
     const rightJustPressed = rightTrig && !this.rightTriggerPrevForWrist;
@@ -3596,7 +3661,8 @@ export class TerraFlightEngine {
       this._wristRaycaster.set(this._wristOrigin, this._wristDir);
       this._wristRaycaster.far = 2.0 * this.flightRig.scale.x;
       if (this._wristRaycaster.intersectObject(this.wristPanel, false).length > 0) {
-        togglePressed = true;
+        togglePressed = this.trigEaten[1] = true;
+        this.menuClick(1);
       }
     }
 
@@ -3609,13 +3675,14 @@ export class TerraFlightEngine {
       ? this.activeInteriorHandle.getFloorIndex(this.flightRig.position.y)
       : 1;
 
-    const crossed = this.xrHands[0] === this.controller1;
-    this._xrTriggers[0] = crossed ? rightTrig : leftTrig;
-    this._xrTriggers[1] = crossed ? leftTrig : rightTrig;
+    this._xrTriggers[0] = leftTrig;
+    this._xrTriggers[1] = rightTrig;
+    if (!leftTrig) this.trigEaten[0] = false;
+    if (!rightTrig) this.trigEaten[1] = false;
 
     const menuPointing = this.vrMenu.updateInteraction(
       elapsed,
-      this._xrControllers,
+      this.xrHands,
       this._xrTriggers,
       {
         destination: this.destination,
@@ -3638,21 +3705,30 @@ export class TerraFlightEngine {
     );
 
     const dialoguePointing = this.vrDialoguePanel.updateInteraction(
-      this._xrControllers,
+      this.xrHands,
       this._xrTriggers,
       this.activeDialogueSession
     );
 
+    const pointing = menuPointing | dialoguePointing;
+    if (leftTrig && pointing & 1) this.trigEaten[0] = true;
+    if (rightTrig && pointing & 2) this.trigEaten[1] = true;
+
     if (this.story.armed) for (const i of [0, 1] as const) {
-      if (this._xrTriggers[i] && !this.storyTrigger[i] && !menuPointing) {
-        this._xrControllers[i].getWorldPosition(this._wristOrigin);
-        this._xrControllers[i].getWorldQuaternion(this._wristQuat);
+      if (this._xrTriggers[i] && !this.storyTrigger[i] && !this.trigEaten[i]) {
+        this.xrHands[i].getWorldPosition(this._wristOrigin);
+        this.xrHands[i].getWorldQuaternion(this._wristQuat);
         this.story.strike(this._wristOrigin, this._wristDir.set(0, 0, -1).applyQuaternion(this._wristQuat).normalize());
       }
       this.storyTrigger[i] = this._xrTriggers[i];
     }
 
-    return menuPointing || dialoguePointing;
+    return pointing !== 0;
+  }
+
+  /** Close enough for the A button to mean the door rather than a jump. */
+  private doorInReach(): boolean {
+    return this.nearPortal !== null && this.nearPortal.distance <= 6;
   }
 
   private driver!: Driver;
@@ -3842,7 +3918,7 @@ export class TerraFlightEngine {
     this.itemOffer = null;
     if (this.xrSession) {
       for (const hand of [0, 1] as const) {
-        const gp = hand ? this.xrRightGamepad : this.xrLeftGamepad, was = this.itemHeld[hand], grip = (gp?.buttons[1]?.value ?? 0) > 0.55, trigger = (gp?.buttons[0]?.value ?? 0) > 0.55;
+        const gp = hand ? this.xrRightGamepad : this.xrLeftGamepad, was = this.itemHeld[hand], grip = (gp?.buttons[1]?.value ?? 0) > 0.55, trigger = this._xrTriggers[hand] && !this.trigEaten[hand];
         this.handPose(hand);
         // Bare hands reach further than god hands, which have other things to pull.
         const near = this.driver.mine || items.held(hand) ? null : items.reach(this._itemAt, this._itemDir, 0.28, this.gameMode === 'god-mode' ? 0 : 3.5);
@@ -3913,6 +3989,21 @@ export class TerraFlightEngine {
     return offer && this.activeInterior === 'none' ? (this.xrSession ? `A: DRIVE ${offer.label.toUpperCase()}` : `${offer.label} · press F to ${offer.vehicle ? 'get in' : 'take it'}`) : null;
   }
 
+  /** Ends whatever a hand keeps going, once the hands are wanted elsewhere. */
+  private letGoOfPowers(): void {
+    this.godPhysics.releaseGravityWell(this.godConfig, this.godBridge);
+    if (this.godHand0Holding) this.godPhysics.releaseGrab(0, this._handDir0, this.godConfig, this.godBridge);
+    if (this.godHand1Holding) this.godPhysics.releaseGrab(1, this._handDir1, this.godConfig, this.godBridge);
+    this.godHand0Holding = this.godHand1Holding = false;
+    // A trigger already down when the powers come back has not asked for one.
+    this.xrTrigPrev[0] = this.xrTrigPrev[1] = true;
+  }
+
+  private menuClick(hand: 0 | 1): void {
+    this.audio.playTick();
+    this.godBridge.pulseHaptic?.(hand, 0.35, 18);
+  }
+
   private readonly storyTrigger = [false, false];
   private spaceHolding = false;
 
@@ -3928,7 +4019,8 @@ export class TerraFlightEngine {
     this.godHand1.visible = activeEarthGod && Boolean(this.xrSession);
 
     if (!menuPointing && !this.driver.mine) this.updateSpaceGrab(rawDt);
-    if (!activeEarthGod || menuPointing || (this.driver.mine && this.xrSession)) {
+    if (!activeEarthGod || (this.driver.mine && this.xrSession)) {
+      if (this.xrSession) this.letGoOfPowers();
       this.godPhysics.effects.setLightningBeam(0, false, 0, 0, 0, 0, 0, 0);
       this.godPhysics.effects.setLightningBeam(1, false, 0, 0, 0, 0, 0, 0);
       this.godPhysics.updateTargetHighlight(1, false, this._worldPos, this._forward, this.godBridge, elapsed);
@@ -3953,7 +4045,7 @@ export class TerraFlightEngine {
         this.godPhysics.updateHandPose(idx, pos, dir, rawDt);
 
         const gripDown = (gp?.buttons[1]?.value ?? 0) > 0.55 || Boolean(gp?.buttons[1]?.pressed);
-        const trigDown = (gp?.buttons[0]?.value ?? 0) > 0.55 || Boolean(gp?.buttons[0]?.pressed);
+        const trigDown = this._xrTriggers[idx] && !this.trigEaten[idx];
         const gripJustPressed = gripDown && !this.xrGripPrev[idx];
         const gripJustReleased = !gripDown && this.xrGripPrev[idx];
         const trigJustPressed = trigDown && !this.xrTrigPrev[idx];
@@ -3995,12 +4087,12 @@ export class TerraFlightEngine {
         }
       }
 
-      if (!anyGravityWellHeld && (this.godConfig.power === 'gravity-well' || this.godConfig.power === 'black-hole')) {
+      if (!anyGravityWellHeld) {
         this.godPhysics.releaseGravityWell(this.godConfig, this.godBridge);
       }
 
       // Ground target highlight ring from Right VR hand
-      this.godPhysics.updateTargetHighlight(1, true, this._handPos1, this._handDir1, this.godBridge, elapsed);
+      this.godPhysics.updateTargetHighlight(1, !menuPointing, this._handPos1, this._handDir1, this.godBridge, elapsed);
     } else {
       // Full Desktop God Mode Fallback: Mouse ray / camera aim, Left-click grab/throw or power, E crush, Scroll reel
       if (this._desktopAimDir.lengthSq() < 0.01) {
@@ -4310,7 +4402,9 @@ export class TerraFlightEngine {
 
         if (!inSpace) {
           const nearest = findNearestWorldDestination(this._worldPos.x, this._worldPos.z);
-          if (nearest.distance < 1950) {
+          // A trip under way decides for itself which city to build.
+          if (this.portalDissolve?.city) { /* streamed by the fade */ }
+          else if (nearest.distance < 1950) {
             if (this.loadedHubId !== nearest.dest.id) this.streamHeroHub(nearest.dest);
             else if (this.heroLoad) this.abandonHeroLoad();
           } else if (nearest.distance > 2350) {
@@ -4468,11 +4562,11 @@ export class TerraFlightEngine {
           }
           bestPortal = this.cachedNearPortal;
           bestPortalDist = this.cachedPortalDistance;
-          this.nearPortal = this.gameMode === 'god-mode' ? null : bestPortal;
+          this.nearPortal = this.gameMode === 'god-mode' && !this.xrSession ? null : bestPortal;
           // Doors open for someone walking up to them, not for anyone who passes by.
           const door = this.nearDoor?.at;
           if (
-            this.gameMode !== 'god-mode' && bestPortal && door && this.doorCooldown <= 0 &&
+            (this.gameMode !== 'god-mode' || (this.xrSession && this.vrConfig.movementMode === 'walk' && this.vrConfig.playerScale < 2)) && bestPortal && door && this.doorCooldown <= 0 &&
             Math.hypot(door.x - this._worldPos.x, door.z - this._worldPos.z) < 2.6 && Math.abs(door.y - this._worldPos.y) < 4 &&
             (door.x - this._worldPos.x) * this.velocity.x + (door.z - this._worldPos.z) * this.velocity.z > 0.8
           ) {
@@ -4642,6 +4736,7 @@ export class TerraFlightEngine {
     this.updateSkyEnvironment(dt, isInside);
     this.heroBatcher?.update(dt);
     updateManagedInstances(this.camera);
+    if (this.portalDissolve?.city && this.portalDissolve.progress === 0.5) this.heroRoot.visible = this.infiniteWorld.group.visible = this.planetRoot.visible = this.space.group.visible = false;
     if (this.warming) return;
     const mirrorHeight = this._waterStateCache.hasWater ? this._waterStateCache.waterLevel : 0.06;
     const mirrorVisible = this._waterStateCache.hasWater || this.urbanUniforms.uUfWetness.value > 0.3;
@@ -4691,7 +4786,7 @@ export class TerraFlightEngine {
     if (this.xrSession && this.vrConfig.comfortVignette) {
       const safeDt = Math.max(1 / 120, Math.min(dt, 0.05));
       // A giant crosses the same ground in fewer strides.
-      const speed = this.velocity.length() / this.vrConfig.playerScale;
+      const speed = Math.hypot(this.velocity.length(), this.walkVerticalVel) / this.vrConfig.playerScale;
       const acceleration = this.velocity.distanceTo(this._comfortPreviousVelocity) / safeDt / this.vrConfig.playerScale;
       const speedStress = THREE.MathUtils.clamp((speed - 2) / 30, 0, 1);
       const accelerationStress = THREE.MathUtils.clamp((acceleration - 2.0) / 30, 0, 1);
@@ -4719,7 +4814,9 @@ export class TerraFlightEngine {
     }
     this.turnRate = 0;
     this.comfortVignetteMaterial.uniforms.uOpacity.value = this.comfortVignetteOpacity;
-    this.comfortVignetteMesh.visible = this.comfortVignetteOpacity > 0.01;
+    const blind = this.comfortVignetteMaterial.uniforms.uBlind;
+    blind.value = THREE.MathUtils.damp(blind.value, this.headInWall() ? 1 : 0, 16, dt);
+    this.comfortVignetteMesh.visible = this.comfortVignetteOpacity > 0.01 || blind.value > 0.01;
 
     this.telemetryAccum += dt;
     if (this.telemetryAccum >= 0.14) {

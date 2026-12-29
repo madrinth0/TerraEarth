@@ -30,6 +30,18 @@ export class FlightAudioEngine {
   private voice: AudioNode | null = null;
   private lastStepTime = 0;
 
+  private volume = 1;
+  public setVolume(volume: number): void {
+    this.volume = volume;
+  }
+
+  /** Under a menu button or a step of turning; never held back by busier sounds. */
+  public playTick(): void {
+    if (!this.enabled || !this.ctx || !this.slowMoFilter) return;
+    this.voice = this.slowMoFilter;
+    this.playNoiseBurst('bandpass', 2600, 1700, 0.035, 0.3, 2.5, 0.003);
+  }
+
   public setEnabled(enabled: boolean): void {
     this.enabled = enabled;
     if (enabled && !this.initialized) {
@@ -41,7 +53,7 @@ export class FlightAudioEngine {
       }
       const now = this.ctx.currentTime;
       this.masterGain.gain.cancelScheduledValues(now);
-      this.masterGain.gain.setTargetAtTime(enabled ? 0.38 : 0.0, now, 0.12);
+      this.masterGain.gain.setTargetAtTime(enabled ? 0.38 * this.volume : 0.0, now, 0.12);
     }
   }
 

@@ -212,6 +212,8 @@ export interface VrPerformanceConfig {
   speedMultiplier: number; // 0.15 (slow stroll) .. 25.0 (warp)
   movementMode: MovementMode;
   audioEnabled: boolean;
+  /** 0 to 1; full when absent. */
+  volume?: number;
   autopilotOrbit: boolean;
   showPerfOverlay: boolean;
   /** 0 keeps the edges of the headset view sharp, 1 saves the most work there. */

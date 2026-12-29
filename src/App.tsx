@@ -281,6 +281,7 @@ export default function App() {
             controlScheme: vrConfig.controlScheme,
             flySteering: vrConfig.flySteering,
             audioEnabled: vrConfig.audioEnabled,
+            volume: vrConfig.volume,
             foveationLevel: vrConfig.foveationLevel,
             xrFramebufferScale: vrConfig.xrFramebufferScale,
           },
@@ -352,9 +353,7 @@ export default function App() {
     setGameMode(mode);
     engineRef.current?.setGameMode(mode);
     if (mode === 'god-mode') {
-      setVrConfig((prev) =>
-        prev.playerScale < 2.0 ? { ...prev, playerScale: 8.0, autopilotOrbit: false } : { ...prev, autopilotOrbit: false }
-      );
+      setVrConfig((prev) => ({ ...prev, autopilotOrbit: false }));
     }
   }, []);
 
