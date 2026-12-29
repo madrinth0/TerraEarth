@@ -5,6 +5,7 @@ import type { InfiniteBiomeKind } from './infiniteWorld';
 import type { ObstacleRect, ParkZoneRect, RoadLaneSpec } from './livingCity';
 import type { StreetPortal } from './interiors';
 import { carAt, slideTo, street, trafficComing } from './streetMap';
+import { spotDraw, type SpotKind, type StreetSpot } from './streetSpots';
 
 export type DistrictDensityType =
   | 'cbd-core'
@@ -72,6 +73,11 @@ export interface CrowdAgentView {
   crowdMoving?: boolean;
   /** At the kerb, looking for a gap. */
   crowdWaiting?: boolean;
+  /** What they have stopped for, how far they have settled into it (0 to 1), and the height of their seat. */
+  doing?: SpotKind;
+  settled?: number;
+  seat?: number;
+  jogging?: boolean;
   crowdLookX?: number;
   crowdLookZ?: number;
   crowdSpeaking?: boolean;
@@ -135,6 +141,10 @@ interface AgentPathState {
   crossing: boolean;
   /** Seconds spent at the kerb. */
   waited: number;
+  spot: StreetSpot | null;
+  /** On the way there, there, or getting up again. */
+  spotPhase: 'going' | 'there' | 'leaving';
+  spotTimer: number;
 }
 
 interface EmergentSocialGroup {
@@ -503,6 +513,9 @@ export class ProceduralCrowdBehavior {
         wayAt: 0,
         crossing: false,
         waited: 0,
+        spot: null,
+        spotPhase: 'going',
+        spotTimer: 0,
       };
       ag.crowdState = 'roaming';
       ag.crowdGroupId = -1;
@@ -887,9 +900,105 @@ export class ProceduralCrowdBehavior {
     return false;
   }
 
+  /** Takes a free spot that suits this person at this hour, starting anywhere in the list. */
+  private findSpot(agent: CrowdAgentView, x: number, z: number, near: number, far: number, inSight: boolean): StreetSpot | null {
+    const { map, hour } = street;
+    if (!map?.spots.length || agent.jogging) return null;
+    const { spots } = map, start = Math.floor(this.rand() * spots.length), works = agent.archetype === 'business';
+    for (let k = 0; k < spots.length; k++) {
+      const spot = spots[(start + k) % spots.length];
+      if (spot.taken) continue;
+      const d = Math.hypot(spot.nearX - x, spot.nearZ - z);
+      if (d < near || d > far) continue;
+      // People join company sooner than they start it.
+      const beside = spots[(start + k + 1) % spots.length], before = spots[(start + k + spots.length - 1) % spots.length];
+      const company = (beside.taken && beside.kind === spot.kind) || (before.taken && before.kind === spot.kind);
+      if (this.rand() > spotDraw(spot.kind, hour, works) * (spot.kind === 'chat' ? (company ? 3 : 0.5) : 1)) continue;
+      if ((inSight && !map.clear(x, z, spot.nearX, spot.nearZ, true)) || carAt(spot.nearX, spot.nearZ, 0.6)) continue;
+      return spot;
+    }
+    return null;
+  }
+
+  private takeSpot(agent: CrowdAgentView, st: AgentPathState, spot: StreetSpot, already: boolean): void {
+    spot.taken = true;
+    st.spot = spot;
+    st.spotPhase = already ? 'there' : 'going';
+    st.spotTimer = already ? 6 + this.rand() * 50 : 18;
+    st.vx = st.vz = 0;
+    agent.settled = already ? 1 : 0;
+    if (!already) return;
+    agent.doing = spot.kind;
+    agent.seat = spot.seat;
+    agent.x = spot.x;
+    agent.z = spot.z;
+    agent.yaw = spot.yaw;
+    agent.crowdMoving = false;
+  }
+
+  /** Lets go of the spot, at once when something frightens them. */
+  private leaveSpot(agentIdx: number, agent: CrowdAgentView, st: AgentPathState): void {
+    if (!st.spot) return;
+    st.spot.taken = false;
+    if (agent.settled) { agent.x = st.spot.nearX; agent.z = st.spot.nearZ; }
+    st.spot = null;
+    agent.doing = undefined;
+    agent.settled = 0;
+    st.currentNodeId = this.findNearestNodeId(agent.x, agent.z);
+    this.assignNextPath(agentIdx, agent, st);
+  }
+
+  private atSpot(agentIdx: number, agent: CrowdAgentView, st: AgentPathState, dt: number): void {
+    const spot = st.spot!;
+    st.spotTimer -= dt;
+    agent.crowdSpeaking = false;
+    agent.crowdWaiting = false;
+    if (st.spotPhase === 'going') {
+      const dx = spot.nearX - agent.x, dz = spot.nearZ - agent.z, d = Math.hypot(dx, dz);
+      if (d < 0.25) {
+        st.spotPhase = 'there';
+        st.spotTimer = (spot.kind === 'window' ? 7 : spot.kind === 'bus' ? 16 : 26) * (0.7 + this.rand() * 1.6);
+        agent.doing = spot.kind;
+        agent.seat = spot.seat;
+        return;
+      }
+      if (st.spotTimer <= 0) { this.leaveSpot(agentIdx, agent, st); return; }
+      const step = Math.min(d, agent.speed * dt);
+      slideTo(agent, agent.x + (dx / d) * step, agent.z + (dz / d) * step);
+      agent.yaw = lerpAngle(agent.yaw, Math.atan2(dx, dz), Math.min(1, dt * 7));
+      agent.crowdMoving = true;
+      return;
+    }
+    // Once a second: has somebody parked here?
+    if (!spot.seat && Math.floor(st.spotTimer) !== Math.floor(st.spotTimer + dt) && carAt(agent.x, agent.z, 0.2)) { this.leaveSpot(agentIdx, agent, st); return; }
+    if (st.spotPhase === 'there' && st.spotTimer <= 0) st.spotPhase = 'leaving';
+    const settled = Math.min(1, Math.max(0, (agent.settled ?? 0) + (st.spotPhase === 'there' ? dt : -dt) / (spot.seat ? 1.5 : 0.7)));
+    agent.settled = settled;
+    // First they turn round, then they step back and sit.
+    const back = Math.min(1, Math.max(0, settled * 1.6 - 0.6)), ease = back * back * (3 - 2 * back);
+    agent.x = spot.nearX + (spot.x - spot.nearX) * ease;
+    agent.z = spot.nearZ + (spot.z - spot.nearZ) * ease;
+    agent.yaw = lerpAngle(agent.yaw, spot.yaw, Math.min(1, dt * 5));
+    agent.crowdMoving = false;
+    if (spot.kind === 'sweep' && settled === 1) {
+      const along = Math.sin(st.spotTimer * 0.22) * 1.6;
+      agent.x += Math.sin(spot.yaw) * along;
+      agent.z += Math.cos(spot.yaw) * along;
+    }
+    if (st.spotPhase === 'leaving' && settled === 0) this.leaveSpot(agentIdx, agent, st);
+  }
+
   private rejoinNearby(agentIdx: number, agent: CrowdAgentView, st: AgentPathState, player: THREE.Vector3): void {
     // On arrival people are already there; afterwards they walk in from out of sight.
     const closest = this.walkersSettled ? 75 : 6;
+    if (this.rand() < 0.5) {
+      const spot = this.findSpot(agent, player.x, player.z, closest, 170, false);
+      if (spot) {
+        this.takeSpot(agent, st, spot, true);
+        if (++this.rejoined > this.agents.length) this.walkersSettled = true;
+        return;
+      }
+    }
     for (let attempt = 0; attempt < 6; attempt++) {
       const node = this.navNodes[Math.floor(this.rand() * this.navNodes.length)];
       if (Math.abs(node.x - player.x) > 230 || Math.abs(node.z - player.z) > 230 || !node.neighbors.length) continue;
@@ -1347,6 +1456,7 @@ export class ProceduralCrowdBehavior {
 
       if (ag.mode !== 'walk' || i === conversingNpcId) {
         if (st.groupId >= 0) this.removeAgentFromGroup(i, st);
+        if (ag.mode !== 'walk') this.leaveSpot(i, ag, st);
         ag.crowdMoving = ag.mode === 'walking-to-car';
         ag.crowdSpeaking = false;
         continue;
@@ -1354,7 +1464,16 @@ export class ProceduralCrowdBehavior {
 
       // The pavements around the player stay busy: walkers who are far away rejoin one nearby.
       if (playerLocalPos && st.groupId < 0 && (ag.panicTimer ?? 0) <= 0 && Math.hypot(ag.x - playerLocalPos.x, ag.z - playerLocalPos.z) > 215) {
+        this.leaveSpot(i, ag, st);
         this.rejoinNearby(i, ag, st, playerLocalPos);
+      }
+
+      if (st.spot) {
+        if ((ag.panicTimer ?? 0) > 0 || ag.away || ag.hijacked || st.socialState === 'reacting-scatter') this.leaveSpot(i, ag, st);
+        else {
+          this.atSpot(i, ag, st, safeDt);
+          continue;
+        }
       }
 
       if (st.socialCooldown > 0) st.socialCooldown -= safeDt;
@@ -1370,6 +1489,7 @@ export class ProceduralCrowdBehavior {
             ? 0.76
             : 0.88 + localDens.density * 0.24;
       ag.crowdDensityPace = densityPace;
+      if (ag.archetype === 'leisure') ag.jogging = i % (street.hour < 10 || (street.hour > 16 && street.hour < 21) ? 9 : 27) === 4;
 
       // A. External reaction states (scatter on low flyby OR cheer on hover)
       if (st.socialState === 'reacting-cheer') {
@@ -1467,6 +1587,11 @@ export class ProceduralCrowdBehavior {
         if (st.pathCursor + 1 < st.path.length) {
           st.currentNodeId = st.path[st.pathCursor];
           st.pathCursor++;
+          const spot = this.rand() < 0.65 ? this.findSpot(ag, ag.x, ag.z, 0, 36, true) : null;
+          if (spot) {
+            this.takeSpot(ag, st, spot, false);
+            continue;
+          }
           this.takeWay(i, ag, st, st.currentNodeId, st.path[st.pathCursor]);
           toTargetX = st.targetX - ag.x;
           toTargetZ = st.targetZ - ag.z;
@@ -1515,6 +1640,7 @@ export class ProceduralCrowdBehavior {
             // Emergent group formation check with nearby roaming peer
             if (
               j > i &&
+              !ag.jogging && !other.jogging && !other.doing &&
               dSq < 12.25 &&
               dSq > 1.0 &&
               st.socialCooldown <= 0 &&
@@ -1549,7 +1675,7 @@ export class ProceduralCrowdBehavior {
       if (joinedOrFormed) continue;
 
       // Opportunity to organically join an existing nearby open social group
-      if (st.socialCooldown <= 0 && st.socialState === 'roaming' && ((i + Math.floor(elapsed * 2)) % 6 === 0)) {
+      if (!ag.jogging && st.socialCooldown <= 0 && st.socialState === 'roaming' && ((i + Math.floor(elapsed * 2)) % 6 === 0)) {
         if (this.tryJoinNearbyGroup(i, ag, st)) continue;
       }
 
@@ -1567,7 +1693,7 @@ export class ProceduralCrowdBehavior {
       }
 
       const scatterBoost = st.socialState === 'reacting-scatter' ? 1.48 : 1.0;
-      const moveSpeed = ag.speed * densityPace * scatterBoost;
+      const moveSpeed = ag.speed * densityPace * scatterBoost * (ag.jogging ? 2 : 1);
       const combX = desiredDirX + steerX * 0.65;
       const combZ = desiredDirZ + steerZ * 0.65;
       const combLen = Math.hypot(combX, combZ) || 1;
@@ -1614,6 +1740,11 @@ export class ProceduralCrowdBehavior {
         if (!spot) continue;
         st.currentNodeId = this.findNearestNodeId(nextX, nextZ);
         this.assignNextPath(i, ag, st);
+      } else if (car && carAt(ag.x, ag.z, 0.15) === car) {
+        // A car has parked on this very spot: out by its nearer side.
+        const side = Math.sign((ag.x - car.worldX) * Math.cos(car.yaw) - (ag.z - car.worldZ) * Math.sin(car.yaw)) || 1;
+        nextX = ag.x + Math.cos(car.yaw) * side * moveSpeed * safeDt;
+        nextZ = ag.z - Math.sin(car.yaw) * side * moveSpeed * safeDt;
       } else if (car || this.barred(nextX, nextZ, st, onRoad)) {
         // Feel round the obstacle: the smallest turn that is free, always to the same side first.
         const speed = Math.min(moveSpeed, Math.max(0.5, Math.hypot(st.vx, st.vz))) * safeDt, heading = Math.atan2(desiredDirX, desiredDirZ);

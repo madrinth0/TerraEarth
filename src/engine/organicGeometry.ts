@@ -599,6 +599,7 @@ export function createParkBenchGeo(): THREE.BufferGeometry {
 
   const merged = safeMergeGeometries(parts);
   parts.forEach((p) => p.dispose());
+  merged.userData.bench = true;
   return merged;
 }
 

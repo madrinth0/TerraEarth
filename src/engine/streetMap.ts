@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { DestinationId } from '../types';
 import type { CityPlan } from './cityLayout';
 import type { RoadLaneSpec } from './livingCity';
+import { laySpots, type StreetSpot } from './streetSpots';
 import { cityRiver } from './worldRegions';
 import type { BuildingFootprintMeta, CrowdCityMetadata } from './proceduralCrowdBehavior';
 
@@ -23,6 +24,8 @@ export interface MapCar { worldX: number; worldZ: number; yHeight: number; yaw: 
 
 export class StreetMap {
   readonly cells = new Uint8Array(SIZE * SIZE);
+  /** Places where people stay a while. */
+  spots: StreetSpot[] = [];
 
   private at(x: number, z: number): number {
     const ix = Math.floor(x + CITY_HALF), iz = Math.floor(z + CITY_HALF);
@@ -161,7 +164,7 @@ export class StreetMap {
 }
 
 /** The streets of the city that is on show, and what is driving in them. */
-export const street: { map: StreetMap | null; cars: readonly MapCar[] } = { map: null, cars: [] };
+export const street: { map: StreetMap | null; cars: readonly MapCar[]; hour: number } = { map: null, cars: [], hour: 12 };
 
 /** Whether a car stands or drives at this very spot, with `room` metres to spare. */
 export function carAt(x: number, z: number, room: number): MapCar | null {
@@ -251,7 +254,8 @@ function cut(geometry: THREE.BufferGeometry, m: ArrayLike<number>, level: number
 /** Reads the map off a finished city, in short steps. `group` may stand anywhere; the map is in its own coordinates. */
 export function* mapStreets(group: THREE.Group, city: CrowdCityMetadata): Generator<void, StreetMap> {
   const map = new StreetMap(), river = cityRiver(city.cityId as DestinationId);
-  for (const r of pavedStreets(group, city.roads)) {
+  const streets = pavedStreets(group, city.roads);
+  for (const r of streets) {
     if (r.axis === 'x') map.rect(r.min, r.max, r.center - r.half, r.center + r.half - 0.1, ROAD);
     else map.rect(r.center - r.half, r.center + r.half - 0.1, r.min, r.max, ROAD);
   }
@@ -321,6 +325,7 @@ export function* mapStreets(group: THREE.Group, city: CrowdCityMetadata): Genera
   for (const o of city.obstacles) map.rect(o.minX, o.maxX, o.minZ, o.maxZ, SOLID);
   yield;
   yield* map.sealUnreachable();
+  map.spots = yield* laySpots(group, city, streets, map);
   return map;
 }
 const IDENTITY = new THREE.Matrix4().elements;
