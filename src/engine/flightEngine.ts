@@ -34,8 +34,11 @@ import {
   createAtmosphereSystem,
   type AtmosphereSystem,
   type ResolvedWeather,
+  TIME_OF_DAY_PRESETS,
 } from './atmosphere';
 import { Incursion } from './incursion';
+import { Story } from './story/story';
+import type { StoneKind, StoryWorld } from './story/types';
 import { FlightAudioEngine } from './audio';
 import { bakeFacadeAtlas, type FacadeAtlas } from './facadeAtlas';
 import { createWorldRaycaster, manageInstancesIn, updateManagedInstances } from './instanceLod';
@@ -274,6 +277,7 @@ export class TerraFlightEngine {
     this.infiniteWorld.getGroundHeightAt(x, z);
   private readonly wildlifeCtx: WildlifeUpdateContext = ((engine: TerraFlightEngine) => ({
     get nightFactor() { return engine.urbanUniforms.uUfNightFactor.value; },
+    get share() { return engine.story.people; },
     elapsed: 0,
     dt: 0,
     playerPos: new THREE.Vector3(),
@@ -361,6 +365,9 @@ export class TerraFlightEngine {
   private buildingDestruction: BuildingDestructionSystem;
   private godBridge: GodModeWorldBridge;
   private readonly incursion: Incursion;
+  public readonly story: Story;
+  /** The player's own sky while the story shows them another. */
+  private ownSky: { atmosphere: AtmosphereConfig; look: ShaderEnhancementConfig['look'] } | null = null;
   /** Where the blast takes the player, from the centre of the Earth, since space slides to keep them near its origin. */
   private flung: { from: THREE.Vector3; to: THREE.Vector3; t: number } | null = null;
   private godHand0: THREE.Group;
@@ -708,6 +715,7 @@ export class TerraFlightEngine {
       witnessed: (x: number, z: number, heard: boolean) => this.witnessed(x, z, heard),
       hidden: (x: number, z: number) => this.sightBlocked(this._worldPos.x, this._worldPos.y, this._worldPos.z, x, z),
       triggerCityPanic: (worldX: number, worldZ: number, radius: number) => {
+        this.story.harm(worldX, worldZ, radius * 0.3);
         if (this.heroCity && this.loadedHubOrigin) {
           this.heroCity.triggerPanic(
             worldX - this.loadedHubOrigin[0],
@@ -723,6 +731,7 @@ export class TerraFlightEngine {
         }
       },
       startIncursion: () => this.startIncursion(),
+      useRelic: (power, aim) => this.story.use(power.slice(6) as StoneKind | 'quiet', aim),
       restoreAllWorldEntities: () => {
         this.incursion.reset();
         this.buildingDestruction.resetAll();
@@ -763,6 +772,7 @@ export class TerraFlightEngine {
       },
       launch: () => this.fadeTo('Thrown clear', () => {
         this.incursion.reset();
+        this.story.event('incursion-over');
         this.leavePlanetSurface();
         if (!this.space.active) this.space.enter(new THREE.Vector3(0, 0, 0), this._scratchVec.set(0.5, 0.42, 0.76), null);
         const view = this.space.meetTwin(0), to = view.position.clone();
@@ -772,6 +782,7 @@ export class TerraFlightEngine {
       }, '#fff1dc'),
     });
     this.scene.add(this.incursion.group);
+    this.story = new Story(this.storyWorld(), { get: (key) => this.readStored(key), set: (key, text) => { try { window.localStorage.setItem(key, text); } catch { /* A private window keeps nothing. */ } } });
 
     for (const root of [this.wildlife.group, this.godPhysics.group, this.worldEvents.group, this.buildingDestruction.group]) {
       manageInstancesIn(root, { maxDistance: 700, lodDistance: 45 });
@@ -1280,6 +1291,7 @@ export class TerraFlightEngine {
   // ==================== WALKABLE NPC DIALOGUE SYSTEM (DESKTOP + QUEST 3 VR) ====================
 
   public startDialogueWithNearestNpc(): boolean {
+    if (this.activeInterior === 'none' && this.story.greet()) return true;
     if (this.activeInterior !== 'none' || !this.heroCity || !this.nearNpcSnapshot) {
       return false;
     }
@@ -1310,6 +1322,7 @@ export class TerraFlightEngine {
   }
 
   public selectDialogueChoice(choiceId: string): void {
+    if (this.story.speaking) { this.story.choose(choiceId); return; }
     if (!this.activeDialogueRuntime || !this.activeDialogueSession) return;
     const npcId = this.activeDialogueSession.npcId;
     const { session, moodChange } = advanceNpcDialogue(this.activeDialogueRuntime, choiceId);
@@ -1329,6 +1342,7 @@ export class TerraFlightEngine {
   }
 
   public closeDialogue(): void {
+    if (this.story.speaking) { this.story.hush(); return; }
     if (!this.activeDialogueSession && !this.activeDialogueRuntime && !this.vrDialoguePanel.isOpen) {
       return;
     }
@@ -1493,6 +1507,89 @@ export class TerraFlightEngine {
 
   // ==================== SPACE & OTHER WORLDS ====================
 
+  /** What the story may ask of the engine. */
+  private storyWorld(): StoryWorld {
+    const free = (x: number, z: number): boolean => {
+      if (this.landedPlanet !== 'earth') return !this.activePlanetSurface?.solids.some((b) => pushOut(b, x, z, 1.5));
+      const [ox, oz] = this.loadedHubOrigin ?? [0, 0];
+      if (this.loadedHubOrigin && this.onCityPad(x, z)) return street.map ? street.map.open(x - ox, z - oz, 1.8) && this.getOutdoorGroundHeight(x, z) > -0.5 : true;
+      const y = this.getOutdoorGroundHeight(x, z);
+      return y > -0.4 && y < 400;
+    };
+    return {
+      scene: this.scene, eye: this._worldPos, sound: this.audio, free,
+      facing: () => { this.camera.getWorldDirection(this._forward); return Math.atan2(-this._forward.x, -this._forward.z); },
+      ground: (x, z) => this.getOutdoorGroundHeight(x, z),
+      where: () => ({
+        on: this.portalDissolve || this.space.active ? null : this.activeInterior !== 'none' ? 'inside' : this.landedPlanet === 'earth' ? (this.incursion.running ? null : 'earth') : 'world',
+        place: this.landedPlanet === 'earth' ? this.destination.name : this.activePlanetSurface?.name ?? '', hub: this.heroCity ? this.loadedHubId : null, people: this.activePlanetSurface?.people?.kind ?? null,
+      }),
+      show: (session) => {
+        this.activeDialogueRuntime = null;
+        this.activeDialogueSession = session;
+        this.heroCity?.setConversingNpc(null);
+        this.telemetryAccum = 1;
+        if (!this.xrSession) return;
+        if (!session) this.vrDialoguePanel.close();
+        else if (this.vrDialoguePanel.isOpen) this.vrDialoguePanel.syncSession(session);
+        else { if (this.vrMenu.isOpen) this.vrMenu.close(); this.vrDialoguePanel.open(this.camera, this.flightRig, session); }
+      },
+      fade: (label, change) => this.fadeTo(label, change),
+      wear: (dress) => {
+        this.ownSky ??= { atmosphere: this.atmosphereConfig, look: this.shaderConfig.look };
+        const { atmosphere, look } = this.ownSky, sun = dress && TIME_OF_DAY_PRESETS[dress.preset];
+        this.updateAtmosphereConfig(dress && sun ? { ...atmosphere, ...sun, preset: dress.preset, weather: dress.weather, hazeDensity: dress.haze } : atmosphere);
+        this.updateShaderConfig({ ...this.shaderConfig, look: dress?.look ?? look });
+        if (!dress) this.ownSky = null;
+      },
+      put: (x, y, z) => this.placeRig(this._scratchVec.set(x, y + (this.xrSession ? 0 : this.getEffectiveEyeHeight(false)), z), this.yaw, 0),
+      go: (place) => { if (place === 'blackhole') this.flyToSpace('blackhole', 'To the centre of the galaxy'); },
+      corner: () => {
+        if (!this.heroCity || !this.loadedHubOrigin || !street.map) return null;
+        if (this.storyCorner?.hub === this.loadedHubId) return this.storyCorner;
+        const [ox, oz] = this.loadedHubOrigin, { spawnPos, spawnLookAt } = this.destination, from = Math.atan2(spawnPos[0] - spawnLookAt[0], spawnPos[2] - spawnLookAt[2]);
+        // Beside the pavement, out of the stream of people, on the side visitors come from.
+        for (let k = 0; k < 400; k++) {
+          const r = 14 + k * 0.4, a = from + k * 2.4, x = Math.sin(a) * r, z = Math.cos(a) * r;
+          if (street.map.open(x, z, 2.7) && !street.map.road(x, z) && this.getOutdoorGroundHeight(ox + x, oz + z) > -0.5) return (this.storyCorner = { hub: this.loadedHubId, x: ox + x, z: oz + z });
+        }
+        return null;
+      },
+      incursion: () => this.startIncursion(),
+      crowd: (x, z, reach) => {
+        const spots: number[] = [], [ox, oz] = this.loadedHubOrigin ?? [0, 0];
+        for (const p of this.heroCity?.crowdAgents ?? []) if (!p.away && !p.hijacked && p.mode !== 'in-car' && Math.hypot(p.x + ox - x, p.z + oz - z) < reach) spots.push(p.x + ox, p.z + oz);
+        return spots;
+      },
+      burst: (x, y, z, size) => { this.godPhysics.effects.flash(x, y, z, 40 * size, '#ffb46a', 14); this.godPhysics.effects.spawnSparks(x, y, z, Math.round(26 * size)); },
+      blast: (x, y, z) => { for (const [reach, push] of [[120, 78], [60, 60]]) this.godPhysics.detonateShockwave(x, y + 0.5, z, reach, push, this.godConfig, this.godBridge); },
+      still: () => {
+        const stopped = this.godConfig.timeScale > 0.05, god = { ...this.godConfig, timeScale: stopped ? 0.02 : 1 };
+        this.updateGodConfig(god);
+        this.callbacks.onSyncConfigs?.({ godConfig: god });
+        return stopped;
+      },
+      mend: () => this.rebuildWorld(),
+      swap: (x, y, z) => {
+        const was = this.godBridge.hijackNearestWorldEntity(this._scratchVec.set(x, y + 0.8, z), null, 14);
+        if (!was) return null;
+        // People and animals become plants and rocks; machines and furniture come alive.
+        const alive = was.organic, species = (['elephant', 'giraffe', 'rhino', 'zebra', 'camel'] as const)[Math.floor(Math.random() * 5)];
+        this.godPhysics.spawnBodyFromSpec(alive
+          ? { ...was, kind: 'boulder', label: 'A quiet stone', scaleX: 1.1, scaleY: 0.9, scaleZ: 1, colorHex: '#a79c8c', mass: 3, organic: false, subKind: undefined }
+          : { ...was, kind: 'animal', label: species, scaleX: 1, scaleY: 1, scaleZ: 1, colorHex: '#ffffff', mass: 4, organic: true, subKind: species });
+        return alive ? 'stone' : species;
+      },
+      follow: (x, z) => this.crowdBehavior.follow(x - (this.loadedHubOrigin?.[0] ?? 0), z - (this.loadedHubOrigin?.[1] ?? 0)),
+      raise: (x, z) => this.godPhysics.raise(x, z, 22, (bx, by, bz) => {
+        this.heroCity?.standUp(bx - (this.loadedHubOrigin?.[0] ?? 0), bz - (this.loadedHubOrigin?.[1] ?? 0));
+        this.godPhysics.effects.flash(bx, by + 1, bz, 22, '#c9b4ff', 9);
+      }),
+      buzz: (strength) => { this.godBridge.pulseHaptic?.(0, strength, 90); this.godBridge.pulseHaptic?.(1, strength, 90); },
+    };
+  }
+  private storyCorner: { hub: string | null; x: number; z: number } | null = null;
+
   private leaveSpace(): void {
     if (!this.space.active) return;
     this.space.leave();
@@ -1609,6 +1706,7 @@ export class TerraFlightEngine {
     this.fadeTo('Landing', () => {
       const surface = createPlanetarySurface(planetId, this.textures);
       this.standOn(surface);
+      this.story.event('land', planetId);
       const { x, z, yaw } = surface.spawn, ground = surface.getGroundHeightAt(x, z) + (this.xrSession ? 0 : this.getEffectiveEyeHeight(false)), high = flying ? 1500 : 420;
       this.placeRig(this._scratchVec.set(x, ground + high, z), flying ? heading : yaw, flying ? -0.5 : -0.22);
       if (flying) this.velocity.copy(wasGoing);
@@ -1640,6 +1738,7 @@ export class TerraFlightEngine {
   /** Past the horizon, where the inside of the hole is a place. The way out leads to Saturn. */
   private enterTesseract(): void {
     this.fadeTo('Past the horizon', () => {
+      this.story.event('tesseract');
       this.standOn(createTesseract(() => this.flyToSpace('saturn', 'Through the wormhole')));
       this.placeRig(this._scratchVec.set(0.7, 0, 0.4), 0, 0);
     });
@@ -2221,6 +2320,7 @@ export class TerraFlightEngine {
   private startIncursion(): void {
     if (this.landedPlanet !== 'earth' || this.space.active || this.activeInterior !== 'none') return;
     const at = this.heroCity && this.loadedHubOrigin;
+    this.story.event('incursion');
     this.incursion.start(at ? this.heroCity : null, at || [this._worldPos.x, this._worldPos.z]);
   }
 
@@ -2534,9 +2634,9 @@ export class TerraFlightEngine {
         return;
       }
     } else if (
-      this.gameMode !== 'god-mode' &&
+      (this.gameMode !== 'god-mode' || (code === 'KeyT' && this.story.company)) &&
       (code === 'KeyT' || (code === 'KeyE' && this.vrConfig.movementMode === 'walk')) &&
-      this.nearNpcSnapshot
+      this.nearNpcInfo
     ) {
       this.startDialogueWithNearestNpc();
       return;
@@ -2592,6 +2692,11 @@ export class TerraFlightEngine {
       return;
     }
     if (e.button !== 0) return;
+
+    if (this.story.armed && !this.xrSession) {
+      this.updateDesktopAimFromPointer(e.clientX, e.clientY);
+      this.story.strike(this._desktopAimPos, this._desktopAimDir);
+    }
 
     if (this.gameMode === 'god-mode' && !this.xrSession && this.activeInterior === 'none') {
       this.updateDesktopAimFromPointer(e.clientX, e.clientY);
@@ -3086,7 +3191,7 @@ export class TerraFlightEngine {
 
       if (isWalking) {
         if (!this.walkGrounded || this.walkVerticalVel > 0) {
-          const gravity = 19.6 * gravityOn(this.landedPlanet) * Math.sqrt(Math.max(0.25, this.vrConfig.playerScale));
+          const gravity = 19.6 * gravityOn(this.landedPlanet) * (this.landedPlanet === 'earth' ? this.story.gravity : 1) * Math.sqrt(Math.max(0.25, this.vrConfig.playerScale));
           this.walkVerticalVel -= gravity * dt;
           this.flightRig.position.y += this.walkVerticalVel * dt;
           if (this.flightRig.position.y <= floorY) {
@@ -3259,7 +3364,7 @@ export class TerraFlightEngine {
       if (this.activeDialogueSession) {
         this.closeDialogue();
         this.dialogueToggleCooldown = 0.45;
-      } else if (this.nearNpcSnapshot) {
+      } else if (this.nearNpcInfo) {
         this.startDialogueWithNearestNpc();
         this.dialogueToggleCooldown = 0.45;
       } else if (this.nearPortal && this.activeInterior === 'none') {
@@ -3339,9 +3444,19 @@ export class TerraFlightEngine {
       this.activeDialogueSession
     );
 
+    if (this.story.armed) for (const i of [0, 1] as const) {
+      if (this._xrTriggers[i] && !this.storyTrigger[i] && !menuPointing) {
+        this._xrControllers[i].getWorldPosition(this._wristOrigin);
+        this._xrControllers[i].getWorldQuaternion(this._wristQuat);
+        this.story.strike(this._wristOrigin, this._wristDir.set(0, 0, -1).applyQuaternion(this._wristQuat).normalize());
+      }
+      this.storyTrigger[i] = this._xrTriggers[i];
+    }
+
     return menuPointing || dialoguePointing;
   }
 
+  private readonly storyTrigger = [false, false];
   private spaceHolding = false;
 
   private updateGodModeControls(rawDt: number, elapsed: number, menuPointing: boolean): void {
@@ -3620,6 +3735,7 @@ export class TerraFlightEngine {
     }
     this.camera.getWorldPosition(this._worldPos);
     if (this.activeInterior === 'none') { this.updateSpaceTravel(); this.updateDescent(dt); }
+    if (!this.paused) this.story.update(elapsed, dt);
 
     const simDt = this.paused
       ? 0
@@ -3640,7 +3756,7 @@ export class TerraFlightEngine {
       this.nearPortal = null;
       this.nearNpcSnapshot = null;
       this.nearNpcInfo = null;
-      if (this.activeDialogueSession) this.closeDialogue();
+      if (this.activeDialogueRuntime) this.closeDialogue();
       this.wildlifeCtx.elapsed = elapsed;
       this.wildlifeCtx.dt = dt;
       this.wildlifeCtx.playerPos.copy(this._worldPos);
@@ -3684,7 +3800,7 @@ export class TerraFlightEngine {
         this.nearPortal = null;
         this.nearNpcSnapshot = null;
         this.nearNpcInfo = null;
-        if (this.activeDialogueSession) this.closeDialogue();
+        if (this.activeDialogueRuntime) this.closeDialogue();
         this.oceanHeadingCountry = null;
         this.oceanProgress = 0;
 
@@ -3752,6 +3868,10 @@ export class TerraFlightEngine {
           );
           setMoverLight(this.atmosphere.keyLightDir, this.urbanUniforms.uUfWetness.value * 1.4, this.urbanUniforms.uUfNightFactor.value);
           this.streetLife = streetLifeAt(this.atmosphereConfig.preset, this.urbanUniforms.uUfWetness.value);
+          if (this.story.people !== 1 || this.story.traffic !== 1) {
+            const { people, traffic } = this.story;
+            this.streetLife.people *= people; this.streetLife.workers *= people; this.streetLife.leisure *= people; this.streetLife.traffic *= traffic;
+          }
           this.trafficUpdateAccumulator += simDt;
           if (this.trafficUpdateAccumulator >= 1 / 12) {
             const trafficDt = Math.min(this.trafficUpdateAccumulator, 0.12);
@@ -3830,13 +3950,13 @@ export class TerraFlightEngine {
                 this.nearNpcInfo = null;
               }
 
-              if (this.activeDialogueSession) {
+              if (this.activeDialogueRuntime) {
                 const stillClose = this.heroCity.getNearestNpc(this._localHeroPos, 16.0) !== null;
                 if (!stillClose) {
                   this.closeDialogue();
                 } else {
                   this.heroCity.setConversingNpc(
-                    this.activeDialogueSession.npcId,
+                    this.activeDialogueSession!.npcId,
                     this._localHeroPos
                   );
                 }
@@ -3851,7 +3971,7 @@ export class TerraFlightEngine {
             }
             this.nearNpcSnapshot = null;
             this.nearNpcInfo = null;
-            if (this.activeDialogueSession) this.closeDialogue();
+            if (this.activeDialogueRuntime) this.closeDialogue();
           }
 
           // Portal lookup walks every active building entrance. Cache the nearest
@@ -4024,7 +4144,7 @@ export class TerraFlightEngine {
           this.nearPortal = null;
           this.nearNpcSnapshot = null;
           this.nearNpcInfo = null;
-          if (this.activeDialogueSession) this.closeDialogue();
+          if (this.activeDialogueRuntime) this.closeDialogue();
           this.activeWeatherLabel = 'Vacuum';
 
           this.wildlifeCtx.elapsed = elapsed;
@@ -4052,6 +4172,7 @@ export class TerraFlightEngine {
       }
     }
 
+    if (this.story.company) this.nearNpcInfo = this.story.company;
     const nextRingDist = this.updateRings(elapsed);
     this.updateSkyEnvironment(dt, isInside);
     this.heroBatcher?.update(dt);
@@ -4310,6 +4431,7 @@ export class TerraFlightEngine {
     this.wildlife.dispose();
     this.worldEvents.dispose();
     this.incursion.dispose();
+    this.story.dispose();
     this.godPhysics.dispose();
     this.buildingDestruction.dispose();
     this.activeInteriorHandle?.dispose();

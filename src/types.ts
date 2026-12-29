@@ -103,7 +103,8 @@ export type GodPowerMode =
   | 'tornado'
   | 'laser-beam'
   | 'freeze-ray'
-  | 'incursion';
+  | 'incursion'
+  | 'relic-space' | 'relic-time' | 'relic-reality' | 'relic-power' | 'relic-mind' | 'relic-soul' | 'relic-quiet';
 export type GoreLevel = 'off' | 'arcade' | 'max';
 
 export interface GodModeConfig {

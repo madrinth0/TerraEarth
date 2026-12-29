@@ -1,4 +1,4 @@
-import { GOD_TOOLS } from '../data/godTools';
+import { godTools } from '../data/godTools';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -66,6 +66,7 @@ import type {
 
 const TOOL_ICON: Record<GodPowerMode, React.ComponentType<{ className?: string }>> = {
   'grab-throw': Hand, meteor: Flame, lightning: Zap, 'gravity-well': Orbit, shockwave: Waves, 'black-hole': Orbit, tornado: Wind, 'laser-beam': Sun, 'freeze-ray': Snowflake, incursion: Globe,
+  'relic-space': Orbit, 'relic-time': Snowflake, 'relic-reality': Waves, 'relic-power': Flame, 'relic-mind': Hand, 'relic-soul': Sun, 'relic-quiet': Wind,
 };
 
 const GRAPHICS_SLIDERS = [
@@ -891,7 +892,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                     <div className="flex flex-col gap-2.5 rounded-lg border border-red-500/35 bg-[#160a0d]/90 p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {GOD_TOOLS.map((pow, i) => {
+                          {godTools().map((pow, i) => {
                             const Icon = TOOL_ICON[pow.id];
                             const active = godConfig.power === pow.id;
                             return (

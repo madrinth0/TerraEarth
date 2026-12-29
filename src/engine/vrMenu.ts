@@ -1,4 +1,4 @@
-import { GOD_TOOLS } from '../data/godTools';
+import { godTools } from '../data/godTools';
 import * as THREE from 'three';
 import { DESTINATIONS } from '../data/destinations';
 import type {
@@ -411,8 +411,8 @@ export class VrInteractiveMenu {
         ctx.fillText('GOD POWERS (Trigger fires · Grips grab/throw · Thumbstick Y reels):', 24, gy + 12);
 
         // Two rows, however many tools there are.
-        const columns = Math.ceil(GOD_TOOLS.length / 2), pitch = 984 / columns;
-        GOD_TOOLS.forEach((tool, i) =>
+        const tools = godTools(), columns = Math.ceil(tools.length / 2), pitch = 984 / columns;
+        tools.forEach((tool, i) =>
           this.drawButton(
             `god_pow_${tool.id}`,
             24 + (i % columns) * pitch,
