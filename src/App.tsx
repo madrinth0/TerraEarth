@@ -340,7 +340,7 @@ export default function App() {
     const slug = destination.id.replace(/[^a-z0-9-]/gi, '-').toLowerCase();
     const link = document.createElement('a');
     link.href = dataUrl;
-    link.download = `terraflight-${slug}-${Date.now()}.png`;
+    link.download = `terraearth-${slug}-${Date.now()}.png`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

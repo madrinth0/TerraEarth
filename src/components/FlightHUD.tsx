@@ -330,7 +330,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
       <header className="pointer-events-auto flex flex-wrap items-center justify-between gap-4 border-b border-white/10 bg-[#070b14]/88 px-5 py-2.5">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1">
           <h1 className="font-display text-base font-semibold tracking-tight text-slate-50 whitespace-nowrap shrink-0">
-            TerraFlight VR
+            TerraEarth
           </h1>
           <div className="font-mono-tabular flex flex-wrap items-center gap-2 text-xs text-slate-300">
             <span className="font-sans font-medium text-amber-300">{locationLabel}</span>
@@ -1206,8 +1206,8 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                           type="text"
                           value={citySearch}
                           onChange={(e) => setCitySearch(e.target.value)}
-                          placeholder="Search 124 cities or lat, lng..."
-                          aria-label="Search 124 global cities or enter latitude, longitude"
+                          placeholder={`Search ${DESTINATIONS.length} cities or lat, lng...`}
+                          aria-label={`Search ${DESTINATIONS.length} global cities or enter latitude, longitude`}
                           className="w-52 rounded-md border border-white/15 bg-slate-900/90 px-2.5 py-1 text-[11px] text-slate-100 placeholder-slate-500 focus:border-sky-400 focus:outline-none"
                         />
                         {citySearch.length > 0 && (
@@ -1721,7 +1721,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <div>
                 <h2 className="font-display text-base font-semibold text-white">
-                  TerraFlight VR Controls
+                  TerraEarth Controls
                 </h2>
                 <p className="text-xs text-slate-400">
                   Desktop keyboard/mouse, Gamepad controller, God Mode, and Meta Quest 3 WebXR
