@@ -24,7 +24,7 @@ import type {
 import { SMASH_INTO, SMASH_THROW, SPACE_VIEWS, SPACE_WORLDS } from '../data/spacePlaces';
 import { TIME_OF_DAY_PRESETS } from './atmosphere';
 
-type VrMenuTab = 'controls' | 'cosmos' | 'shader' | 'atmosphere' | 'settings' | 'spawner' | 'quests';
+type VrMenuTab = 'controls' | 'cosmos' | 'shader' | 'atmosphere' | 'settings' | 'spawner' | 'quests' | 'life';
 
 export interface VrMenuStateSnapshot {
   destination: DestinationConfig;
@@ -41,6 +41,9 @@ export interface VrMenuStateSnapshot {
   godStats: GodModeStats;
   biomeName: string;
   quests: () => QuestView[];
+  /** The page about money, home, cars and the news. */
+  life: () => QuestView[];
+  money: number;
 }
 
 export interface VrMenuCallbacks {
@@ -358,14 +361,15 @@ export class VrInteractiveMenu {
       { id: 'atmosphere', label: '5. Sky', accent: '#f59e0b' },
       { id: 'settings', label: '6. Settings', accent: '#38bdf8' },
       { id: 'quests', label: '7. Quests', accent: '#f59e0b' },
+      { id: 'life', label: `$${snap.money.toLocaleString('en-US')}`, accent: '#34d399' },
     ];
     tabs.forEach((t, idx) => {
-      const tx = 18 + idx * 142;
+      const tx = 18 + idx * 124;
       this.drawButton(
         `tab_${t.id}`,
         tx,
         88,
-        134,
+        118,
         46,
         t.label,
         this.activeTab === t.id,
@@ -379,6 +383,7 @@ export class VrInteractiveMenu {
     const contentY = 148;
 
     if (this.activeTab === 'quests') this.drawQuests(snap.quests(), contentY);
+    if (this.activeTab === 'life') this.drawQuests(snap.life(), contentY);
 
     if (this.activeTab === 'controls') {
       const isGodMode = snap.gameMode === 'god-mode';
@@ -1233,8 +1238,8 @@ export class VrInteractiveMenu {
       ctx.fillRect(18, y, 988, 78);
       say(q.title, 34, y + 26, 760, 1, q.state === 'locked' ? '#64748b' : '#f8fafc', '700 19px sans-serif');
       say(q.summary, 34, y + 49, 780, 2, q.state === 'locked' ? '#475569' : '#cbd5e1', '400 16px sans-serif');
-      if (q.state === 'open') this.drawButton(`quest_${q.id}`, 846, y + 16, 144, 46, 'Start', true, '#f59e0b', () => onQuest('start', q.id));
-      else say(q.state === 'done' ? 'Done' : 'Not yet', 880, y + 46, 120, 1, q.state === 'done' ? '#6ee7b7' : '#64748b', '600 18px sans-serif');
+      if (q.state === 'open') this.drawButton(`quest_${q.id}`, 846, y + 16, 144, 46, q.verb ?? 'Start', true, '#f59e0b', () => onQuest('start', q.id));
+      else say(q.state === 'done' ? q.verb ?? 'Done' : 'Not yet', 850, y + 46, 150, 1, q.state === 'done' ? '#6ee7b7' : '#64748b', '600 18px sans-serif');
       y += 84;
     }
     if (pages > 1) this.drawButton('quest_page', 402, 536, 220, 44, `More (${this.questPage + 1} of ${pages})`, false, '#38bdf8', () => { this.questPage++; });

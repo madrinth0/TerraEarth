@@ -385,6 +385,7 @@ export default function App() {
   const handleRestorePlanets = useCallback(() => engineRef.current?.restorePlanets(), []);
 
   const readQuests = useCallback(() => engineRef.current?.story.list() ?? [], []);
+  const readLife = useCallback(() => engineRef.current?.life.list() ?? [], []);
   const handleQuest = useCallback<QuestAct>((act, id) => engineRef.current?.questAct(act, id), []);
 
   const handleReturnEarth = useCallback(() => {
@@ -487,6 +488,7 @@ export default function App() {
         onRestorePlanets={handleRestorePlanets}
         onReturnEarth={handleReturnEarth}
         readQuests={readQuests}
+        readLife={readLife}
         onQuest={handleQuest}
         onChangeShaderConfig={handleChangeShaderConfig}
         onChangeAtmosphereConfig={handleChangeAtmosphereConfig}

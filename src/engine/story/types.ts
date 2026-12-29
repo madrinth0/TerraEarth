@@ -20,6 +20,8 @@ export interface QuestView {
   progress?: readonly [number, number];
   /** Paths to pick between, when the story waits for a decision. */
   choices?: readonly { id: string; label: string }[];
+  /** What stands on its button, or in place of "Done", when the usual word does not fit. */
+  verb?: string;
 }
 
 /** Relics in the player's hands. The god-tool menus read it to show the powers that come with them. */

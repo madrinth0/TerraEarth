@@ -33,7 +33,7 @@ const bothSides = (parts: THREE.BufferGeometry[], middle: number) => {
 };
 
 /** Turns the shade a car part was built with into its own paint: bright faces take the livery. */
-function paint(part: THREE.BufferGeometry, livery: (x: number, y: number, z: number) => string): THREE.BufferGeometry {
+export function paint(part: THREE.BufferGeometry, livery: (x: number, y: number, z: number) => string): THREE.BufferGeometry {
   part.deleteAttribute('uv');
   const { position, color } = part.attributes, tint = new THREE.Color();
   for (let i = 0; i < position.count; i += 3) {

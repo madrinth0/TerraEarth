@@ -44,6 +44,7 @@ import {
   Bomb,
   Mountain,
   Rocket,
+  Wallet,
 } from 'lucide-react';
 import { DESTINATIONS } from '../data/destinations';
 import { TIME_OF_DAY_PRESETS } from '../engine/atmosphere';
@@ -84,7 +85,7 @@ const GRAPHICS_SLIDERS = [
   { key: 'bloom', label: 'Bloom (screen)' },
 ] as const;
 
-type DockTab = 'controls' | 'quests' | 'cosmos' | 'shader' | 'atmosphere';
+type DockTab = 'controls' | 'quests' | 'life' | 'cosmos' | 'shader' | 'atmosphere';
 type ContinentFilter = 'featured' | 'favorites' | 'all' | WorldContinent;
 
 const CARDINAL_TICKS: Array<{ deg: number; label: string }> = [
@@ -165,6 +166,7 @@ interface FlightHUDProps {
   onRestorePlanets: () => void;
   onReturnEarth: () => void;
   readQuests: () => QuestView[];
+  readLife: () => QuestView[];
   onQuest: QuestAct;
   onChangeShaderConfig: (next: ShaderEnhancementConfig) => void;
   onChangeAtmosphereConfig: (next: AtmosphereConfig) => void;
@@ -211,6 +213,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
   onRestorePlanets,
   onReturnEarth,
   readQuests,
+  readLife,
   onQuest,
   onChangeShaderConfig,
   onChangeAtmosphereConfig,
@@ -324,6 +327,12 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
           </h1>
           <div className="font-mono-tabular flex flex-wrap items-center gap-2 text-xs text-slate-300">
             <span className="font-sans font-medium text-amber-300">{locationLabel}</span>
+            {telemetry.life && (
+              <button type="button" onClick={() => { setActiveTab('life'); setDockOpen(true); }} title="Money, home and cars" className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-semibold text-emerald-300 hover:bg-emerald-500/30">
+                ${telemetry.life.money.toLocaleString('en-US')}
+              </button>
+            )}
+            {telemetry.life && telemetry.life.fine > 0 && <span className="text-red-300">Wanted: ${telemetry.life.fine.toLocaleString('en-US')}</span>}
             <span className="text-slate-600" aria-hidden="true">·</span>
             <span>ALT {formatAltitude(telemetry.altitudeMeters)}</span>
             <span className="text-slate-600" aria-hidden="true">·</span>
@@ -504,6 +513,16 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
           </div>
         )}
 
+        {telemetry.life?.breaking && (
+          <div role="status" className="flex w-full max-w-[680px] items-stretch overflow-hidden rounded-lg bg-[#0a0d16]/95 shadow-2xl">
+            <span className="flex shrink-0 items-center bg-[#c8102e] px-3 text-xs font-extrabold uppercase tracking-wide text-white">Breaking news</span>
+            <span className="px-3.5 py-2 text-sm font-semibold text-white">{telemetry.life.breaking}</span>
+          </div>
+        )}
+        {telemetry.life?.note && (
+          <div role="status" className="rounded-lg border border-emerald-400/50 bg-[#071510]/94 px-3.5 py-1.5 text-xs font-medium text-emerald-100 shadow-lg">{telemetry.life.note}</div>
+        )}
+
         {photoNotice && (
           <div className="flex items-center gap-2 rounded-lg border border-emerald-400/50 bg-[#071510]/94 px-3.5 py-1.5 text-xs font-medium text-emerald-200 shadow-lg">
             <Camera className="h-3.5 w-3.5 text-emerald-400" />
@@ -555,12 +574,12 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
           <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-amber-400/70 bg-[#070b14]/92 px-4 py-1.5 text-xs font-medium text-amber-200 shadow-xl">
             <DoorOpen className="h-4 w-4 text-amber-400" />
             <span>
-              <strong className="text-white">{telemetry.nearPortal.label}</strong> · {telemetry.nearPortal.distance} m · walk in or press F
+              <strong className="text-white">{telemetry.nearPortal.label}</strong> · {telemetry.nearPortal.distance} m · {telemetry.nearPortal.sign ? `${telemetry.nearPortal.sign} · ` : ''}walk in or press F
             </span>
           </div>
         )}
 
-        {activeInterior === 'none' && telemetry.nearNpc && !telemetry.activeDialogue && (
+        {telemetry.nearNpc && !telemetry.activeDialogue && (
           <button
             type="button"
             onClick={onTalkToNearestNpc}
@@ -784,6 +803,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                   [
                     { id: 'controls', label: 'Move, Size & World', icon: Globe },
                     { id: 'quests', label: 'Quests', icon: Compass },
+                    { id: 'life', label: 'Money & Home', icon: Wallet },
                     { id: 'cosmos', label: 'Space & Planets', icon: Orbit },
                     { id: 'shader', label: 'Graphics', icon: Sparkles },
                     { id: 'atmosphere', label: 'Sky & Quest 3 VR', icon: Sun },
@@ -1318,6 +1338,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
               )}
 
               {activeTab === 'quests' && <QuestList read={readQuests} onAct={onQuest} />}
+              {activeTab === 'life' && <QuestList key="life" read={readLife} onAct={onQuest} />}
 
               {/* TAB 2: SPACE & PLANETS */}
               {activeTab === 'cosmos' && (

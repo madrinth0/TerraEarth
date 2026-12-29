@@ -2935,6 +2935,7 @@ export class GodModePhysicsSystem {
     });
   }
 
+  public get wrecks(): number { return this.vehiclesWrecked; }
   public getStats(): GodModeStats {
     let activeBodies = 0;
     for (let i = 0; i < BODY_POOL_MAX; i++) {
