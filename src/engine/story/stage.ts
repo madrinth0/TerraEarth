@@ -14,11 +14,12 @@ export class Beacon {
   private shown = '';
 
   constructor() {
-    this.canvas.width = 512; this.canvas.height = 128;
+    this.canvas.width = 1024; this.canvas.height = 384;
     this.texture = new THREE.CanvasTexture(this.canvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;
     this.sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.texture, fog: false, transparent: true, depthTest: false, depthWrite: false }));
     this.sign.renderOrder = 20;
+    this.sign.center.set(0.5, 0.1);
     const tube = new THREE.CylinderGeometry(0.55, 0.55, 60, 16, 1, true).translate(0, 30, 0), fade = new Float32Array(tube.attributes.position.count * 3);
     for (let i = 0; i < fade.length / 3; i++) fade.fill(tube.attributes.position.getY(i) > 1 ? 0 : 1, i * 3, i * 3 + 3);
     tube.setAttribute('color', new THREE.BufferAttribute(fade, 3));
@@ -34,18 +35,29 @@ export class Beacon {
     this.group.position.set(x, y, z);
     this.sign.position.y = lift;
     // The same size to the eye from anywhere, and never in the face.
-    const size = Math.max(1.1, Math.hypot(eye.x - x, eye.y - y - lift, eye.z - z) * 0.2);
-    this.sign.scale.set(size, size / 4, 1);
+    const size = Math.max(1.6, Math.hypot(eye.x - x, eye.y - y - lift, eye.z - z) * 0.36);
+    this.sign.scale.set(size, size * 0.375, 1);
     if (text === this.shown) return;
     this.shown = text;
     const ctx = this.canvas.getContext('2d')!;
-    ctx.clearRect(0, 0, 512, 128);
-    ctx.font = '600 34px system-ui, sans-serif';
-    const lines = text.split('\n'), wide = Math.min(500, Math.max(...lines.map((l) => ctx.measureText(l).width)) + 36);
+    ctx.clearRect(0, 0, 1024, 384);
+    const parts = text.split('\n');
+    let letter = 88, lines: Array<[text: string, part: number]> = [];
+    // Long goals break in two; only what is still too much for the plate gets smaller letters.
+    for (; letter > 48; letter -= 8) {
+      ctx.font = `600 ${letter}px system-ui, sans-serif`;
+      lines = parts.flatMap((part, i) => {
+        const words = part.split(' '), out: Array<[string, number]> = [];
+        for (const word of words) { const last = out[out.length - 1]; if (last && ctx.measureText(`${last[0]} ${word}`).width <= 950) last[0] += ` ${word}`; else out.push([word, i]); }
+        return out;
+      });
+      if (lines.length * letter * 1.15 <= 340 && lines.length <= parts.length + 1) break;
+    }
+    const step = letter * 1.15, high = lines.length * step + 34, wide = Math.min(1016, Math.max(...lines.map(([l]) => ctx.measureText(l).width)) + 60);
     ctx.fillStyle = 'rgba(10,10,18,0.72)';
-    ctx.beginPath(); ctx.roundRect(256 - wide / 2, lines.length > 1 ? 14 : 34, wide, lines.length > 1 ? 100 : 60, 16); ctx.fill();
+    ctx.beginPath(); ctx.roundRect(512 - wide / 2, 382 - high, wide, high, 28); ctx.fill();
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    lines.forEach((l, i) => { ctx.fillStyle = i ? '#c9d2e6' : '#ffe9c8'; ctx.fillText(l, 256, lines.length > 1 ? 44 + i * 42 : 65, 480); });
+    lines.forEach(([l, part], i) => { ctx.fillStyle = part ? '#c9d2e6' : '#ffe9c8'; ctx.fillText(l, 512, 382 - high + 17 + step * (i + 0.53), 970); });
     this.texture.needsUpdate = true;
   }
   hide(): void { this.group.visible = false; }

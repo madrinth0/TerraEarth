@@ -11,7 +11,9 @@ import { deed, GREETINGS, KEPT, MAIN, PEOPLE as CAST, RELIC_LORE, WORLDS, type D
 import { heldRelics, STONES, type Dress, type People, type Person, type Quest, type QuestView, type Step, type StoneKind, type StoryWorld, type Talk } from './types';
 
 const KEY = 'terraearth:story';
-interface Save { done: string[]; flags: string[]; stones: StoneKind[]; active: string | null; step: number; world: string; light: number; like: Record<string, number>; found: string[]; kept: Record<string, Deed> }
+/** Where the step in hand began, for places that a city street cannot stand in for. */
+interface Begun { on: 'world' | 'space'; spot: string; place: string }
+interface Save { begun?: Begun | null; done: string[]; flags: string[]; stones: StoneKind[]; active: string | null; step: number; world: string; light: number; like: Record<string, number>; found: string[]; kept: Record<string, Deed> }
 const fresh = (): Save => ({ done: [], flags: [], stones: [], active: null, step: 0, world: 'home', light: 6, like: {}, found: [], kept: {} });
 
 /** Whatever was stored, made safe: anything unknown or of the wrong kind falls back to a new start. */
@@ -31,6 +33,8 @@ export function readSave(text: string | null): Save {
     save.active = raw.active;
     save.step = Number.isInteger(raw.step) ? THREE.MathUtils.clamp(raw.step as number, 0, questOf(raw.active)!.steps.length - 1) : 0;
     if (typeof raw.world === 'string' && raw.world in WORLDS) save.world = raw.world;
+    const b = raw.begun as Partial<Begun> | null | undefined;
+    if (b && (b.on === 'world' || b.on === 'space') && typeof b.spot === 'string' && typeof b.place === 'string') save.begun = { on: b.on, spot: b.spot, place: b.place };
   }
   return save;
 }
@@ -46,7 +50,7 @@ export function questOf(id: string): Quest | null {
 }
 
 /** What stands on stage for the step in hand. */
-interface Scene { x: number; y: number; z: number; body: Body | null; portal: Portal | null; relic: StoryModel | null; fight: Fight | null; marks: Array<{ x: number; y: number; z: number }>; at: number; clock: number; run: number[]; shown: number; near: number; spoke: boolean }
+interface Scene { x: number; y: number; z: number; body: Body | null; portal: Portal | null; relic: StoryModel | null; fight: Fight | null; marks: Array<{ x: number; y: number; z: number }>; at: number; clock: number; run: number[]; shown: number; near: number; spoke: boolean; time: number }
 
 /** Somebody who can be met without a quest. */
 interface Standing { who: string; body: Body; x: number; y: number; z: number; talk: () => Talk }
@@ -118,12 +122,26 @@ export class Story {
       return (kind !== 'set' && this.save.done.includes(name)) || (kind !== 'done' && this.save.flags.includes(name));
     });
   }
+  /** The line for the player to follow now, or null without a quest. */
+  get goal(): string | null {
+    const q = this.quest();
+    return q && (this.elsewhere()?.goal ?? (q.steps[this.save.step].goal || null));
+  }
+  /** Where the player has to go before the step in hand can go on. */
+  private elsewhere(): { goal: string; place: string } | null {
+    const step = this.quest()?.steps[this.save.step], here = this.world.where(), { begun, world } = this.save;
+    if (!step || here.on === null || here.on === 'inside') return null;
+    if (begun && (begun.on !== here.on || (begun.on === 'world' && begun.spot !== here.spot))) return { goal: `Go back to ${begun.place}`, place: `${begun.on}:${begun.spot}` };
+    const voice = step.kind === 'talk' && PEOPLE[step.who].figure === 'voice', event = step.kind === 'event';
+    if (here.on !== 'earth' && (step.kind === 'door' || (event ? step.on === 'incursion-over' : world !== 'home') || (here.on === 'space' && !voice && !event))) return { goal: 'Go back to Earth', place: 'city' };
+    return null;
+  }
   private progress(q: Quest): Partial<QuestView> {
-    const step = q.steps[this.save.step], picks = this.session?.choices.map(({ id, label }) => ({ id, label }));
-    const offer = step.kind === 'event' && step.offer ? [{ id: 'offer', label: step.offer[0] }] : undefined;
+    const step = q.steps[this.save.step], away = this.elsewhere(), picks = this.session?.choices.map(({ id, label }) => ({ id, label }));
+    const offer = away ? [{ id: 'offer', label: `${away.goal}.` }] : step.kind === 'event' && step.offer ? [{ id: 'offer', label: step.offer[0] }] : undefined;
     // Branches lie one after another, so the count runs only to the end of the present one.
     const end = q.steps.findIndex((s, i) => i >= this.save.step && s.kind === 'event' && s.on === 'never');
-    return { objective: step.goal, progress: [this.save.step, end < 0 ? q.steps.length : end], ...(picks?.length ? { choices: picks } : offer ? { choices: offer } : {}) };
+    return { objective: away?.goal ?? step.goal, progress: [this.save.step, end < 0 ? q.steps.length : end], ...(picks?.length ? { choices: picks } : offer ? { choices: offer } : {}) };
   }
 
   start(id: string): boolean {
@@ -131,8 +149,9 @@ export class Story {
     if (!q || this.save.active === id) return false;
     const state = this.stateOf(q);
     if (state !== 'open') return false;
+    this.hush();
     if (this.save.active) this.abandon();
-    Object.assign(this.save, { active: id, step: 0, world: 'home' });
+    Object.assign(this.save, { active: id, step: 0, world: 'home', begun: null });
     this.keep();
     this.lay();
     return true;
@@ -144,7 +163,7 @@ export class Story {
     this.hush();
     this.clearStage();
     const away = this.worn !== 'home';
-    Object.assign(this.save, { active: null, step: 0, world: 'home' });
+    Object.assign(this.save, { active: null, step: 0, world: 'home', begun: null });
     this.keep();
     if (away) this.world.fade('Back to our own Earth', () => this.wear('home'));
   }
@@ -153,7 +172,9 @@ export class Story {
   choose(id: string): void {
     if (this.session) { this.pick(id); return; }
     const step = this.quest()?.steps[this.save.step];
-    if (id === 'offer' && step?.kind === 'event' && step.offer) this.world.go(step.offer[1]);
+    const back = this.elsewhere();
+    if (id === 'offer' && back) this.world.go(back.place);
+    else if (id === 'offer' && step?.kind === 'event' && step.offer) this.world.go(step.offer[1]);
   }
 
   /** Something happened that the story may be waiting for. */
@@ -180,21 +201,24 @@ export class Story {
     const { eye } = this.world;
     let best: NearNpcInfo | null = null;
     const step = this.quest()?.steps[this.save.step], s = this.scene;
-    const look = (who: string, x: number, z: number) => { const d = Math.hypot(x - eye.x, z - eye.z); if (d < NEAR && (!best || d < best.distance)) best = { npcId: -1, name: this.person(who).name, occupation: this.person(who).role, distance: Math.max(1, Math.round(d)), mood: 'chatting', wasBumped: false }; };
-    if (s && step?.kind === 'talk') { if (s.body) look(step.who, s.x, s.z); else if (s.spoke && !this.session) look(step.who, eye.x, eye.z); }
-    for (const p of this.standing) look(p.who, p.x, p.z);
+    const look = (who: string, x: number, z: number, y?: number) => { if (y !== undefined && !this.level(y)) return; const d = Math.hypot(x - eye.x, z - eye.z); if (d < NEAR && (!best || d < best.distance)) best = { npcId: -1, name: this.person(who).name, occupation: this.person(who).role, distance: Math.max(1, Math.round(d)), mood: 'chatting', wasBumped: false }; };
+    if (s && step?.kind === 'talk') { if (s.body) look(step.who, s.x, s.z, s.y); else if (s.spoke && !this.session) look(step.who, eye.x, eye.z); }
+    for (const p of this.standing) look(p.who, p.x, p.z, p.y);
     if (this.stranger && !best) look('stranger', eye.x, eye.z);
     return best;
   }
+  /** Whether the eyes are near enough to the height of somebody standing at `y` to speak with them. */
+  private level(y: number): boolean { return Math.abs(this.world.eye.y - 1.7 - y) < 4; }
   private person(who: string): Person {
+    if (who === 'card') return { name: 'Quest finished', role: 'Written down', figure: 'voice' };
     if (who === 'find') return { name: FINDS.find((f) => f.id === this.save.found[this.save.found.length - 1])!.title, role: 'Nobody mentioned this', figure: 'voice' };
     return who === 'stranger' && this.stranger ? this.stranger : PEOPLE[who];
   }
   /** Speaks to whoever is nearest. */
   greet(): boolean {
     const { eye } = this.world, step = this.quest()?.steps[this.save.step], s = this.scene;
-    if (s && step?.kind === 'talk' && (!s.body || Math.hypot(s.x - eye.x, s.z - eye.z) < NEAR)) { this.open(step.who, step.talk, true); return true; }
-    const p = this.standing.filter((o) => Math.hypot(o.x - eye.x, o.z - eye.z) < NEAR)[0];
+    if (s && step?.kind === 'talk' && (!s.body || (Math.hypot(s.x - eye.x, s.z - eye.z) < NEAR && this.level(s.y)))) { this.open(step.who, step.talk, true); return true; }
+    const p = this.standing.filter((o) => Math.hypot(o.x - eye.x, o.z - eye.z) < NEAR && this.level(o.y))[0];
     if (!p && this.stranger) { const { kind, seed } = this.stranger; this.open('stranger', street(kind, seed, this.save.like[kind] ?? 0, this.save.flags.includes(`rule-${kind}`), this.save.active !== null), false); return true; }
     if (!p) return false;
     this.open(p.who, p.talk(), false);
@@ -271,16 +295,24 @@ export class Story {
     let at = q.steps[step];
     while (at?.kind === 'event' && this.save.flags.includes(event(at.on, at.detail) ?? '')) at = q.steps[++step];
     if (!at || (at.kind === 'event' && at.on === 'never')) {
-      const [kind, world, what] = q.id.split(':');
+      const [kind, world, what] = q.id.split(':'), before = QUESTS.filter((o) => this.stateOf(o) === 'open');
       if (kind === 'deed') this.save.kept[world] = what as Deed;
       else if (!this.save.done.includes(q.id)) this.save.done.push(q.id);
-      Object.assign(this.save, { active: null, step: 0, world: 'home' });
+      Object.assign(this.save, { active: null, step: 0, world: 'home', begun: null });
       this.keep();
       this.world.sound.playRingChime(6);
-      if (this.worn !== 'home') this.world.fade('Back to our own Earth', () => this.wear('home'));
+      const relic = q.steps.map((s) => (s.kind === 'reach' ? s.relic : undefined)).find(Boolean) ?? null, opened = QUESTS.filter((o) => this.stateOf(o) === 'open' && !before.includes(o) && o !== q);
+      const card = () => {
+        if (this.session || this.save.active) return;
+        const won = [relic ? `You carry ${RELICS[relic].name}: ${this.stones.size} of ${STONES.length} tools.` : '', opened.length ? `New on the list: ${opened.slice(0, 3).map((o) => o.title).join(', ')}${opened.length > 3 ? `, and ${opened.length - 3} more` : ''}.` : ''].filter(Boolean).join(' ');
+        this.talk = { talk: { start: { say: `${q.title}. ${won || 'Somebody will remember it.'}`, picks: [['Good.', null]] } }, node: 'start', who: 'card', step: false };
+        this.speak([]);
+      };
+      if (this.worn !== 'home') this.world.fade('Back to our own Earth', () => { this.wear('home'); card(); }); else card();
       return;
     }
     this.save.step = step;
+    this.save.begun = null;
     if (at.world) this.save.world = at.world;
     this.keep();
     this.lay();
@@ -312,14 +344,25 @@ export class Story {
   /** The nearest place to stand to a point `far` metres ahead, `turn` radians to the side. */
   private spot(far: number, turn = 0, from: { x: number; z: number } = this.world.eye): { x: number; y: number; z: number } {
     const { world } = this, a = world.facing() + turn;
-    let x = from.x - Math.sin(a) * far, z = from.z - Math.cos(a) * far;
-    for (let k = 1; k < 60 && !world.free(x, z); k++) {
-      const b = a + (k % 2 ? 1 : -1) * k * 0.11, r = far + ((k * 7) % 11) - 3;
-      x = from.x - Math.sin(b) * r; z = from.z - Math.cos(b) * r;
+    let x = from.x - Math.sin(a) * far, z = from.z - Math.cos(a) * far, found = false;
+    for (let k = 0; k < 60; k++) {
+      const b = a + (k % 2 ? 1 : -1) * k * 0.11, r = k ? Math.max(2.5, far + ((k * 7) % 11) - 3) : far, px = from.x - Math.sin(b) * r, pz = from.z - Math.cos(b) * r;
+      if (!world.free(px, pz)) continue;
+      const seen = this.sees(from.x, from.z, px, pz);
+      // Open ground behind a corner will do when nothing in sight is open.
+      if (seen || !found) { x = px; z = pz; found = true; }
+      if (seen) break;
     }
     const ground = world.ground(x, z);
     // In places without ground, things hang at the level of the eyes.
     return { x, y: ground < world.eye.y - 5000 ? world.eye.y - 1.4 : ground, z };
+  }
+
+  /** Whether nothing stands between two points on the ground. */
+  private sees(ax: number, az: number, bx: number, bz: number): boolean {
+    const { wall, eye } = this.world, n = Math.ceil(Math.hypot(bx - ax, bz - az) / 1.5);
+    for (let i = 1; i < n; i++) if (wall(ax + ((bx - ax) * i) / n, eye.y, az + ((bz - az) * i) / n)) return false;
+    return true;
   }
 
   /** Sets the stage for the step in hand, in front of the player. */
@@ -327,13 +370,13 @@ export class Story {
     this.clearStage();
     const step = this.quest()?.steps[this.save.step], here = this.world.where();
     // Out in space there is nowhere to stand, but a voice still carries.
-    if (!step || here.on === null || here.on === 'inside' || (here.on === 'space' && !(step.kind === 'talk' && PEOPLE[step.who].figure === 'voice'))) return;
-    // The other Earths are reached from this one.
-    if (step.kind === 'door' && here.on !== 'earth') return;
+    if (!step || here.on === null || here.on === 'inside' || this.elsewhere()) return;
     // Coming back to a tale left in another Earth, or one that says where it wants to be.
     if (here.on === 'earth' && this.save.world !== this.worn && step.kind !== 'event') { this.world.fade(WORLDS[this.save.world]?.name ?? 'Home', () => { this.wear(this.save.world); this.lay(); }); return; }
+    if (!this.save.begun && here.on !== 'earth' && step.kind !== 'event') { this.save.begun = { on: here.on, spot: here.spot ?? 'orbit', place: here.place || 'where you were' }; this.keep(); }
+    if (step.kind === 'event' && step.on === 'incursion-over') this.world.incursion();
     const far = step.kind === 'talk' ? step.far ?? 6 : step.kind === 'door' ? 9 : step.kind === 'reach' ? step.far : step.kind === 'order' ? 13 : step.kind === 'still' ? 11 : 0;
-    const at = this.spot(far), s: Scene = (this.scene = { ...at, body: null, portal: null, relic: null, fight: null, marks: [], at: 0, clock: 0, run: [], shown: 0, near: -1, spoke: false });
+    const at = this.spot(far), s: Scene = (this.scene = { ...at, body: null, portal: null, relic: null, fight: null, marks: [], at: 0, clock: 0, run: [], shown: 0, near: -1, spoke: false, time: 0 });
     if (step.kind === 'talk') {
       const { figure, seed } = PEOPLE[step.who];
       if (figure !== 'voice') { s.body = buildBody(figure, seed); s.body.group.position.set(s.x, s.y, s.z); this.root.add(s.body.group); }
@@ -350,7 +393,7 @@ export class Story {
       s.y += step.up ?? 1.3;
       s.relic.group.position.set(s.x, s.y, s.z);
       this.root.add(s.relic.group);
-    } else if (step.kind === 'fight') s.fight = new Fight(step, this.save.light, this.save.flags.includes('pell') ? 5 : 10, this.world, this.root, this.sparks);
+    } else if (step.kind === 'fight') s.fight = new Fight(step, this.save.light, this.save.flags.includes('pell') ? 3 : 2, this.world, this.root, this.sparks);
     else if (step.kind === 'race') {
       let from: { x: number; z: number } = this.world.eye, turn = 0;
       for (let i = 0; i < step.marks; i++) {
@@ -359,6 +402,10 @@ export class Story {
         s.marks.push({ x: p.x, y: p.y + 2.2, z: p.z });
         from = p;
       }
+      // Enough for somebody who walks and has to go round things.
+      let way = 0;
+      for (let i = 1; i < s.marks.length; i++) way += Math.hypot(s.marks[i].x - s.marks[i - 1].x, s.marks[i].z - s.marks[i - 1].z);
+      s.time = Math.max(step.seconds, Math.ceil(way / 3.4));
     } else if (step.kind === 'order') {
       for (let i = 0; i < step.marks; i++) { const a = (i / step.marks) * Math.PI * 2, x = at.x + Math.sin(a) * 6, z = at.z + Math.cos(a) * 6; s.marks.push({ x, y: this.world.ground(x, z) + 1.5, z }); }
       this.lengthen(s, 3);
@@ -394,7 +441,8 @@ export class Story {
     if (this.worn !== 'home' && here.on !== 'earth' && !this.save.active) this.wear('home');
     if (this.save.active && settled) {
       const s = this.scene;
-      if (!s) this.lay();
+      if (this.elsewhere()) this.clearStage();
+      else if (!s) this.lay();
       // Flown off, or set down somewhere else: it comes along. A race is meant to cover ground.
       else if (this.quest()!.steps[this.save.step].kind !== 'race' && !s.fight && Math.hypot(s.x - eye.x, s.z - eye.z) > 420) this.lay();
     } else if (this.scene) this.clearStage();
@@ -478,13 +526,13 @@ export class Story {
     if (step.kind !== 'talk' && step.kind !== 'event' && step.kind !== 'fight' && this.session) this.beacon.hide();
     switch (step.kind) {
       case 'talk': {
-        if (s.body) { s.body.group.rotation.y = this.toward(s.x, s.z); s.body.act(elapsed, dt, this.session ? 'talk' : 'stand'); }
+        if (s.body) { s.body.group.rotation.y = this.toward(s.x, s.z); s.body.act(elapsed, dt, step.pose ?? (this.session ? 'talk' : 'stand')); }
         // A voice keeps up with whoever hears it.
         if (!s.body) { s.x = eye.x; s.z = eye.z; }
         if (this.session || !s.body) this.beacon.hide(); else sign(PEOPLE[step.who].name, s.x, s.y, s.z, away > 14, 2.75);
         // They speak first, once; walking off and coming back starts it again.
         if (s.body && away > 13) s.spoke = false;
-        if (!this.session && !s.spoke && (!s.body || away < NEAR - 0.5) && s.clock > (s.body ? 0.3 : 1.2)) this.open(step.who, step.talk, true);
+        if (!this.session && !s.spoke && (!s.body || (away < NEAR - 0.5 && this.level(s.y))) && s.clock > (s.body ? 0.3 : 1.2)) this.open(step.who, step.talk, true);
         break;
       }
       case 'door': {
@@ -510,7 +558,7 @@ export class Story {
         break;
       }
       case 'race': {
-        if (s.at) { if ((s.run[0] = (s.run[0] ?? step.seconds) - dt) <= 0) { this.world.fade('The minute begins again', () => { const [a] = s.marks; this.world.put(a.x, a.y, a.z); this.lay(); }); this.clearStage(); return; } }
+        if (s.at) { if ((s.run[0] = (s.run[0] ?? s.time) - dt) <= 0) { this.world.fade('The minute begins again', () => { const [a] = s.marks; this.world.put(a.x, a.y, a.z); this.lay(); }); this.clearStage(); return; } }
         this.glows.clear();
         for (let i = s.at; i < Math.min(s.marks.length, s.at + 3); i++) { const m = s.marks[i]; this.glows.put(m.x, m.y + Math.sin(elapsed * 2 + i) * 0.2, m.z, i === s.at ? 0.8 : 0.4, '#ffc46b', i === s.at ? 2.4 : 0.8, elapsed); }
         const m = s.marks[s.at];

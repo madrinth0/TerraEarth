@@ -1643,14 +1643,21 @@ export class TerraFlightEngine {
     };
     return {
       scene: this.scene, eye: this._worldPos, sound: this.audio, free,
+      wall: (x, y, z) => {
+        // shortcut: the map knows no heights, so every building counts as twelve metres tall; use the colliders if fights on roofs are wanted.
+        if (y - this.getOutdoorGroundHeight(x, z) > 12) return false;
+        if (this.landedPlanet !== 'earth') return Boolean(this.activePlanetSurface?.solids.some((b) => pushOut(b, x, z, 0)));
+        const [ox, oz] = this.loadedHubOrigin ?? [0, 0];
+        return Boolean(this.loadedHubOrigin && street.map && this.onCityPad(x, z) && street.map.solid(x - ox, z - oz));
+      },
       facing: () => { this.camera.getWorldDirection(this._forward); return Math.atan2(-this._forward.x, -this._forward.z); },
       ground: (x, z) => this.getOutdoorGroundHeight(x, z),
       where: () => {
         const home = this.landedPlanet === 'earth', surface = this.activePlanetSurface, near = surface?.people?.near(this._worldPos), [x, z] = this.loadedHubOrigin ?? [0, 0];
         return {
           on: this.portalDissolve ? null : this.space.active ? 'space' : this.activeInterior !== 'none' ? 'inside' : home ? (this.incursion.running ? null : 'earth') : 'world',
-          place: home ? this.destination.name : surface?.name ?? '', hub: this.heroCity ? this.loadedHubId : null,
-          spot: home ? this.loadedHubId : this.landedPlanet, kind: surface?.kind ?? null, from: home ? { x, z } : surface?.spawn ?? { x: 0, z: 0 }, folk: near && Math.abs(near.y - this._worldPos.y) < 6 ? near : null,
+          place: this.space.active ? this.space.nearest.name : home ? this.destination.name : surface?.name ?? '', hub: this.heroCity ? this.loadedHubId : null,
+          spot: this.space.active ? this.space.nearest.id : home ? this.loadedHubId : this.landedPlanet, kind: surface?.kind ?? null, from: home ? { x, z } : surface?.spawn ?? { x: 0, z: 0 }, folk: near && Math.abs(near.y - this._worldPos.y) < 6 ? near : null,
         };
       },
       show: (session) => {
@@ -1672,7 +1679,13 @@ export class TerraFlightEngine {
         if (!dress) this.ownSky = null;
       },
       put: (x, y, z) => this.placeRig(this._scratchVec.set(x, y + (this.xrSession ? 0 : this.getEffectiveEyeHeight(false)), z), this.yaw, 0),
-      go: (place) => this.jumpToCosmicRealm(place as CosmicRealm),
+      go: (place) => {
+        const at = place.indexOf(':'), kind = place.slice(0, at), id = place.slice(at + 1);
+        if (kind === 'great') this.flyToSpace(`${capital().id}.${id}` as BodyId, "To Hoag's Object");
+        else if (kind === 'world') this.landOnPlanet(id as Exclude<PlanetId, 'earth'>);
+        else if (kind === 'space') this.flyToSpace(id as BodyId, 'Back the way you came');
+        else this.jumpToCosmicRealm(place as CosmicRealm);
+      },
       corner: () => {
         if (!this.heroCity || !this.loadedHubOrigin || !street.map) return null;
         if (this.storyCorner?.hub === this.loadedHubId) return this.storyCorner;

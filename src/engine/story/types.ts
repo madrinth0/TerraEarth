@@ -55,7 +55,7 @@ export interface Dress {
 interface Common { goal: string; /** For `step label`. */ label?: string; /** Another Earth to be in, or home; the last one lasts until changed. */ world?: string }
 export type Step = Common & (
   /** Someone stands ahead and speaks when the player comes near. */
-  | { kind: 'talk'; who: string; talk: Talk; far?: number }
+  | { kind: 'talk'; who: string; talk: Talk; far?: number; pose?: 'down' }
   /** A tear to walk through. */
   | { kind: 'door'; to: string; color: string }
   /** A place, or a relic lying there. */
@@ -90,6 +90,8 @@ export interface StoryWorld {
   ground(x: number, z: number): number;
   /** Room to stand: not in a wall, not under water. */
   free(x: number, z: number): boolean;
+  /** Whether a point is inside a building. */
+  wall(x: number, y: number, z: number): boolean;
   /**
    * Where the player is. `on` is null on the way somewhere. `spot` names the city or the world, `kind` the sort
    * of world, `from` the place where visitors arrive, and `folk` whoever of a town stands within a word's reach.
