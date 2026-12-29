@@ -27,12 +27,12 @@ export const WORLDS: Readonly<Record<string, Dress>> = {
 };
 
 export const RELIC_LORE: Readonly<Record<StoneKind, string>> = {
-  space: 'The Waystar. It holds one opinion: that nothing is far away.',
-  time: 'The Slow Glass. Shake it and the world forgets the last thing that happened.',
-  reality: 'The Seam. What is sewn can be unpicked.',
-  power: 'The First Coal. It lit the first lamp and has not calmed down since.',
-  mind: 'The Knot. Everyone it touches remembers that they like you.',
-  soul: 'The Last Breath. It was not taken. It was given.',
+  star: 'The Waystar. It holds one opinion: that nothing is far away.',
+  glass: 'The Slow Glass. Shake it and the world forgets the last thing that happened.',
+  seam: 'The Seam. What is sewn can be unpicked.',
+  coal: 'The First Coal. It lit the first lamp and has not calmed down since.',
+  knot: 'The Knot. Everyone it touches remembers that they like you.',
+  breath: 'The Last Breath. It was not taken. It was given.',
 };
 
 const meeting: Talk = {
@@ -42,7 +42,7 @@ const meeting: Talk = {
   },
   alien: { say: 'And you are an ape in trousers. Neither of us chose it. May I go on?', picks: [['Go on.', 'how'], ['Another time.', null]] },
   how: { say: 'Every universe is a lamp on one machine. The keeper is called the Pale Regent. He has started putting them out.', picks: [['Why would he?', 'why'], ['Whose lamp is next?', 'next']] },
-  why: { say: 'He says fewer lamps burn longer. He says it kindly. That is what frightens me.', picks: [['Whose lamp is next?', 'next'], ['Perhaps he is right.', 'right']] },
+  why: { say: 'His own lamp went out, and he will not have it. He pours the oil of the others into it, one by one, to see if it will catch. It never does.', picks: [['Whose lamp is next?', 'next'], ['Perhaps he is right.', 'right']] },
   right: { say: 'Perhaps. Write that down and look at it again after you have met him. I shall not tell you what to think. I only file it.', picks: [['Whose lamp is next?', 'next']] },
   next: { say: 'Yours is on page one. I am not here to order you about. Six tools were left over from building the Orrery. With all six, a person could argue with him.', picks: [['Where are they?', 'where'], ['And then?', 'then']] },
   then: { say: 'Then you will be the second most dangerous thing in creation, and I shall have to start a new list.', picks: [['Where are the tools?', 'where']] },
@@ -63,8 +63,8 @@ const coalStart: Talk = {
   coal: { say: 'It lies behind them. Two lots, then the big one. Strike when they lift their arms. Never stand where you stood a moment ago.', picks: [['Understood.', null, 'next'], ['Give me a moment.', null]] },
 };
 const coalEnd: Talk = {
-  start: { say: 'Listen. Hear that? No, nor do I. Ninety years, and that is the first quiet. Take the coal. Take it far from here.', picks: [['What will you do now?', 'now'], ['Thank you, Marshal.', null, 'relic power', 'next']] },
-  now: { say: 'Plant something. Badly, I expect. If the pale one asks, say that Oru held the line until somebody better came.', picks: [['I will tell him.', null, 'set oru', 'relic power', 'next']] },
+  start: { say: 'Listen. Hear that? No, nor do I. Ninety years, and that is the first quiet. Take the coal. Take it far from here.', picks: [['What will you do now?', 'now'], ['Thank you, Marshal.', null, 'relic coal', 'next']] },
+  now: { say: 'Plant something. Badly, I expect. If the pale one asks, say that Oru held the line until somebody better came.', picks: [['I will tell him.', null, 'set oru', 'relic coal', 'next']] },
 };
 
 const chorusTalk: Talk = {
@@ -76,8 +76,8 @@ const chorusTalk: Talk = {
   miss: { say: 'We cannot tell. To miss a thing there must be somebody it is missing from. We think that we would, if we were allowed to.', picks: [['Let one of you answer.', 'name'], ['Then you are happy as you are.', 'cold']] },
   end: { say: 'They do not. We have measured. They end in doors closing.', picks: [['And doors open again.', 'name'], ['Then stay as you are.', 'cold']] },
   name: { say: 'Her name was. Her name. It is Tamsin. I am Tamsin. Oh! It is so quiet in here. Is this what it was like?', picks: [['This is what it is like, Tamsin.', 'free'], ['Now make them give me the Knot.', 'grab']] },
-  grab: { say: 'You sound like the Knot does. I shall give it to you. Please be careful who you turn into.', picks: [['I will be careful.', null, 'set tamsinHurt', 'relic mind', 'next']] },
-  free: { say: 'They are all waking up. Two of them are arguing about a hat. It is wonderful. Take the Knot, quickly, before anybody agrees with anybody.', picks: [['Happy birthday, Tamsin.', null, 'set tamsin', 'relic mind', 'next']] },
+  grab: { say: 'You sound like the Knot does. I shall give it to you. Please be careful who you turn into.', picks: [['I will be careful.', null, 'set tamsinHurt', 'relic knot', 'next']] },
+  free: { say: 'They are all waking up. Two of them are arguing about a hat. It is wonderful. Take the Knot, quickly, before anybody agrees with anybody.', picks: [['Happy birthday, Tamsin.', null, 'set tamsin', 'relic knot', 'next']] },
 };
 
 const seamTalk: Talk = {
@@ -88,8 +88,8 @@ const seamTalk: Talk = {
   order: { say: 'The stitches light up. You touch them the same way round. Get it wrong and Tuesday lands on the bakery. Again.', picks: [['Show me.', null, 'next']] },
 };
 const seamEnd: Talk = {
-  start: { say: 'Beautiful. Not a crumb out of place. Here is your Seam. Now, a business matter: may I come along? I eat very little and I mend things.', picks: [['Come along, Pell.', null, 'set pell', 'relic reality', 'next'], ['I work alone.', 'alone']] },
-  alone: { say: 'Everybody does, until the roof comes in. I shall be near if you change your mind. I am excellent at being near.', picks: [['Goodbye, Pell.', null, 'relic reality', 'next'], ['Oh, come on, then.', null, 'set pell', 'relic reality', 'next']] },
+  start: { say: 'Beautiful. Not a crumb out of place. Here is your Seam. Now, a business matter: may I come along? I eat very little and I mend things.', picks: [['Come along, Pell.', null, 'set pell', 'relic seam', 'next'], ['I work alone.', 'alone']] },
+  alone: { say: 'Everybody does, until the roof comes in. I shall be near if you change your mind. I am excellent at being near.', picks: [['Goodbye, Pell.', null, 'relic seam', 'next'], ['Oh, come on, then.', null, 'set pell', 'relic seam', 'next']] },
 };
 
 const glassTalk: Talk = {
@@ -98,30 +98,30 @@ const glassTalk: Talk = {
   wrong: { say: 'I stopped to look at it all. It is very beautiful, the last minute. Do not stop. Fly, if they let you fly here.', picks: [['I am going.', null, 'next']] },
 };
 const glassEnd: Talk = {
-  start: { say: 'You did it. I can feel myself not having happened. Quick, take the Glass and turn it over, and this street gets its next minute.', picks: [['What about you?', 'you'], ['Turn it over.', null, 'relic time', 'next']] },
-  you: { say: 'I get to be you. I looked at us from outside for four hundred minutes. We are all right, you know.', picks: [['Turn it over.', null, 'set kind', 'relic time', 'next']] },
+  start: { say: 'You did it. I can feel myself not having happened. Quick, take the Glass and turn it over, and this street gets its next minute.', picks: [['What about you?', 'you'], ['Turn it over.', null, 'relic glass', 'next']] },
+  you: { say: 'I get to be you. I looked at us from outside for four hundred minutes. We are all right, you know.', picks: [['Turn it over.', null, 'set kind', 'relic glass', 'next']] },
 };
 
 const breathTalk: Talk = {
   start: { say: 'One crosses, one is counted. One crosses, one is counted. All of them have crossed now. I hold the last breath that anyone here drew.', picks: [['May I have it?', 'ask'], ['Where did they cross to?', 'to']] },
   to: { say: 'Out. When a lamp is put out the light does not stop, it leaves. You have seen it leave. You call it starlight.', picks: [['May I have the breath?', 'ask']] },
   ask: { say: 'It was given to me, so it can only be given. Not sold, not taken. Put something in its place that you will truly be without.', picks: [['Pell would go with you.', 'pell', 'if pell'], ['Take a third of my light.', 'light'], ['Take a tool from me instead.', 'tool'], ['I need to think.', null]] },
-  pell: { say: 'Me? Well. It is a boat, and I have never had a boat. Somebody ought to talk to her, she has only got the counting. Keep my spanner. Do not make it sad.', by: 'pell', picks: [['Thank you, Pell.', null, 'clear pell', 'set pellGone', 'relic soul', 'next'], ['No. Stay with me.', 'ask']] },
-  light: { say: 'You would be easier to put out, in every fight, for ever. I shall count it as a crossing. Are you sure?', picks: [['I am sure.', null, 'lamp 2', 'relic soul', 'next'], ['No, wait.', 'ask']] },
+  pell: { say: 'Me? Well. It is a boat, and I have never had a boat. Somebody ought to talk to her, she has only got the counting. Keep my spanner. Do not make it sad.', by: 'pell', picks: [['Thank you, Pell.', null, 'clear pell', 'set pellGone', 'relic breath', 'next'], ['No. Stay with me.', 'ask']] },
+  light: { say: 'You would be easier to put out, in every fight, for ever. I shall count it as a crossing. Are you sure?', picks: [['I am sure.', null, 'lamp 2', 'relic breath', 'next'], ['No, wait.', 'ask']] },
   tool: { say: 'You offer what you only mean to fetch back. The water knows the difference. Ask again.', picks: [['Let me ask again.', 'ask']] },
 };
 
 const summons: Talk = {
   start: { say: 'Six tools, and the glove closes round them as if it had missed the company. Welcome to the hall. Forgive the dark. I have been economising.', picks: [['Stop putting out lamps.', 'stop'], ['Why do it at all?', 'why'], ['I know about page one.', 'page', 'if ledger']] },
-  why: { say: 'There is so much oil. Ten thousand lamps have a century each. One lamp has for ever. I did the sum in mourning, and I have checked it every night since.', picks: [['Mourning for whom?', 'whom'], ['Then who chooses which one?', 'which'], ['I know about page one.', 'page', 'if ledger']] },
-  whom: { say: 'Mine was the first to go out. An accident, I was told. I had a daughter who was afraid of the dark.', picks: [['I am sorry.', 'offer'], ['That does not give you ours.', 'stop']] },
-  which: { say: 'I had meant it to be nobody\'s in particular. Then you turned up, and I thought: perhaps one with somebody in it who walks into black holes.', picks: [['What are you offering?', 'offer'], ['I would choose all of them.', 'stop']] },
+  why: { say: 'This small one by the door is mine. It is out. I have given it the oil of eleven others, and twice I am sure that it smoked. One does not stop at twice.', picks: [['Whose lamp was it?', 'whom'], ['Then why take ours?', 'which'], ['I know about page one.', 'page', 'if ledger']] },
+  whom: { say: 'Everyone I ever knew. A town with a crooked bell. An accident, I was told, and here was the key to the hall, and would I mind looking after the rest.', picks: [['I am sorry.', 'offer'], ['That does not give you ours.', 'stop']] },
+  which: { say: 'Yours burns so untidily. It spits. I thought: if anything can light a dead wick, it will be that one. I meant it as praise.', picks: [['What are you offering?', 'offer'], ['I would choose all of them.', 'stop']] },
   stop: { say: 'You may try. You have the tools for it, and I have never cared for easy work. But hear the other offer first.', picks: [['What offer?', 'offer'], ['No offers. Fight me.', null, 'set against', 'step fight']] },
-  offer: { say: 'Hold the glove for me. We put out the rest together, gently, and yours burns until the last star forgets its name. You would be the reason that anything lasts.', picks: [['I stand against you.', null, 'set against', 'step fight'], ['I will stand with you.', null, 'set with', 'step serve'], ['I need time.', null]] },
+  offer: { say: 'Hold the glove for me while I pour. I leave your lamp until last, and if mine should catch before then, you will have saved it. You would be the first person I ever thanked.', picks: [['I stand against you.', null, 'set against', 'step fight'], ['I will stand with you.', null, 'set with', 'step serve'], ['I need time.', null]] },
   page: { say: 'What about page one?', picks: [['Your lamp was no accident. It was a mistake, and it was filed.', 'truth'], ['Nothing. Never mind.', 'start']] },
   truth: { say: 'Ishenne. She has brought me ink every winter since, and never once looked at me. So that is what it was.', picks: [['She was young. She has kept the list ever since.', 'peace'], ['Take it out on her, not on us.', 'cruel']] },
-  cruel: { say: 'No. I have had enough of sums that end with somebody else in the dark. Raise your hand. Let us finish it.', picks: [['As you like.', null, 'set against', 'step fight']] },
-  peace: { say: 'A list. Yes. That is what one does. One counts what is left, because the alternative is to count the other thing. Would you ask her to come in? I have some lamps to relight, and I never learnt how.', picks: [['I will fetch her.', null, 'set peace', 'step peace']] },
+  cruel: { say: 'No. She carried ink up all those stairs. Raise your hand. If I am to be stopped, let it be by somebody who gets angry properly.', picks: [['As you like.', null, 'set against', 'step fight']] },
+  peace: { say: 'A mistake. All this time I took it for a riddle, and tried to solve it. Would you ask her to come in? There are eleven lamps to relight, and I only ever learnt the other thing.', picks: [['I will fetch her.', null, 'set peace', 'step peace']] },
 };
 
 const quillBefore: Talk = {
@@ -131,8 +131,8 @@ const quillBefore: Talk = {
 const winTalk: Talk = {
   start: { say: 'Down, and by somebody with mud on their shoes. I find that I do not mind. Do it quickly, please, or not at all.', picks: [['Not at all. Get up.', 'mercy'], ['Quickly, then.', 'end'], ['Oru held the line. I promised to say so.', 'oru', 'if oru']] },
   oru: { say: 'The Marshal. I sent forty dolls a day at that wall. Tell him that I always hoped he would win. No. Do not tell him. He would be furious.', picks: [['Get up, Regent.', 'mercy'], ['It is time.', 'end']] },
-  mercy: { say: 'You would leave me alive, among all these lamps. Then I shall trim wicks until I have made it up. That will be some time. Thank you. It is a dreadful sentence.', picks: [['Start with yours.', null, 'set spared', 'next']] },
-  end: { say: 'Leave one burning by the door. She was afraid of.', picks: [['Put him out.', null, 'set ended', 'next']] },
+  mercy: { say: 'You would leave me among all these lamps with a full can of oil? Then I shall put back what I took. Eleven, to begin with. It is a dreadful sentence. Thank you.', picks: [['Start with yours.', null, 'set spared', 'next']] },
+  end: { say: 'Then fill the small one by the door, when I am gone. Nobody ever tried it without wanting something.', picks: [['Put him out.', null, 'set ended', 'next']] },
 };
 const winAfter: Talk = {
   start: { say: 'Item: every lamp that I can see is burning. I have run out of things to be afraid of, and I do not know where to file that. The Orrery has no keeper now. It has you.', picks: [['What does a keeper do?', 'do'], ['I did not ask for this.', 'ask']] },
@@ -158,7 +158,7 @@ const serveIshenne: Talk = {
   stop: { say: 'Oh. Oh, good. I had no plan at all beyond the doorway. He will have heard that. Come on, up on your feet, he is coming.', picks: [['Let him.', null, 'clear with', 'set against', 'set turned', 'step fight']] },
 };
 const serveEnd: Talk = {
-  start: { say: 'It is done. Listen to how steady the flame is. I find that I am tired. I have been awake since my own went out.', picks: [['Rest. I will watch it.', 'rest'], ['What happens now?', 'now']] },
+  start: { say: 'It is done. Look at the small one. There. Is that a glow, or have I been staring at it for too long? I find that I am tired.', picks: [['Rest. I will watch it.', 'rest'], ['What happens now?', 'now']] },
   now: { say: 'Now you are the keeper, and I am an old man in a warm room. The mantle is heavy. You stop noticing about the third century.', picks: [['Rest. I will watch it.', 'rest']] },
   rest: { say: 'There are Earths left on the shelf. Keep them, rule them or snuff them. I do not think that I shall check your sums. Leave the small lamp by the door.', picks: [['Sleep well, Regent.', null, 'next']] },
 };
@@ -182,7 +182,7 @@ export const MAIN: readonly Quest[] = [
   { id: 'waystar', title: 'The Waystar', summary: 'A tool for making far things near lies in the heart of a black hole.', needs: ['lamps'], steps: [
     { kind: 'event', goal: 'Fall into the black hole at the centre of the galaxy', on: 'tesseract', offer: ['Take me to the black hole', 'blackhole'] },
     { kind: 'talk', goal: 'Answer the voice', who: 'regentVoice', talk: holeTalk },
-    { kind: 'reach', goal: 'Reach for the Waystar', far: 26, relic: 'space' },
+    { kind: 'reach', goal: 'Reach for the Waystar', far: 26, relic: 'star' },
   ] },
   { id: 'coal', title: 'The First Coal', summary: 'On Ember Earth a war has gone on so long that only the dolls still fight it.', needs: ['lamps'], steps: visit('ember', '#ff7a35',
     { kind: 'talk', goal: 'Speak to the last officer', who: 'warden', talk: coalStart, far: 9 },
@@ -260,7 +260,7 @@ export function deed(world: string, what: Deed, seed: number): Quest {
 /** What Ishenne says when met again, by what has happened. First match wins. */
 export const GREETINGS: ReadonlyArray<readonly [when: readonly string[], ...lines: string[]]> = [
   [['set:peace'], 'He burnt his thumb relighting lamp forty. I have never seen anybody so pleased.', 'We are up to lamp sixty-one. He hums. I had not catalogued the humming.'],
-  [['set:ended'], 'I left one burning by the door, as he asked. It seemed the least that a list could do.', 'The hall is quiet. I go in on Tuesdays and wind things.'],
+  [['set:ended'], 'I filled the small lamp by the door, as he asked. It has not caught. I look in every morning, in case.', 'The hall is quiet. I go in on Tuesdays and wind things.'],
   [['set:spared'], 'He trims wicks all day and apologises to each one. It is slow. I approve of slow.', 'He asked after you. I said that you were loud. He said good.'],
   [['set:with', 'done:regent'], 'Keeper. The page is still blank, whenever you want it.', 'I stand in doorways now. It has become a habit.'],
   [['done:lamps', 'set:pellGone'], 'I had a postcard from Pell. It is mostly about the boat. The Ferrykeeper has laughed, once, he says.', 'Item: one spanner, very small. You left it on my shelf. I have not moved it.'],

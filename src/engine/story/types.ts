@@ -1,9 +1,11 @@
 import type { Object3D, Vector3 } from 'three';
 import type { NpcDialogueSession } from '../../types';
 
-export type StoneKind = 'space' | 'time' | 'reality' | 'power' | 'mind' | 'soul';
-export const STONES: readonly StoneKind[] = ['space', 'time', 'reality', 'power', 'mind', 'soul'];
-export const STONE_COLOR: Record<StoneKind, string> = { space: '#2f7bff', time: '#2fe07a', reality: '#ff2b3a', power: '#a63cff', mind: '#ffd42e', soul: '#ff8a1f' };
+/** The six tools left over from building the Orrery. */
+export type StoneKind = 'star' | 'glass' | 'seam' | 'coal' | 'knot' | 'breath';
+export const STONES: readonly StoneKind[] = ['star', 'glass', 'seam', 'coal', 'knot', 'breath'];
+/** The one list of their colours: the models take theirs from here. */
+export const STONE_COLOR: Record<StoneKind, string> = { star: '#bfeeff', glass: '#ffc46b', seam: '#ff9ad8', coal: '#ff6a2a', knot: '#8dffc9', breath: '#c9b4ff' };
 
 /** What the quest list shows for one quest. */
 export interface QuestView {
@@ -86,8 +88,11 @@ export interface StoryWorld {
   ground(x: number, z: number): number;
   /** Room to stand: not in a wall, not under water. */
   free(x: number, z: number): boolean;
-  /** Where the player is. `on` is null in space, indoors, or on the way somewhere. */
-  where(): { on: 'earth' | 'world' | 'inside' | null; place: string; hub: string | null; people: People | null };
+  /**
+   * Where the player is. `on` is null on the way somewhere. `spot` names the city or the world, `kind` the sort
+   * of world, `from` the place where visitors arrive, and `folk` whoever of a town stands within a word's reach.
+   */
+  where(): { on: 'earth' | 'world' | 'space' | 'inside' | null; place: string; hub: string | null; spot: string | null; kind: string | null; from: { x: number; z: number }; folk: { kind: People; seed: number } | null };
   show(session: NpcDialogueSession | null): void;
   fade(label: string, change: () => void): void;
   wear(dress: Dress | null): void;

@@ -105,7 +105,7 @@ export type GodPowerMode =
   | 'laser-beam'
   | 'freeze-ray'
   | 'incursion'
-  | 'relic-space' | 'relic-time' | 'relic-reality' | 'relic-power' | 'relic-mind' | 'relic-soul' | 'relic-quiet';
+  | 'relic-star' | 'relic-glass' | 'relic-seam' | 'relic-coal' | 'relic-knot' | 'relic-breath' | 'relic-quiet';
 export type GoreLevel = 'off' | 'arcade' | 'max';
 
 export interface GodModeConfig {

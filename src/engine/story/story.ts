@@ -4,8 +4,11 @@ import { buildOrreryGlove, buildPortal, buildRelic, RELICS, type Portal, type St
 import { buildBody, type Body } from './bodies';
 import { Fight } from './fight';
 import { Beacon, Glows, Lanterns, Sparks } from './stage';
-import { deed, GREETINGS, KEPT, MAIN, PEOPLE, RELIC_LORE, WORLDS, type Deed } from './tale';
-import { heldRelics, STONES, type Dress, type Person, type Quest, type QuestView, type Step, type StoneKind, type StoryWorld, type Talk } from './types';
+import { ENOUGH, FINDS, type Find } from './finds';
+import { ELDERS, errand, FOLK, isPeople, street } from './peoples';
+import { SIDE, SIDE_PEOPLE } from './side';
+import { deed, GREETINGS, KEPT, MAIN, PEOPLE as CAST, RELIC_LORE, WORLDS, type Deed } from './tale';
+import { heldRelics, STONES, type Dress, type People, type Person, type Quest, type QuestView, type Step, type StoneKind, type StoryWorld, type Talk } from './types';
 
 const KEY = 'terraearth:story';
 interface Save { done: string[]; flags: string[]; stones: StoneKind[]; active: string | null; step: number; world: string; light: number; like: Record<string, number>; found: string[]; kept: Record<string, Deed> }
@@ -20,6 +23,7 @@ export function readSave(text: string | null): Save {
   const words = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((s): s is string => typeof s === 'string'))] : []);
   save.done = words(raw.done); save.flags = words(raw.flags); save.found = words(raw.found);
   save.stones = words(raw.stones).filter((s): s is StoneKind => (STONES as readonly string[]).includes(s));
+  save.found = save.found.filter((id) => FINDS.some((f) => f.id === id));
   if (raw.light === 6 || raw.light === 4) save.light = raw.light;
   if (raw.like && typeof raw.like === 'object') for (const [k, v] of Object.entries(raw.like)) if (Number.isFinite(v)) save.like[k] = THREE.MathUtils.clamp(v as number, -5, 5);
   if (raw.kept && typeof raw.kept === 'object') for (const [k, v] of Object.entries(raw.kept)) if (k in WORLDS && (v === 'guard' || v === 'rule' || v === 'end')) save.kept[k] = v;
@@ -31,11 +35,13 @@ export function readSave(text: string | null): Save {
   return save;
 }
 
-const QUESTS: readonly Quest[] = MAIN;
+export const QUESTS: readonly Quest[] = [...MAIN, ...SIDE];
+export const PEOPLE: Readonly<Record<string, Person>> = { ...CAST, ...SIDE_PEOPLE, ...Object.fromEntries(Object.entries(ELDERS).map(([kind, person]) => [`elder-${kind}`, person])) };
 /** A quest by its name, including the errands that are made up as they are asked for. */
 export function questOf(id: string): Quest | null {
   const [kind, world, what] = id.split(':');
   if (kind === 'deed' && (KEPT as readonly string[]).includes(world) && (what === 'guard' || what === 'rule' || what === 'end')) return deed(world, what, world.length);
+  if ((kind === 'aid' || kind === 'seize') && isPeople(world)) return errand(world, kind);
   return QUESTS.find((q) => q.id === id) ?? null;
 }
 
@@ -46,6 +52,7 @@ interface Scene { x: number; y: number; z: number; body: Body | null; portal: Po
 interface Standing { who: string; body: Body; x: number; y: number; z: number; talk: () => Talk }
 
 const NEAR = 5.5;
+const event = (name: string, detail?: string): string | null => (detail && (name === 'megastructure' || name === 'megastructure-destroyed') ? `${name}-${detail}` : null);
 
 export class Story {
   readonly stones = heldRelics;
@@ -70,12 +77,16 @@ export class Story {
   /** The last thing said in each place where there is a choice, so that it is not said twice running. */
   private readonly lastSaid = new Map<string, number>();
   private asked = 0;
+  /** Somebody from the street of another world, while they are near or being spoken to. */
+  private stranger: (Person & { kind: People; seed: number }) | null = null;
+  private readonly lights = new Glows(new THREE.OctahedronGeometry(1, 0), 2);
+  private find: { find: Find; x: number; y: number; z: number } | null = null;
 
   constructor(private readonly world: StoryWorld, private readonly store: { get(key: string): string | null; set(key: string, text: string): void }) {
     this.save = readSave(store.get(KEY));
     this.stones.clear();
     this.save.stones.forEach((s) => this.stones.add(s));
-    this.root.add(this.beacon.group, this.glows.mesh, this.sparks.glows.mesh, this.lanterns.mesh);
+    this.root.add(this.beacon.group, this.glows.mesh, this.sparks.glows.mesh, this.lanterns.mesh, this.lights.mesh);
     world.scene.add(this.root);
   }
 
@@ -88,6 +99,8 @@ export class Story {
       if (q.hidden && state === 'locked') continue;
       views.push({ id: q.id, title: q.title, summary: q.summary, state, ...(state === 'active' ? this.progress(q) : {}) });
     }
+    const { found } = this.save, last = FINDS.find((f) => f.id === found[found.length - 1]);
+    if (last) views.push({ id: 'finds', title: 'Things Nobody Mentioned', summary: `${found.length} found. The last: ${last.title.toLowerCase()}. "${last.text}"`, state: 'done' });
     const active = this.quest();
     if (active && !QUESTS.includes(active) && !views.some((v) => v.id === active.id)) views.unshift({ id: active.id, title: active.title, summary: active.summary, state: 'active', ...this.progress(active) });
     return views;
@@ -145,6 +158,13 @@ export class Story {
 
   /** Something happened that the story may be waiting for. */
   event(name: string, detail?: string): void {
+    // The great works are remembered, so that one already seen or already gone need not be looked for again.
+    const mark = event(name, detail);
+    if (mark && !this.save.flags.includes(mark)) {
+      this.save.flags.push(mark);
+      if (name === 'megastructure-destroyed') for (const kind of ['korrim', 'threll', 'ombari', 'sporrel']) this.act(`like ${kind} -1`);
+      this.keep();
+    }
     const step = this.quest()?.steps[this.save.step];
     if (step?.kind !== 'event' || step.on !== name || (step.detail && step.detail !== detail)) return;
     if (this.scene && step.count && ++this.scene.at < step.count) return;
@@ -160,23 +180,29 @@ export class Story {
     const { eye } = this.world;
     let best: NearNpcInfo | null = null;
     const step = this.quest()?.steps[this.save.step], s = this.scene;
-    const look = (who: string, x: number, z: number) => { const d = Math.hypot(x - eye.x, z - eye.z); if (d < NEAR && (!best || d < best.distance)) best = { npcId: -1, name: PEOPLE[who].name, occupation: PEOPLE[who].role, distance: Math.max(1, Math.round(d)), mood: 'chatting', wasBumped: false }; };
-    if (s?.body && step?.kind === 'talk') look(step.who, s.x, s.z);
+    const look = (who: string, x: number, z: number) => { const d = Math.hypot(x - eye.x, z - eye.z); if (d < NEAR && (!best || d < best.distance)) best = { npcId: -1, name: this.person(who).name, occupation: this.person(who).role, distance: Math.max(1, Math.round(d)), mood: 'chatting', wasBumped: false }; };
+    if (s && step?.kind === 'talk') { if (s.body) look(step.who, s.x, s.z); else if (s.spoke && !this.session) look(step.who, eye.x, eye.z); }
     for (const p of this.standing) look(p.who, p.x, p.z);
+    if (this.stranger && !best) look('stranger', eye.x, eye.z);
     return best;
+  }
+  private person(who: string): Person {
+    if (who === 'find') return { name: FINDS.find((f) => f.id === this.save.found[this.save.found.length - 1])!.title, role: 'Nobody mentioned this', figure: 'voice' };
+    return who === 'stranger' && this.stranger ? this.stranger : PEOPLE[who];
   }
   /** Speaks to whoever is nearest. */
   greet(): boolean {
     const { eye } = this.world, step = this.quest()?.steps[this.save.step], s = this.scene;
-    if (s?.body && step?.kind === 'talk' && Math.hypot(s.x - eye.x, s.z - eye.z) < NEAR) { this.open(step.who, step.talk, true); return true; }
+    if (s && step?.kind === 'talk' && (!s.body || Math.hypot(s.x - eye.x, s.z - eye.z) < NEAR)) { this.open(step.who, step.talk, true); return true; }
     const p = this.standing.filter((o) => Math.hypot(o.x - eye.x, o.z - eye.z) < NEAR)[0];
+    if (!p && this.stranger) { const { kind, seed } = this.stranger; this.open('stranger', street(kind, seed, this.save.like[kind] ?? 0, this.save.flags.includes(`rule-${kind}`), this.save.active !== null), false); return true; }
     if (!p) return false;
     this.open(p.who, p.talk(), false);
     return true;
   }
   private open(who: string, talk: Talk, step: boolean): void { this.talk = { talk, node: 'start', who, step }; this.speak([]); }
   private speak(before: NpcDialogueSession['history']): void {
-    const t = this.talk!, node = t.talk[t.node], who: Person = PEOPLE[node.by ?? t.who], line = typeof node.say === 'string' ? node.say : this.vary(`${t.who}/${t.node}`, node.say);
+    const t = this.talk!, node = t.talk[t.node], who: Person = this.person(node.by ?? t.who), line = typeof node.say === 'string' ? node.say : this.vary(`${t.who === 'stranger' ? who.figure : t.who}/${t.node}`, node.say);
     const history = [...before, { speaker: 'npc' as const, text: line }].slice(-6);
     this.session = {
       npcId: -1, name: who.name, occupation: who.role, mood: 'chatting', cityLabel: this.worn === 'home' ? this.world.where().place : WORLDS[this.worn].name, line, history, canEnd: true,
@@ -242,7 +268,8 @@ export class Story {
     const q = this.quest();
     if (!q) return;
     this.clearStage();
-    const at = q.steps[step];
+    let at = q.steps[step];
+    while (at?.kind === 'event' && this.save.flags.includes(event(at.on, at.detail) ?? '')) at = q.steps[++step];
     if (!at || (at.kind === 'event' && at.on === 'never')) {
       const [kind, world, what] = q.id.split(':');
       if (kind === 'deed') this.save.kept[world] = what as Deed;
@@ -299,7 +326,10 @@ export class Story {
   private lay(): void {
     this.clearStage();
     const step = this.quest()?.steps[this.save.step], here = this.world.where();
-    if (!step || here.on === null || here.on === 'inside') return;
+    // Out in space there is nowhere to stand, but a voice still carries.
+    if (!step || here.on === null || here.on === 'inside' || (here.on === 'space' && !(step.kind === 'talk' && PEOPLE[step.who].figure === 'voice'))) return;
+    // The other Earths are reached from this one.
+    if (step.kind === 'door' && here.on !== 'earth') return;
     // Coming back to a tale left in another Earth, or one that says where it wants to be.
     if (here.on === 'earth' && this.save.world !== this.worn && step.kind !== 'event') { this.world.fade(WORLDS[this.save.world]?.name ?? 'Home', () => { this.wear(this.save.world); this.lay(); }); return; }
     const far = step.kind === 'talk' ? step.far ?? 6 : step.kind === 'door' ? 9 : step.kind === 'reach' ? step.far : step.kind === 'order' ? 13 : step.kind === 'still' ? 11 : 0;
@@ -354,8 +384,13 @@ export class Story {
 
   /** A few times a second: who should be standing about, and whether the stage has been left behind. */
   private lookAbout(): void {
+    const { eye } = this.world, here = this.world.where(), settled = here.on === 'earth' || here.on === 'world' || here.on === 'space';
+    if (!(this.session && this.talk?.who === 'stranger')) {
+      const { folk } = here;
+      this.stranger = !folk ? null : this.stranger?.kind === folk.kind && this.stranger.seed === folk.seed ? this.stranger : { ...folk, name: FOLK[folk.kind].names[folk.seed % FOLK[folk.kind].names.length], role: FOLK[folk.kind].role, figure: folk.kind };
+    }
+    this.lookDown(here);
     this.company = this.nearest();
-    const { eye } = this.world, here = this.world.where(), settled = here.on === 'earth' || here.on === 'world';
     if (this.worn !== 'home' && here.on !== 'earth' && !this.save.active) this.wear('home');
     if (this.save.active && settled) {
       const s = this.scene;
@@ -370,6 +405,38 @@ export class Story {
       this.stand('ishenne', corner.x, corner.z, () => this.office());
       if (this.save.flags.includes('pell')) this.stand('pell', corner.x + 1.7, corner.z + 0.6, () => PELL);
     }
+  }
+  /** Whether something lies here that nobody has mentioned. */
+  private lookDown(here: ReturnType<StoryWorld['where']>): void {
+    const { eye, ground, free, sound } = this.world, { find } = this, { found } = this.save;
+    const at = here.on === 'earth' && this.worn !== 'home' ? null : here.on === 'earth' || here.on === 'world' ? here.spot : null;
+    const fits = (f: Find) => f.place === at || (f.place.startsWith('x:') && !!at?.startsWith('x:') && (f.place === 'x:any' || f.place === `x:${here.kind}`));
+    this.lights.clear();
+    // One at a time: whichever is nearest and unread.
+    let best: Find | null = null, least = 90;
+    if (at) for (const f of FINDS) if (!found.includes(f.id) && fits(f)) {
+      const d = Math.hypot(here.from.x + Math.sin(f.turn * 6.283) * f.far - eye.x, here.from.z + Math.cos(f.turn * 6.283) * f.far - eye.z);
+      if (d < least) { least = d; best = f; }
+    }
+    if (!best) { this.find = null; return; }
+    if (find?.find !== best) {
+      let x = 0, z = 0;
+      // The nearest open ground to where it was left.
+      for (let k = 0; k < 40; k++) { const a = k * 2.4, r = k * 0.45; x = here.from.x + Math.sin(best.turn * 6.283) * best.far + Math.sin(a) * r; z = here.from.z + Math.cos(best.turn * 6.283) * best.far + Math.cos(a) * r; if (free(x, z)) break; }
+      this.find = { find: best, x, y: ground(x, z), z };
+    }
+    const f = this.find!, gap = Math.hypot(f.x - eye.x, f.z - eye.z);
+    if (gap < 60) this.lights.put(f.x, f.y + 0.16, f.z, 0.075, '#fff2c4', 1.6, gap);
+    if (gap > 2.2 || Math.abs(eye.y - f.y) > 5 || this.session) return;
+    found.push(best.id);
+    if (found.length >= ENOUGH && !this.save.flags.includes('reader')) this.save.flags.push('reader');
+    this.keep();
+    sound.playFreezeChime();
+    this.read(best);
+  }
+  private read(find: Find): void {
+    this.talk = { talk: { start: { say: find.text, picks: [[this.save.found.length === ENOUGH ? 'Somewhere, a door has opened.' : 'Leave it as it was.', null]] } }, node: 'start', who: 'find', step: false };
+    this.speak([]);
   }
   private stand(who: string, x: number, z: number, talk: () => Talk): void {
     const { figure, seed } = PEOPLE[who];
@@ -412,9 +479,11 @@ export class Story {
     switch (step.kind) {
       case 'talk': {
         if (s.body) { s.body.group.rotation.y = this.toward(s.x, s.z); s.body.act(elapsed, dt, this.session ? 'talk' : 'stand'); }
-        if (this.session) this.beacon.hide(); else sign(PEOPLE[step.who].name, s.x, s.y, s.z, away > 14, 2.75);
+        // A voice keeps up with whoever hears it.
+        if (!s.body) { s.x = eye.x; s.z = eye.z; }
+        if (this.session || !s.body) this.beacon.hide(); else sign(PEOPLE[step.who].name, s.x, s.y, s.z, away > 14, 2.75);
         // They speak first, once; walking off and coming back starts it again.
-        if (away > 13) s.spoke = false;
+        if (s.body && away > 13) s.spoke = false;
         if (!this.session && !s.spoke && (!s.body || away < NEAR - 0.5) && s.clock > (s.body ? 0.3 : 1.2)) this.open(step.who, step.talk, true);
         break;
       }
@@ -520,11 +589,11 @@ export class Story {
     const { world } = this, { sound, eye } = world;
     if (kind === 'quiet' ? this.stones.size < STONES.length : !this.stones.has(kind)) return;
     switch (kind) {
-      case 'space': {
+      case 'star': {
         this.shut();
         const near = this.spot(5);
         for (const at of [near, { x: aim.x, y: aim.y, z: aim.z }]) {
-          const model = buildPortal(RELICS.space.color, 1.7);
+          const model = buildPortal(RELICS.star.color, 1.7);
           model.group.position.set(at.x, at.y, at.z);
           model.group.rotation.y = Math.atan2(eye.x - at.x, eye.z - at.z);
           this.root.add(model.group);
@@ -534,11 +603,11 @@ export class Story {
         sound.playTeleportWhoosh();
         break;
       }
-      case 'time': if (!world.still()) world.mend(); sound.playFreezeChime(); break;
-      case 'reality': if (world.swap(aim.x, aim.y, aim.z)) { world.burst(aim.x, aim.y + 0.6, aim.z, 0.3); sound.playFreezeChime(); } break;
-      case 'power': world.blast(aim.x, aim.y, aim.z); this.harm(aim.x, aim.z, 16); break;
-      case 'mind': if (world.follow(aim.x, aim.z)) sound.playRingChime(4); break;
-      case 'soul': if (world.raise(aim.x, aim.z)) sound.playRingChime(5); break;
+      case 'glass': if (!world.still()) world.mend(); sound.playFreezeChime(); break;
+      case 'seam': if (world.swap(aim.x, aim.y, aim.z)) { world.burst(aim.x, aim.y + 0.6, aim.z, 0.3); sound.playFreezeChime(); } break;
+      case 'coal': world.blast(aim.x, aim.y, aim.z); this.harm(aim.x, aim.z, 16); break;
+      case 'knot': if (world.follow(aim.x, aim.z)) sound.playRingChime(4); break;
+      case 'breath': if (world.raise(aim.x, aim.z)) sound.playRingChime(5); break;
       case 'quiet': this.quiet(); break;
     }
     world.buzz(0.4);
@@ -596,7 +665,7 @@ export class Story {
   dispose(): void {
     this.hush(); this.clearStage(); this.dismiss(); this.shut();
     this.glove?.model.dispose();
-    this.beacon.dispose(); this.glows.dispose(); this.sparks.glows.dispose(); this.lanterns.dispose();
+    this.beacon.dispose(); this.glows.dispose(); this.lights.dispose(); this.sparks.glows.dispose(); this.lanterns.dispose();
     this.world.scene.remove(this.root);
   }
 }

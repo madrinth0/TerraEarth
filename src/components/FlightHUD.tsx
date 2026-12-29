@@ -66,7 +66,7 @@ import type {
 
 const TOOL_ICON: Record<GodPowerMode, React.ComponentType<{ className?: string }>> = {
   'grab-throw': Hand, meteor: Flame, lightning: Zap, 'gravity-well': Orbit, shockwave: Waves, 'black-hole': Orbit, tornado: Wind, 'laser-beam': Sun, 'freeze-ray': Snowflake, incursion: Globe,
-  'relic-space': Orbit, 'relic-time': Snowflake, 'relic-reality': Waves, 'relic-power': Flame, 'relic-mind': Hand, 'relic-soul': Sun, 'relic-quiet': Wind,
+  'relic-star': Orbit, 'relic-glass': Snowflake, 'relic-seam': Waves, 'relic-coal': Flame, 'relic-knot': Hand, 'relic-breath': Sun, 'relic-quiet': Wind,
 };
 
 const GRAPHICS_SLIDERS = [
