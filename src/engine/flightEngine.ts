@@ -1521,11 +1521,11 @@ export class TerraFlightEngine {
       facing: () => { this.camera.getWorldDirection(this._forward); return Math.atan2(-this._forward.x, -this._forward.z); },
       ground: (x, z) => this.getOutdoorGroundHeight(x, z),
       where: () => {
-        const home = this.landedPlanet === 'earth', surface = this.activePlanetSurface, [x, z] = this.loadedHubOrigin ?? [0, 0];
+        const home = this.landedPlanet === 'earth', surface = this.activePlanetSurface, near = surface?.people?.near(this._worldPos), [x, z] = this.loadedHubOrigin ?? [0, 0];
         return {
           on: this.portalDissolve ? null : this.space.active ? 'space' : this.activeInterior !== 'none' ? 'inside' : home ? (this.incursion.running ? null : 'earth') : 'world',
           place: home ? this.destination.name : surface?.name ?? '', hub: this.heroCity ? this.loadedHubId : null,
-          spot: home ? this.loadedHubId : this.landedPlanet, kind: surface?.kind ?? null, from: home ? { x, z } : surface?.spawn ?? { x: 0, z: 0 }, folk: surface?.people?.near(this._worldPos) ?? null,
+          spot: home ? this.loadedHubId : this.landedPlanet, kind: surface?.kind ?? null, from: home ? { x, z } : surface?.spawn ?? { x: 0, z: 0 }, folk: near && Math.abs(near.y - this._worldPos.y) < 6 ? near : null,
         };
       },
       show: (session) => {
