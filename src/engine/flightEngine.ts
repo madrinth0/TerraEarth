@@ -800,7 +800,6 @@ export class TerraFlightEngine {
     this.story = new Story(this.storyWorld(), { get: (key) => this.readStored(key), set: (key, text) => { try { window.localStorage.setItem(key, text); } catch { /* A private window keeps nothing. */ } } });
     this.life = new Life(this.lifeWorld(), { get: (key) => this.readStored(key), set: (key, text) => { try { window.localStorage.setItem(key, text); } catch { /* A private window keeps nothing. */ } } });
     this.camera.add(this.ticker.mesh);
-    if (this.life.start) this.wakeAt(this.life.start);
     this.space.onWonder = (shape, fallen) => {
       const work = { swarm: 'dyson', ring: 'ringworld', station: 'battlestation', forge: 'forgeworld' }[shape as string];
       if (fallen && work) this.life.report('space', { dyson: 'the Dyson swarm', ringworld: 'the ringworld', battlestation: 'the battle station', forgeworld: 'the forge world' }[work]!, 'Space');
@@ -1597,7 +1596,7 @@ export class TerraFlightEngine {
       witnessed: (x, z) => this.witnessed(x, z, false),
       report: (x, z, severity) => emergency.report(x, z, severity, false),
       police: () => {
-        law.near = emergency.units.some((u) => u.active && !u.hijacked && u.kind === 'police' && u.parked && near(16, u.x, u.z));
+        law.near = emergency.units.some((u) => u.active && !u.hijacked && u.kind === 'police' && u.parked && near(55, u.x, u.z));
         law.looking = emergency.heat > 0.05;
         return law;
       },

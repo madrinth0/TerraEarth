@@ -157,7 +157,7 @@ export class Life {
   list(): QuestView[] {
     const { save } = this.ledger, { job } = this, on = this.world.where().on, views: QuestView[] = [];
     if (job) views.push({ id: 'life:job', title: `${job.what[0].toUpperCase()}${job.what.slice(1)}, for ${job.who}`, summary: job.goal, state: 'active', objective: `${job.goal}. Pays ${dollars(job.pay)}, more if quick.` });
-    views.push({ id: 'life:wallet', title: `Wallet: ${dollars(save.money)}`, summary: `${save.jobs} job${save.jobs === 1 ? '' : 's'} done. ${job ? 'One thing at a time.' : 'People in the street and behind counters often need something carried, found or brought home. Ask them.'}${save.fine ? ` The police would like ${dollars(save.fine)} from you.` : ''}`, state: 'done', verb: dollars(save.money) });
+    views.push({ id: 'life:wallet', title: `Wallet: ${dollars(save.money)}`, summary: `${save.jobs} job${save.jobs === 1 ? '' : 's'} done. ${job ? 'One thing at a time.' : 'People in the street and behind counters often need something carried, found or brought home. Ask them.'}${save.fine ? ` The police would like ${dollars(save.fine)} from you.` : ''}`, state: 'done', verb: save.fine ? 'Wanted' : 'Saved' });
     if (on === 'earth') views.push({ id: 'life:here', title: 'Start from this spot', summary: save.spawn ? `The game now starts at: ${save.spawn.place}.` : 'The game starts wherever you stand now, the next time you open it.', state: 'open', verb: 'Set' });
     for (const h of save.homes) views.push({ id: `life:home:${h.key}`, title: h.label, summary: `${h.how === 'bought' ? `Bought for ${dollars(h.price)}` : 'You simply live here'}, ${h.place}.${save.home === h.key ? ' You start here, and your cars stand outside.' : ''}`, state: 'open', verb: 'Go there' });
     if (save.spawn) views.push({ id: 'life:nospawn', title: 'Start over the city again', summary: 'Forgets the saved starting place. Homes and cars stay yours.', state: 'open', verb: 'Forget' });
@@ -389,7 +389,7 @@ export class Life {
   private officer(): void {
     const { save } = this.ledger, fine = Math.ceil(save.fine), can = Math.min(fine, save.money);
     this.officerRest = 25;
-    this.say('The officer', 'Police', `We have had calls about somebody of your general shape. That comes to ${dollars(fine)}, or a long conversation at the station.`, [
+    this.say('The officer', 'Police', `(An officer jogs over from the car.) We have had calls about somebody of your general shape. That comes to ${dollars(fine)}, or a long conversation at the station.`, [
       [can < fine ? `Pay what you have, ${dollars(can)}` : `Pay the ${dollars(fine)}`, () => { this.ledger.spend(can); save.fine = 0; this.ledger.keep(); this.tell('Paid. You get a receipt and a look.'); }],
       ['It was somebody else', () => { if (Math.random() < 0.4) { save.fine = 0; this.tell('It works. You must have that sort of face.'); } else { save.fine *= 1.3; this.tell('The officer writes something down, slowly.'); } }],
       ['Look, behind you! (run)', () => { const { x, z } = this.world.eye; this.crime(x, z, 0.3, 100, true); this.tell('They looked. Go!'); }],
