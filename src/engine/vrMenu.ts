@@ -20,7 +20,7 @@ import type {
   VrPerformanceConfig,
   WeatherPreset,
 } from '../types';
-import { SPACE_VIEWS, SPACE_WORLDS } from '../data/spacePlaces';
+import { SMASH_INTO, SMASH_THROW, SPACE_VIEWS, SPACE_WORLDS } from '../data/spacePlaces';
 import { TIME_OF_DAY_PRESETS } from './atmosphere';
 
 type VrMenuTab = 'controls' | 'cosmos' | 'shader' | 'atmosphere' | 'settings' | 'spawner';
@@ -52,6 +52,8 @@ export interface VrMenuCallbacks {
   onSelectFloor: (floor: number) => void;
   onJumpCosmicRealm: (realm: CosmicRealm) => void;
   onLandPlanet: (planet: Exclude<PlanetId, 'earth'>) => void;
+  onSmashPlanets: (a: PlanetId | 'blackhole', b: PlanetId | 'blackhole') => void;
+  onRestorePlanets: () => void;
   onReturnEarth: () => void;
   onChangeShaderConfig: (next: ShaderEnhancementConfig) => void;
   onChangeAtmosphereConfig: (next: AtmosphereConfig) => void;
@@ -109,6 +111,8 @@ export class VrInteractiveMenu {
   private texture: THREE.CanvasTexture;
   private hitDot: THREE.Mesh;
   private activeTab: VrMenuTab = 'controls';
+  private cosmosPage: 'worlds' | 'smash' = 'worlds';
+  private readonly smash: [PlanetId | 'blackhole', PlanetId | 'blackhole'] = ['jupiter', 'neptune'];
   private destPage = 0;
   private regions: HitRegion[] = [];
   private hoveredId: string | null = null;
@@ -738,26 +742,38 @@ export class VrInteractiveMenu {
         ctx.font = '600 24px sans-serif';
         ctx.fillText(text, 24, y);
       };
-      const grid = (key: string, idx: number, top: number, label: string, active: boolean, accent: string, go: () => void) =>
+      const grid = (key: string, idx: number, top: number, label: string, active: boolean, accent: string, go: () => void, leave = true) =>
         this.drawButton(key, 24 + (idx % 5) * 196, top + Math.floor(idx / 5) * 64, 186, 54, label, active, accent, () => {
           go();
-          this.close();
+          if (leave) this.close();
         });
-      heading('Views', contentY + 22);
-      SPACE_VIEWS.forEach((view, i) =>
-        grid(`realm_${view.id}`, i, contentY + 38, view.label, snap.realm === view.id && snap.landedPlanet === 'earth', '#f59e0b', () => cb.onJumpCosmicRealm(view.id))
+      (['worlds', 'smash'] as const).forEach((page, i) =>
+        this.drawButton(`cosmos_${page}`, 700 + i * 152, contentY - 14, 144, 42, page === 'worlds' ? 'Travel' : 'Smash planets', this.cosmosPage === page, '#f43f5e', () => { this.cosmosPage = page; })
       );
-      heading('Land on', contentY + 196);
-      SPACE_WORLDS.filter((world) => world.land).forEach((world, i) =>
-        grid(`planet_${world.id}`, i, contentY + 212, world.label, snap.landedPlanet === world.id, '#10b981', () => cb.onLandPlanet(world.id))
-      );
-      heading('Fly to', contentY + 370);
-      SPACE_WORLDS.filter((world) => !world.land).forEach((world, i) =>
-        this.drawButton(`planet_${world.id}`, 24 + i * 163, contentY + 386, 154, 54, world.label, false, '#38bdf8', () => {
-          cb.onLandPlanet(world.id);
-          this.close();
-        })
-      );
+      if (this.cosmosPage === 'smash') {
+        heading('Throw', contentY + 22);
+        SMASH_THROW.forEach((w, i) => grid(`throw_${w.id}`, i, contentY + 38, w.label, this.smash[0] === w.id, '#f59e0b', () => { this.smash[0] = w.id; }, false));
+        heading('Into', contentY + 196);
+        SMASH_INTO.forEach((w, i) => grid(`into_${w.id}`, i, contentY + 212, w.label, this.smash[1] === w.id, '#38bdf8', () => { this.smash[1] = w.id; }, false));
+        if (this.smash[0] !== this.smash[1]) this.drawButton('smash_go', 24, contentY + 418, 480, 60, 'Smash them together', true, '#f43f5e', () => { cb.onSmashPlanets(...this.smash); this.close(); });
+        this.drawButton('smash_undo', 520, contentY + 418, 480, 60, 'Put every planet back', false, '#10b981', () => cb.onRestorePlanets());
+      } else {
+        heading('Views', contentY + 22);
+        SPACE_VIEWS.forEach((view, i) =>
+          grid(`realm_${view.id}`, i, contentY + 38, view.label, snap.realm === view.id && snap.landedPlanet === 'earth', '#f59e0b', () => cb.onJumpCosmicRealm(view.id))
+        );
+        heading('Land on', contentY + 196);
+        SPACE_WORLDS.filter((world) => world.land).forEach((world, i) =>
+          grid(`planet_${world.id}`, i, contentY + 212, world.label, snap.landedPlanet === world.id, '#10b981', () => cb.onLandPlanet(world.id))
+        );
+        heading('Fly to', contentY + 370);
+        SPACE_WORLDS.filter((world) => !world.land).forEach((world, i) =>
+          this.drawButton(`planet_${world.id}`, 24 + i * 163, contentY + 386, 154, 54, world.label, false, '#38bdf8', () => {
+            cb.onLandPlanet(world.id);
+            this.close();
+          })
+        );
+      }
     } else if (this.activeTab === 'shader') {
       (['cinematic', 'natural', 'vivid', 'off'] as const).forEach((look, idx) => {
         const active = snap.shaderConfig.look === look;

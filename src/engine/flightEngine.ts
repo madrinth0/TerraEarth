@@ -595,6 +595,13 @@ export class TerraFlightEngine {
 
     this.space = createSpace(this.renderer);
     this.scene.add(this.space.group);
+    this.space.onCrash = (what, size, away) => {
+      const near = THREE.MathUtils.clamp(6 / away, 0.1, 1) * (0.4 + size * 0.6);
+      this.audio.playExplosion(near);
+      this.audio.playCollapse(near);
+      if (what === 'touch') this.audio.playSonicBoom();
+      for (const hand of [0, 1] as const) this.godBridge.pulseHaptic?.(hand, near, what === 'touch' ? 700 : 400);
+    };
 
     this.wildlife = createWildlifeSystem(this.textures);
     this.scene.add(this.wildlife.group);
@@ -782,6 +789,8 @@ export class TerraFlightEngine {
       onSelectFloor: (fl) => this.teleportToFloor(fl),
       onJumpCosmicRealm: (realm) => this.jumpToCosmicRealm(realm),
       onLandPlanet: (p) => this.landOnPlanet(p),
+      onSmashPlanets: (a, b) => this.smashPlanets(a, b),
+      onRestorePlanets: () => this.restorePlanets(),
       onReturnEarth: () => this.returnToEarth(),
       onChangeShaderConfig: (next) => {
         this.updateShaderConfig(next);
@@ -1469,6 +1478,48 @@ export class TerraFlightEngine {
     });
   }
 
+  /** Drops one world onto another and takes the player to where it can be seen. */
+  public smashPlanets(a: BodyId, b: BodyId): void {
+    if (a === b) return;
+    this.fadeTo('Into the path', () => {
+      this.leavePlanetSurface();
+      if (!this.space.active) this.space.enter(new THREE.Vector3(0, 0, 0), this._scratchVec.set(0.5, 0.42, 0.76), null);
+      const view = this.space.smash(a, b);
+      this.placeRig(view.position, view.yaw, view.pitch);
+    });
+  }
+
+  public restorePlanets(): void {
+    this.space.restore();
+    this.vrMenu.markDirty();
+  }
+
+  /** In space the grab tool takes hold of whole worlds. */
+  private updateSpaceGrab(dt: number): void {
+    if (!this.space.active || this.gameMode !== 'god-mode' || this.portalDissolve) return;
+    if (this.xrSession) {
+      for (const idx of [0, 1] as const) {
+        const ctrl = this.xrHands[idx], gp = idx === 0 ? this.xrLeftGamepad : this.xrRightGamepad;
+        const pos = idx === 0 ? this._handPos0 : this._handPos1, dir = idx === 0 ? this._handDir0 : this._handDir1;
+        ctrl.getWorldPosition(pos);
+        dir.set(0, 0, -1).applyQuaternion(ctrl.getWorldQuaternion(this._handQuat)).normalize();
+        const down = (gp?.buttons[1]?.value ?? 0) > 0.55, before = this.xrGripPrev[idx];
+        this.xrGripPrev[idx] = down;
+        if (down && !before) { if (this.space.grab(idx, pos, dir)) this.godBridge.pulseHaptic?.(idx, 0.5, 60); }
+        else if (down) this.space.carry(idx, pos, dir, 0, dt);
+        else if (before) this.letGoOfWorld(idx);
+      }
+    } else if (this.spaceHolding) {
+      this.camera.getWorldPosition(this._desktopAimPos);
+      this.space.carry(2, this._desktopAimPos, this._desktopAimDir, 0, dt);
+    }
+  }
+
+  private letGoOfWorld(hand: number): void {
+    const course = this.space.release(hand);
+    if (course?.far) this.smashPlanets(course.a, course.b);
+  }
+
   /** Takes the player to a body: onto its ground if it has any, otherwise to a good view of it. */
   public landOnPlanet(planetId: Exclude<PlanetId, 'earth'>): void {
     if (!LANDABLE.has(planetId)) {
@@ -1547,6 +1598,7 @@ export class TerraFlightEngine {
     this.camera.getWorldPosition(this._worldPos);
     const { id, height, radius } = this.space.nearest;
     if (this.portalDissolve) return;
+    if (this.space.wrecked(id)) return;
     if (id === 'earth' && height < REJOIN_EARTH_AT) {
       const map = this.space.mapPosition(this._worldPos);
       if (map) {
@@ -2151,6 +2203,7 @@ export class TerraFlightEngine {
     this.keys.clear();
     this.isDragging = false;
     this.isRightDragging = false;
+    if (this.spaceHolding) { this.spaceHolding = false; this.space.release(2); }
     if (this.desktopGodPointerDown) {
       this.desktopGodPointerDown = false;
       this.desktopGodJustPressed = false;
@@ -2416,6 +2469,11 @@ export class TerraFlightEngine {
       this.desktopGodPointerDown = true;
       this.desktopGodJustPressed = true;
 
+      if (this.space.active) {
+        this.spaceHolding = this.space.grab(2, this._desktopAimPos, this._desktopAimDir) !== null;
+        this.isDragging = !this.spaceHolding;
+        return;
+      }
       if (this.godConfig.power === 'grab-throw') {
         const grabbed = this.godPhysics.tryGrab(
           2,
@@ -2461,6 +2519,10 @@ export class TerraFlightEngine {
       return;
     }
     this.isDragging = false;
+    if (this.spaceHolding) {
+      this.spaceHolding = false;
+      this.letGoOfWorld(2);
+    }
     if (this.desktopGodPointerDown) {
       this.desktopGodPointerDown = false;
       if (this.desktopGodHoldingGrab) {
@@ -3146,6 +3208,8 @@ export class TerraFlightEngine {
     return menuPointing || dialoguePointing;
   }
 
+  private spaceHolding = false;
+
   private updateGodModeControls(rawDt: number, elapsed: number, menuPointing: boolean): void {
     const activeEarthGod =
       this.gameMode === 'god-mode' &&
@@ -3157,6 +3221,7 @@ export class TerraFlightEngine {
     this.godHand0.visible = activeEarthGod && Boolean(this.xrSession);
     this.godHand1.visible = activeEarthGod && Boolean(this.xrSession);
 
+    if (!menuPointing) this.updateSpaceGrab(rawDt);
     if (!activeEarthGod || menuPointing) {
       this.godPhysics.effects.setLightningBeam(0, false, 0, 0, 0, 0, 0, 0);
       this.godPhysics.effects.setLightningBeam(1, false, 0, 0, 0, 0, 0, 0);
@@ -3460,7 +3525,7 @@ export class TerraFlightEngine {
       const airless = Boolean(this.activePlanetSurface?.airless);
       this.space.update(elapsed, this._worldPos, this.camera.getWorldQuaternion(this._ctrlQuat), {
         landed: this.landedPlanet, airless, sun: this.space.active ? this.space.toSun : this._spaceSun.copy(this.atmosphere.sunDir),
-        place: this.spacePlace, travel: this.velocity, dt, pixel: this.renderer.getPixelRatio(),
+        place: this.spacePlace, travel: this.velocity, dt, pixel: this.renderer.getPixelRatio(), pace: this.gameMode === 'god-mode' ? this.godConfig.timeScale : 1,
       });
       const inSpace = this.space.active;
       this.nearPlanetName = inSpace ? this.space.nearest.name : null;

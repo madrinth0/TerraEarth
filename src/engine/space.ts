@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { CosmicRealm, PlanetId } from '../types';
 import { createStar, createWorld, destinationUnder, PAINTED, placeFar, SurfaceBaker, turnToPlace, type BodyStyle, type SpaceBody } from './spaceBodies';
+import { PlanetCrash, type CrashEvent } from './planetCrash';
 import { createAsteroidField, createSpaceStation, FIELD_RADIUS } from './spaceStation';
 
 /**
@@ -124,7 +125,7 @@ vec3 sky( vec3 d ) {
   vec3 c = textureLod( uSky, vec2( atan( g.z, -g.x ) / 6.2831853, 1.0 - acos( clamp( g.y, -1.0, 1.0 ) ) / 3.14159265 ), 0.0 ).rgb;
   vec3 q = g * 150.0, i = floor( q ); float s = h31( i );
   float star = step( 0.985, s ) * smoothstep( 0.4, 0.0, length( fract( q ) - 0.5 ) );
-  return c * c * 1.3 + vec3( 0.9, 0.95, 1.0 ) * star * ( 0.3 + 2.5 * fract( s * 311.0 ) );
+  return c * c * 0.3 + vec3( 0.9, 0.95, 1.0 ) * star * ( 0.3 + 2.5 * fract( s * 311.0 ) );
 }
 void main() {
   vec3 dir = normalize( vWorld - cameraPosition ), p = uEye, v = dir;
@@ -133,11 +134,11 @@ void main() {
   p += v * start;
   float h2 = dot( cross( p, v ), cross( p, v ) );
   vec3 light = vec3( 0.0 ); float through = 1.0, swallowed = 0.0;
-  for ( int i = 0; i < 72; i++ ) {
+  for ( int i = 0; i < 90; i++ ) {
     float r = length( p );
     if ( r < 1.0 ) { swallowed = 1.0; break; }
     if ( r > 14.5 && dot( p, v ) > 0.0 ) break;
-    float dt = clamp( r * 0.13, 0.05, 1.1 );
+    float dt = clamp( ( r - 0.8 ) * 0.14, 0.035, 1.1 );
     v += -1.5 * h2 * p / pow( r, 5.0 ) * dt;
     vec3 next = p + v * dt;
     float s0 = dot( p, uAxis ), s1 = dot( next, uAxis );
@@ -250,8 +251,20 @@ export interface SpaceSystem {
   viewpoint: (target: BodyId | 'orbit' | 'asteroids' | 'galaxies') => SpaceView;
   /** Holds the player outside bodies without ground. Returns the body that did. */
   keepOut: (eye: THREE.Vector3) => BodyId | null;
+  /** Takes hold of the globe a ray points at. */
+  grab: (hand: number, origin: THREE.Vector3, dir: THREE.Vector3) => BodyId | null;
+  /** Lets go. A globe near another, or thrown at one, falls onto it; far from the player that is worth a trip. */
+  release: (hand: number) => { a: BodyId; b: BodyId; far: boolean } | null;
+  /** Moves the held globe with the ray; `reel` brings it closer or sends it away. */
+  carry: (hand: number, origin: THREE.Vector3, dir: THREE.Vector3, reel: number, dt: number) => void;
+  /** Sets one globe falling onto another and returns a good place to watch from. */
+  smash: (a: BodyId, b: BodyId) => SpaceView;
+  /** Every globe whole again and back in its place. */
+  restore: () => void;
+  wrecked: (id: BodyId) => boolean;
+  onCrash: ((what: CrashEvent, size: number, distance: number) => void) | null;
   damageAt: (x: number, y: number, z: number, impactRadius: number) => boolean;
-  update: (elapsed: number, eye: THREE.Vector3, camera: THREE.Quaternion, sky: { landed: PlanetId; airless: boolean; sun: THREE.Vector3; place: { lat: number; lng: number; x: number; z: number }; travel: THREE.Vector3; dt: number; pixel: number }) => void;
+  update: (elapsed: number, eye: THREE.Vector3, camera: THREE.Quaternion, sky: { landed: PlanetId; airless: boolean; sun: THREE.Vector3; place: { lat: number; lng: number; x: number; z: number }; travel: THREE.Vector3; dt: number; pixel: number; pace: number }) => void;
   dispose: () => void;
 }
 
@@ -322,7 +335,7 @@ export function createSpace(renderer: THREE.WebGLRenderer): SpaceSystem {
   const holeCard = new THREE.Mesh(card, holeMat), holeGroup = new THREE.Group();
   holeGroup.add(holeCard);
   bodies.set('blackhole', {
-    name: 'Sagittarius A*', radius: 2e9, position: core, mesh: holeGroup, star: true, spin: new THREE.Quaternion(), distance: 0, fade: 1,
+    name: 'Sagittarius A*', radius: 2e9, position: core, mesh: holeGroup, star: true, spin: new THREE.Quaternion(), distance: 0, fade: 1, strain: null, gone: false,
     update(elapsed, eye, _sun, camera, order) {
       placeFar(holeGroup, core, eye, this.radius);
       holeMat.uniforms.uEye.value.subVectors(eye, core).divideScalar(this.radius);
@@ -365,8 +378,43 @@ export function createSpace(renderer: THREE.WebGLRenderer): SpaceSystem {
   let active = false, clearance = 1e6, realm: CosmicRealm = 'city';
   const nearest: SpaceSystem['nearest'] = { id: 'earth', name: 'Earth', height: 0, radius: EARTH_RADIUS };
 
+  const crashes: PlanetCrash[] = [], held: Array<{ id: BodyId; reach: number; home: number; velocity: THREE.Vector3 } | null> = [null, null, null];
+  const sizes = new Map([...bodies].map(([id, body]) => [id, body.radius]));
+  let onCrash: SpaceSystem['onCrash'] = null;
+  const heal = () => {
+    if (!crashes.length) return;
+    crashes.splice(0).forEach((crash) => crash.dispose());
+    bodies.forEach((body, id) => { body.strain = null; body.gone = false; body.radius = sizes.get(id)!; });
+  };
+  const collide = (a: BodyId, b: BodyId, velocity: THREE.Vector3) => {
+    const one = bodies.get(a)!, two = bodies.get(b)!;
+    // Next to the hole at the centre of the galaxy any planet is a speck: enlarge it so its end can be seen.
+    if (b === 'blackhole') one.radius = Math.max(one.radius, two.radius * 0.55);
+    // Wreckage of an earlier crash gives way to the new one; the marks on the globe stay.
+    for (let i = crashes.length - 1; i >= 0; i--) if ([crashes[i].a, crashes[i].b].some((body) => body === one || body === two)) crashes.splice(i, 1)[0].dispose();
+    const crash = new PlanetCrash(one, two, velocity, (what, it) => onCrash?.(what, Math.min(1, it.a.radius / it.b.radius), it.b.distance / (it.b.radius + it.a.radius)), b === 'blackhole');
+    crashes.push(crash);
+    group.add(crash.group);
+  };
+  /** The globe a ray meets, allowing for a hand that is not quite steady. */
+  const pick = (origin: THREE.Vector3, dir: THREE.Vector3, slack: number, except: BodyId | null): BodyId | null => {
+    let best: BodyId | null = null, least = slack;
+    bodies.forEach((body, id) => {
+      if (body.gone || (except && (id === except || SPECS[id]?.parent === except))) return;
+      const d = _v.subVectors(body.position, origin).length();
+      const miss = Math.acos(THREE.MathUtils.clamp(_v.dot(dir) / d, -1, 1)) - Math.asin(Math.min(1, body.radius / d));
+      if (miss < least) { least = Math.max(miss, 0) + d * 1e-13; best = id; }
+    });
+    return best;
+  };
+  /** Moons keep to their planet when it is moved. */
+  const carryMoons = (id: BodyId, by: THREE.Vector3) => {
+    for (const other of IDS) if (SPECS[other]!.parent === id && !bodies.get(other)!.strain) bodies.get(other)!.position.add(by);
+  };
+
   /** Puts the globe under the player and every other body around it. */
   const layOut = (x: number, z: number, sunDir: THREE.Vector3, place: { lat: number; lng: number; x: number; z: number } | null) => {
+    heal();
     toSun.copy(sunDir).normalize();
     turn.setFromUnitVectors(_v.set(0, 0, -1), toSun);
     earth.position.set(x, -EARTH_RADIUS, z);
@@ -425,7 +473,7 @@ export function createSpace(renderer: THREE.WebGLRenderer): SpaceSystem {
     get clearance() { return clearance; },
     get realm() { return realm; },
     enter(eye, sunDir, place) { layOut(eye.x, eye.z, sunDir, place); active = true; },
-    leave() { active = false; clearance = 1e6; },
+    leave() { active = false; clearance = 1e6; heal(); held.fill(null); },
     mapPosition(eye) {
       _v.subVectors(eye, earth.position);
       if (!mapped || _v.y < 0 || Math.hypot(_v.x, _v.z) > EARTH_RADIUS * 0.3) return null;
@@ -464,7 +512,8 @@ export function createSpace(renderer: THREE.WebGLRenderer): SpaceSystem {
     },
     keepOut(eye) {
       for (const [id, body] of bodies) {
-        const limit = body.radius * (KEEP_OUT[id] ?? (LANDABLE.has(id as PlanetId) || id === 'earth' ? 0 : 1.02));
+        if (body.gone) continue;
+        const limit = body.strain ? body.radius * 1.12 : body.radius * (KEEP_OUT[id] ?? (LANDABLE.has(id as PlanetId) || id === 'earth' ? 0 : 1.02));
         if (!limit) continue;
         _v.subVectors(eye, body.position);
         if (_v.lengthSq() >= limit * limit) continue;
@@ -473,6 +522,88 @@ export function createSpace(renderer: THREE.WebGLRenderer): SpaceSystem {
       }
       return null;
     },
+    grab(hand, origin, dir) {
+      const id = pick(origin, dir, 0.03, null);
+      if (!id || id === 'sun' || id === 'blackhole' || crashes.some((c) => c.age < 14 && (c.a === bodies.get(id) || c.b === bodies.get(id))) || held.some((h) => h?.id === id)) return null;
+      const reach = bodies.get(id)!.position.distanceTo(origin);
+      held[hand] = { id, reach, home: reach, velocity: new THREE.Vector3() };
+      return id;
+    },
+    carry(hand, origin, dir, reel, dt) {
+      const hold = held[hand];
+      if (!hold || dt <= 0) return;
+      const body = bodies.get(hold.id)!, onto = pick(origin, dir, 0.045, hold.id);
+      hold.home *= Math.exp(reel * dt);
+      // Pointing past another globe carries this one out to it, however far that is.
+      const target = onto ? Math.max(bodies.get(onto)!.position.distanceTo(origin) - (body.radius + bodies.get(onto)!.radius) * 2.4, body.radius * 1.5) : hold.home;
+      hold.reach *= Math.exp(THREE.MathUtils.clamp(Math.log(target / hold.reach), -1.6, 1.6) * Math.min(1, dt * 2.4));
+      _w.copy(origin).addScaledVector(dir, hold.reach).sub(body.position).multiplyScalar(1 - Math.exp(-dt * 3.2));
+      body.position.add(_w);
+      carryMoons(hold.id, _w);
+      hold.velocity.lerp(_w.divideScalar(dt), Math.min(1, dt * 8));
+      for (const [id, other] of bodies) {
+        if (other === body || other.gone || SPECS[id]?.parent === hold.id || other.position.distanceTo(body.position) > (body.radius + other.radius) * 1.3) continue;
+        held[hand] = null;
+        collide(hold.id, id, hold.velocity.clampLength(0, (body.radius + other.radius) * 1.6));
+        return;
+      }
+    },
+    release(hand) {
+      const hold = held[hand];
+      held[hand] = null;
+      if (!hold) return null;
+      const body = bodies.get(hold.id)!;
+      let best: BodyId | null = null, least = Infinity;
+      bodies.forEach((other, id) => {
+        if (other === body || other.gone || SPECS[id]?.parent === hold.id) return;
+        const touch = body.radius + other.radius, d = _v.subVectors(other.position, body.position).length();
+        const thrown = hold.velocity.length() > touch * 0.15 ? _v.dot(hold.velocity) / (d * hold.velocity.length()) : 0;
+        const want = (d / touch) * (thrown > 0.92 ? 0.25 : 1);
+        if (want < least) { least = want; best = id; }
+      });
+      if (!best || least > 9) return null;
+      const target = bodies.get(best)!, touch = body.radius + target.radius;
+      const far = target.distance > touch * 16;
+      if (!far) collide(hold.id, best, hold.velocity.clampLength(0, touch * 1.6));
+      return { a: hold.id, b: best, far };
+    },
+    smash(a, b) {
+      if ([a, b].some((id) => bodies.get(id)!.gone)) this.restore();
+      const one = bodies.get(a)!, two = bodies.get(b)!, touch = one.radius + two.radius;
+      const view: SpaceView = { position: new THREE.Vector3(), yaw: 0, pitch: 0 };
+      if (b === 'blackhole') {
+        const r = two.radius;
+        inFrontOf(two, 14, 0.7, view);
+        view.position.y += r * 5;
+        view.pitch = -0.29;
+        const out = _v.subVectors(view.position, two.position).setY(0).normalize().clone(), across = new THREE.Vector3(out.z, 0, -out.x);
+        one.position.copy(two.position).addScaledVector(across, r * 7.5);
+        one.position.y += r * 0.8;
+        collide(a, b, out.multiplyScalar(r * 0.47));
+        return view;
+      }
+      _v.subVectors(sun.position, two.position).setY(0);
+      if (two === sun || _v.lengthSq() < 1) _v.set(0.3, 0, 1);
+      _v.normalize();
+      const side = new THREE.Vector3(_v.z, 0, -_v.x);
+      // A quarter turn off the sunlight shows both the day side and the glow on the night side.
+      const back = _v.clone().multiplyScalar(0.86).addScaledVector(side, 0.5).normalize(), across = new THREE.Vector3(back.z, 0, -back.x);
+      const start = new THREE.Vector3().copy(two.position).addScaledVector(across, touch * 3.3);
+      start.y += touch * 0.5;
+      _w.subVectors(start, one.position);
+      one.position.copy(start);
+      carryMoons(a, _w);
+      collide(a, b, new THREE.Vector3().copy(across).multiplyScalar(-touch * 0.25).addScaledVector(back, touch * 0.05).setY(-touch * 0.005));
+      view.position.copy(two.position).addScaledVector(back, touch * 3.1).addScaledVector(across, touch * 0.55);
+      view.position.y += touch * 0.5;
+      view.yaw = Math.atan2(back.x, back.z);
+      view.pitch = -0.1;
+      return view;
+    },
+    restore() { if (active && crashes.length) { const at = sun.position.clone(); layOut(0, 0, toSun, null); _v.subVectors(at, sun.position); bodies.forEach((body) => body.position.add(_v)); stationAt.add(_v); fieldAt.add(_v); } },
+    wrecked: (id) => Boolean(bodies.get(id)?.strain),
+    get onCrash() { return onCrash; },
+    set onCrash(to) { onCrash = to; },
     damageAt(x, y, z, impactRadius) {
       if (!active) return false;
       _w.set(x, y, z);
@@ -525,24 +656,28 @@ export function createSpace(renderer: THREE.WebGLRenderer): SpaceSystem {
       clearance = Infinity;
       bodies.forEach((body, id) => {
         body.distance = eye.distanceTo(body.position);
+        body.mesh.visible = !body.gone && (!rising || body === earth);
+        if (body.gone) return;
         const height = body.distance - body.radius * (id === 'blackhole' ? 2.6 : 1);
         if (height < clearance) { clearance = height; Object.assign(nearest, { id, name: body.name, height, radius: body.radius }); }
         body.fade = rising ? ascent : 1;
-        body.mesh.visible = !rising || body === earth;
       });
       sorted.sort((a, b) => b.distance - a.distance);
       sorted.forEach((body, i) => { if (body.mesh.visible) body.update(elapsed, eye, sun.position, camera, -9.8 + i * 0.12); });
+      for (const crash of crashes) crash.update(sky.dt * sky.pace, eye, sun.position, camera, crash.b.mesh.children[0].renderOrder);
       if (rising) return;
 
       const outside = THREE.MathUtils.smoothstep(Math.log10(sun.distance), 9.75, 10.9);
-      uStars.value = 1 - outside * 0.75;
-      uBand.value = 1 - outside;
-      galaxy.visible = outside > 0;
+      // Deep inside the bulge the painted disc is a white wall: there the sky is the band seen from within.
+      const within = 1 - THREE.MathUtils.smoothstep(core.distanceTo(eye) / GALAXY_RADIUS, 0.09, 0.3), away = outside * (1 - within);
+      uStars.value = 1 - away * 0.75;
+      uBand.value = 1 - away;
+      galaxy.visible = away > 0;
       if (galaxy.visible) {
         const reach = core.distanceTo(eye), shrink = 90_000 / (reach + GALAXY_RADIUS);
         galaxy.position.copy(eye).addScaledVector(_v.subVectors(core, eye), shrink);
         galaxy.scale.setScalar(GALAXY_RADIUS * shrink);
-        uGalaxy.value = outside;
+        uGalaxy.value = away;
       }
       const stationGap = eye.distanceTo(stationAt), fieldGap = eye.distanceTo(fieldAt);
       station.group.visible = stationGap < 40_000;
@@ -559,15 +694,15 @@ export function createSpace(renderer: THREE.WebGLRenderer): SpaceSystem {
       uTravel.value.set(uTravel.value.x % 1, uTravel.value.y % 1, uTravel.value.z % 1);
 
       for (const { sprite, body, moonOf } of labels) {
-        const angle = body.radius / body.distance;
+        const angle = (body.radius * (body.position === core ? 5 : 1)) / body.distance;
         const near = !moonOf || moonOf.distance < moonOf.radius * 40 || body.distance < body.radius * 60;
-        sprite.visible = near && angle < 0.12 && (body === sun || body.position === core ? true : sun.distance < 3e10) && (sun.distance > 2e10 || body.position !== core);
+        sprite.visible = !body.gone && near && angle < 0.12 && (body === sun || body.position === core ? true : sun.distance < 3e10) && (sun.distance > 2e10 || body.position !== core);
         if (!sprite.visible) continue;
         _v.subVectors(body.position, eye).normalize();
         for (const other of sorted) {
           // A nearer globe hides the name along with the body.
           const along = _w.subVectors(other.position, eye).dot(_v);
-          if (other !== body && along > 0 && other.distance < body.distance && _w.lengthSq() - along * along < other.radius * other.radius) sprite.visible = false;
+          if (other !== body && !other.gone && along > 0 && other.distance < body.distance && _w.lengthSq() - along * along < other.radius * other.radius) sprite.visible = false;
         }
         sprite.position.copy(eye).addScaledVector(_v, 400);
         sprite.position.y += 400 * (Math.max(angle, 0.002) + 0.024);
@@ -575,6 +710,7 @@ export function createSpace(renderer: THREE.WebGLRenderer): SpaceSystem {
       }
     },
     dispose() {
+      heal();
       bodies.forEach((body) => body.dispose());
       labels.forEach(({ sprite }) => { sprite.material.map?.dispose(); sprite.material.dispose(); });
       station.dispose();

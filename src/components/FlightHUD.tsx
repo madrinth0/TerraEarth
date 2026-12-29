@@ -39,7 +39,7 @@ import {
 } from 'lucide-react';
 import { DESTINATIONS } from '../data/destinations';
 import { TIME_OF_DAY_PRESETS } from '../engine/atmosphere';
-import { SPACE_VIEWS, SPACE_WORLDS } from '../data/spacePlaces';
+import { SMASH_INTO, SMASH_THROW, SPACE_VIEWS, SPACE_WORLDS } from '../data/spacePlaces';
 import type {
   ActiveInterior,
   AtmosphereConfig,
@@ -147,6 +147,8 @@ interface FlightHUDProps {
   onSelectFloor: (floor: number) => void;
   onJumpCosmicRealm: (realm: CosmicRealm) => void;
   onLandPlanet: (planet: Exclude<PlanetId, 'earth'>) => void;
+  onSmashPlanets: (a: PlanetId | 'blackhole', b: PlanetId | 'blackhole') => void;
+  onRestorePlanets: () => void;
   onReturnEarth: () => void;
   onChangeShaderConfig: (next: ShaderEnhancementConfig) => void;
   onChangeAtmosphereConfig: (next: AtmosphereConfig) => void;
@@ -197,6 +199,8 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
   onSelectFloor,
   onJumpCosmicRealm,
   onLandPlanet,
+  onSmashPlanets,
+  onRestorePlanets,
   onReturnEarth,
   onChangeShaderConfig,
   onChangeAtmosphereConfig,
@@ -213,6 +217,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
   const [activeTab, setActiveTab] = useState<DockTab>('controls');
   const [continentFilter, setContinentFilter] = useState<ContinentFilter>('featured');
   const [citySearch, setCitySearch] = useState('');
+  const [smash, setSmash] = useState<[PlanetId | 'blackhole', PlanetId | 'blackhole']>(['jupiter', 'neptune']);
 
   const favoriteSet = React.useMemo(() => new Set(favoriteIds), [favoriteIds]);
   const parsedCoords = React.useMemo(() => parseCoordinateSearch(citySearch), [citySearch]);
@@ -1352,6 +1357,30 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                           {p.land ? `${p.label} · land` : p.label}
                         </button>
                       ))}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+                      <span className="text-slate-400">Smash</span>
+                      {([SMASH_THROW, SMASH_INTO] as const).map((worlds, side) => (
+                        <React.Fragment key={side}>
+                          {side === 1 && <span className="text-slate-400">into</span>}
+                          <select
+                            aria-label={side === 0 ? 'Planet to throw' : 'What it hits'}
+                            value={smash[side]}
+                            onChange={(e) => setSmash(side === 0 ? [e.target.value as PlanetId, smash[1]] : [smash[0], e.target.value as PlanetId])}
+                            className="rounded-lg border border-white/15 bg-slate-900 px-2 py-1 text-slate-100"
+                          >
+                            {worlds.map((w) => <option key={w.id} value={w.id}>{w.label}</option>)}
+                          </select>
+                        </React.Fragment>
+                      ))}
+                      <button type="button" disabled={smash[0] === smash[1]} onClick={() => onSmashPlanets(...smash)} className="rounded-lg border border-rose-400 bg-rose-500 px-2.5 py-1 font-medium text-white disabled:opacity-40">
+                        Collide
+                      </button>
+                      <button type="button" onClick={onRestorePlanets} className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 font-medium text-slate-200 hover:border-white/30">
+                        Put planets back
+                      </button>
+                      <span className="text-[11px] text-slate-400">or drag one onto another with the Grab tool</span>
                     </div>
 
                   </div>

@@ -11,6 +11,14 @@ export const SPACE_VIEWS: ReadonlyArray<{ id: CosmicRealm; label: string }> = [
   { id: 'blackhole', label: 'Black hole' },
 ];
 
+type Smashable = PlanetId | 'blackhole';
+/** Worlds that can be thrown, then those that can only be hit. */
+export const SMASH_THROW: ReadonlyArray<{ id: Smashable; label: string }> = [
+  ['mercury', 'Mercury'], ['venus', 'Venus'], ['earth', 'Earth'], ['moon', 'Moon'], ['mars', 'Mars'],
+  ['jupiter', 'Jupiter'], ['saturn', 'Saturn'], ['uranus', 'Uranus'], ['neptune', 'Neptune'], ['pluto', 'Pluto'],
+].map(([id, label]) => ({ id: id as Smashable, label }));
+export const SMASH_INTO: ReadonlyArray<{ id: Smashable; label: string }> = [...SMASH_THROW, { id: 'sun', label: 'Sun' }, { id: 'blackhole', label: 'Black hole' }];
+
 /** Worlds with ground to stand on come with a landing site; the rest are looked at from nearby. */
 export const SPACE_WORLDS: ReadonlyArray<{ id: Exclude<PlanetId, 'earth'>; label: string; land: boolean }> = [
   { id: 'moon', label: 'Moon', land: true },

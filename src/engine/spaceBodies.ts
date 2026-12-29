@@ -286,6 +286,38 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * w;
 }`;
 
+/** The globe itself can be pulled out of shape, dented and melted; all directions are in its own frame. */
+const GLOBE_VERTEX = /* glsl */ `
+varying vec2 vUv; varying vec3 vN, vWorld, vLocal;
+uniform vec4 uTide, uHit, uBlow;
+uniform float uCool;
+${NOISE_GLSL}
+vec3 shape( vec3 n ) {
+  float c = dot( n, uTide.xyz ), s = uTide.w;
+  vec3 p = n * ( 1.0 - 0.4 * s ) + uTide.xyz * ( c * s * 1.25 + max( s, 0.0 ) * 0.7 * pow( max( c, 0.0 ), 6.0 ) );
+  float a = acos( clamp( dot( n, uHit.xyz ), -1.0, 1.0 ) );
+  float w = ( a - uBlow.x ) * 7.0;
+  // The bowl of the impact, the wave running away from it, and the churned melt behind the wave.
+  float swell = -uHit.w * exp( -a * a * 3.2 ) + uBlow.z * exp( -w * w ) * 0.09;
+  float churn = uBlow.y * smoothstep( uBlow.x + 0.1, uBlow.x - 0.5, a );
+  return p * ( 1.0 + swell + churn * ( 1.0 - uCool * 0.85 ) * ( ( vnoise( n * 3.1 + uBlow.w ) - 0.5 ) * 0.14 + ( vnoise( n * 8.0 - uBlow.w ) - 0.5 ) * 0.05 ) );
+}
+void main() {
+  vUv = uv; vLocal = position; vec3 p = position, n = normal;
+  if ( abs( uTide.w ) + uHit.w + uBlow.y > 0.0005 ) {
+    vec3 t = normalize( cross( position, abs( position.y ) < 0.9 ? vec3( 0.0, 1.0, 0.0 ) : vec3( 1.0, 0.0, 0.0 ) ) ), b = cross( position, t );
+    p = shape( position );
+    n = normalize( cross( shape( normalize( position + t * 0.03 ) ) - p, shape( normalize( position + b * 0.03 ) ) - p ) );
+    if ( dot( n, position ) < 0.0 ) n = -n;
+  }
+  vN = mat3( modelMatrix ) * n;
+  vec4 w = modelMatrix * vec4( p, 1.0 ); vWorld = w.xyz;
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`;
+
+/** Colour of glowing rock from dull red through orange to white. */
+export const FIRE_GLSL = 'vec3 fire( float t ) { t = max( t, 0.0 ); return vec3( pow( t, 1.6 ) * 3.0, pow( t, 2.9 ) * 1.5, pow( t, 5.0 ) * 0.75 ); }';
+
 const SURFACE_FRAGMENT = /* glsl */ `
 varying vec2 vUv; varying vec3 vN, vWorld, vLocal;
 uniform sampler2D uMap, uAux, uRingMap;
@@ -293,6 +325,10 @@ uniform vec3 uSun, uRingAxis;
 uniform vec4 uScars[ ${MAX_SCARS} ];
 uniform float uNear, uTime, uBump, uFade;
 uniform vec2 uRing;
+uniform vec4 uTide, uHit, uBlow;
+uniform float uCool;
+${NOISE_GLSL}
+${FIRE_GLSL}
 void main() {
   vec3 view = normalize( cameraPosition - vWorld );
   vec4 map = texture2D( uMap, vUv );
@@ -339,9 +375,26 @@ void main() {
       float at = ( length( n + uSun * t ) - uRing.x ) / ( uRing.y - uRing.x );
       if ( t > 0.0 && at > 0.0 && at < 1.0 ) lit *= 1.0 - texture2D( uRingMap, vec2( at, 0.5 ) ).a * 0.8;
     }
-    color *= lit * 2.6;
+    color *= lit * 2.1;
   #endif
-  gl_FragColor = vec4( color + map.rgb * map.rgb * 0.004, 1.0 );
+  color += map.rgb * map.rgb * 0.004;
+  if ( uBlow.y + max( uTide.w, 0.0 ) > 0.01 ) {
+    float a = acos( clamp( dot( local, uHit.xyz ), -1.0, 1.0 ) ), melt = uBlow.y * smoothstep( uBlow.x + 0.05, uBlow.x - 0.35, a );
+    vec3 q = local * 5.0 + uBlow.w * 0.6;
+    float flow = vnoise( q + vnoise( q * 1.7 ) * 1.3 ), fine = vnoise( q * 4.3 + flow * 2.0 );
+    // Cracks open where the pull is strongest, long before anything touches.
+    float seam = 1.0 - abs( 2.0 * vnoise( local * 7.0 + flow ) - 1.0 ), vein = 1.0 - abs( 2.0 * vnoise( local * 19.0 + fine ) - 1.0 );
+    float near = max( dot( local, uTide.xyz ), 0.0 ), strain = max( uTide.w, 0.0 ) * 2.6 * near * near;
+    float cracks = pow( seam, 14.0 ) + pow( vein, 18.0 ) * 0.6;
+    float crust = smoothstep( uCool - 0.25, uCool + 0.2, flow * 0.75 + fine * 0.35 );
+    float heat = mix( 0.12 + cracks * 0.75, 0.3 + flow * 0.55 + fine * 0.3, crust ) * ( 1.0 - uCool * 0.35 );
+    vec3 slag = vec3( 0.05, 0.035, 0.03 ) * ( 0.4 + fine ) * ( 0.05 + clamp( dot( n, uSun ), 0.0, 1.0 ) * 2.0 );
+    color = mix( color, slag + fire( heat ), melt );
+    color += fire( cracks * strain ) * ( 1.0 - melt );
+    float w = ( a - uBlow.x ) * 14.0;
+    color += vec3( 3.0, 2.2, 1.5 ) * exp( -w * w ) * uBlow.z;
+  }
+  gl_FragColor = vec4( color, 1.0 );
   ${OUTPUT}
   gl_FragColor.a = uFade;
 }`;
@@ -384,6 +437,7 @@ varying vec3 vWorld, vLocal;
 uniform vec3 uEye, uSun, uAxis;
 uniform vec2 uRing;
 uniform sampler2D uRingMap;
+uniform float uVeil;
 void main() {
   float r = length( vLocal ), at = ( r - uRing.x ) / ( uRing.y - uRing.x );
   if ( at < 0.0 || at > 1.0 ) discard;
@@ -399,7 +453,7 @@ void main() {
   float sides = dot( uSun, uAxis ) * dot( uEye, uAxis ) > 0.0 ? 1.0 : 0.45;
   gl_FragColor = vec4( ring.rgb * 1.9 * sides * ( 0.03 + shadow ), 1.0 );
   ${OUTPUT}
-  gl_FragColor.a = ring.a;
+  gl_FragColor.a = ring.a * uVeil;
 }`;
 
 const STAR_FRAGMENT = /* glsl */ `
@@ -454,6 +508,9 @@ const _spin = new THREE.Quaternion();
 const _up = new THREE.Vector3(0, 1, 0);
 const _side = new THREE.Vector3();
 
+/** Where to show one of two bodies so that both shrink alike about the eye. */
+export const sharedReach = (distance: number, pair: number) => (SHOWN_AT * distance) / Math.max(pair, 1);
+
 /** Places an object by its true position: far things are pulled in and shrunk in proportion. */
 export function placeFar(object: THREE.Object3D, position: THREE.Vector3, eye: THREE.Vector3, size: number, shownAt = SHOWN_AT): number {
   _toBody.subVectors(position, eye);
@@ -463,9 +520,24 @@ export function placeFar(object: THREE.Object3D, position: THREE.Vector3, eye: T
   return distance;
 }
 
+/** What a passing or colliding body does to a globe. Directions are in the world. */
+export interface Strain {
+  toward: THREE.Vector3; stretch: number;
+  hit: THREE.Vector3; dent: number;
+  /** Angle the shock front has reached, how molten the ground behind it is, and strength of the front itself. */
+  front: number; melt: number; shock: number;
+  churn: number; cool: number;
+  /** Air and rings left, 1 to 0. */
+  veil: number;
+  /** Distance of the pair: both bodies must shrink by the same factor to meet properly. */
+  pair: number;
+}
+export const newStrain = (): Strain => ({ toward: new THREE.Vector3(0, 1, 0), stretch: 0, hit: new THREE.Vector3(0, 1, 0), dent: 0, front: 0, melt: 0, shock: 0, churn: 0, cool: 0, veil: 1, pair: 0 });
+
 export interface SpaceBody {
   readonly name: string;
-  readonly radius: number;
+  /** Changes when the body is fed or broken up. */
+  radius: number;
   /** True centre in world metres. */
   readonly position: THREE.Vector3;
   readonly mesh: THREE.Group;
@@ -475,6 +547,10 @@ export interface SpaceBody {
   distance: number;
   /** How far the body has faded in over whatever was drawn before it. */
   fade: number;
+  /** Set while the body is being pulled apart or hit, and for as long as it shows the marks. */
+  strain: Strain | null;
+  /** Swallowed or blown to pieces. */
+  gone: boolean;
   update(elapsed: number, eye: THREE.Vector3, sun: THREE.Vector3, camera: THREE.Quaternion, order: number): void;
   scar(point: THREE.Vector3, size: number): void;
   dispose(): void;
@@ -500,7 +576,7 @@ export function createStar(baker: SurfaceBaker, name: string, radius: number, ti
   mesh.add(ball, glow);
   mesh.traverse((o) => { o.frustumCulled = false; });
   return {
-    name, radius, position: new THREE.Vector3(), mesh, star: true, spin: new THREE.Quaternion(), distance: 0, fade: 1,
+    name, radius, position: new THREE.Vector3(), mesh, star: true, spin: new THREE.Quaternion(), distance: 0, fade: 1, strain: null, gone: false,
     update(elapsed, eye, _sun, camera, order) {
       const { distance } = this;
       if (!map && baker.budget > 0 && distance < radius * PAINT_WITHIN) {
@@ -513,7 +589,7 @@ export function createStar(baker: SurfaceBaker, name: string, radius: number, ti
       glow.quaternion.copy(camera);
       // Far off, a star is mostly glare.
       glow.scale.setScalar(9 * Math.max(1, (distance * 0.012) / Math.max(radius, distance * MIN_ANGLE)));
-      glow.renderOrder = order; ball.renderOrder = order + 1;
+      glow.renderOrder = order; ball.renderOrder = order + 0.04;
     },
     scar() {},
     dispose() { face.dispose(); halo.dispose(); plain.dispose(); if (map) baker.release(map); },
@@ -527,6 +603,7 @@ export function createWorld(baker: SurfaceBaker, name: string, radius: number, s
   let map: THREE.WebGLRenderTarget | null = null, aux: THREE.WebGLRenderTarget | null = null;
   const uSun = { value: new THREE.Vector3(1, 0, 0) }, uEye = { value: new THREE.Vector3() }, uTime = { value: 0 }, uNear = { value: 0 }, uAxis = { value: new THREE.Vector3(0, 1, 0) }, uFade = { value: 1 };
   const rings = style.rings ? ringTexture(style.rings[2], style.seed) : null;
+  const uTide = { value: new THREE.Vector4(0, 1, 0, 0) }, uHit = { value: new THREE.Vector4(0, 1, 0, 0) }, uBlow = { value: new THREE.Vector4() }, uCool = { value: 0 }, uVeil = { value: 1 };
   const uRing = { value: new THREE.Vector2(style.rings?.[0] ?? 0, style.rings?.[1] ?? 0) }, uRingMap = { value: rings };
   const scars = Array.from({ length: MAX_SCARS }, () => new THREE.Vector4());
   let scarred = 0;
@@ -536,7 +613,8 @@ export function createWorld(baker: SurfaceBaker, name: string, radius: number, s
   const ball = new THREE.Mesh(BALL, material({
     defines: cloudy ? { CLOUDS: '' } : {},
     blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-    uniforms: { uMap, uAux, uSun, uTime, uNear, uBump: { value: style.look === 'gas' ? 0 : 1 }, uScars: { value: scars }, uRing, uRingMap, uRingAxis: uAxis, uFade },
+    vertexShader: GLOBE_VERTEX,
+    uniforms: { uTide, uHit, uBlow, uCool, uMap, uAux, uSun, uTime, uNear, uBump: { value: style.look === 'gas' ? 0 : 1 }, uScars: { value: scars }, uRing, uRingMap, uRingAxis: uAxis, uFade },
     fragmentShader: SURFACE_FRAGMENT,
   }));
   if (style.lumpy) ball.scale.set(1.3, 0.86, 0.98);
@@ -545,20 +623,20 @@ export function createWorld(baker: SurfaceBaker, name: string, radius: number, s
   let air: THREE.Mesh | null = null, ring: THREE.Mesh | null = null;
   if (style.air) {
     const [tint, height, density] = style.air;
-    air = new THREE.Mesh(SHELL, material({ ...blend, side: THREE.BackSide, uniforms: { uEye, uSun, uTint: { value: new THREE.Color(tint) }, uHeight: { value: height }, uDensity: { value: density }, uFade }, fragmentShader: AIR_FRAGMENT }));
+    air = new THREE.Mesh(SHELL, material({ ...blend, side: THREE.BackSide, uniforms: { uEye, uSun, uTint: { value: new THREE.Color(tint) }, uHeight: { value: height }, uDensity: { value: density }, uFade: uVeil }, fragmentShader: AIR_FRAGMENT }));
     air.scale.setScalar((1 + height) * 1.004);
     mesh.add(air);
   }
   if (style.rings) {
-    ring = new THREE.Mesh(new THREE.RingGeometry(style.rings[0], style.rings[1] * 1.002, 160, 1).rotateX(-Math.PI / 2), material({ blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, side: THREE.DoubleSide, uniforms: { uEye, uSun, uAxis, uRing, uRingMap }, fragmentShader: RING_FRAGMENT }));
+    ring = new THREE.Mesh(new THREE.RingGeometry(style.rings[0], style.rings[1] * 1.002, 160, 1).rotateX(-Math.PI / 2), material({ blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, side: THREE.DoubleSide, uniforms: { uEye, uSun, uAxis, uRing, uRingMap, uVeil }, fragmentShader: RING_FRAGMENT }));
     mesh.add(ring);
   }
   mesh.traverse((o) => { o.frustumCulled = false; });
   const spin = new THREE.Quaternion();
   return {
-    name, radius, position: new THREE.Vector3(), mesh, star: false, spin, distance: 0, fade: 1,
+    name, radius, position: new THREE.Vector3(), mesh, star: false, spin, distance: 0, fade: 1, strain: null, gone: false,
     update(elapsed, eye, sun, _camera, order) {
-      const { distance } = this;
+      const { distance, radius, strain } = this;
       ball.geometry = distance > radius * 26 ? BALL_FAR : BALL;
       if (!map && baker.budget > 0 && distance < radius * PAINT_WITHIN) {
         baker.budget--;
@@ -567,21 +645,34 @@ export function createWorld(baker: SurfaceBaker, name: string, radius: number, s
         uMap.value = map.texture;
         uAux.value = aux?.texture ?? null;
       }
-      placeFar(mesh, this.position, eye, radius * Math.max(1, (distance * MIN_ANGLE) / radius));
+      placeFar(mesh, this.position, eye, radius * Math.max(1, (distance * MIN_ANGLE) / radius), strain ? sharedReach(distance, strain.pair) : SHOWN_AT);
       mesh.quaternion.copy(spin);
+      const face = ball.material as THREE.ShaderMaterial;
+      // Bodies in contact cut into one another, which painting them in order cannot show.
+      face.depthTest = face.depthWrite = strain !== null;
+      if (strain) {
+        _spin.copy(spin).invert();
+        _side.copy(strain.toward).applyQuaternion(_spin);
+        uTide.value.set(_side.x, _side.y, _side.z, strain.stretch);
+        _side.copy(strain.hit).applyQuaternion(_spin);
+        uHit.value.set(_side.x, _side.y, _side.z, strain.dent);
+        uBlow.value.set(strain.front, strain.melt, strain.shock, strain.churn);
+        uCool.value = strain.cool;
+      } else { uTide.value.w = uHit.value.w = 0; uBlow.value.set(0, 0, 0, 0); }
       uSun.value.subVectors(sun, this.position).normalize();
       uEye.value.subVectors(eye, this.position).divideScalar(radius);
       uAxis.value.copy(_up).applyQuaternion(spin);
       uTime.value = elapsed % 12_000;
       uFade.value = this.fade;
+      uVeil.value = this.fade * (strain?.veil ?? 1);
       uNear.value = 1 - THREE.MathUtils.smoothstep(distance / radius, 1.15, 2.2);
       ball.renderOrder = order;
-      if (air) { air.renderOrder = order + 1; air.visible = radius / distance > 0.004; }
-      if (ring) ring.renderOrder = order + 2;
+      if (air) { air.renderOrder = order + 0.03; air.visible = radius / distance > 0.004 && uVeil.value > 0.01; }
+      if (ring) { ring.renderOrder = order + 0.06; ring.visible = uVeil.value > 0.01; }
     },
     scar(point, size) {
       _side.subVectors(point, this.position).normalize().applyQuaternion(_spin.copy(spin).invert());
-      scars[scarred++ % MAX_SCARS].set(_side.x, _side.y, _side.z, THREE.MathUtils.clamp(size / radius, 0.012, 0.12));
+      scars[scarred++ % MAX_SCARS].set(_side.x, _side.y, _side.z, THREE.MathUtils.clamp(size / this.radius, 0.012, 0.12));
     },
     dispose() {
       materials.forEach((m) => m.dispose());

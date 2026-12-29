@@ -380,6 +380,9 @@ export default function App() {
     engineRef.current?.landOnPlanet(planet);
   }, []);
 
+  const handleSmashPlanets = useCallback((a: PlanetId | 'blackhole', b: PlanetId | 'blackhole') => engineRef.current?.smashPlanets(a, b), []);
+  const handleRestorePlanets = useCallback(() => engineRef.current?.restorePlanets(), []);
+
   const handleReturnEarth = useCallback(() => {
     engineRef.current?.returnToEarth();
   }, []);
@@ -476,6 +479,8 @@ export default function App() {
         onSelectFloor={handleSelectFloor}
         onJumpCosmicRealm={handleJumpCosmicRealm}
         onLandPlanet={handleLandPlanet}
+        onSmashPlanets={handleSmashPlanets}
+        onRestorePlanets={handleRestorePlanets}
         onReturnEarth={handleReturnEarth}
         onChangeShaderConfig={handleChangeShaderConfig}
         onChangeAtmosphereConfig={handleChangeAtmosphereConfig}
