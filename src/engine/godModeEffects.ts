@@ -1279,12 +1279,12 @@ export class GodModeEffectsSystem {
     }
   }
 
-  public setGravityWellVisual(active: boolean, x = 0, y = 0, z = 0, elapsed = 0, strength = 1): void {
+  public setGravityWellVisual(active: boolean, x = 0, y = 0, z = 0, elapsed = 0, strength = 1, hole = true): void {
     this.blackHole.visible = active;
     if (!active) return;
     this.blackHole.position.set(x, y, z);
     const pulse = Math.max(0.65, strength);
-    this.blackHole.scale.setScalar(pulse * 2.4);
+    this.blackHole.scale.setScalar(pulse * (hole ? 2.6 : 1.1));
     this.blackHole.material.uniforms.uTime.value = elapsed;
     if (Math.random() < 0.35) {
       const a = Math.random() * Math.PI * 2;

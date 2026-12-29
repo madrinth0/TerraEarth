@@ -104,6 +104,10 @@ export type GodPowerMode =
   | 'tornado'
   | 'laser-beam'
   | 'freeze-ray'
+  | 'nuke'
+  | 'earthquake'
+  | 'tsunami'
+  | 'invasion'
   | 'incursion';
 export type GoreLevel = 'off' | 'arcade' | 'max';
 

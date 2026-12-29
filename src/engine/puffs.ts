@@ -304,54 +304,80 @@ export function createFunnel(noise: THREE.Texture): THREE.Mesh<THREE.BufferGeome
   return mesh;
 }
 
-/** A black hole on one card that faces the eye: shadow, light ring, and a disc whose far side is bent up over the top. */
+/** Reach of the lens, in radii of the shadow's horizon. */
+const LENS = 15;
+/**
+ * A black hole on one card: every ray is bent on its way past, so the far side of the disc stands up over the top
+ * and the sky wraps round the shadow. The land behind cannot be read back in a headset, so rays bent hard see haze and ground instead.
+ */
 export function createBlackHole(noise: THREE.Texture): THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> {
   const material = new THREE.ShaderMaterial({
-    uniforms: { uNoise: { value: noise }, uTime: { value: 0 } },
+    uniforms: { ...coreUniforms, uNoise: { value: noise }, uNight: moverUniforms.uNight, uTime: { value: 0 }, uAxis: { value: new THREE.Vector3(0.28, 0.94, 0.2).normalize() } },
     vertexShader: /* glsl */ `
-      varying vec2 vAt; varying float vTilt;
+      varying vec3 vWorld; varying vec3 vEye; varying float vSize;
       void main() {
-        vAt = position.xy * 5.2;
-        vec3 at = modelMatrix[3].xyz, away = normalize( cameraPosition - at );
-        // Kept upright in the world, so that a tilted head does not turn the disc.
-        vec3 side = normalize( cross( abs( away.y ) > 0.99 ? vec3( 0.0, 0.0, 1.0 ) : vec3( 0.0, 1.0, 0.0 ), away ) );
-        vTilt = clamp( abs( away.y ), 0.13, 1.0 );
-        vec3 up = cross( away, side );
-        float size = length( modelMatrix[0].xyz );
-        gl_Position = projectionMatrix * viewMatrix * vec4( at + ( side * vAt.x + up * vAt.y ) * size, 1.0 );
+        vec3 at = modelMatrix[3].xyz, away = cameraPosition - at;
+        vSize = length( modelMatrix[0].xyz );
+        vEye = away / vSize;
+        float far = length( vEye ); away = normalize( away );
+        vec3 side = normalize( cross( abs( away.y ) > 0.99 ? vec3( 0.0, 0.0, 1.0 ) : vec3( 0.0, 1.0, 0.0 ), away ) ), up = cross( away, side );
+        // Drawn on the near side of the lens, so that walls inside its reach do not cut the disc; larger when close, to cover it.
+        float lift = min( ${LENS.toFixed(1)}, far * 0.6 ), wide = ${LENS.toFixed(1)} * ( far - lift ) / sqrt( max( far * far - ${(LENS * LENS).toFixed(1)}, far * far * 0.12 ) );
+        vWorld = at + ( away * lift + ( side * position.x + up * position.y ) * wide ) * vSize;
+        gl_Position = projectionMatrix * viewMatrix * vec4( vWorld, 1.0 );
       }`,
     fragmentShader: /* glsl */ `
-      uniform sampler2D uNoise; uniform float uTime;
-      varying vec2 vAt; varying float vTilt;
-      float tfNoise( vec2 p ) { return textureLod( uNoise, p, 1.0 ).r; }
-      vec3 disc( vec2 q, float inner, float outer ) {
-        float r = length( q ), a = atan( q.y, q.x ) / 6.28318;
-        // Inner gas goes round faster. Two offset copies fade into each other, so the winding never builds up.
-        float pace = 0.5 / ( 0.4 + r * 0.45 ), t = uTime * 0.25, f = fract( t ), g = fract( t + 0.5 );
-        float n1 = tfNoise( vec2( a * 3.0 + f * pace * 4.0, r * 0.55 ) );
-        float n2 = tfNoise( vec2( a * 3.0 + g * pace * 4.0, r * 0.55 + 0.37 ) );
-        float n = mix( n1, n2, abs( f * 2.0 - 1.0 ) );
-        float band = smoothstep( inner, inner + 0.35, r ) * smoothstep( outer, inner + 0.6, r );
-        float heat = band * smoothstep( 0.22, 0.75, n );
-        return mix( vec3( 1.5, 0.28, 0.05 ), vec3( 2.6, 1.7, 0.9 ), smoothstep( outer, inner, r ) * n * 1.3 ) * heat * 1.9;
+      uniform sampler2D uNoise; uniform float uTime, uNight; uniform vec3 uAxis;
+      varying vec3 vWorld; varying vec3 vEye; varying float vSize;
+      ${CORE_FOG_GLSL}
+      float gas( vec2 q, float d, float t ) {
+        // Whole turns of noise only, so it meets itself at the seam.
+        float a = atan( q.y, q.x ) / 6.2831853 - t * 0.42 / pow( d, 1.5 );
+        return textureLod( uNoise, vec2( a * 3.0, d * 0.21 ), 0.0 ).r * 0.6 + textureLod( uNoise, vec2( a * 7.0, d * 0.63 + 0.4 ), 0.0 ).r * 0.4;
       }
       void main() {
-        float r = length( vAt );
-        float edge = smoothstep( 5.2, 3.4, r );
-        // The side coming towards the eye is brighter.
-        float beam = 1.0 - 0.45 * vAt.x / max( r, 0.6 );
-        float shadow = smoothstep( 1.06, 0.98, r );
-        vec3 light = vec3( 2.4, 1.7, 1.0 ) * exp( - pow( ( r - 1.1 ) * 13.0, 2.0 ) );
-        light += disc( vAt, 1.12, 1.95 ) * ( 1.0 - vTilt ) * 0.9 * smoothstep( -1.3, 0.4, vAt.y );
-        light += vec3( 0.5, 0.2, 0.07 ) * exp( - max( r - 1.0, 0.0 ) * 1.5 ) * 0.5;
-        light *= 1.0 - shadow;
-        vec2 flat_ = vec2( vAt.x, vAt.y / vTilt );
-        // The near half passes in front of the shadow, the far half behind it.
-        light += disc( flat_, 1.35, 4.4 ) * ( vAt.y < 0.0 ? 1.0 : 1.0 - shadow );
-        gl_FragColor = vec4( light * beam, 1.0 );
+        vec3 v = normalize( vWorld - cameraPosition ), first = v, p = vEye;
+        float b = dot( p, v ), away = length( p - v * b );
+        if ( away > ${LENS.toFixed(1)} ) { gl_FragColor = vec4( 0.0 ); return; }
+        p += v * max( -b - sqrt( max( 0.0, 210.0 - away * away ) ), 0.0 );
+        vec3 turn = cross( p, v ), side = normalize( cross( uAxis, vec3( 0.3, 0.1, 1.0 ) ) ), up = cross( side, uAxis ), light = vec3( 0.0 );
+        float h2 = dot( turn, turn ), through = 1.0, eaten = 0.0, near = 99.0, f = fract( uTime * 0.09 ), g = fract( uTime * 0.09 + 0.5 );
+        for ( int i = 0; i < 64; i ++ ) {
+          float r = length( p );
+          near = min( near, r );
+          if ( r < 1.0 ) { eaten = 1.0; break; }
+          if ( r > 14.6 && dot( p, v ) > 0.0 ) break;
+          float dt = clamp( ( r - 0.75 ) * 0.17, 0.045, 1.5 );
+          v += -1.5 * h2 * p / pow( r, 5.0 ) * dt;
+          vec3 next = p + v * dt;
+          float s0 = dot( p, uAxis ), s1 = dot( next, uAxis );
+          if ( s0 * s1 < 0.0 ) {
+            vec3 hit = mix( p, next, s0 / ( s0 - s1 ) ); float d = length( hit );
+            if ( d > 2.4 && d < 11.5 ) {
+              vec2 q = vec2( dot( hit, side ), dot( hit, up ) );
+              // Two copies hand over to each other, so the winding never builds up.
+              float n = mix( gas( q, d, f * 11.0 ), gas( q, d, g * 11.0 + 3.7 ), abs( f * 2.0 - 1.0 ) );
+              float streak = smoothstep( 0.24, 0.78, n ), edge = smoothstep( 2.4, 3.0, d ) * smoothstep( 11.5, 6.5, d );
+              // The side coming towards the eye is brighter.
+              float beam = pow( 1.0 + 0.5 * dot( normalize( cross( uAxis, hit ) ), - normalize( v ) ), 3.0 ), hot = pow( 2.6 / d, 1.9 );
+              light += through * mix( vec3( 1.0, 0.27, 0.05 ), vec3( 1.0, 0.88, 0.7 ), clamp( hot * beam * 1.4, 0.0, 1.0 ) ) * hot * beam * ( 0.12 + streak ) * edge * 1.9;
+              through *= 1.0 - edge * clamp( 0.15 + streak, 0.0, 0.93 );
+            }
+          }
+          p = next;
+        }
+        v = normalize( v );
+        float bent = 1.0 - dot( v, first ), rim = smoothstep( ${LENS.toFixed(1)}, 9.0, away );
+        // Light that went round almost for ever makes a thin bright line at the edge of the shadow.
+        light += through * ( 1.0 - eaten ) * vec3( 1.5, 1.2, 0.9 ) * exp( - max( near - 1.5, 0.0 ) * 9.0 );
+        vec3 round = mix( vec3( 0.07, 0.065, 0.06 ) * mix( 1.0, 0.2, uNight ), tfHazeColor( v ), smoothstep( -0.12, 0.08, v.y ) );
+        float seen = ( 1.0 - eaten ) * through * smoothstep( 0.015, 0.22, bent );
+        gl_FragColor = vec4( light * rim + round * seen * rim, 1.0 );
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
-        gl_FragColor = vec4( gl_FragColor.rgb * edge, max( shadow, clamp( max( light.r, light.g ) * 0.5, 0.0, 0.85 ) * edge ) );
+        gl_FragColor.a = max( max( eaten, 1.0 - through ), seen * rim );
+        // Light falls away into it well outside the lens itself.
+        gl_FragColor.a = max( gl_FragColor.a, 0.4 * smoothstep( ${LENS.toFixed(1)}, 3.0, away ) );
       }`,
     transparent: true,
     depthWrite: false,

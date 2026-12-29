@@ -39,6 +39,9 @@ import {
   Wind,
   X,
   Zap,
+  Bomb,
+  Mountain,
+  Rocket,
 } from 'lucide-react';
 import { DESTINATIONS } from '../data/destinations';
 import { TIME_OF_DAY_PRESETS } from '../engine/atmosphere';
@@ -65,7 +68,7 @@ import type {
 } from '../types';
 
 const TOOL_ICON: Record<GodPowerMode, React.ComponentType<{ className?: string }>> = {
-  'grab-throw': Hand, meteor: Flame, lightning: Zap, 'gravity-well': Orbit, shockwave: Waves, 'black-hole': Orbit, tornado: Wind, 'laser-beam': Sun, 'freeze-ray': Snowflake, incursion: Globe,
+  'grab-throw': Hand, meteor: Flame, lightning: Zap, 'gravity-well': Orbit, shockwave: Waves, 'black-hole': Orbit, tornado: Wind, 'laser-beam': Sun, 'freeze-ray': Snowflake, nuke: Bomb, earthquake: Mountain, tsunami: Waves, invasion: Rocket, incursion: Globe,
 };
 
 const GRAPHICS_SLIDERS = [

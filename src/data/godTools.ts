@@ -11,5 +11,9 @@ export const GOD_TOOLS: ReadonlyArray<{ id: GodPowerMode; label: string; about: 
   { id: 'tornado', label: 'Tornado', about: 'Send a twister through the city', color: '#a855f7' },
   { id: 'laser-beam', label: 'Heat Laser', about: 'Cut through whatever you look at', color: '#ef4444' },
   { id: 'freeze-ray', label: 'Freeze Ray', about: 'Stop things cold', color: '#38bdf8' },
+  { id: 'nuke', label: 'Nuke', about: 'One bomb, one mushroom cloud, no block left', color: '#f59e0b' },
+  { id: 'earthquake', label: 'Earthquake', about: 'Split the ground from here to there', color: '#f59e0b' },
+  { id: 'tsunami', label: 'Tsunami', about: 'A wave as tall as the houses comes from behind you', color: '#38bdf8' },
+  { id: 'invasion', label: 'Invasion', about: 'Raiders come down and take the street apart', color: '#a855f7' },
   { id: 'incursion', label: 'Incursion', about: 'Another Earth comes down on this one', color: '#f59e0b' },
 ];

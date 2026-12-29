@@ -4,6 +4,7 @@ import { aircraftMaterial, buildHelicopter, buildLightPlane, buildRotor } from '
 import { buildHarbourBoat } from './boats';
 import type { GodModeConfig, GodModeStats } from '../types';
 import type { FlightAudioEngine } from './audio';
+import { Calamities, isCalamity } from './calamities';
 import type { BuildingCarveResult, CollapseEvent } from './buildingDestruction';
 import {
   GodModeEffectsSystem,
@@ -116,11 +117,14 @@ export interface GodModeWorldBridge {
   witnessed?: (x: number, z: number, heard: boolean) => boolean;
   /** Out of the player's sight behind a building. */
   hidden: (x: number, z: number) => boolean;
+  shake?: (amount: number) => void;
   /** Brings another Earth down on this one. */
   startIncursion?: () => void;
   restoreAllWorldEntities: () => void;
   pulseHaptic?: (handIdx: 0 | 1, intensity: number, durationMs: number) => void;
 }
+
+const GRID_CELL = 64, GRID_SLACK = 12, NO_BLOCKS: BuildingFootprintMeta[] = [];
 
 /** Weight against the same volume of water. */
 const WATER_DENSITY: Partial<Record<DynamicBody['kind'], number>> = { boat: 0.42, tree: 0.62, boulder: 2.6, asteroid: 3.2, 'building-chunk': 2.3, 'rubble-chunk': 2.3 };
@@ -346,11 +350,37 @@ export class GodModePhysicsSystem {
   private readonly disposables: Array<{ dispose: () => void }> = [];
   private readonly audio: FlightAudioEngine;
 
+  private bridge: GodModeWorldBridge | null = null;
+  private readonly calamities: Calamities;
+
   constructor(textures: ProceduralTextureBundle, audio: FlightAudioEngine, uniforms: UrbanShaderUniforms) {
     this.audio = audio;
     this.group.name = 'GodModePhysicsRoot';
     this.effects = new GodModeEffectsSystem(textures);
     this.group.add(this.effects.group);
+    this.calamities = new Calamities(uniforms.tfNoise, {
+      effects: this.effects, audio,
+      ground: (x, z) => (this.bridge ? this.surfaceAt(x, z, this.bridge) : 0),
+      carve: (x, y, z, radius, vx, vy, vz, pieces) => {
+        const res = this.bridge?.carveBuildingAtImpact?.(x, y, z, radius, vx, vy, vz, pieces);
+        if (res?.hit) this.spawnCarvedBuildingChunks(res, vx, vy, vz, this.bridge!);
+        return !!res?.hit;
+      },
+      loosen: (x, y, z, reach) => {
+        const spec = this.bridge?.hijackNearestWorldEntity(this._tmpVec2.set(x, y, z), null, reach);
+        if (spec) this.spawnBodyFromSpec(spec);
+      },
+      bodies: (x, _y, z, reach, act) => this.bodies.forEach((b, i) => {
+        if (!b.active || b.heldByHand !== -1 || b.kind === 'planet') return;
+        const d = Math.hypot(b.x - x, b.z - z) || 1;
+        if (d < reach && act(b, d)) this.releaseBodySlot(i);
+      }),
+      dig: (x, z, radius, depth) => this.bridge?.damageTerrainAt?.(x, z, radius, depth),
+      panic: (x, z, radius) => this.bridge?.triggerCityPanic(x, z, radius),
+      shake: (amount) => this.bridge?.shake?.(amount),
+      score: (points, x, z) => this.addChaos(points, x, z, 'heard', true),
+    });
+    this.group.add(this.calamities.group);
 
     const makeInst = (
       geo: THREE.BufferGeometry,
@@ -1327,6 +1357,9 @@ export class GodModePhysicsSystem {
     const beam = handIdx === 1 ? 1 : 0;
 
     if (power === 'incursion' && justPressed) bridge.startIncursion?.();
+    else if (isCalamity(power)) {
+      if (justPressed && this.calamities.start(power, tx, tz, tx - origin.x, tz - origin.z) && inHand) bridge.pulseHaptic?.(handIdx, 1, 220);
+    }
     else if (power === 'meteor' && justPressed && this.meteorCooldown <= 0) {
       this.spawnMeteorStrike(tx, ty, tz);
       this.meteorCooldown = 0.55;
@@ -2139,6 +2172,8 @@ export class GodModePhysicsSystem {
     }
     if (meteorsDirty) this.meteorInst.instanceMatrix.needsUpdate = true;
 
+    // Falling rubble breaks more rubble loose: one breach a step keeps a whole street coming down within the frame.
+    let breaches = 1;
     // 3. Integrate rigid bodies + terrain/water/procedural-building collisions
     for (let i = 0; i < BODY_POOL_MAX; i++) {
       const b = this.bodies[i];
@@ -2277,6 +2312,7 @@ export class GodModePhysicsSystem {
       let carvedThisStep = false;
       if (
         bridge.carveBuildingAtImpact &&
+        breaches > 0 &&
         b.canCarve &&
         b.carveProbeTimer <= 0 &&
         impSpd > 13 &&
@@ -2286,6 +2322,7 @@ export class GodModePhysicsSystem {
         const shouldRayProbe = hitVoxel || impSpd > 16.5;
         if (shouldRayProbe) {
           b.carveProbeTimer = hitVoxel ? 0.14 : 0.11;
+          breaches--;
           const blastR = Math.min(14, Math.max(4.5, b.radius * 1.85 + impSpd * 0.12));
           const carveRes = bridge.carveBuildingAtImpact(
             b.x,
@@ -2317,15 +2354,16 @@ export class GodModePhysicsSystem {
         const lx = b.x - bBounds.originX;
         const lz = b.z - bBounds.originZ;
         const r = b.radius;
-        for (const block of bBounds.buildings) {
+        for (const block of this.blocksNear(bBounds, lx, lz, r)) {
           if (b.y - b.halfHeight > block.height - 0.4) continue;
           const push = pushOut(block, lx, lz, r);
           if (push) {
             // Broken open here: only what still stands is solid.
             if (bridge.hitTestVoxelizedBuilding?.(b.x, b.y, b.z, r * 0.85) === false) continue;
 
-            if (impSpd > 10 && b.canCarve && bridge.carveBuildingAtImpact && b.carveProbeTimer <= 0) {
+            if (breaches > 0 && impSpd > 10 && b.canCarve && bridge.carveBuildingAtImpact && b.carveProbeTimer <= 0) {
               b.carveProbeTimer = 0.22;
+              breaches--;
               const blastR = Math.min(13, Math.max(4.2, b.radius * 1.75 + impSpd * 0.1));
               const carveRes = bridge.carveBuildingAtImpact(b.x, b.y, b.z, blastR, b.vx, b.vy, b.vz, 5);
               if (carveRes.hit) {
@@ -2478,12 +2516,34 @@ export class GodModePhysicsSystem {
     }
   }
 
+  private readonly blockGrid = new Map<number, BuildingFootprintMeta[]>();
+  private gridOf: BuildingFootprintMeta[] | null = null;
+  private gridCount = 0;
+  /** The buildings a body of this size could touch, from a grid laid over the city once. */
+  private blocksNear({ buildings }: { buildings: BuildingFootprintMeta[] }, x: number, z: number, radius: number): BuildingFootprintMeta[] {
+    if (radius > GRID_SLACK) return buildings;
+    if (this.gridOf !== buildings || this.gridCount !== buildings.length) {
+      this.gridOf = buildings;
+      this.gridCount = buildings.length;
+      this.blockGrid.clear();
+      for (const b of buildings) {
+        const reach = (b.width + b.depth) * 0.5 + GRID_SLACK;
+        for (let i = Math.floor((b.x - reach) / GRID_CELL); i <= Math.floor((b.x + reach) / GRID_CELL); i++)
+          for (let k = Math.floor((b.z - reach) / GRID_CELL); k <= Math.floor((b.z + reach) / GRID_CELL); k++) {
+            const key = i * 4096 + k, cell = this.blockGrid.get(key);
+            if (cell) cell.push(b); else this.blockGrid.set(key, [b]);
+          }
+      }
+    }
+    return this.blockGrid.get(Math.floor(x / GRID_CELL) * 4096 + Math.floor(z / GRID_CELL)) ?? NO_BLOCKS;
+  }
+
   /** Height of the roof a body is coming down on, if it was above it a step ago. */
   private roofUnder(b: DynamicBody, dt: number, bounds: NonNullable<ReturnType<GodModeWorldBridge['getBuildingBounds']>>, bridge: GodModeWorldBridge): number {
     const wasAt = b.y - b.vy * dt - b.halfHeight;
     if (wasAt < 3) return -Infinity;
     const x = b.x - bounds.originX, z = b.z - bounds.originZ;
-    for (const block of bounds.buildings) {
+    for (const block of this.blocksNear(bounds, x, z, 0)) {
       if (wasAt < block.height - 0.5 || wasAt > block.height + 6 + Math.abs(b.vy) * dt || !pushOut(block, x, z, 0)) continue;
       if (bridge.hitTestVoxelizedBuilding?.(b.x, block.height - 1.5, b.z, 1) === false) continue;
       return block.height;
@@ -2744,6 +2804,7 @@ export class GodModePhysicsSystem {
     bridge: GodModeWorldBridge
   ): void {
     this.viewer.copy(playerPos);
+    this.bridge = bridge;
     this.witnessed = bridge.witnessed;
     this.hitch = Math.max(0, this.hitch - rawDt);
     const scaledDt = rawDt * (isGodMode ? config.timeScale : 1.0) * (this.hitch > 0 && !bridge.inHeadset() ? 0.4 : 1);
@@ -2792,7 +2853,8 @@ export class GodModePhysicsSystem {
         this.gravityWellPos.y,
         this.gravityWellPos.z,
         elapsed,
-        1.0 + Math.min(0.8, this.gravityWellAge * 0.25) + this.swallowed * 0.03
+        1.0 + Math.min(0.8, this.gravityWellAge * 0.25) + this.swallowed * 0.03,
+        this.blackHoleActive
       );
     }
 
@@ -2804,6 +2866,7 @@ export class GodModePhysicsSystem {
       this.physicsAccum -= fixedStep;
     }
 
+    this.calamities.update(Math.min(scaledDt, 0.1), elapsed, playerPos);
     this.syncInstancedVisuals(elapsed);
 
     // Update pooled debris, gore particles, decals, sky/sea traffic & emergency responders
@@ -2849,6 +2912,7 @@ export class GodModePhysicsSystem {
   }
 
   public resetWorld(bridge: GodModeWorldBridge): void {
+    this.calamities.reset();
     for (let i = 0; i < BODY_POOL_MAX; i++) {
       this.releaseBodySlot(i);
     }
@@ -2934,6 +2998,7 @@ export class GodModePhysicsSystem {
   }
 
   public dispose(): void {
+    this.calamities.dispose();
     this.effects.dispose();
     for (const cached of this.animalGeoCache.values()) {
       cached.geometry.dispose();

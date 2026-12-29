@@ -683,7 +683,8 @@ export function createAtmosphereSystem(
 
     waterMesh.visible = currentWaterEnabled && hasWater && smoothSpace < 0.88 && !planetOverride;
     skyMesh.visible = smoothSpace < 0.72;
-    waterMesh.position.set(cameraPos.x, waterLevel, cameraPos.z);
+    // Off centre, so that no row of vertices lies exactly in the eye's own plane, where clipping loses its depth.
+    waterMesh.position.set(cameraPos.x + 31, waterLevel, cameraPos.z + 53);
     waves.group.visible = waterMesh.visible;
     waves.setLevel(waterLevel);
     waterUniforms.uTime.value = elapsed;

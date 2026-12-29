@@ -720,6 +720,7 @@ export class TerraFlightEngine {
           this.addCameraShake(falloff * Math.min(0.95, radius / 95));
         }
       },
+      shake: (amount) => this.addCameraShake(amount),
       startIncursion: () => this.startIncursion(),
       restoreAllWorldEntities: () => {
         this.incursion.reset();
@@ -2115,6 +2116,23 @@ export class TerraFlightEngine {
     const from = this._sightFrom.set(fromX, fromY, fromZ), dir = this._sightDir.set(x, this.getOutdoorGroundHeight(x, z) + 1.4, z).sub(from);
     const far = dir.length();
     if (far < 1) return false;
+    if (this.heroCity && this.loadedHubOrigin) {
+      // Footprints answer this for a hundredth of what a ray against every mesh in the city costs.
+      const [ox, oz] = this.loadedHubOrigin, ux = dir.x / far, uy = dir.y / far, uz = dir.z / far;
+      for (const b of this.heroCity.crowdMetadata.buildings) {
+        const lx = fromX - ox - b.x, lz = fromZ - oz - b.z, along = -(lx * ux + lz * uz), reach = (b.width + b.depth) * 0.5;
+        if (along < -reach || along > far + reach) continue;
+        const c = Math.cos(b.rotation ?? 0), s = Math.sin(b.rotation ?? 0);
+        const pu = lx * c - lz * s, pv = lx * s + lz * c, du = ux * c - uz * s || 1e-9, dv = ux * s + uz * c || 1e-9;
+        const u0 = (-b.width / 2 - pu) / du, u1 = (b.width / 2 - pu) / du, v0 = (-b.depth / 2 - pv) / dv, v1 = (b.depth / 2 - pv) / dv;
+        const enter = Math.max(Math.min(u0, u1), Math.min(v0, v1), 0.25), leave = Math.min(Math.max(u0, u1), Math.max(v0, v1), far - 2);
+        if (enter >= leave || Math.min(fromY + uy * enter, fromY + uy * leave) > b.height) continue;
+        const mid = (enter + leave) / 2;
+        // One that has been blown open or brought down no longer hides anything.
+        if (this.buildingDestruction.hitTestVoxelizedCell(fromX + ux * mid, fromY + uy * mid, fromZ + uz * mid, 2) !== false) return true;
+      }
+      return false;
+    }
     const wall = this.buildingDestruction.wallAlongRay(from, dir.divideScalar(far), far);
     return wall !== null && wall < far - 2;
   }
@@ -2122,7 +2140,19 @@ export class TerraFlightEngine {
   /** Anybody on foot within earshot, or, for quieter trouble, with a clear view of it. */
   private witnessed(x: number, z: number, heard: boolean): boolean {
     if (!this.heroCity || !this.loadedHubOrigin) return false;
-    const [originX, originZ] = this.loadedHubOrigin, reach = heard ? 220 : 65;
+    // A street coming down is hundreds of impacts a second: one look round per place each half second answers for them all.
+    const now = this.clock.getElapsed(), key = `${Math.floor(x / 40)},${Math.floor(z / 40)},${heard}`, known = this.witnesses.get(key);
+    if (known && now - known.at < 0.5) return known.answer;
+    if (this.witnesses.size > 200) this.witnesses.clear();
+    const answer = this.anyoneSaw(x, z, heard, this.loadedHubOrigin);
+    this.witnesses.set(key, { at: now, answer });
+    return answer;
+  }
+  private readonly witnesses = new Map<string, { at: number; answer: boolean }>();
+
+  private anyoneSaw(x: number, z: number, heard: boolean, [originX, originZ]: readonly number[]): boolean {
+    if (!this.heroCity) return false;
+    const reach = heard ? 220 : 65;
     let looks = 0;
     for (const p of this.heroCity.crowdAgents) {
       if (p.away || p.hijacked || p.mode === 'in-car' || p.mode === 'inside-building') continue;
