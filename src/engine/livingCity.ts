@@ -7,6 +7,7 @@ import { getCitySchedule } from './worldSystems';
 import { streetLifeAt, type StreetLife } from './placement';
 
 const DEFAULT_STREET_LIFE = streetLifeAt('crisp-noon', 0);
+import { slideTo, street, type StreetMap } from './streetMap';
 import type { CrowdMoodCounts, DestinationId } from '../types';
 import { type BridgeElevationProfile, evaluateBridgeElevation } from './architecture';
 import { safeMergeGeometries } from './organicGeometry';
@@ -151,6 +152,8 @@ interface VehicleAgent {
   driverPedIdx: number;
   waitingPedIdx: number;
   braking: boolean;
+  /** Seconds a manoeuvre has had no room to go on. */
+  blocked: number;
   hijacked?: boolean;
   /** Off the streets at this hour. */
   away?: boolean;
@@ -311,6 +314,20 @@ export function buildDualLampGeo(): THREE.BufferGeometry {
  * - Pedestrians occasionally bump into each other, recoil, face off angrily, wave arms, and storm off
  * - Pedestrians walk to parked cars, open the door, get in, start up the car, and drive away (and exit when parking!)
  */
+interface Body { x: number; y: number; z: number; yaw: number; length: number; width: number }
+
+/** Whether two cars, taken as boxes on the ground, come within `room` metres of one another. */
+export function bodiesTouch(a: Body, b: Body, room: number): boolean {
+  const dx = b.x - a.x, dz = b.z - a.z;
+  if (Math.abs(a.y - b.y) > 2.2 || dx * dx + dz * dz > (a.length + b.length + room * 2) ** 2 / 3) return false;
+  const as = Math.sin(a.yaw), ac = Math.cos(a.yaw), bs = Math.sin(b.yaw), bc = Math.cos(b.yaw);
+  const along = Math.abs(as * bs + ac * bc), across = Math.abs(ac * bs - as * bc);
+  return Math.abs(dx * as + dz * ac) < a.length / 2 + (b.length * along + b.width * across) / 2 + room
+    && Math.abs(dx * ac - dz * as) < a.width / 2 + (b.length * across + b.width * along) / 2 + room
+    && Math.abs(dx * bs + dz * bc) < b.length / 2 + (a.length * along + a.width * across) / 2 + room
+    && Math.abs(dx * bc - dz * bs) < b.width / 2 + (a.length * across + a.width * along) / 2 + room;
+}
+
 export function createLivingCity(
   destinationId: DestinationId,
   rawRoadSpecs: RoadLaneSpec[],
@@ -322,7 +339,16 @@ export function createLivingCity(
 
   const roadSpecs = clipRoadSpecsOutsideParks(rawRoadSpecs, parkZones);
   const obstacles: ObstacleRect[] = [...(extras.obstacles ?? [])];
-  const parkingSpots: ParkingSpotSpec[] = extras.parkingSpots ?? [];
+  // Neighbouring car parks reach into one another and into the street; a stall that does is no stall.
+  const parkingSpots: ParkingSpotSpec[] = [];
+  for (const spot of extras.parkingSpots ?? []) {
+    const body = { x: spot.x, y: spot.y, z: spot.z, yaw: spot.yaw, length: 5, width: 2.1 };
+    const reachX = Math.abs(Math.sin(spot.yaw)) * 2.5 + Math.abs(Math.cos(spot.yaw)), reachZ = Math.abs(Math.cos(spot.yaw)) * 2.5 + Math.abs(Math.sin(spot.yaw));
+    const inStreet = spot.y < 2 && roadSpecs.some((r) => (r.y ?? 0) < 2 && (r.axis === 'x'
+      ? Math.abs(spot.z - r.center) < 6.6 + reachZ && spot.x > r.min && spot.x < r.max
+      : Math.abs(spot.x - r.center) < 6.6 + reachX && spot.z > r.min && spot.z < r.max));
+    if (!inStreet && !parkingSpots.some((o) => bodiesTouch(body, { x: o.x, y: o.y, z: o.z, yaw: o.yaw, length: 5, width: 2.1 }, 0))) parkingSpots.push(spot);
+  }
   const beachZones = extras.beachZones ?? [];
   const buildingEntrances = extras.buildingEntrances ?? [];
 
@@ -534,6 +560,7 @@ export function createLivingCity(
       driverPedIdx: -1,
       waitingPedIdx: -1,
       braking: false,
+      blocked: 0,
     };
 
     vehicles.push(agent);
@@ -592,6 +619,7 @@ export function createLivingCity(
       driverPedIdx: -1,
       waitingPedIdx: -1,
       braking: false,
+      blocked: 0,
     };
     attachVehicleToRoad(matchingRoad, dir, agent);
     vehicles.push(agent);
@@ -980,18 +1008,47 @@ export function createLivingCity(
     return { x, y, z, yaw, pitch };
   };
 
-  // Spatial collision check so maneuvering or wrapping vehicles NEVER clip into any other car!
-  const isVehiclePosClear = (selfIdx: number, x: number, y: number, z: number, minDist = 4.6): boolean => {
-    const minDistSq = minDist * minDist;
+  const candidate: Body = { x: 0, y: 0, z: 0, yaw: 0, length: 0, width: 0 }, occupied: Body = { ...candidate };
+  /** Whether car `self` could stand here without coming within `room` metres of another. */
+  const isVehiclePosClear = (self: number, x: number, y: number, z: number, yaw: number, room: number): boolean => {
+    const v = vehicles[self];
+    candidate.x = x; candidate.y = y; candidate.z = z; candidate.yaw = yaw; candidate.length = v.length; candidate.width = v.width;
     for (let j = 0; j < carN; j++) {
-      if (j === selfIdx) continue;
       const o = vehicles[j];
-      if (Math.abs(o.yHeight - y) > 2.2) continue;
-      const dx = o.worldX - x;
-      const dz = o.worldZ - z;
-      if (dx * dx + dz * dz < minDistSq) return false;
+      if (j === self || o.away || o.hijacked) continue;
+      occupied.x = o.worldX; occupied.y = o.yHeight; occupied.z = o.worldZ; occupied.yaw = o.yaw; occupied.length = o.length; occupied.width = o.width;
+      if (bodiesTouch(candidate, occupied, room)) return false;
     }
     return true;
+  };
+  const roadYaw = (axis: 'x' | 'z', dir: 1 | -1): number => (axis === 'z' ? (dir === 1 ? 0 : Math.PI) : dir === 1 ? Math.PI / 2 : -Math.PI / 2);
+
+  /** A parked car sets off once its lane is free where it will join it. */
+  const pullOut = (v: VehicleAgent): boolean => {
+    const sp = parkingSpots[v.parkSpotIdx], entry = v.axis === 'x' ? sp.entryX : sp.entryZ;
+    for (const o of laneBuckets.get(v.laneKey) ?? []) if (o !== v && !o.away && o.state !== 'parked' && Math.abs(o.pos - entry) < 20) return false;
+    v.state = 'pulling-out';
+    v.maneuverT = 0;
+    v.maneuverDur = sp.isGarage ? 4.8 : 3.4;
+    v.startX = v.axis === 'x' ? entry + v.dir * 6 : v.laneCoord;
+    v.startY = v.baseY;
+    v.startZ = v.axis === 'z' ? entry + v.dir * 6 : v.laneCoord;
+    v.startYaw = roadYaw(v.axis, v.dir);
+    v.blocked = 0;
+    return true;
+  };
+
+  /** Which way each junction is being crossed just now: cars in the box, counted by axis. */
+  const inBox = new Uint8Array(intersections.length * 2);
+  const countBoxes = (): void => {
+    inBox.fill(0);
+    for (const v of vehicles) {
+      if (v.away || v.hijacked || v.yHeight > 1.8 || v.state === 'parked') continue;
+      for (let k = 0; k < intersections.length; k++) {
+        const dx = Math.abs(v.worldX - intersections[k].x), dz = Math.abs(v.worldZ - intersections[k].z), half = v.length / 2;
+        if (dx < 7 + (v.axis === 'x' ? half : 1) && dz < 7 + (v.axis === 'z' ? half : 1)) inBox[k * 2 + (v.axis === 'x' ? 1 : 0)]++;
+      }
+    }
   };
 
   // Smoothly push a pedestrian cleanly outside every ObstacleRect & parked car AABB
@@ -1087,11 +1144,12 @@ export function createLivingCity(
         const pos = (road.axis === 'x' ? at.x : at.z) + (Math.random() - 0.5) * 560;
         if (pos < road.min + 14 || pos > road.max - 14) continue;
         const dir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
-        const lane = road.center + dir * 3.2;
+        const lane = road.center + laneSide(country, road.axis, dir) * 3.2;
         const x = road.axis === 'x' ? pos : lane, z = road.axis === 'x' ? lane : pos;
         if (Math.hypot(x - at.x, z - at.z) < nearest) continue;
         const key = `${road.axis}_${Math.round(lane)}_${dir}_${Math.round(road.y ?? 0)}`;
         if (laneBuckets.get(key)?.some((o) => o !== v && Math.abs(o.pos - pos) < (o.length + v.length) / 2 + 9)) continue;
+        if (!isVehiclePosClear(vehicles.indexOf(v), x, (road.y ?? 0) + 0.08, z, roadYaw(road.axis, dir), 4)) continue;
         const old = laneBuckets.get(v.laneKey);
         const seat = old?.indexOf(v) ?? -1;
         if (seat >= 0) old!.splice(seat, 1);
@@ -1099,6 +1157,8 @@ export function createLivingCity(
         v.pos = pos;
         v.worldX = x;
         v.worldZ = z;
+        v.yaw = roadYaw(road.axis, dir);
+        v.yHeight = road.bridgeProfile ? evaluateBridgeElevation(pos, road.bridgeProfile, v.baseY).y : v.baseY;
         v.currentSpeed = v.maxSpeed * 0.6;
         break;
       }
@@ -1113,8 +1173,30 @@ export function createLivingCity(
     for (let i = 0; i < carN; i++) {
       const v = vehicles[i];
       const away = v.state === 'driving' && (i * 0.618034) % 1 >= life.traffic;
-      if (v.away && !away && laneBuckets.get(v.laneKey)?.some((o) => o !== v && !o.away && Math.abs(o.pos - v.pos) < 16)) continue;
+      if (v.away && !away && !isVehiclePosClear(i, v.worldX, v.yHeight, v.worldZ, v.yaw, 6)) continue;
       v.away = away;
+    }
+  };
+
+  /** People who stand about were placed before the street was finished; whoever ended up in a wall or on the road moves. */
+  let settled = false;
+  const settleStanding = (map: StreetMap): void => {
+    settled = true;
+    const fits = (x: number, z: number) => map.open(x, z, 1.3) && !map.road(x, z);
+    for (let i = 0; i < pedN; i++) {
+      const p = pedestrians[i], before = pedestrians[i - 1];
+      if (p.mode !== 'stationary' || p.isBeachgoer) continue;
+      const second = before?.mode === 'stationary' && before.rank === p.rank;
+      if (second) { p.fixedX += before.fixedX - (before.gaitX ?? before.fixedX); p.fixedZ += before.fixedZ - (before.gaitZ ?? before.fixedZ); continue; }
+      p.gaitX = p.fixedX;
+      p.gaitZ = p.fixedZ;
+      for (let ring = 0; ring < 30; ring += 1.5) {
+        const angle = ring * 2.4, x = p.gaitX + Math.cos(angle) * ring, z = p.gaitZ + Math.sin(angle) * ring;
+        if (!fits(x, z)) continue;
+        p.fixedX = x;
+        p.fixedZ = z;
+        break;
+      }
     }
   };
 
@@ -1142,6 +1224,9 @@ export function createLivingCity(
           ? 'amber'
           : 'red';
     moodColorDirty = false;
+    street.cars = vehicles;
+    if (!settled && street.map) settleStanding(street.map);
+    countBoxes();
 
     // 1. Surroundings-Aware, Bridge-Climbing & Parking Vehicle Kinematics
     for (let i = 0; i < carN; i++) {
@@ -1194,6 +1279,8 @@ export function createLivingCity(
           const rz = o.worldZ - v.worldZ;
           const fwdDist = rx * sinY + rz * cosY;
           const latDist = Math.abs(rx * cosY - rz * sinY);
+          // One that has to wait for room of its own is passed, unless it stands in the way.
+          if (o.blocked > 1.5 && latDist > (o.length + v.width) * 0.5 + 0.4) continue;
           if (fwdDist > 0 && fwdDist < 18 && latDist < 4.2) {
             targetSpeed = Math.min(targetSpeed, THREE.MathUtils.clamp((fwdDist - 6.5) / 11.5, 0, 1) * v.maxSpeed * 0.45);
             if (fwdDist < 7.0) targetSpeed = 0;
@@ -1226,22 +1313,23 @@ export function createLivingCity(
         // D) Traffic signals at ground intersections (never stop on elevated bridge ramps!)
         if (v.yHeight < 1.8) {
           const signal = v.axis === 'z' ? zAxisSignal : xAxisSignal;
-          if (signal !== 'green') {
-            for (const ix of intersections) {
-              const crossMatch = Math.abs(v.laneCoord - (v.axis === 'z' ? ix.x : ix.z)) < 6.5;
-              if (!crossMatch) continue;
-              const ixAlong = v.axis === 'z' ? ix.z : ix.x;
-              const stopLine = ixAlong - v.dir * (11.5 + v.length * 0.5);
-              const distToStop = (stopLine - v.pos) * v.dir;
-              if (distToStop > -0.5 && distToStop < 18) {
-                // On amber, vehicles already too close to stop safely are allowed through.
-                if (signal === 'amber' && distToStop < 5.5) continue;
-                const brakeT = THREE.MathUtils.clamp(distToStop / 18, 0, 1);
-                const brakeStrength = signal === 'amber' ? 0.82 : 0.65;
-                targetSpeed = Math.min(targetSpeed, brakeT * v.maxSpeed * brakeStrength);
-                if (distToStop < 1.6) targetSpeed = 0;
-              }
-            }
+          for (let k = 0; k < intersections.length; k++) {
+            const ix = intersections[k];
+            if (Math.abs(v.laneCoord - (v.axis === 'z' ? ix.x : ix.z)) >= 6.5) continue;
+            const stopLine = (v.axis === 'z' ? ix.z : ix.x) - v.dir * (11.5 + v.length * 0.5);
+            const distToStop = (stopLine - v.pos) * v.dir;
+            if (distToStop <= -0.5 || distToStop >= 18) continue;
+            // On green too nobody enters a junction that is still being crossed the other way, or cannot be left again.
+            const taken = inBox[k * 2 + (v.axis === 'x' ? 0 : 1)] > 0 || (distToStop < 5 && laneList?.some((o) => {
+              const gap = (o.pos - v.pos) * v.dir;
+              return o !== v && !o.away && o.state !== 'parked' && o.currentSpeed < 2.5 && gap > 0 && gap < 23 + v.length + o.length * 0.5;
+            }));
+            if (signal === 'green' && !taken) continue;
+            // On amber, vehicles already too close to stop safely are allowed through.
+            if (signal === 'amber' && distToStop < 3 && !taken) continue;
+            const brakeT = THREE.MathUtils.clamp(distToStop / 18, 0, 1);
+            targetSpeed = Math.min(targetSpeed, brakeT * v.maxSpeed * (signal === 'amber' ? 0.82 : 0.65));
+            if (distToStop < 1.6) targetSpeed = 0;
           }
         }
 
@@ -1292,7 +1380,7 @@ export function createLivingCity(
         if (v.dir === 1 && nextPos > v.maxBound) {
           const wx = v.axis === 'x' ? v.minBound : v.laneCoord;
           const wz = v.axis === 'z' ? v.minBound : v.laneCoord;
-          if (isVehiclePosClear(i, wx, v.baseY, wz, 10.5)) {
+          if (isVehiclePosClear(i, wx, v.baseY, wz, v.yaw, 6)) {
             v.pos = v.minBound;
           } else {
             v.currentSpeed = 0;
@@ -1300,7 +1388,7 @@ export function createLivingCity(
         } else if (v.dir === -1 && nextPos < v.minBound) {
           const wx = v.axis === 'x' ? v.maxBound : v.laneCoord;
           const wz = v.axis === 'z' ? v.maxBound : v.laneCoord;
-          if (isVehiclePosClear(i, wx, v.baseY, wz, 10.5)) {
+          if (isVehiclePosClear(i, wx, v.baseY, wz, v.yaw, 6)) {
             v.pos = v.maxBound;
           } else {
             v.currentSpeed = 0;
@@ -1333,7 +1421,8 @@ export function createLivingCity(
         const sp = parkingSpots[v.parkSpotIdx];
         const nextT = v.maneuverT + agentDt / v.maneuverDur;
         const sample = sampleParkingManeuver(v, sp, nextT, false);
-        if (nextT > 0.85 || isVehiclePosClear(i, sample.x, sample.y, sample.z, 3.8)) {
+        if (isVehiclePosClear(i, sample.x, sample.y, sample.z, sample.yaw, 0.12) || !isVehiclePosClear(i, v.worldX, v.yHeight, v.worldZ, v.yaw, 0)) {
+          v.blocked = 0;
           v.maneuverT = nextT;
           v.worldX = sample.x;
           v.yHeight = sample.y;
@@ -1345,6 +1434,7 @@ export function createLivingCity(
         } else {
           v.currentSpeed = 0;
           v.braking = true;
+          v.blocked += agentDt;
         }
 
         if (v.maneuverT >= 1) {
@@ -1383,14 +1473,15 @@ export function createLivingCity(
         if (v.parkTimer <= 0 && v.waitingPedIdx === -1) {
           let bestPed = -1;
           let bestDistSq = 46 * 46;
-          if (sp && sp.y < 1.2) {
+          if (sp && sp.y < 1.2 && v.driverPedIdx === -1) {
+            const doorX = v.worldX - Math.cos(v.yaw) * (v.width * 0.5 + 0.65), doorZ = v.worldZ + Math.sin(v.yaw) * (v.width * 0.5 + 0.65);
             for (let pi = 0; pi < pedN; pi++) {
               const ped = pedestrians[pi];
               if (ped.mode !== 'walk' || ped.targetCarIdx !== -1 || ped.bumpTimer > 0) continue;
               const dx = ped.x - v.worldX;
               const dz = ped.z - v.worldZ;
               const dSq = dx * dx + dz * dz;
-              if (dSq < bestDistSq) {
+              if (dSq < bestDistSq && !ped.away && !ped.hijacked && street.map?.clear(ped.x, ped.z, doorX, doorZ, true) !== false) {
                 bestDistSq = dSq;
                 bestPed = pi;
               }
@@ -1402,41 +1493,15 @@ export function createLivingCity(
             pedestrians[bestPed].targetCarIdx = i;
           } else {
             // Upper-deck garage car or no pedestrian close enough -> pull out directly once road lane is clear!
-            const laneList = laneBuckets.get(v.laneKey);
-            const entryAlong = v.axis === 'x' ? sp.entryX : sp.entryZ;
-            let laneClear = true;
-            if (laneList) {
-              for (const other of laneList) {
-                if (other === v || other.state === 'parked') continue;
-                if (Math.abs(other.pos - entryAlong) < 16) {
-                  laneClear = false;
-                  break;
-                }
-              }
-            }
-            if (laneClear) {
-              v.state = 'pulling-out';
-              v.maneuverT = 0;
-              v.maneuverDur = sp.isGarage ? 4.8 : 3.4;
-              v.startX = v.axis === 'x' ? entryAlong + v.dir * 6 : v.laneCoord;
-              v.startY = v.baseY;
-              v.startZ = v.axis === 'z' ? entryAlong + v.dir * 6 : v.laneCoord;
-              v.startYaw =
-                v.axis === 'z'
-                  ? v.dir === 1
-                    ? 0
-                    : Math.PI
-                  : v.dir === 1
-                    ? Math.PI / 2
-                    : -Math.PI / 2;
-            }
+            pullOut(v);
           }
         }
       } else if (v.state === 'pulling-out') {
         const sp = parkingSpots[v.parkSpotIdx];
         const nextT = v.maneuverT + agentDt / v.maneuverDur;
         const sample = sampleParkingManeuver(v, sp, nextT, true);
-        if (nextT < 0.16 || isVehiclePosClear(i, sample.x, sample.y, sample.z, 3.8)) {
+        if (isVehiclePosClear(i, sample.x, sample.y, sample.z, sample.yaw, 0.12) || !isVehiclePosClear(i, v.worldX, v.yHeight, v.worldZ, v.yaw, 0)) {
+          v.blocked = 0;
           v.maneuverT = nextT;
           v.worldX = sample.x;
           v.yHeight = sample.y;
@@ -1447,6 +1512,7 @@ export function createLivingCity(
         } else {
           v.currentSpeed = 0;
           v.braking = true;
+          v.blocked += agentDt;
         }
 
         if (v.maneuverT >= 1) {
@@ -1649,31 +1715,11 @@ export function createLivingCity(
             p.mode = 'in-car';
             car.driverPedIdx = i;
             car.waitingPedIdx = -1;
-            const sp = parkingSpots[car.parkSpotIdx];
-            if (sp) {
-              const entryAlong = car.axis === 'x' ? sp.entryX : sp.entryZ;
-              car.state = 'pulling-out';
-              car.maneuverT = 0;
-              car.maneuverDur = sp.isGarage ? 4.8 : 3.4;
-              car.startX = car.axis === 'x' ? entryAlong + car.dir * 6 : car.laneCoord;
-              car.startY = car.baseY;
-              car.startZ = car.axis === 'z' ? entryAlong + car.dir * 6 : car.laneCoord;
-              car.startYaw =
-                car.axis === 'z'
-                  ? car.dir === 1
-                    ? 0
-                    : Math.PI
-                  : car.dir === 1
-                    ? Math.PI / 2
-                    : -Math.PI / 2;
-            }
             continue;
           } else {
             const step = Math.min(dist, 2.25 * agentDt);
-            p.x += (dx / dist) * step;
-            p.z += (dz / dist) * step;
-            p.yaw = Math.atan2(dx, dz);
-            steerAroundObstacles(p, agentDt);
+            slideTo(p, p.x + (dx / dist) * step, p.z + (dz / dist) * step);
+            p.yaw = lerpAngle(p.yaw, Math.atan2(dx, dz), Math.min(1, agentDt * 8));
           }
         }
       } else if (p.mode === 'walking-to-building') {
@@ -1958,8 +2004,7 @@ export function createLivingCity(
         const fdz = p.z - (p.panicAwayZ ?? 0);
         const fLen = Math.hypot(fdx, fdz) || 1;
         const fleeSpeed = 4.9;
-        p.x += (fdx / fLen) * fleeSpeed * safeDt;
-        p.z += (fdz / fLen) * fleeSpeed * safeDt;
+        slideTo(p, p.x + (fdx / fLen) * fleeSpeed * safeDt, p.z + (fdz / fLen) * fleeSpeed * safeDt);
         p.yaw = Math.atan2(fdx, fdz);
         p.crowdMoving = true;
       }

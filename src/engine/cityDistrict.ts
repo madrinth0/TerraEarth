@@ -241,6 +241,7 @@ export interface CityDistrict {
 export function* buildCityDistrict(plan: CityPlan, textures: ProceduralTextureBundle, uniforms: UrbanShaderUniforms): Generator<void, CityDistrict> {
   const group = new THREE.Group();
   group.name = 'CityDistrict';
+  group.userData.streets = { strips: plan.strips, junctions: plan.junctions };
   const architecture = new CityArchitecture(plan.buildings, createCityFacadeMaterial(uniforms), 190, true);
   yield* architecture.buildCells();
   group.add(architecture.group, buildStreetSurfaces(plan, textures, uniforms));

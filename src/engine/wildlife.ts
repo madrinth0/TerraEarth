@@ -476,6 +476,8 @@ interface BirdAgent {
   flapFreq: number;
   scale: number;
   bank: number;
+  /** Scale as last drawn. */
+  size?: number;
   active: boolean;
   hijacked?: boolean;
   worldX?: number;
@@ -1093,6 +1095,15 @@ export function buildCompleteAnimalGrabGeometry(species: string): {
  * - Dynamic per-species compact instance counts (`mesh.count = activeIdx`) keep Quest 3 GPU cost minimal!
  * - Every animal uses organic procedural fur/hide micro-texturing (`textures.animalHide`) + vertex patterns.
  */
+/** Brings each model to the animal's real size: a fox stands half a metre tall, not a whole one. */
+const TRUE_SIZE: Partial<Record<LandSpecies, number>> = {
+  deer: 0.75, bear: 0.8, lion: 0.78, zebra: 0.82, rhino: 0.92, wolf: 0.72, cow: 0.85, horse: 0.92, gorilla: 0.85, flamingo: 0.8,
+  kangaroo: 0.82, panda: 0.75, moose: 0.88, fox: 0.5, tiger: 0.78, bison: 0.94, seal: 0.75, rabbit: 0.4, otter: 0.5, squirrel: 0.3,
+  boar: 0.8, lynx: 0.62, raccoon: 0.5, 'bighorn-sheep': 0.72, meerkat: 0.5,
+};
+/** Wingspan of the model in metres. */
+const BIRD_SPAN = 4.14;
+
 /** Side of the world cells that each own at most one herd. */
 const HERD_CELL = 165;
 const HERD_RANGE = 500;
@@ -1276,7 +1287,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
         angularSpeed: (0.13 + ((i * 7) % 13) * 0.012) * (i % 2 === 0 ? 1 : -1),
         flapPhase: (i * 1.13) % (Math.PI * 2),
         flapFreq: 4.4 + ((i * 11) % 10) * 0.3,
-        scale: 0.85 + ((i * 5) % 10) * 0.12,
+        scale: 0.88 + ((i * 5) % 10) * 0.028,
         bank: 0.16 + ((i * 3) % 7) * 0.025,
         active: false,
       });
@@ -1347,7 +1358,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
         speed: 5.8 + (i % 5) * 0.95,
         phase: i * 0.91,
         cycleFreq: 0.35 + (i % 4) * 0.08,
-        scale: 1.05 + (i % 4) * 0.24,
+        scale: 0.58 + (i % 4) * 0.09,
         cruiseDepth: 0.65 + (i % 3) * 0.42,
         active: false,
       });
@@ -1369,7 +1380,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
         speed: 6.4 + (i % 4) * 0.8,
         phase: i * 1.07,
         cycleFreq: 0.48 + (i % 4) * 0.07,
-        scale: 1.25 + (i % 3) * 0.25,
+        scale: 0.82 + (i % 3) * 0.12,
         cruiseDepth: 0.72,
         active: false,
       });
@@ -1388,7 +1399,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
         speed: 7.4 + (i % 5) * 0.75,
         phase: (i % 5) * 0.55 + i * 0.37,
         cycleFreq: 0.85 + (i % 4) * 0.09,
-        scale: 0.95 + (i % 4) * 0.11,
+        scale: 0.58 + (i % 4) * 0.05,
         cruiseDepth: 0.8,
         active: false,
       });
@@ -1407,7 +1418,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
         speed: 4.4 + (i % 3) * 0.75,
         phase: i * 1.4,
         cycleFreq: 0.22 + (i % 3) * 0.04,
-        scale: 1.0 + (i % 3) * 0.2,
+        scale: 0.74 + (i % 3) * 0.1,
         cruiseDepth: 1.6,
         active: false,
       });
@@ -1427,7 +1438,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
         speed: 4.8 + (i % 4) * 0.65,
         phase: i * 0.83,
         cycleFreq: 1.45 + (i % 3) * 0.22,
-        scale: 1.15 + (i % 4) * 0.22,
+        scale: 0.7 + (i % 4) * 0.12,
         cruiseDepth: 0.9 + (i % 3) * 0.35,
         active: false,
       });
@@ -1446,7 +1457,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
         speed: 2.6 + (i % 4) * 0.4,
         phase: i * 0.94,
         cycleFreq: 0.6 + (i % 3) * 0.12,
-        scale: 0.85 + (i % 4) * 0.18,
+        scale: 0.45 + (i % 4) * 0.07,
         cruiseDepth: 0.45 + (i % 3) * 0.28,
         active: false,
       });
@@ -1476,7 +1487,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
         oz: Math.sin(ang) * rad,
         depth: 0.45 + (i % 6) * 0.22,
         phase: i * 0.73,
-        scale: 0.72 + (i % 4) * 0.18,
+        scale: 0.2 + (i % 4) * 0.08,
       });
       this._tmpColor.set(fishColors[i % fishColors.length]);
       this.fishInst.setColorAt(i, this._tmpColor);
@@ -1701,7 +1712,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
         a.heading = facing + gaussian(random) * 0.9;
         a.targetHeading = a.heading;
         a.speed = 1.5 + random() * 1.6;
-        a.scale = (random() < 0.18 ? 0.58 : 0.88) + random() * 0.24;
+        a.scale = ((random() < 0.18 ? 0.58 : 0.88) + random() * 0.24) * (TRUE_SIZE[species] ?? 1);
         a.walkPhase = random() * 6.28;
         a.grazeTimer = random() * 6;
         a.fleeTimer = 0;
@@ -1742,7 +1753,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
       for (let attempt = 0; attempt < 3; attempt++) {
         const ang = Math.random() * Math.PI * 2;
         const dist = Math.sqrt(spawnMinR * spawnMinR + Math.random() * (spawnMaxR * spawnMaxR - spawnMinR * spawnMinR));
-        const podSpread = 7 * agent.scale;
+        const podSpread = 10 * agent.scale;
         const sx = follow ? lead.x + gaussian(Math.random) * podSpread : px + Math.cos(ang) * dist;
         const sz = follow ? lead.z + gaussian(Math.random) * podSpread : pz + Math.sin(ang) * dist;
         if (this.isPointInsideHabitat(agent.species, sx, sz, ctx, false)) {
@@ -1860,7 +1871,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
           const dist = 90 + Math.sqrt(Math.random()) * 620;
           b.homeX = px + Math.cos(ang) * dist;
           b.homeZ = pz + Math.sin(ang) * dist;
-          b.altitude = 34 + Math.random() * Math.random() * 190;
+          b.altitude = (ctx.playerBiome === 'megacity' ? 40 : 15) + Math.random() * Math.random() * 120;
           b.orbitRadius = 45 + Math.random() * 130;
           b.angle = ang * 3;
           b.angularSpeed = ((7 + Math.random() * 4) / b.orbitRadius) * (Math.random() < 0.5 ? -1 : 1);
@@ -1897,21 +1908,24 @@ export class WildlifeManager implements WildlifeSystemHandle {
       const bx = b.homeX + Math.cos(b.angle) * b.orbitRadius;
       const bz = b.homeZ + Math.sin(b.angle) * b.orbitRadius;
       const groundHere = ctx.getGroundHeightAt(bx, bz);
-      const by = Math.max(groundHere + 24, waterLevel + 22, b.altitude + Math.sin(elapsed * 0.35 + b.homeX * 0.01) * 7 + Math.sin(elapsed * 0.65 + b.flapPhase) * 1.4);
+      const by = Math.max(groundHere + 13, waterLevel + 6, b.altitude + Math.sin(elapsed * 0.35 + b.homeX * 0.01) * 7 + Math.sin(elapsed * 0.65 + b.flapPhase) * 1.4);
       b.worldX = bx;
       b.worldY = by;
       b.worldZ = bz;
       const heading = b.angle + (b.angularSpeed > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
 
+      // An eagle spans two metres, a gull 1.3 and a crow or pigeon rather less than one.
+      const isRaptor = b.biome === 'canyon' || b.biome === 'mountains';
+      const isSeabird = b.biome === 'ocean' || b.biome === 'coral-atoll';
+      const s = (b.scale * (isRaptor ? 2.05 : isSeabird ? 1.35 : b.biome === 'megacity' ? 0.72 : 0.92)) / BIRD_SPAN;
+      b.size = s;
+
       const glideCycle = Math.sin(elapsed * 0.55 + i * 0.9);
       const flapAngle =
         glideCycle > 0.15
-          ? Math.sin(elapsed * b.flapFreq + b.flapPhase) * 0.68
+          ? Math.sin(elapsed * b.flapFreq * (isRaptor ? 1 : isSeabird ? 1.5 : 2.4) + b.flapPhase) * 0.68
           : 0.12 + Math.sin(elapsed * 1.2 + b.flapPhase) * 0.08;
 
-      const isRaptor = b.biome === 'canyon' || b.biome === 'mountains';
-      const isSeabird = b.biome === 'ocean';
-      const s = b.scale * (isRaptor ? 1.48 : isSeabird ? 1.12 : 0.96);
 
       this._dummy.position.set(bx, by, bz);
       this._dummy.rotation.set(0, -heading + Math.PI * 0.5, b.bank * Math.sign(b.angularSpeed));
@@ -2612,7 +2626,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
     const b = this.birds[bestIdx];
     b.hijacked = true;
     this.scatterNearby(b.worldX ?? worldOrigin.x, b.worldZ ?? worldOrigin.z, 55);
-    const birdScale = b.scale;
+    const birdScale = b.size ?? 0.25;
     return {
       kind: 'animal',
       label: 'Sky Bird',
