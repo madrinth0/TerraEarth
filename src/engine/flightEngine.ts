@@ -1071,15 +1071,17 @@ export class TerraFlightEngine {
       const step = load.stages.next();
       if (step.done) {
         load.city = step.value;
-        load.toCompile = distinctMaterialObjects(step.value.group);
-        load.toUpload = this.warmup.collect(step.value.group);
         load.mapping = mapStreets(step.value.group, step.value.crowdMetadata);
       }
       if (performance.now() >= deadline) return;
     }
     while (!load.map) {
       const step = load.mapping!.next();
-      if (step.done) load.map = step.value;
+      if (step.done) {
+        load.map = step.value;
+        load.toCompile = distinctMaterialObjects(load.city.group);
+        load.toUpload = this.warmup.collect(load.city.group);
+      }
       if (performance.now() >= deadline) return;
     }
     while (load.toCompile.length) {
