@@ -68,7 +68,7 @@ export type ActiveInterior =
 export type InteriorArchetype = Exclude<ActiveInterior, 'none'>;
 
 export type MovementMode = 'fly' | 'walk';
-export type ControlScheme = 'standard' | 'left-handed' | 'stick-only';
+export type ControlScheme = 'standard' | 'left-handed';
 export type FlySteeringMode = 'controller' | 'head';
 export type SandboxSpawnPreset = 'human' | 'tree' | 'car' | 'helicopter' | 'meteor' | 'planet';
 export type CosmicRealm =
@@ -76,75 +76,14 @@ export type CosmicRealm =
   | 'ocean'
   | 'orbit'
   | 'planets'
+  | 'asteroids'
   | 'galaxies'
-  | 'multiverse'
-  | 'hypercosmos';
+  | 'blackhole';
 export type PlanetId =
   | 'earth' | 'mercury' | 'venus' | 'mars' | 'jupiter' | 'saturn' | 'uranus' | 'neptune' | 'pluto'
   | 'moon' | 'phobos' | 'deimos' | 'io' | 'europa' | 'ganymede' | 'callisto' | 'titan' | 'enceladus' | 'triton' | 'charon'
-  | 'sun' | 'kepler' | 'procedural';
+  | 'sun';
 
-export type ProceduralPlanetBiome =
-  | 'terrestrial'
-  | 'oceanic'
-  | 'volcanic'
-  | 'cryo'
-  | 'desert'
-  | 'crystalline'
-  | 'bioluminescent'
-  | 'gas-moon'
-  | 'fungal'
-  | 'ammonia-ocean'
-  | 'tidally-locked'
-  | 'silicate-desert'
-  | 'methane-lakes'
-  | 'super-terrestrial'
-  | 'metallic-crust'
-  | 'aurora-ice'
-  | 'storm-world'
-  | 'iron-dunes'
-  | 'glass-desert'
-  | 'spore-canopy'
-  | 'archipelago'
-  | 'twilight-ocean'
-  | 'salt-ice'
-  | 'obsidian'
-  | 'cloud-giant'
-  | 'ember-steppe'
-  | 'prism-reef'
-  | 'fossil-basin';
-
-export interface ProceduralPlanetSpec {
-  id: string;
-  seed: number;
-  name: string;
-  galaxyName: string;
-  starSystemName: string;
-  biome: ProceduralPlanetBiome;
-  radius: number;
-  orbitRadius: number;
-  orbitAngle: number;
-  orbitSpeed: number;
-  hasRings: boolean;
-  ringColorHex: string;
-  hasWater: boolean;
-  waterLevel: number;
-  waterColorHex: string;
-  surfacePrimaryHex: string;
-  surfaceSecondaryHex: string;
-  surfaceAccentHex: string;
-  skyZenithHex: string;
-  skyHorizonHex: string;
-  fogColorHex: string;
-  sunColorHex: string;
-  starColorHex: string;
-  gravityScale: number;
-  terrainRoughness: number;
-  craterDensity: number;
-  floraDensity: number;
-  hasAliens?: boolean;
-  alienCivName?: string | null;
-}
 export type GameMode = 'free-flight' | 'ring-run' | 'god-mode';
 export type GodPowerMode =
   | 'grab-throw'
@@ -251,7 +190,6 @@ export interface VrPerformanceConfig {
   comfortVignette: boolean;
   snapTurn: boolean;
   turnSpeed: number;
-  invertPitch: boolean;
   controlScheme: ControlScheme;
   flySteering: FlySteeringMode;
   playerScale: number; // 0.15 (tiny) .. 1.0 (human) .. 35.0 (titan god)
@@ -259,20 +197,11 @@ export interface VrPerformanceConfig {
   movementMode: MovementMode;
   audioEnabled: boolean;
   autopilotOrbit: boolean;
-  peopleDensity: number;
-  gravityScale: number;
-  timeRate: number;
-  globalTimeScale: number;
-  experimentalHyperSpeed: boolean;
-  experimentalSuperJump: boolean;
-  experimentalBouncyPhysics: boolean;
-  experimentalDestructionScale: number;
-  experimentalWireframe: boolean;
   showPerfOverlay: boolean;
+  /** 0 keeps the edges of the headset view sharp, 1 saves the most work there. */
   foveationLevel: number;
+  /** Headset resolution, taken up the next time VR starts. */
   xrFramebufferScale: number;
-  dynamicResolution: boolean;
-  qualityPreset: 'auto' | 'low' | 'medium' | 'high';
 }
 
 export interface NearPortalInfo {
@@ -358,15 +287,9 @@ export interface FlightTelemetry {
   activeWeather: string;
   surfaceWetnessPct: number;
   planetTransitionText: string | null;
-  cosmicLayer: number;
   landedPlanet: PlanetId;
   landedPlanetName: string;
   nearPlanetName: string | null;
-  alienCivilizationName: string | null;
-  activeGalaxyName: string | null;
-  activeStarSystemName: string | null;
-  universeIndex: number;
-  universeName: string;
   oceanHeadingCountry: string | null;
   oceanProgress: number; // 0..1 when approaching next world region
   carCount: number;
@@ -376,6 +299,9 @@ export interface FlightTelemetry {
   score: number;
   ringsCollected: number;
   totalRings: number;
+  /** Seconds on this ring run, and the best full course at this place; 0 before there is one. */
+  ringTime: number;
+  ringBest: number;
   combo: number;
   nextRingDist: number | null;
   godStats: GodModeStats;
@@ -394,5 +320,7 @@ export interface FlightBookmark {
   worldZ: number;
   yaw: number;
   pitch: number;
+  /** Which world it is on; missing on ones saved before there were others. */
+  world?: PlanetId;
   createdAt: number;
 }

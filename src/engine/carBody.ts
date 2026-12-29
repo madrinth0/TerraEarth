@@ -170,7 +170,7 @@ const wheelArch = (z: number, reach: number, rise: number): THREE.BufferGeometry
   });
 
 /** Single- or double-deck city bus in the same unit box as the cars. */
-export function buildBusBody(decks: 1 | 2): THREE.BufferGeometry {
+export function buildBusBody(decks: 1 | 2, kerb: 1 | -1 = -1): THREE.BufferGeometry {
   // Windows alternate with narrow pillars along the side.
   const side: number[] = [];
   for (let i = 0; i < 6; i++) side.push(0.075 + i * 0.145, 0.075 + i * 0.145 + 0.128);
@@ -192,8 +192,8 @@ export function buildBusBody(decks: 1 | 2): THREE.BufferGeometry {
   parts.push(block(0.56, decks === 1 ? 0.075 : 0.05, 0.006, 0, signY, 0.5, 0.02), block(0.36, decks === 1 ? 0.035 : 0.024, 0.008, 0, signY, 0.501, 2.4));
   const doorTop = decks === 1 ? 0.8 : 0.43;
   for (const z of [0.43, 0.02]) {
-    parts.push(block(0.012, doorTop - 0.02, 0.085, 0.497, doorTop / 2 + 0.02, z, GLASS));
-    parts.push(block(0.016, doorTop - 0.02, 0.004, 0.499, doorTop / 2 + 0.02, z, 0.5));
+    parts.push(block(0.012, doorTop - 0.02, 0.085, kerb * 0.497, doorTop / 2 + 0.02, z, GLASS));
+    parts.push(block(0.016, doorTop - 0.02, 0.004, kerb * 0.499, doorTop / 2 + 0.02, z, 0.5));
   }
   parts.push(block(0.94, 0.09, 0.014, 0, 0.05, 0.502, TRIM), block(0.94, 0.09, 0.014, 0, 0.05, -0.502, TRIM));
   for (const s of [-1, 1]) parts.push(block(0.05, 0.13 / decks, 0.012, s * 0.56, 0.72 / decks, 0.5, TRIM));
@@ -232,4 +232,20 @@ export function cabinStyle(kind: string, index: number): { length: number; shift
     { length: 0.68, shift: -0.12, height: 0.63 },
   ];
   return styles[index % styles.length];
+}
+
+/** Tyre, dished rim and five spokes in one piece, axle along X, radius 0.36. */
+export function buildWheel(segments = 18): THREE.BufferGeometry {
+  // From the hub out over the tread and back in on the other side: [radius, along the axle, shade].
+  const half = [[0.001, 0.105, 0.55], [0.055, 0.11, 0.5], [0.07, 0.085, 0.2], [0.2, 0.05, 0.62], [0.235, 0.115, 0.72], [0.25, 0.135, 0.03], [0.315, 0.145, 0.03], [0.35, 0.118, 0.022], [0.36, 0.07, 0.022]];
+  const outline = [...half, ...half.map(([r, x, shade]) => [r, -x, shade]).reverse()].reverse();
+  const rows = outline.map(([r, x]) => Array.from({ length: segments }, (_, i) => [x, Math.cos((i / segments) * Math.PI * 2) * r, Math.sin((i / segments) * Math.PI * 2) * r]));
+  // Openings between the spokes show the dark drum behind.
+  const parts = [skin(rows, (row) => (row === 2 || row === outline.length - 4 ? 0.09 : Math.min(outline[row][2], outline[row + 1][2])), true)];
+  for (const s of [-1, 1]) for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2, at = (r: number, x: number, turn: number) => [s * x, Math.cos(a + turn) * r, Math.sin(a + turn) * r];
+    const spoke = [at(0.05, 0.112, -0.5), at(0.05, 0.112, 0.5), at(0.225, 0.1, 0.14), at(0.225, 0.1, -0.14)];
+    parts.push(skin(s > 0 ? [[spoke[0], spoke[3]], [spoke[1], spoke[2]]] : [[spoke[1], spoke[2]], [spoke[0], spoke[3]]], () => 0.66, false));
+  }
+  return finish(parts);
 }

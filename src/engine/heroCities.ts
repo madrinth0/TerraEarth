@@ -1,5 +1,6 @@
 import { venuesForCity, type StreetLife } from './placement';
 import * as THREE from 'three';
+import { deepen } from './surfaceTextures';
 import { buildSphinx, buildTowerBridgeSteel, buildTowerBridgeTower, limestone } from './landmarkForms';
 import { buildFuji, landformMaterial } from './rockForms';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -14,8 +15,8 @@ import {
   createStrutBetween,
   evaluateBridgeElevation,
 } from './architecture';
-import { getGizaDesertHeightAt, getGrandCanyonHeightAt, getGreatWallHeightAt, HERO_CITY_CORE_RADIUS, INFINITE_WORLD_CHUNK_SIZE, sampleInfiniteGroundHeight } from './infiniteWorld';
-import { isCityTerrainChunkOwned } from './worldRegions';
+import { getGizaDesertHeightAt, getGrandCanyonHeightAt, getGreatWallHeightAt, HERO_CITY_CORE_RADIUS, INFINITE_WORLD_CHUNK_SIZE, sampleInfiniteGroundHeight, sampleSeamlessTerrainColor } from './infiniteWorld';
+import { cityRiver, isCityTerrainChunkOwned } from './worldRegions';
 import type { StreetPortal } from './interiors';
 import {
   clipRoadSpecsOutsideParks,
@@ -35,7 +36,6 @@ import {
 } from './realWorldPlaces';
 import { createWildflowerMaterial,
   createDetailedWeatheredPyramid,
-  createImperfectBuildingArchetypes,
   createOrganicTreeGeometries,
   createParkBenchGeo,
 } from './organicGeometry';
@@ -43,6 +43,7 @@ import { getProceduralNormalMap, type ProceduralTextureBundle } from './procedur
 import {
   applyUrbanFidelityShader,
   applyWeatherSurfaceShader,
+  createCityFacadeMaterial,
   fitFacadeUVs,
   type UrbanShaderUniforms,
 } from './urbanShader';
@@ -61,9 +62,10 @@ import {
 
 import { applyFoliageShader } from './foliage';
 import type { GrabbableEntitySpec } from './godModeEffects';
-import { buildCityDistrict, buildStreetSurfaces, THEME_STYLES, type CityDistrict } from './cityDistrict';
-import { groundRoadSegments, planCity } from './cityLayout';
-import type { BuildingSpec } from './cityArchitecture';
+import { buildCityDistrict, THEME_STYLES, type CityDistrict } from './cityDistrict';
+import { planCity } from './cityLayout';
+import { CityArchitecture, streetEntrance, type BuildingSpec } from './cityArchitecture';
+import { AD_SHEET, AD_SLOTS, advertSheet } from './adverts';
 import { createUrbanRegionSample, sampleUrbanRegion } from './worldRegions';
 import type {
   BuildingFootprintMeta,
@@ -120,14 +122,12 @@ function sampleCityOwnedGroundHeight(
   localX: number,
   localZ: number
 ): number {
-  const distance = Math.hypot(localX, localZ);
-  const terrainBlend = THREE.MathUtils.smoothstep(distance, HERO_CITY_CORE_RADIUS - 100, HERO_CITY_CORE_RADIUS);
-  const sampledHeight = sampleInfiniteGroundHeight(worldOrigin[0] + localX, worldOrigin[1] + localZ);
-  return THREE.MathUtils.lerp(0, sampledHeight, terrainBlend);
+  return sampleInfiniteGroundHeight(worldOrigin[0] + localX, worldOrigin[1] + localZ);
 }
 
 function createCityOwnedTerrainGeometry(
   worldOrigin: [number, number],
+  spread: number,
   riverChannel?: { axis: 'x' | 'z'; center: number; halfWidth: number }
 ): THREE.BufferGeometry {
   const size = INFINITE_WORLD_CHUNK_SIZE;
@@ -162,7 +162,10 @@ function createCityOwnedTerrainGeometry(
   const segmentsZ = chunkCountZ * segmentsPerChunk;
   const positions: number[] = [];
   const uvs: number[] = [];
+  const colors: number[] = [];
   const indices: number[] = [];
+  const tint = new THREE.Color();
+  const paving = [0.51, 0.5, 0.46];
 
   // One continuous indexed grid shares vertices across chunk boundaries. This
   // avoids per-tile normal seams while retaining the streamer's exact ownership.
@@ -170,10 +173,25 @@ function createCityOwnedTerrainGeometry(
     for (let x = 0; x <= segmentsX; x++) {
       const worldX = (minCx + x / segmentsPerChunk) * size - half;
       const worldZ = (minCz + z / segmentsPerChunk) * size - half;
-      const localX = worldX - worldOrigin[0];
-      const localZ = worldZ - worldOrigin[1];
-      positions.push(localX, sampleCityOwnedGroundHeight(worldOrigin, localX, localZ), localZ);
-      uvs.push(worldX / 24, worldZ / 24);
+      let localX = worldX - worldOrigin[0];
+      let localZ = worldZ - worldOrigin[1];
+      // Rows beside the river slide onto its wall, so the ground meets the quay in a clean line.
+      if (riverChannel) {
+        const across = (riverChannel.axis === 'z' ? localX : localZ) - riverChannel.center;
+        if (Math.abs(Math.abs(across) - riverChannel.halfWidth) <= size / segmentsPerChunk / 2) {
+          const edge = riverChannel.center + Math.sign(across) * riverChannel.halfWidth;
+          if (riverChannel.axis === 'z') localX = edge;
+          else localZ = edge;
+        }
+      }
+      const inTown = Math.hypot(localX, localZ) < 1120;
+      const height = inTown ? 0 : sampleCityOwnedGroundHeight(worldOrigin, localX, localZ);
+      positions.push(localX, height, localZ);
+      uvs.push((localX + worldOrigin[0]) / 24, (localZ + worldOrigin[1]) / 24);
+      // Paving gives way to the countryside's own colours before the plate ends.
+      const country = THREE.MathUtils.smoothstep(Math.hypot(localX, localZ), spread - 60, spread + 120);
+      if (country > 0) sampleSeamlessTerrainColor(localX + worldOrigin[0], localZ + worldOrigin[1], height, 0, tint);
+      colors.push(...[tint.r, tint.g, tint.b].map((c, i) => THREE.MathUtils.lerp(paving[i], c, country)));
     }
   }
 
@@ -183,14 +201,14 @@ function createCityOwnedTerrainGeometry(
       const chunkZ = Math.floor(z / segmentsPerChunk);
       if (!ownedChunks[chunkX * chunkCountZ + chunkZ]) continue;
 
+      const a = z * (segmentsX + 1) + x;
       if (riverChannel) {
-        const localX = (minCx + (x + 0.5) / segmentsPerChunk) * size - half - worldOrigin[0];
-        const localZ = (minCz + (z + 0.5) / segmentsPerChunk) * size - half - worldOrigin[1];
-        const crossAxis = riverChannel.axis === 'z' ? localX : localZ;
-        if (Math.abs(crossAxis - riverChannel.center) < riverChannel.halfWidth + 4) continue;
+        const axis = riverChannel.axis === 'z' ? 0 : 2, opposite = a + segmentsX + 2;
+        const middle = (positions[a * 3 + axis] + positions[opposite * 3 + axis]) / 2;
+        const along = positions[a * 3 + 2 - axis];
+        if (Math.abs(middle - riverChannel.center) < riverChannel.halfWidth && Math.abs(along) < 1120) continue;
       }
 
-      const a = z * (segmentsX + 1) + x;
       const b = a + 1;
       const c = a + segmentsX + 1;
       const d = c + 1;
@@ -201,6 +219,7 @@ function createCityOwnedTerrainGeometry(
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   geometry.computeBoundingBox();
@@ -302,8 +321,8 @@ function addGrassPark(
   const grassTex = textures.grass.clone();
   grassTex.needsUpdate = true;
   grassTex.repeat.set(
-    Math.max(4, Math.round(opts.width / 20)),
-    Math.max(4, Math.round(opts.depth / 20))
+    Math.max(4, Math.round(opts.width / 1.6)),
+    Math.max(4, Math.round(opts.depth / 1.6))
   );
 
   // Layer 1: Flush stone perimeter walkway top at y = 0.02m (+0.02m step above base slab)
@@ -324,14 +343,14 @@ function addGrassPark(
   // Layer 2: Park grass lawn top at y = 0.04m (+0.02m step above stone border)
   const lawn = new THREE.Mesh(
     new THREE.BoxGeometry(opts.width, 0.08, opts.depth),
-    new THREE.MeshStandardMaterial({
-      map: grassTex,
+    deepen(new THREE.MeshStandardMaterial({
+      map: grassTex, normalMap: getProceduralNormalMap(grassTex),
       roughness: 0.92,
       metalness: 0.02,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
-    })
+    }), 0.07)
   );
   lawn.position.set(opts.x, 0.0, opts.z);
   lawn.receiveShadow = true;
@@ -641,7 +660,7 @@ function addOutskirtFarmAndHay(
   g.add(dirtPad);
 
   // Classic Red Timber Barn with Pitched Corrugated Metal Roof
-  const barnWood = new THREE.MeshStandardMaterial({ map: textures.brick, normalMap: textures.brickNormal, normalScale: new THREE.Vector2(0.28, 0.28), color: '#9c362c', roughness: 0.86 });
+  const barnWood = new THREE.MeshStandardMaterial({ map: textures.planks, normalMap: textures.planksNormal, normalScale: new THREE.Vector2(0.28, 0.28), color: '#9c362c', roughness: 0.86 });
   const roofMetal = makeMetalMat(textures, '#64748b', 0.42, 0.72);
   const barnBase = new THREE.Mesh(new THREE.BoxGeometry(26, 11, 18), barnWood);
   barnBase.position.set(-22, 5.5, -16);
@@ -716,127 +735,15 @@ function addOutskirtFarmAndHay(
   parent.add(g);
 }
 
-/**
- * Adds Urban Grit & Street-Level Realism across the city:
- * - Cobblestone Service Alleyways with Dumpsters, Crates & Streetlamps
- * - Organic Dirt Marks & Oil Grime Decals along gutters & alleys
- * - Scattered Urban Litter (crumpled cups, newspapers, cans, cardboard scraps)
- */
-// ======================= ARCHITECTURALLY GROUNDED HERO LANDMARKS =======================
+/** A landmark drawn by the facade builder, standing at the origin. */
+function createFacadeLandmark(spec: Omit<BuildingSpec, 'x' | 'y' | 'z' | 'rotation'>, uniforms: UrbanShaderUniforms): THREE.Group {
+  const tower = new CityArchitecture([{ x: 0, y: 0, z: 0, rotation: 0, ...spec }], createCityFacadeMaterial(uniforms));
+  tower.group.userData.architecture = tower;
+  return tower.group;
+}
 
-function createEmpireStateBuilding(
-  uniforms: UrbanShaderUniforms,
-  textures: ProceduralTextureBundle
-): THREE.Group {
-  const g = new THREE.Group();
-  const limestone = makeUrbanMat('#dcd4c6', uniforms, {
-    roughness: 0.62,
-    metalness: 0.12,
-    style: 0.16,
-    map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24),
-  });
-  const trimMetal = makeMetalMat(textures, '#dbe3ed', 0.18, 0.92);
-  const goldTrim = makeMetalMat(textures, '#eab308', 0.24, 0.88);
-  const crownGlass = new THREE.MeshPhysicalMaterial({
-    color: '#a8d4f5',
-    emissive: '#60a5fa',
-    emissiveIntensity: 0.35,
-    roughness: 0.08,
-    metalness: 0.58,
-    clearcoat: 1.0,
-  });
-  const crownLightMat = new THREE.MeshStandardMaterial({
-    color: '#fef3c7',
-    emissive: '#fbbf24',
-    emissiveIntensity: 2.2,
-    roughness: 0.2,
-  });
-
-  // Flagship Art Deco Setback Tiers obeying 1916 NYC Zoning Sky-Exposure Plane
-  const tiers: Array<[number, number, number, number]> = [
-    [76, 26, 52, 0],
-    [60, 38, 42, 26],
-    [44, 96, 32, 64],
-    [34, 58, 25, 160],
-    [24, 34, 19, 218],
-    [16, 20, 15, 252],
-  ];
-  for (let ti = 0; ti < tiers.length; ti++) {
-    const [w, h, d, yBase] = tiers[ti];
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), limestone);
-    mesh.position.y = yBase + h * 0.5;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    g.add(mesh);
-
-    // Recessed Art Deco stepped corner wings on main shaft
-    if (ti === 2 || ti === 3) {
-      for (const sx of [-1, 1]) {
-        const wing = new THREE.Mesh(new THREE.BoxGeometry(5.5, h * 0.86, d * 0.58), limestone);
-        wing.position.set(sx * (w * 0.5 + 1.8), yBase + h * 0.43, 0);
-        wing.castShadow = true;
-        g.add(wing);
-      }
-    }
-
-    // Stepped Art Deco setback parapet & illuminated crown uplighting strips on upper tiers
-    const ledge = new THREE.Mesh(new THREE.BoxGeometry(w + 2.0, 1.5, d + 2.0), trimMetal);
-    ledge.position.y = yBase + h;
-    g.add(ledge);
-
-    if (ti >= 3) {
-      const lightBand = new THREE.Mesh(new THREE.BoxGeometry(w + 0.6, 0.8, d + 0.6), crownLightMat);
-      lightBand.position.y = yBase + h - 1.2;
-      g.add(lightBand);
-    }
-  }
-
-  // Signature Empire State Vertical Chrome-Nickel Mullion Piers running up all 4 faces!
-  for (const sx of [-16, -8, 0, 8, 16]) {
-    const finF = new THREE.Mesh(new THREE.BoxGeometry(1.15, 96, 1.4), trimMetal);
-    finF.position.set(sx, 112, 16.3);
-    const finB = finF.clone();
-    finB.position.z = -16.3;
-    g.add(finF, finB);
-  }
-  for (const sz of [-10, 0, 10]) {
-    const finL = new THREE.Mesh(new THREE.BoxGeometry(1.4, 96, 1.15), trimMetal);
-    finL.position.set(-22.2, 112, sz);
-    const finR = finL.clone();
-    finR.position.x = 22.2;
-    g.add(finL, finR);
-  }
-
-  // Grand Art Deco 5th Ave Entrance Archway & Marquee
-  const archFrame = new THREE.Mesh(new THREE.BoxGeometry(16, 12, 3.2), goldTrim);
-  archFrame.position.set(0, 6, 26.2);
-  const archGlass = new THREE.Mesh(new THREE.BoxGeometry(11.5, 9.5, 3.5), crownGlass);
-  archGlass.position.set(0, 4.75, 26.2);
-  g.add(archFrame, archGlass);
-
-  // 86th-Floor Open Observation Deck Balustrade + 102nd-Floor Glass Drum + Ribbed Mooring Mast + Broadcast Needle
-  const obsDeck = new THREE.Mesh(new THREE.BoxGeometry(19, 2.2, 17), trimMetal);
-  obsDeck.position.y = 273;
-  const deckRing = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 9.2, 4.5, 24), trimMetal);
-  deckRing.position.y = 276.5;
-  const mastGlass = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 6.8, 36, 20), crownGlass);
-  mastGlass.position.y = 296;
-  // 8 vertical Art Deco steel fins wrapping the mooring mast!
-  for (let m = 0; m < 8; m++) {
-    const ma = (m / 8) * Math.PI * 2;
-    const rib = new THREE.Mesh(new THREE.BoxGeometry(0.9, 38, 1.8), trimMetal);
-    rib.position.set(Math.cos(ma) * 6.0, 296, Math.sin(ma) * 6.0);
-    rib.rotation.y = -ma;
-    g.add(rib);
-  }
-  const obsCap = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 4.8, 4.5, 20), crownLightMat);
-  obsCap.position.y = 315.5;
-  const spireLower = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 2.5, 26, 12), trimMetal);
-  spireLower.position.y = 330;
-  const spireTip = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 1.1, 34, 10), trimMetal);
-  spireTip.position.y = 359;
-  g.add(obsDeck, deckRing, mastGlass, obsCap, spireLower, spireTip);
-
+function createEmpireStateBuilding(uniforms: UrbanShaderUniforms): THREE.Group {
+  const g = createFacadeLandmark({ width: 76.8, depth: 51.2, height: 377, style: 'empire', seed: 1931, tint: new THREE.Color('#dcd4c6') }, uniforms);
   addAviationBeacon(g, 0, 377, 0, '#ff453a');
   return g;
 }
@@ -874,15 +781,10 @@ function createChamferedShaft(baseHalf: number, topHalf: number, height: number)
 
 function createOneWTC(uniforms: UrbanShaderUniforms, textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
-  const baseMat = makeUrbanMat('#7c8b9c', uniforms, { roughness: 0.42, metalness: 0.45, style: 0.72, map: textures.concrete, normalMap: textures.concreteNormal, normalScale: new THREE.Vector2(0.18, 0.18) });
   const glassMat = makeUrbanMat('#88bce3', uniforms, { roughness: 0.14, metalness: 0.68, style: 0.88, map: textures.metal, normalMap: textures.metalNormal, normalScale: new THREE.Vector2(0.08, 0.08) });
   const steelMat = makeMetalMat(textures, '#dce4ee', 0.2, 0.92);
 
-  // Reinforced concrete blast-resistant cubic podium
-  const podium = new THREE.Mesh(new THREE.BoxGeometry(50, 40, 50), baseMat);
-  podium.position.y = 20;
-  podium.castShadow = true;
-  g.add(podium);
+  g.add(createFacadeLandmark({ width: 51.2, depth: 51.2, height: 40, style: 'modern', shop: false, seed: 13, tint: new THREE.Color('#aebcc6') }, uniforms));
 
   // Tapering chamfered octagonal glass shaft
   const shaft = new THREE.Mesh(createChamferedShaft(25, 17.6, 245), glassMat);
@@ -901,38 +803,9 @@ function createOneWTC(uniforms: UrbanShaderUniforms, textures: ProceduralTexture
   return g;
 }
 
-function createChryslerBuilding(
-  uniforms: UrbanShaderUniforms,
-  textures: ProceduralTextureBundle
-): THREE.Group {
-  const g = new THREE.Group();
-  const stoneMat = makeUrbanMat('#dfd8ca', uniforms, { roughness: 0.62, metalness: 0.16, style: 0.22, map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.18, 0.18) });
-  const chromeMat = makeMetalMat(textures, '#e4ecf5', 0.15, 0.96);
-
-  const base = new THREE.Mesh(new THREE.BoxGeometry(44, 42, 44), stoneMat);
-  base.position.y = 21;
-  const shaft = new THREE.Mesh(new THREE.BoxGeometry(28, 152, 28), stoneMat);
-  shaft.position.y = 42 + 76;
-  shaft.castShadow = true;
-  g.add(base, shaft);
-
-  const crownPts = [
-    new THREE.Vector2(15, 0),
-    new THREE.Vector2(14.4, 11),
-    new THREE.Vector2(12, 13),
-    new THREE.Vector2(11.4, 23),
-    new THREE.Vector2(9.2, 25),
-    new THREE.Vector2(8.4, 34),
-    new THREE.Vector2(6.2, 37),
-    new THREE.Vector2(5.2, 45),
-    new THREE.Vector2(2.4, 52),
-    new THREE.Vector2(0.35, 84),
-  ];
-  const crown = new THREE.Mesh(new THREE.LatheGeometry(crownPts, 20), chromeMat);
-  crown.position.y = 194;
-  g.add(crown);
-
-  addAviationBeacon(g, 0, 279, 0, '#fbbf24');
+function createChryslerBuilding(uniforms: UrbanShaderUniforms): THREE.Group {
+  const g = createFacadeLandmark({ width: 44.8, depth: 44.8, height: 282, style: 'chrysler', seed: 1930, tint: new THREE.Color('#dfdcd4') }, uniforms);
+  addAviationBeacon(g, 0, 282, 0, '#fbbf24');
   return g;
 }
 
@@ -1277,7 +1150,7 @@ function createTowerBridge(textures: ProceduralTextureBundle): THREE.Group {
   const deckThick = 2.8;
   const deckTopY = deckY + deckThick * 0.5; // 17.4
 
-  const deckTex = textures.asphalt.clone();
+  const deckTex = textures.roadLanes.clone();
   deckTex.needsUpdate = true;
   deckTex.repeat.set(1, 12);
   const roadMat = new THREE.MeshStandardMaterial({ map: deckTex, roughness: 0.78 });
@@ -1626,6 +1499,11 @@ function createArcDeTriomphe(textures: ProceduralTextureBundle): THREE.Group {
   return g;
 }
 
+const GIZA_FOOTPATHS: RoadLaneSpec[] = [
+  { axis: 'x', center: 128, min: -230, max: 125 },
+  { axis: 'z', center: 206, min: -170, max: 110 },
+];
+
 /**
  * Great Pyramids of Giza, Great Sphinx, Sahara Dunes, Bounded Nile Oasis & Dry Elevated Cairo District
  * Uses shared getGizaDesertHeightAt() so dunes stitch seamlessly forever AND water NEVER floods Cairo!
@@ -1633,8 +1511,7 @@ function createArcDeTriomphe(textures: ProceduralTextureBundle): THREE.Group {
 function buildGizaPlateau(
   parent: THREE.Group,
   textures: ProceduralTextureBundle,
-  uniforms: UrbanShaderUniforms,
-  roadSpecs: RoadLaneSpec[]
+  uniforms: UrbanShaderUniforms
 ): void {
   // Continuous unified Giza desert heightfield is rendered by infiniteWorld.ts (zero edge cliffs or Z-fighting!)
 
@@ -1685,9 +1562,9 @@ function buildGizaPlateau(
 
   // Bounded Nile Palm Oasis elevated cleanly on the desert plateau (self-contained blue pond, ZERO overflow!)
   const oasisGroup = new THREE.Group();
-  oasisGroup.position.y = getGizaDesertHeightAt(340, -140);
+  oasisGroup.position.y = getGizaDesertHeightAt(408, -140);
   addGrassPark(oasisGroup, uniforms, textures, {
-    x: 340,
+    x: 408,
     z: -140,
     width: 190,
     depth: 520,
@@ -1700,48 +1577,25 @@ function buildGizaPlateau(
 
   // Nile Valley Hay Farm beside the Oasis (grounded on dry desert terrain!)
   const farmG = new THREE.Group();
-  farmG.position.y = getGizaDesertHeightAt(360, 265);
-  addOutskirtFarmAndHay(farmG, textures, 360, 265, 611);
+  farmG.position.y = getGizaDesertHeightAt(400, 265);
+  addOutskirtFarmAndHay(farmG, textures, 400, 265, 611);
   parent.add(farmG);
 
   // Dry, elevated Cairo District using Imperfect Stucco Vernacular Architecture (ZERO sterile cubes or flooding!)
-  const cairoMat = makeUrbanMat('#d1c2aa', uniforms, { roughness: 0.76, metalness: 0.08, style: 0.22, map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.22, 0.22) });
-  const cairoArch = createImperfectBuildingArchetypes();
-  const cairoCount = 220;
-  const cairoBlocks = new THREE.InstancedMesh(cairoArch.stuccoVilla, cairoMat, cairoCount);
+  const cairo: BuildingSpec[] = [];
   const rand = mulberry32(606);
-  const dummy = new THREE.Object3D();
-  const cCol = new THREE.Color();
-  for (let i = 0; i < cairoCount; i++) {
-    const cx = 465 + rand() * 440;
-    const cz = -580 + rand() * 940;
-    const gy = getGizaDesertHeightAt(cx, cz);
-    const h = 14 + rand() * 42;
-    dummy.position.set(cx, gy - 0.5, cz);
-    dummy.rotation.set(0, Math.floor(rand() * 4) * (Math.PI / 2) + (rand() - 0.5) * 0.08, 0);
-    dummy.scale.set(14 + rand() * 18, h, 14 + rand() * 18);
-    dummy.updateMatrix();
-    cairoBlocks.setMatrixAt(i, dummy.matrix);
-    cCol.set('#d4c3a7').offsetHSL((rand() - 0.5) * 0.03, 0, (rand() - 0.5) * 0.12);
-    cairoBlocks.setColorAt(i, cCol);
+  for (let i = 0; i < 220; i++) {
+    const x = 525 + rand() * 420, z = -580 + rand() * 940;
+    const tall = rand() < 0.45;
+    cairo.push({
+      x, y: getGizaDesertHeightAt(x, z) + 0.4, z, rotation: Math.floor(rand() * 4) * (Math.PI / 2) + (rand() - 0.5) * 0.08,
+      width: 12 + rand() * 9, depth: 12 + rand() * 9, height: tall ? 18 + rand() * 24 : 5 + rand() * 2, style: tall ? 'mediterranean' : 'adobe',
+      seed: Math.floor(rand() * 1e6), foundation: 3, tint: new THREE.Color('#d4c3a7').offsetHSL((rand() - 0.5) * 0.03, 0, (rand() - 0.5) * 0.12),
+    });
   }
-  cairoBlocks.instanceMatrix.needsUpdate = true;
-  if (cairoBlocks.instanceColor) cairoBlocks.instanceColor.needsUpdate = true;
-  cairoBlocks.computeBoundingSphere();
-  parent.add(cairoBlocks);
-
-  const roadBaseY = getGizaDesertHeightAt(245, 0);
-  roadSpecs.push(
-    { axis: 'z', center: 245, min: -460, max: 460 },
-    { axis: 'x', center: 215, min: -160, max: 460 }
-  );
-  const streets = buildStreetSurfaces(
-    { buildings: [], strips: groundRoadSegments(roadSpecs), junctions: [], crossings: [], slabs: [], gardens: [], trees: [], lamps: [], furniture: [] },
-    textures,
-    uniforms
-  );
-  streets.position.y = roadBaseY;
-  parent.add(streets);
+  const blocks = new CityArchitecture(cairo, createCityFacadeMaterial(uniforms));
+  blocks.group.userData.architecture = blocks;
+  parent.add(blocks.group);
 }
 
 /** Turns a spread of ordinary buildings into enterable ones, doors on the street front. */
@@ -1761,10 +1615,9 @@ function addDistrictPortals(portals: StreetPortal[], buildings: BuildingSpec[], 
     const b = near[i];
     const pool = b.height > 42 ? tall : low;
     const kind = pool[(seed + i) % pool.length];
-    const reach = b.depth * 0.5 + 0.2;
-    portals.push(
-      createLandmarkDoorPortal(kind, `${tag}${names[kind] ?? 'Building'} #${100 + i}`, b.x + Math.sin(b.rotation) * reach, 0.16, b.z + Math.cos(b.rotation) * reach, seed * 100 + i, b.rotation)
-    );
+    const door = streetEntrance(b);
+    if (!door) continue;
+    portals.push(createLandmarkDoorPortal(kind, `${tag}${names[kind] ?? 'Building'} #${100 + i}`, door.x + Math.sin(b.rotation) * 0.2, 0.16, door.z + Math.cos(b.rotation) * 0.2, seed * 100 + i, b.rotation, true));
   }
 }
 
@@ -1797,21 +1650,23 @@ function* populateExpandedUrbanDistrict(
   // this authored district. They sample the same continuous heightfield as streamed
   // chunks, so the city is no longer a flat 2.7km square island.
   // Paved ground between the streets: plazas, forecourts and parking.
-  const landMat = makeUrbanMat('#8e8c87', uniforms, {
-    roughness: 0.92,
-    metalness: 0.02,
-    style: 0.0,
-    facadeWindows: false,
-    map: textures.concrete,
-    normalMap: textures.concreteNormal,
-    normalScale: new THREE.Vector2(0.22, 0.22),
-  });
-  landMat.color.multiplyScalar(1.9);
+  const landMat = applyWeatherSurfaceShader(
+    new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.92,
+      metalness: 0.02,
+      map: textures.concrete,
+      normalMap: textures.concreteNormal,
+      normalScale: new THREE.Vector2(0.22, 0.22),
+    }),
+    uniforms,
+    { puddleBias: 0.2, terrain: false }
+  );
   landMat.polygonOffset = true;
   landMat.polygonOffsetFactor = 1;
   landMat.polygonOffsetUnits = 1;
   if (activeUrbanWorldOrigin) {
-    const groundGeometry = createCityOwnedTerrainGeometry(activeUrbanWorldOrigin, config.riverChannel);
+    const groundGeometry = createCityOwnedTerrainGeometry(activeUrbanWorldOrigin, Math.min(config.spreadRadius, 1080), config.riverChannel);
     const groundMesh = new THREE.Mesh(groundGeometry, landMat);
     groundMesh.name = 'UnifiedCityTerrainTiles';
     groundMesh.receiveShadow = true;
@@ -1922,80 +1777,40 @@ function createGrandCanyonTerrain(
   return g;
 }
 
-const CITY_AD_CAMPAIGNS = [
-  { brand: 'NOVA MOBILE', line: 'MAKE EVERY MOMENT BIGGER', accent: '#7c3aed', product: 'PHONE' },
-  { brand: 'ORBITAL', line: 'A NEW KIND OF EVERYDAY', accent: '#0ea5e9', product: 'WATCH' },
-  { brand: 'BURST!', line: 'CRUNCH INTO SOMETHING GOOD', accent: '#f97316', product: 'SNACK' },
-  { brand: 'NORTHSTAR', line: 'GO FURTHER. STAY OUT LONGER.', accent: '#16a34a', product: 'SHOE' },
-  { brand: 'LUMEN', line: 'LIGHT THAT CHANGES EVERYTHING', accent: '#db2777', product: 'LAMP' },
-  { brand: 'DAYBREAK', line: 'YOUR MORNING, REIMAGINED', accent: '#eab308', product: 'CUP' },
-  { brand: 'VANTA', line: 'SOUND THAT TAKES YOU THERE', accent: '#2563eb', product: 'HEADPHONES' },
-  { brand: 'FRESHFIELD', line: 'REAL FOOD. NO SHORTCUTS.', accent: '#15803d', product: 'FOOD' },
-  { brand: 'SKYLINE', line: 'FIND YOUR NEXT PLACE', accent: '#0891b2', product: 'CITY' },
-  { brand: 'PLAYSTATE', line: 'MAKE ROOM FOR PLAY', accent: '#c026d3', product: 'GAME' },
-  { brand: 'EMBER', line: 'A LITTLE WARMTH GOES A LONG WAY', accent: '#b45309', product: 'COFFEE' },
-  { brand: 'CLEARWATER', line: 'TAKE A DEEPER BREATH', accent: '#0284c7', product: 'WATER' },
-];
-
-const AD_COLUMNS = 4;
-const AD_ROWS = 3;
-
-/** One sheet holds every advert in the city, so all the screens together cost a single draw. */
-function createCityAdSheet(seed: number): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = AD_COLUMNS * 512;
-  canvas.height = AD_ROWS * 256;
-  const ctx = canvas.getContext('2d')!;
-  for (let i = 0; i < AD_COLUMNS * AD_ROWS; i++) {
-    const campaign = CITY_AD_CAMPAIGNS[(seed * 13 + i * 7) % CITY_AD_CAMPAIGNS.length];
-    ctx.save();
-    ctx.translate((i % AD_COLUMNS) * 512, Math.floor(i / AD_COLUMNS) * 256);
-    ctx.scale(2 / 3, 2 / 3);
-    ctx.beginPath(); ctx.rect(0, 0, 768, 384); ctx.clip();
-    const grad = ctx.createLinearGradient(0, 0, 768, 384);
-    grad.addColorStop(0, '#090d18'); grad.addColorStop(1, campaign.accent);
-    ctx.fillStyle = grad; ctx.fillRect(0, 0, 768, 384);
-    ctx.fillStyle = 'rgba(255,255,255,0.10)';
-    ctx.beginPath(); ctx.arc(650, 300, 190, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(690, 90, 90, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#ffffff'; ctx.font = '900 74px sans-serif'; ctx.fillText(campaign.brand, 44, 122, 650);
-    ctx.font = '600 32px sans-serif'; ctx.fillStyle = '#f8fafc'; ctx.fillText(campaign.line, 48, 180, 660);
-    ctx.fillStyle = '#ffffff'; ctx.fillRect(48, 218, 230, 6);
-    ctx.font = '800 30px sans-serif'; ctx.fillText(campaign.product, 48, 290);
-    ctx.restore();
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
-  return texture;
-}
-
 function addCityBillboards(group: THREE.Group, buildings: BuildingFootprintMeta[], seed: number, textures: THREE.Texture[]): void {
   const candidates = buildings.filter((b) => b.height > 52 && b.width > 14 && b.depth > 14).sort((a, b) => b.height - a.height);
-  const count = Math.min(AD_COLUMNS * AD_ROWS, candidates.length, Math.max(4, Math.floor(candidates.length * 0.12)));
+  const count = Math.min(AD_SLOTS.length, candidates.length, Math.max(4, Math.floor(candidates.length * 0.12)));
   if (!count) return;
   const faces: THREE.BufferGeometry[] = [];
   const frames: THREE.BufferGeometry[] = [];
   const pose = new THREE.Object3D();
   for (let i = 0; i < count; i++) {
     const building = candidates[(i * 3 + seed) % candidates.length];
-    const w = Math.min(25, Math.max(13, building.width * 0.82));
-    const h = w * 0.5;
+    const slot = AD_SLOTS[i], tall = slot.h > slot.w;
+    // Wide hoardings span the front; tall sheets are printed fabric hung down the wall without a frame.
+    const w = tall ? Math.min(14, building.width * 0.55) : Math.min(28, Math.max(12, building.width * (0.6 + ((i * 7) % 4) * 0.1)));
+    const h = (w * slot.h) / slot.w;
     const yaw = building.rotation ?? 0;
-    const out = building.depth * 0.5 + 0.8;
-    pose.position.set(building.x + Math.sin(yaw) * out, Math.max(24, building.height * 0.42), building.z + Math.cos(yaw) * out);
+    const out = building.depth * 0.5 + (tall ? 0.45 : 0.8);
+    pose.position.set(building.x + Math.sin(yaw) * out, Math.max(h / 2 + 9, building.height * (0.3 + ((i * 3) % 5) * 0.08)), building.z + Math.cos(yaw) * out);
     pose.rotation.set(0, yaw, 0);
     pose.updateMatrix();
-    const face = new THREE.PlaneGeometry(w, h);
-    face.translate(0, 0, 0.255);
-    const uv = face.attributes.uv;
+    const face = new THREE.PlaneGeometry(w, h, tall ? 6 : 1, 1);
+    const at = face.attributes.position, uv = face.attributes.uv;
     for (let v = 0; v < uv.count; v++) {
-      uv.setXY(v, ((i % AD_COLUMNS) + uv.getX(v)) / AD_COLUMNS, 1 - (Math.floor(i / AD_COLUMNS) + 1 - uv.getY(v)) / AD_ROWS);
+      at.setZ(v, tall ? 0.16 + Math.sin((at.getX(v) / w) * 9 + i) * 0.07 : 0.255);
+      uv.setXY(v, (slot.x + uv.getX(v) * slot.w) / AD_SHEET[0], 1 - (slot.y + (1 - uv.getY(v)) * slot.h) / AD_SHEET[1]);
     }
     faces.push(face.applyMatrix4(pose.matrix));
-    frames.push(new THREE.BoxGeometry(w + 0.7, h + 0.7, 0.48).applyMatrix4(pose.matrix));
+    if (tall) for (const s of [-1, 1]) frames.push(new THREE.CylinderGeometry(0.09, 0.09, w + 0.9, 8).rotateZ(Math.PI / 2).translate(0, (s * h) / 2, 0.16).applyMatrix4(pose.matrix));
+    else {
+      const rim = i % 2 ? 0.12 : 0.45;
+      frames.push(new THREE.BoxGeometry(w + rim, h + rim, 0.48).applyMatrix4(pose.matrix));
+      // Lamps on arms wash the sheet from above.
+      if (i % 3 !== 1) for (let k = -2; k <= 2; k++) frames.push(new THREE.CylinderGeometry(0.04, 0.04, 1.3, 6).rotateX(1.25).translate((k * w) / 5, h / 2 + 0.35, 0.75).applyMatrix4(pose.matrix), new THREE.BoxGeometry(0.7, 0.14, 0.22).translate((k * w) / 5, h / 2 + 0.55, 1.35).applyMatrix4(pose.matrix));
+    }
   }
-  const sheet = createCityAdSheet(seed);
+  const sheet = advertSheet(seed);
   textures.push(sheet);
   const screens = new THREE.Mesh(mergeGeometries(faces)!, new THREE.MeshBasicMaterial({ map: sheet }));
   screens.name = 'CityAdScreens';
@@ -2079,7 +1894,12 @@ export function* buildHeroCityInStages(
     group.add(b.group);
     cityBeachZones.push(b.beachZone);
     for (const ob of b.obstacles) cityObstacles.push(ob);
-    clearCenters.push({ x: opts.x, z: opts.z, r: Math.max(opts.length, opts.depth) * 0.45 });
+    // A string of circles down the strand, so no tower is planted on the sand.
+    const steps = Math.ceil(opts.length / opts.depth);
+    for (let i = 0; i <= steps; i++) {
+      const along = (i / steps - 0.5) * opts.length;
+      clearCenters.push({ x: opts.x + Math.cos(opts.rotY) * along, z: opts.z - Math.sin(opts.rotY) * along, r: opts.depth * 0.95 });
+    }
   };
 
   if (destinationId === 'disneyland') {
@@ -2120,7 +1940,7 @@ export function* buildHeroCityInStages(
     });
     activeParks = [{ x: 0, z: 0, w: 260, d: 270 }];
   } else if (destinationId === 'new-york') {
-    const empire = createEmpireStateBuilding(uniforms, textures);
+    const empire = createEmpireStateBuilding(uniforms);
     yield;
     const owtc = createOneWTC(uniforms, textures);
     // Give the hero skyline's large exposed surfaces actual deterministic relief,
@@ -2128,7 +1948,7 @@ export function* buildHeroCityInStages(
     // Positioned cleanly inside the West Midtown block (-262, 165) — 90m clear of Central Park West (x=-172)!
     owtc.position.set(-262, 0, 165);
     yield;
-    const chrysler = createChryslerBuilding(uniforms, textures);
+    const chrysler = createChryslerBuilding(uniforms);
     chrysler.position.set(150, 0, -130);
     yield;
     const liberty = createStatueOfLiberty(textures);
@@ -2233,7 +2053,7 @@ export function* buildHeroCityInStages(
       clearCorridors: [{ xMin: 162, xMax: 618, zMin: 46, zMax: 94 }],
       parkZones: activeParks,
       farmPos: { x: 840, z: -560 },
-      riverChannel: { axis: 'z', center: 390, halfWidth: 120 },
+      riverChannel: cityRiver(destinationId),
       roads: rawRoads,
       baseColor: '#a8b0ba',
       palette: ['#b8c1cb', '#9ea8b4', '#cfc7b9', '#8a9aad', '#7e8e9f'],
@@ -2241,9 +2061,9 @@ export function* buildHeroCityInStages(
     });
 
     portals.push(
-      createGroundedPortalBuilding('shop', 'Metro Market & Café (5th Ave)', 24, 0, 118, textures, uniforms, 1011),
-      createGroundedPortalBuilding('office', 'Skyline Tower Office (3 Floors)', -38, 0, 18, textures, uniforms, 1012),
-      createLandmarkDoorPortal('observatory', 'Empire State Building Lobby & Observatory', 0, 0, 27.5, 1013, 0),
+      createGroundedPortalBuilding('shop', 'Metro Market & Café (5th Ave)', 24, 0, 118, uniforms, 1011),
+      createGroundedPortalBuilding('office', 'Skyline Tower Office (3 Floors)', -38, 0, 18, uniforms, 1012),
+      createLandmarkDoorPortal('observatory', 'Empire State Building Lobby & Observatory', 0, 0, 25.8, 1013, 0, true),
       createLandmarkDoorPortal('penthouse', 'One World Trade Sky Observatory', -262, 0, 191, 1014, 0),
       createLandmarkDoorPortal('museum', 'Chrysler Building Art Deco Lobby', 150, 0, -106, 1015, 0),
       createLandmarkDoorPortal('barn', 'Hudson Valley Farm Barn', 818, 0, -542, 1016, 0)
@@ -2322,7 +2142,7 @@ export function* buildHeroCityInStages(
       clearCorridors: [{ xMin: -36, xMax: 16, zMin: -135, zMax: 212 }],
       parkZones: activeParks,
       farmPos: { x: -780, z: 540 },
-      riverChannel: { axis: 'x', center: 38, halfWidth: 82 },
+      riverChannel: cityRiver(destinationId),
       roads: rawRoads,
       baseColor: '#b5afa4',
       palette: ['#c2bcb0', '#a9a295', '#8f9fad', '#99a8b5', '#b8ab9a'],
@@ -2330,20 +2150,20 @@ export function* buildHeroCityInStages(
     });
 
     portals.push(
-      createGroundedPortalBuilding('shop', 'Thames Corner Café & Market', 48, 0, 152, textures, uniforms, 2021),
-      createGroundedPortalBuilding('office', 'City of London Sky Office (3 Floors)', 75, 0, -112, textures, uniforms, 2022),
+      createGroundedPortalBuilding('shop', 'Thames Corner Café & Market', 48, 0, 152, uniforms, 2021),
+      createGroundedPortalBuilding('office', 'City of London Sky Office (3 Floors)', 75, 0, -112, uniforms, 2022),
       createLandmarkDoorPortal('library', 'Palace of Westminster & Big Ben', -265, 0, -118, 2023, 0),
       createLandmarkDoorPortal('observatory', 'The Shard Skyview Observatory', 115, 0, -40, 2024, 0)
     );
   } else if (destinationId === 'giza') {
-    buildGizaPlateau(group, textures, uniforms, finalRoads);
+    buildGizaPlateau(group, textures, uniforms);
     const shopY = getGizaDesertHeightAt(235, 175);
     const offY = getGizaDesertHeightAt(255, 95);
     const khufuDoorY = getGizaDesertHeightAt(0, 114);
     const sphinxDoorY = getGizaDesertHeightAt(195, 165);
     portals.push(
-      createGroundedPortalBuilding('shop', 'Giza Bazaar & Café', 235, shopY, 175, textures, uniforms, 3031),
-      createGroundedPortalBuilding('office', 'Cairo Archaeology HQ (3 Floors)', 255, offY, 95, textures, uniforms, 3032),
+      createGroundedPortalBuilding('shop', 'Giza Bazaar & Café', 235, shopY, 175, uniforms, 3031, 'adobe'),
+      createGroundedPortalBuilding('office', 'Cairo Archaeology HQ (3 Floors)', 255, offY, 95, uniforms, 3032, 'adobe'),
       createLandmarkDoorPortal('pyramid', 'Great Pyramid of Khufu — King’s Chamber', 0, khufuDoorY, 114, 3033, 0),
       createLandmarkDoorPortal('temple', 'Great Sphinx Valley Temple', 195, sphinxDoorY, 165, 3034, 0.42),
       createLandmarkDoorPortal('house', 'Cairo Limestone Courtyard Villa', 485, getGizaDesertHeightAt(485, 40), 40, 3035, 0),
@@ -2402,7 +2222,7 @@ export function* buildHeroCityInStages(
       clearCenters: tokyoClear,
       parkZones: activeParks,
       farmPos: { x: 820, z: 540 },
-      riverChannel: { axis: 'z', center: 420, halfWidth: 130 },
+      riverChannel: cityRiver(destinationId),
       roads: rawRoads,
       baseColor: '#9ca8b8',
       palette: ['#a4b0bf', '#8d9cb0', '#bfc7d1', '#7d8fa6', '#b8b6b0'],
@@ -2410,8 +2230,8 @@ export function* buildHeroCityInStages(
     });
 
     portals.push(
-      createGroundedPortalBuilding('shop', 'Shibuya Konbini & Espresso', 74, 0, 82, textures, uniforms, 3041),
-      createGroundedPortalBuilding('office', 'Minato Tech Tower (3 Floors)', -120, 0, 82, textures, uniforms, 3042),
+      createGroundedPortalBuilding('shop', 'Shibuya Konbini & Espresso', 74, 0, 82, uniforms, 3041),
+      createGroundedPortalBuilding('office', 'Minato Tech Tower (3 Floors)', -120, 0, 82, uniforms, 3042),
       createLandmarkDoorPortal('observatory', 'Tokyo Tower FootTown & Observatory', 0, 0, 44, 3043, 0)
     );
   } else if (destinationId === 'paris') {
@@ -2534,7 +2354,7 @@ export function* buildHeroCityInStages(
       ],
       parkZones: activeParks,
       farmPos: { x: 760, z: -580 },
-      riverChannel: { axis: 'x', center: 112, halfWidth: 54 },
+      riverChannel: cityRiver(destinationId),
       roads: rawRoads,
       baseColor: '#d4cbb8',
       palette: ['#dbd3c2', '#cfc5b0', '#c7bda8', '#dfd7c8', '#b8b0a0'],
@@ -2542,8 +2362,8 @@ export function* buildHeroCityInStages(
     });
 
     portals.push(
-      createGroundedPortalBuilding('cafe', 'Boulangerie & Café de Seine', 132, 0, 205, textures, uniforms, 4041),
-      createGroundedPortalBuilding('office', 'Champs-Élysées Studio (3 Floors)', -162, 0, -132, textures, uniforms, 4042),
+      createGroundedPortalBuilding('cafe', 'Boulangerie & Café de Seine', 132, 0, 205, uniforms, 4041),
+      createGroundedPortalBuilding('office', 'Champs-Élysées Studio (3 Floors)', -162, 0, -132, uniforms, 4042),
       createLandmarkDoorPortal('museum', 'Musée du Louvre — Grand Pyramid', 245, 0, -184, 4043, 0),
       createLandmarkDoorPortal('observatory', 'Eiffel Tower Pier Elevator & Summit', 31, 0, 31, 4044, Math.PI / 4)
     );
@@ -2640,7 +2460,7 @@ export function* buildHeroCityInStages(
       clearCorridors: [{ xMin: -36, xMax: 36, zMin: -315, zMax: 345 }],
       parkZones: activeParks,
       farmPos: { x: -640, z: 540 },
-      riverChannel: { axis: 'x', center: 15, halfWidth: 165 },
+      riverChannel: cityRiver(destinationId),
       roads: rawRoads,
       baseColor: '#c4c9cf',
       palette: ['#ced3d9', '#b5bcc4', '#9aa9b8', '#cfc5b6', '#a8b5c2'],
@@ -2648,8 +2468,8 @@ export function* buildHeroCityInStages(
     });
 
     portals.push(
-      createGroundedPortalBuilding('cafe', 'Embarcadero Coffee & Market', 98, 0, -362, textures, uniforms, 5051),
-      createGroundedPortalBuilding('office', 'Bayfront Tech HQ (3 Floors)', 142, 0, -362, textures, uniforms, 5052),
+      createGroundedPortalBuilding('cafe', 'Embarcadero Coffee & Market', 98, 0, -362, uniforms, 5051),
+      createGroundedPortalBuilding('office', 'Bayfront Tech HQ (3 Floors)', 142, 0, -362, uniforms, 5052),
       createLandmarkDoorPortal('penthouse', 'Transamerica Pyramid Sky Lobby', 185, 0, -240, 5053, 0)
     );
   } else if (destinationId === 'grand-canyon') {
@@ -2662,8 +2482,8 @@ export function* buildHeroCityInStages(
     const rioClear: Array<{ x: number; z: number; r: number }> = [
       { x: -90, z: -85, r: 215 },
       { x: 220, z: -120, r: 155 },
-      { x: 65, z: 165, r: 24 },
-      { x: -45, z: 165, r: 26 },
+      { x: 65, z: 98, r: 24 },
+      { x: -45, z: 98, r: 26 },
     ];
     // Iconic Copacabana Sandy Beach & Boardwalk right along Rio's Atlantic shore!
     placeBeach({ x: 40, z: 145, length: 340, depth: 44, rotY: 0, tropical: true, seed: 9690 }, rioClear);
@@ -2684,7 +2504,7 @@ export function* buildHeroCityInStages(
       spreadRadius: 1080,
       clearCenters: rioClear,
       parkZones: activeParks,
-      riverChannel: { axis: 'x', center: 270, halfWidth: 110 },
+      riverChannel: cityRiver(destinationId),
       roads: [
         { axis: 'x', center: 120, min: -680, max: 680 },
         { axis: 'z', center: 115, min: -560, max: 120 },
@@ -2694,8 +2514,8 @@ export function* buildHeroCityInStages(
       outPortals: portals,
     });
     portals.push(
-      createGroundedPortalBuilding('cafe', 'Copacabana Beach Café', 65, 0, 165, textures, uniforms, 8111),
-      createGroundedPortalBuilding('office', 'Guanabara Bay Tower (3 Floors)', -45, 0, 165, textures, uniforms, 8112),
+      createGroundedPortalBuilding('cafe', 'Copacabana Beach Café', 65, 0, 104, uniforms, 8111),
+      createGroundedPortalBuilding('office', 'Guanabara Bay Tower (3 Floors)', -45, 0, 104, uniforms, 8112),
       createLandmarkDoorPortal('temple', 'Corcovado Summit Sanctuary Chapel', -90, 200, -76, 8113, 0)
     );
   } else if (destinationId === 'rome') {
@@ -2726,7 +2546,7 @@ export function* buildHeroCityInStages(
       clearCenters: romeClear,
       parkZones: activeParks,
       farmPos: { x: 680, z: -540 },
-      riverChannel: { axis: 'z', center: -360, halfWidth: 58 },
+      riverChannel: cityRiver(destinationId),
       roads: [
         { axis: 'x', center: 105, min: -280, max: 760 },
         { axis: 'z', center: 125, min: -680, max: 680 },
@@ -2737,8 +2557,8 @@ export function* buildHeroCityInStages(
       outPortals: portals,
     });
     portals.push(
-      createGroundedPortalBuilding('cafe', 'Trattoria del Colosseo', 110, 0, 80, textures, uniforms, 8221),
-      createGroundedPortalBuilding('office', 'Via Veneto Architecture Studio', -110, 0, 80, textures, uniforms, 8222),
+      createGroundedPortalBuilding('cafe', 'Trattoria del Colosseo', 110, 0, 80, uniforms, 8221),
+      createGroundedPortalBuilding('office', 'Via Veneto Architecture Studio', -110, 0, 80, uniforms, 8222, 'mediterranean'),
       createLandmarkDoorPortal('museum', 'Colosseum Imperial Gallery', 0, 0, 62, 8223, 0),
       createLandmarkDoorPortal('temple', 'Pantheon Rotunda Sanctuary', -210, 0, -104, 8224, 0)
     );
@@ -2776,12 +2596,12 @@ export function* buildHeroCityInStages(
       outPortals: portals,
     });
     portals.push(
-      createGroundedPortalBuilding('shop', 'Plaka Agora Market & Bakery', 195, 0, 145, textures, uniforms, 8331),
-      createGroundedPortalBuilding('office', 'Aegean Maritime Office', -195, 0, 145, textures, uniforms, 8332),
+      createGroundedPortalBuilding('shop', 'Plaka Agora Market & Bakery', 195, 0, 145, uniforms, 8331),
+      createGroundedPortalBuilding('office', 'Aegean Maritime Office', -195, 0, 145, uniforms, 8332, 'mediterranean'),
       createLandmarkDoorPortal('temple', 'Parthenon Inner Sanctuary (Acropolis)', 10, 78.6, 28, 8333, 0.24)
     );
   } else if (destinationId === 'swiss-alps') {
-    group.add(createSwissAlpsTerrainAndLandmarks(textures));
+    group.add(createSwissAlpsTerrainAndLandmarks(textures, uniforms));
     portals.push(
       createLandmarkDoorPortal('chalet', 'Matterhorn Alpine Chalet Lodge', 115, 6.2, 165, 8441, 0),
       createLandmarkDoorPortal('cafe', 'Zermatt Mountain Fondue & Cocoa House', 48, 6.2, 130, 8442, 0.4),
@@ -2816,7 +2636,7 @@ export function* buildHeroCityInStages(
       spreadRadius: 1120,
       clearCenters: dubaiClear,
       parkZones: activeParks,
-      riverChannel: { axis: 'z', center: 390, halfWidth: 145 },
+      riverChannel: cityRiver(destinationId),
       roads: [
         { axis: 'z', center: 110, min: -780, max: 780 },
         { axis: 'z', center: -120, min: -780, max: 780 },
@@ -2828,8 +2648,8 @@ export function* buildHeroCityInStages(
       outPortals: portals,
     });
     portals.push(
-      createGroundedPortalBuilding('shop', 'Dubai Marina Souk & Coffee', 95, 0, 120, textures, uniforms, 8551),
-      createGroundedPortalBuilding('office', 'Emirates Sky Tower Office', -95, 0, 120, textures, uniforms, 8552),
+      createGroundedPortalBuilding('shop', 'Dubai Marina Souk & Coffee', 95, 0, 120, uniforms, 8551),
+      createGroundedPortalBuilding('office', 'Emirates Sky Tower Office', -95, 0, 120, uniforms, 8552),
       createLandmarkDoorPortal('penthouse', 'Burj Khalifa At-The-Top Sky Penthouse', 0, 0, 38, 8553, 0),
       createLandmarkDoorPortal('penthouse', 'Burj Al Arab Royal Suite', 306, 4.2, 224, 8554, 0)
     );
@@ -2855,7 +2675,7 @@ export function* buildHeroCityInStages(
       ],
       parkZones: activeParks,
       farmPos: { x: 640, z: -480 },
-      riverChannel: { axis: 'x', center: -155, halfWidth: 72 },
+      riverChannel: cityRiver(destinationId),
       roads: [
         { axis: 'x', center: 350, min: -720, max: 720 },
         { axis: 'z', center: 185, min: -60, max: 740 },
@@ -2865,8 +2685,8 @@ export function* buildHeroCityInStages(
       outPortals: portals,
     });
     portals.push(
-      createGroundedPortalBuilding('shop', 'Agra Spice & Chai Bazaar', 145, 0, 335, textures, uniforms, 8661),
-      createGroundedPortalBuilding('museum', 'Yamuna Heritage Center', -145, 0, 335, textures, uniforms, 8662),
+      createGroundedPortalBuilding('shop', 'Agra Spice & Chai Bazaar', 145, 0, 335, uniforms, 8661),
+      createGroundedPortalBuilding('museum', 'Yamuna Heritage Center', -145, 0, 335, uniforms, 8662),
       createLandmarkDoorPortal('temple', 'Taj Mahal Inner Marble Sanctuary', 0, 8, 38, 8663, 0)
     );
   } else if (destinationId === 'great-wall') {
@@ -2911,7 +2731,7 @@ export function* buildHeroCityInStages(
       clearCenters: sydneyClear,
       clearCorridors: [{ xMin: -110, xMax: -40, zMin: -305, zMax: 255 }],
       parkZones: activeParks,
-      riverChannel: { axis: 'x', center: -25, halfWidth: 145 },
+      riverChannel: cityRiver(destinationId),
       roads: [
         { axis: 'x', center: 265, min: -740, max: 740 },
         { axis: 'x', center: -315, min: -740, max: 740 },
@@ -2929,8 +2749,8 @@ export function* buildHeroCityInStages(
       outPortals: portals,
     });
     portals.push(
-      createGroundedPortalBuilding('cafe', 'Circular Quay Espresso & Market', 85, 0, 292, textures, uniforms, 8771),
-      createGroundedPortalBuilding('office', 'Harbourfront Tower (3 Floors)', -15, 0, 292, textures, uniforms, 8772),
+      createGroundedPortalBuilding('cafe', 'Circular Quay Espresso & Market', 85, 0, 292, uniforms, 8771),
+      createGroundedPortalBuilding('office', 'Harbourfront Tower (3 Floors)', -15, 0, 292, uniforms, 8772),
       createLandmarkDoorPortal('museum', 'Sydney Opera House Concert Hall', 115, 9.5, 80, 8773, 0)
     );
   } else if (destinationId === 'reykjavik') {
@@ -2951,7 +2771,7 @@ export function* buildHeroCityInStages(
         { x: -55, z: 75, r: 26 },
       ],
       parkZones: activeParks,
-      riverChannel: { axis: 'x', center: 255, halfWidth: 120 },
+      riverChannel: cityRiver(destinationId),
       roads: [
         { axis: 'x', center: 85, min: -680, max: 680 },
         { axis: 'z', center: 85, min: -580, max: 125 },
@@ -2961,8 +2781,8 @@ export function* buildHeroCityInStages(
       outPortals: portals,
     });
     portals.push(
-      createGroundedPortalBuilding('cafe', 'Nordic Harbor Bakery', 65, 0, 75, textures, uniforms, 8881),
-      createGroundedPortalBuilding('observatory', 'Arctic Geothermal & Aurora Lab', -55, 0, 75, textures, uniforms, 8882),
+      createGroundedPortalBuilding('cafe', 'Nordic Harbor Bakery', 65, 0, 75, uniforms, 8881),
+      createGroundedPortalBuilding('observatory', 'Arctic Geothermal & Aurora Lab', -55, 0, 75, uniforms, 8882),
       createLandmarkDoorPortal('temple', 'Hallgrímskirkja Cathedral Nave', 0, 0, -18, 8883, 0)
     );
   } else {
@@ -3061,7 +2881,7 @@ export function* buildHeroCityInStages(
     let riverChannelSpec: { axis: 'x' | 'z'; center: number; halfWidth: number } | undefined;
     const clearCorridors: Array<{ xMin: number; xMax: number; zMin: number; zMax: number }> = [];
     if (destCfg.hasWater) {
-      riverChannelSpec = { axis: 'x', center: 225, halfWidth: 64 };
+      riverChannelSpec = cityRiver(destinationId);
       const harborBridge = createStoneArchBridge({
         spanLength: 136,
         width: 19,
@@ -3176,8 +2996,8 @@ export function* buildHeroCityInStages(
         citySeed + 71,
         0
       ),
-      createGroundedPortalBuilding('cafe', `${lm1} Café & Market`, 54, 0, 48, textures, uniforms, citySeed + 72),
-      createGroundedPortalBuilding('office', `${lm2} Executive Tower`, -54, 0, 48, textures, uniforms, citySeed + 73)
+      createGroundedPortalBuilding('cafe', `${lm1} Café & Market`, 54, 0, 48, uniforms, citySeed + 72),
+      createGroundedPortalBuilding('office', `${lm2} Executive Tower`, -54, 0, 48, uniforms, citySeed + 73)
     );
   }
 
@@ -3230,7 +3050,9 @@ export function* buildHeroCityInStages(
   activeDistrict = null;
 
   yield;
-  livingCity = createLivingCity(destinationId, finalRoads, activeParks, {
+  // Giza's traffic keeps to the highway; its visitors walk between the monuments.
+  const walkways = destinationId === 'giza' ? GIZA_FOOTPATHS : finalRoads;
+  livingCity = createLivingCity(destinationId, walkways, activeParks, {
     obstacles: cityObstacles,
     parkingSpots: cityParkingSpots,
     beachZones: cityBeachZones,
@@ -3261,6 +3083,12 @@ export function* buildHeroCityInStages(
     obstacles: cityObstacles,
   };
 
+  const buildings: CityArchitecture[] = [];
+  group.traverse((object) => {
+    if (object.userData.architecture) buildings.push(object.userData.architecture as CityArchitecture);
+  });
+  const viewer = new THREE.Vector3();
+
   const update = (
     elapsed: number,
     dt: number,
@@ -3272,7 +3100,10 @@ export function* buildHeroCityInStages(
       londonEyeWheel.rotation.z = elapsed * 0.08;
     }
     themeParkInstance?.update(elapsed, dt);
-    if (playerLocalPos) district?.update(playerLocalPos);
+    if (playerLocalPos) {
+      district?.update(playerLocalPos);
+      for (const building of buildings) building.update(building.group.worldToLocal(group.localToWorld(viewer.copy(playerLocalPos))));
+    }
     livingCity?.update(elapsed, dt, playerLocalPos, crowdDriven, streetLife);
   };
 
@@ -3291,6 +3122,7 @@ export function* buildHeroCityInStages(
       }
     });
     district?.dispose();
+    for (const building of buildings) building.dispose();
     cityAdTextures.forEach((texture) => texture.dispose());
   };
 

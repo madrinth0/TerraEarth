@@ -40,7 +40,8 @@ export class PlanarReflection {
       this.uniforms.tfReflPlane.value.y = 0;
       return;
     }
-    if (this.frame++ % this.interval !== 0 && this.uniforms.tfReflPlane.value.x === height && this.uniforms.tfReflPlane.value.y > 0) return;
+    // The lookup is by world position, so a mirror a few frames old still lines up in a headset.
+    if (this.frame++ % (renderer.xr.isPresenting ? Math.max(3, this.interval) : this.interval) !== 0 && this.uniforms.tfReflPlane.value.x === height && this.uniforms.tfReflPlane.value.y > 0) return;
 
     viewer.getWorldDirection(this.look);
     const camera = this.camera;

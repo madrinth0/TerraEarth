@@ -1,11 +1,12 @@
 import * as THREE from 'three';
+import { venueSign } from './venueSigns';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { InteriorArchetype } from '../types';
 import { createLandmarkDoorPortal } from './architecture';
 import type { StreetPortal } from './interiors';
 import type { ObstacleRect, ParkingSpotSpec } from './livingCity';
 import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
-import type { UrbanShaderUniforms } from './urbanShader';
+import { applyWeatherSurfaceShader, type UrbanShaderUniforms } from './urbanShader';
 
 export type RealWorldVenueKind =
   | 'ikea'
@@ -58,7 +59,6 @@ export type RealWorldVenueKind =
 
 type CommunityVenueProfile = {
   title: string;
-  subtitle: string;
   interior: InteriorArchetype;
   wall: string;
   accent: string;
@@ -69,30 +69,30 @@ type CommunityVenueProfile = {
 };
 
 const COMMUNITY_VENUE_PROFILES: Partial<Record<RealWorldVenueKind, CommunityVenueProfile>> = {
-  bakery: { title: 'CORNER BAKERY', subtitle: 'FRESH BREAD • PASTRIES', interior: 'cafe', wall: '#d8b58b', accent: '#a64b32', glass: '#f7d9a7', height: 7, width: 15, depth: 11 },
-  bookshop: { title: 'THE READING ROOM', subtitle: 'BOOKS • MAPS • PRINT', interior: 'library', wall: '#8b6b50', accent: '#c49a62', glass: '#d8c4a1', height: 8, width: 16, depth: 12 },
-  florist: { title: 'PETAL & STEM', subtitle: 'FLOWERS • PLANTS • GIFTS', interior: 'shop', wall: '#d6c9c2', accent: '#b85c86', glass: '#e9c9d8', height: 7, width: 14, depth: 11 },
-  'hardware-store': { title: 'HARDWARE & TOOL CO.', subtitle: 'TOOLS • TIMBER • SUPPLIES', interior: 'shop', wall: '#9aa3a8', accent: '#e09b35', glass: '#c7d6dc', height: 8, width: 20, depth: 14 },
-  library: { title: 'PUBLIC LIBRARY', subtitle: 'READ • LEARN • DISCOVER', interior: 'library', wall: '#c7c3b8', accent: '#3d6b78', glass: '#a9d0d6', height: 12, width: 22, depth: 16 },
-  museum: { title: 'CITY MUSEUM', subtitle: 'HISTORY • ART • SCIENCE', interior: 'museum', wall: '#c9c1b2', accent: '#a77a45', glass: '#d6e0df', height: 13, width: 24, depth: 17 },
-  hotel: { title: 'GRAND HOTEL', subtitle: 'LOBBY • ROOMS • ROOFTOP', interior: 'hotel', wall: '#b9b0a5', accent: '#b58a4b', glass: '#9fc3d4', height: 22, width: 20, depth: 15 },
-  university: { title: 'CITY UNIVERSITY', subtitle: 'CAMPUS • STUDENT CENTRE', interior: 'school', wall: '#b7b1a4', accent: '#526c83', glass: '#a9c9d8', height: 15, width: 26, depth: 18 },
-  'fire-station': { title: 'FIRE & RESCUE', subtitle: 'EMERGENCY RESPONSE • 24H', interior: 'office', wall: '#b9b8b2', accent: '#c83232', glass: '#b9d8e7', height: 9, width: 22, depth: 15 },
-  'police-station': { title: 'POLICE STATION', subtitle: 'COMMUNITY SAFETY • 24H', interior: 'office', wall: '#aab6c2', accent: '#315b88', glass: '#b5d3e1', height: 10, width: 20, depth: 15 },
-  aquarium: { title: 'OCEAN DISCOVERY', subtitle: 'AQUARIUM • MARINE LIFE', interior: 'museum', wall: '#245b70', accent: '#35b8c7', glass: '#65c6df', height: 12, width: 24, depth: 17 },
-  'toy-store': { title: 'PLAYHOUSE TOYS', subtitle: 'GAMES • MODELS • TOYS', interior: 'shop', wall: '#e4c9a8', accent: '#e16c54', glass: '#f6d8b4', height: 8, width: 16, depth: 12 },
-  'electronics-store': { title: 'ELECTRONICS LAB', subtitle: 'COMPUTERS • AUDIO • TECH', interior: 'tech-store', wall: '#727d8d', accent: '#42a6c8', glass: '#9bcbdc', height: 9, width: 18, depth: 13 },
-  'post-office': { title: 'POST OFFICE', subtitle: 'MAIL • PARCELS • COLLECTION', interior: 'office', wall: '#d4c9b6', accent: '#c34b3d', glass: '#c2d5dd', height: 8, width: 17, depth: 12 },
-  pharmacy: { title: 'COMMUNITY PHARMACY', subtitle: 'HEALTH • CARE • WELLBEING', interior: 'shop', wall: '#e1e5df', accent: '#398d79', glass: '#b9ddd5', height: 7, width: 15, depth: 11 },
-  'pet-store': { title: 'PAWS & WHISKERS', subtitle: 'PETS • FOOD • SUPPLIES', interior: 'shop', wall: '#d7c4a6', accent: '#7c9b63', glass: '#c9dfc2', height: 7, width: 15, depth: 11 },
-  'garden-centre': { title: 'GREENHOUSE GARDEN', subtitle: 'PLANTS • GARDEN • OUTDOORS', interior: 'shop', wall: '#8d9e80', accent: '#477c50', glass: '#b7d8b4', height: 8, width: 21, depth: 15 },
-  restaurant: { title: 'THE CORNER TABLE', subtitle: 'RESTAURANT • OPEN DAILY', interior: 'cafe', wall: '#8d6551', accent: '#d6a45e', glass: '#e7c7a1', height: 8, width: 18, depth: 13 },
-  'sports-centre': { title: 'COMMUNITY SPORTS', subtitle: 'COURTS • FITNESS • EVENTS', interior: 'office', wall: '#788694', accent: '#e18a42', glass: '#a9c6d5', height: 12, width: 24, depth: 18 },
-  'art-gallery': { title: 'CONTEMPORARY GALLERY', subtitle: 'ART • DESIGN • EXHIBITIONS', interior: 'museum', wall: '#d0cbc1', accent: '#8b6da8', glass: '#c4d4d8', height: 10, width: 20, depth: 15 },
-  'community-centre': { title: 'COMMUNITY HOUSE', subtitle: 'MEET • CREATE • CONNECT', interior: 'library', wall: '#c7bba6', accent: '#4d897c', glass: '#b5d7cf', height: 9, width: 20, depth: 15 },
-  'train-station': { title: 'CENTRAL RAIL STATION', subtitle: 'LOCAL • REGIONAL • EXPRESS', interior: 'airport', wall: '#8997a3', accent: '#d0a64b', glass: '#a9d1df', height: 13, width: 27, depth: 18 },
-  observatory: { title: 'CITY OBSERVATORY', subtitle: 'PLANETARIUM • NIGHT SKY', interior: 'observatory', wall: '#555d75', accent: '#8c83d8', glass: '#9eb8d8', height: 15, width: 19, depth: 16 },
-  theatre: { title: 'GRAND THEATRE', subtitle: 'LIVE SHOWS • PERFORMANCES', interior: 'cinema', wall: '#6b4355', accent: '#d7a45e', glass: '#d9b6b1', height: 13, width: 22, depth: 16 },
+  bakery: { title: 'CORNER BAKERY', interior: 'cafe', wall: '#d8b58b', accent: '#a64b32', glass: '#f7d9a7', height: 7, width: 15, depth: 11 },
+  bookshop: { title: 'THE READING ROOM', interior: 'library', wall: '#8b6b50', accent: '#c49a62', glass: '#d8c4a1', height: 8, width: 16, depth: 12 },
+  florist: { title: 'PETAL & STEM', interior: 'shop', wall: '#d6c9c2', accent: '#b85c86', glass: '#e9c9d8', height: 7, width: 14, depth: 11 },
+  'hardware-store': { title: 'HARDWARE & TOOL CO.', interior: 'shop', wall: '#9aa3a8', accent: '#e09b35', glass: '#c7d6dc', height: 8, width: 20, depth: 14 },
+  library: { title: 'PUBLIC LIBRARY', interior: 'library', wall: '#c7c3b8', accent: '#3d6b78', glass: '#a9d0d6', height: 12, width: 22, depth: 16 },
+  museum: { title: 'CITY MUSEUM', interior: 'museum', wall: '#c9c1b2', accent: '#a77a45', glass: '#d6e0df', height: 13, width: 24, depth: 17 },
+  hotel: { title: 'GRAND HOTEL', interior: 'hotel', wall: '#b9b0a5', accent: '#b58a4b', glass: '#9fc3d4', height: 22, width: 20, depth: 15 },
+  university: { title: 'CITY UNIVERSITY', interior: 'school', wall: '#b7b1a4', accent: '#526c83', glass: '#a9c9d8', height: 15, width: 26, depth: 18 },
+  'fire-station': { title: 'FIRE & RESCUE', interior: 'office', wall: '#b9b8b2', accent: '#c83232', glass: '#b9d8e7', height: 9, width: 22, depth: 15 },
+  'police-station': { title: 'POLICE STATION', interior: 'office', wall: '#aab6c2', accent: '#315b88', glass: '#b5d3e1', height: 10, width: 20, depth: 15 },
+  aquarium: { title: 'OCEAN DISCOVERY', interior: 'museum', wall: '#245b70', accent: '#35b8c7', glass: '#65c6df', height: 12, width: 24, depth: 17 },
+  'toy-store': { title: 'PLAYHOUSE TOYS', interior: 'shop', wall: '#e4c9a8', accent: '#e16c54', glass: '#f6d8b4', height: 8, width: 16, depth: 12 },
+  'electronics-store': { title: 'ELECTRONICS LAB', interior: 'tech-store', wall: '#727d8d', accent: '#42a6c8', glass: '#9bcbdc', height: 9, width: 18, depth: 13 },
+  'post-office': { title: 'POST OFFICE', interior: 'office', wall: '#d4c9b6', accent: '#c34b3d', glass: '#c2d5dd', height: 8, width: 17, depth: 12 },
+  pharmacy: { title: 'COMMUNITY PHARMACY', interior: 'shop', wall: '#e1e5df', accent: '#398d79', glass: '#b9ddd5', height: 7, width: 15, depth: 11 },
+  'pet-store': { title: 'PAWS & WHISKERS', interior: 'shop', wall: '#d7c4a6', accent: '#7c9b63', glass: '#c9dfc2', height: 7, width: 15, depth: 11 },
+  'garden-centre': { title: 'GREENHOUSE GARDEN', interior: 'shop', wall: '#8d9e80', accent: '#477c50', glass: '#b7d8b4', height: 8, width: 21, depth: 15 },
+  restaurant: { title: 'THE CORNER TABLE', interior: 'cafe', wall: '#8d6551', accent: '#d6a45e', glass: '#e7c7a1', height: 8, width: 18, depth: 13 },
+  'sports-centre': { title: 'COMMUNITY SPORTS', interior: 'office', wall: '#788694', accent: '#e18a42', glass: '#a9c6d5', height: 12, width: 24, depth: 18 },
+  'art-gallery': { title: 'CONTEMPORARY GALLERY', interior: 'museum', wall: '#d0cbc1', accent: '#8b6da8', glass: '#c4d4d8', height: 10, width: 20, depth: 15 },
+  'community-centre': { title: 'COMMUNITY HOUSE', interior: 'library', wall: '#c7bba6', accent: '#4d897c', glass: '#b5d7cf', height: 9, width: 20, depth: 15 },
+  'train-station': { title: 'CENTRAL RAIL STATION', interior: 'airport', wall: '#8997a3', accent: '#d0a64b', glass: '#a9d1df', height: 13, width: 27, depth: 18 },
+  observatory: { title: 'CITY OBSERVATORY', interior: 'observatory', wall: '#555d75', accent: '#8c83d8', glass: '#9eb8d8', height: 15, width: 19, depth: 16 },
+  theatre: { title: 'GRAND THEATRE', interior: 'cinema', wall: '#6b4355', accent: '#d7a45e', glass: '#d9b6b1', height: 13, width: 22, depth: 16 },
 };
 
 export interface RealWorldVenuePlacement {
@@ -113,124 +113,8 @@ export interface RealWorldPlaceOutput {
   portals: StreetPortal[];
   parkingSpots: ParkingSpotSpec[];
   obstacles: ObstacleRect[];
-  clearCenter: { x: number; z: number; r: number };
-}
-
-const signTextureCache = new Map<string, THREE.CanvasTexture>();
-
-function getVenueSignTexture(
-  cacheKey: string,
-  opts: {
-    bg: string;
-    fg: string;
-    title: string;
-    subtitle?: string;
-    accentBar?: string;
-    accentColor?: string;
-    badge?: 'circle-green' | 'parking-p' | 'red-cross' | 'ikea-oval';
-  }
-): THREE.CanvasTexture {
-  const cached = signTextureCache.get(cacheKey);
-  if (cached) return cached;
-
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 160;
-  const ctx = canvas.getContext('2d')!;
-
-  ctx.fillStyle = opts.bg;
-  ctx.fillRect(0, 0, 512, 160);
-
-  if (opts.accentBar) {
-    ctx.fillStyle = opts.accentBar;
-    ctx.fillRect(0, 134, 512, 26);
-  }
-
-  if (opts.badge === 'ikea-oval') {
-    ctx.fillStyle = '#ffda1a';
-    ctx.beginPath();
-    ctx.ellipse(256, 80, 212, 58, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#0051ba';
-    ctx.font = '900 92px Impact, Arial Black, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('IKEA', 256, 84);
-  } else if (opts.badge === 'circle-green') {
-    ctx.fillStyle = '#00704a';
-    ctx.beginPath();
-    ctx.arc(84, 80, 52, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 6;
-    ctx.beginPath();
-    ctx.arc(84, 80, 42, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 44px Georgia, serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('★', 84, 82);
-
-    ctx.textAlign = 'left';
-    ctx.fillStyle = opts.fg;
-    ctx.font = '900 44px Arial Black, sans-serif';
-    ctx.fillText(opts.title, 152, 66, 340);
-    if (opts.subtitle) {
-      ctx.fillStyle = '#a7f3d0';
-      ctx.font = '700 22px Arial, sans-serif';
-      ctx.fillText(opts.subtitle, 154, 114, 338);
-    }
-  } else if (opts.badge === 'parking-p') {
-    ctx.fillStyle = '#1d4ed8';
-    ctx.fillRect(0, 0, 512, 160);
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 8;
-    ctx.strokeRect(10, 10, 492, 140);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 104px Arial Black, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('P', 88, 84);
-    ctx.textAlign = 'left';
-    ctx.font = '900 42px Arial Black, sans-serif';
-    ctx.fillText('PARKING', 156, 62, 330);
-    ctx.font = '700 22px Arial, sans-serif';
-    ctx.fillStyle = '#bfdbfe';
-    ctx.fillText('MULTI-LEVEL GARAGE • OPEN', 156, 110, 330);
-  } else if (opts.badge === 'red-cross') {
-    ctx.fillStyle = '#dc2626';
-    ctx.fillRect(58, 36, 26, 88);
-    ctx.fillRect(27, 67, 88, 26);
-    ctx.fillStyle = opts.fg;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.font = '900 42px Arial Black, sans-serif';
-    ctx.fillText(opts.title, 138, 64, 352);
-    if (opts.subtitle) {
-      ctx.fillStyle = '#dc2626';
-      ctx.font = '800 22px Arial, sans-serif';
-      ctx.fillText(opts.subtitle, 138, 110, 352);
-    }
-  } else {
-    ctx.fillStyle = opts.fg;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = '900 58px Arial Black, Impact, sans-serif';
-    ctx.fillText(opts.title, 256, opts.subtitle ? 64 : 80, 470);
-    if (opts.subtitle) {
-      ctx.fillStyle = opts.accentColor ?? '#e2e8f0';
-      ctx.font = '800 25px Arial, sans-serif';
-      ctx.fillText(opts.subtitle, 256, 118, 470);
-    }
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  tex.needsUpdate = true;
-  signTextureCache.set(cacheKey, tex);
-  return tex;
+  /** `plaza` marks open ground around a shop that the city may plant. */
+  clearCenter: { x: number; z: number; r: number; plaza?: boolean };
 }
 
 /** Transforms a local point (lx, lz) inside a venue group placed at (px, pz, rotY) into city-local world XZ */
@@ -268,13 +152,20 @@ function makeObstacleBox(
   return { minX, maxX, minZ, maxZ };
 }
 
+/** Metres from the middle of a road to the back of its pavement. */
+const ROAD_FRONTAGE = 13;
+
 /**
- * Adds a painted asphalt surface parking lot in front of a venue (+Z local) and emits real ParkingSpotSpec bays!
+ * Car park between a venue's frontage and its road, laid out in real metres. Where the road is too
+ * close for the forecourt, the whole venue moves back from it, so call this before anything reads
+ * the placement (doors, collision).
  */
 function addSurfaceParkingLot(
   parent: THREE.Group,
   placement: RealWorldVenuePlacement,
   textures: ProceduralTextureBundle,
+  uniforms: UrbanShaderUniforms,
+  scale: number,
   opts: {
     lotWidth: number;
     lotDepth: number;
@@ -284,77 +175,89 @@ function addSurfaceParkingLot(
     parkingOut: ParkingSpotSpec[];
   }
 ): void {
-  const asphaltTex = textures.asphalt.clone();
-  asphaltTex.needsUpdate = true;
-  asphaltTex.repeat.set(Math.max(2, Math.round(opts.lotWidth / 12)), Math.max(2, Math.round(opts.lotDepth / 12)));
-  const lotMat = new THREE.MeshStandardMaterial({
-    map: asphaltTex,
-    color: '#343b46',
-    roughness: 0.88,
-    metalness: 0.04,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-  });
-  const lineMat = new THREE.MeshStandardMaterial({
-    color: '#f8fafc',
-    roughness: 0.84,
-    polygonOffset: true,
-    polygonOffsetFactor: -5,
-    polygonOffsetUnits: -5,
-  });
-  const curbMat = new THREE.MeshStandardMaterial({
-    map: textures.concrete, normalMap: textures.concreteNormal, normalScale: new THREE.Vector2(0.22, 0.22),
-    color: '#cbd5e1',
-    roughness: 0.88,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-  });
-
-  // Layer 2: Parking lot asphalt pad top at y = 0.04m
-  const pad = new THREE.Mesh(new THREE.BoxGeometry(opts.lotWidth, 0.08, opts.lotDepth), lotMat);
-  pad.position.set(0, 0.0, opts.lotCenterZ);
-  pad.receiveShadow = true;
-  parent.add(pad);
-
-  // Layer 7: Side curbs top at y = 0.16m
-  for (const sx of [-opts.lotWidth * 0.5, opts.lotWidth * 0.5]) {
-    const curb = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.16, opts.lotDepth), curbMat);
-    curb.position.set(sx, 0.08, opts.lotCenterZ);
-    parent.add(curb);
+  const width = Math.min(opts.lotWidth * scale, 74);
+  // Everything built so far decides where the forecourt ends; signs at the lot's edge stand beside it.
+  let front = 0;
+  const box = new THREE.Box3();
+  parent.position.set(0, 0, 0);
+  parent.rotation.y = 0;
+  parent.updateMatrixWorld(true);
+  for (const child of parent.children) {
+    box.setFromObject(child);
+    if (Math.abs(box.min.x + box.max.x) * 0.5 * scale < width * 0.42) front = Math.max(front, box.max.z * scale);
   }
+  parent.rotation.y = placement.rotY;
 
-  // Layer 6: Painted parking stall lines top at y = 0.12m + live ParkingSpotSpec entries facing the building!
-  const stallSpacing = 3.6;
-  const maxStalls = Math.min(opts.stallCount, Math.floor((opts.lotWidth - 6) / stallSpacing));
-  const startX = -((maxStalls - 1) * stallSpacing) * 0.5;
-  const stallZ = opts.lotCenterZ - opts.lotDepth * 0.16;
-  const entryLocalZ = opts.lotCenterZ + opts.lotDepth * 0.5 + 3.0;
-  const [entryWx, entryWz] = toWorldXZ(placement.x, placement.z, placement.rotY, 0, entryLocalZ);
-
-  for (let i = 0; i <= maxStalls; i++) {
-    const lx = startX - stallSpacing * 0.5 + i * stallSpacing;
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.02, 5.2), lineMat);
-    stripe.position.set(lx, 0.11, stallZ);
-    parent.add(stripe);
+  const facing: [number, number] = [Math.sin(placement.rotY), Math.cos(placement.rotY)];
+  const toRoad = placement.roadAxis === 'x' ? (placement.roadCoord - placement.z) * facing[1] : (placement.roadCoord - placement.x) * facing[0];
+  const hasRoad = toRoad > 0 && toRoad < 120;
+  let depth = width > 50 ? 19 : 13.5;
+  if (hasRoad) {
+    const setback = THREE.MathUtils.clamp(front + 1 + depth + ROAD_FRONTAGE - toRoad, 0, 26);
+    placement.x -= facing[0] * setback;
+    placement.z -= facing[1] * setback;
+    depth = Math.min(depth, toRoad + setback - ROAD_FRONTAGE - front - 1);
   }
+  parent.position.set(placement.x, 0, placement.z);
+  if (depth < 11.5) return;
 
-  for (let i = 0; i < maxStalls; i++) {
-    const lx = startX + i * stallSpacing;
-    const [wx, wz] = toWorldXZ(placement.x, placement.z, placement.rotY, lx, stallZ);
-    // Parked car faces inward toward building (-Z local => rotY + Math.PI)
-    opts.parkingOut.push({
-      x: wx,
-      y: 0.09,
-      z: wz,
-      yaw: placement.rotY + Math.PI,
-      roadAxis: placement.roadAxis,
-      roadCoord: placement.roadCoord,
-      entryX: entryWx,
-      entryZ: entryWz,
-      venue: opts.venueName,
-    });
+  const near = front + 1, far = near + depth, middle = (near + far) / 2;
+  const slab = (w: number, h: number, d: number, x: number, y: number, z: number) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+  const finish = (parts: THREE.BufferGeometry[], material: THREE.Material) => {
+    const mesh = new THREE.Mesh(mergeGeometries(parts)!.scale(1 / scale, 1 / scale, 1 / scale), material);
+    parts.forEach((part) => part.dispose());
+    mesh.receiveShadow = true;
+    mesh.userData.nonDestructibleBuilding = true;
+    parent.add(mesh);
+  };
+  const surface = (color: string, roughness: number) =>
+    applyWeatherSurfaceShader(new THREE.MeshStandardMaterial({ map: textures.concrete, normalMap: textures.concreteNormal, color, roughness, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }), uniforms, { puddleBias: 0.3, terrain: false });
+
+  const tarmac = [slab(width, 0.08, depth, 0, 0.03, middle)];
+  if (hasRoad) tarmac.push(slab(7, 0.08, ROAD_FRONTAGE - 4, 0, 0.03, far + (ROAD_FRONTAGE - 4) / 2));
+  for (const part of tarmac) {
+    const { position, uv } = part.attributes;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, position.getX(i) / 54, position.getZ(i) / 54);
+  }
+  finish(tarmac, surface('#74777b', 0.93));
+
+  const kerbs = [-1, 1].map((side) => slab(0.3, 0.2, depth, (side * width) / 2, 0.08, middle));
+  for (const side of [-1, 1]) kerbs.push(slab((width - 7) / 2, 0.2, 0.3, side * (width + 7) * 0.25, 0.08, far));
+  finish(kerbs, surface('#c9c7c0', 0.88));
+
+  // One row noses in to the building; a deep lot has a second row along the road.
+  const paint: THREE.BufferGeometry[] = [];
+  const bays: Array<{ x: number; z: number; yaw: number }> = [];
+  const pitch = 2.8, count = Math.floor((width - 3) / pitch);
+  for (const [z, yaw] of depth > 17 ? [[near + 3, Math.PI], [far - 3, 0]] as const : [[near + 3, Math.PI]] as const) {
+    for (let i = 0; i <= count; i++) {
+      const x = (i - count / 2) * pitch;
+      if (yaw === 0 && Math.abs(x) < 4.5) continue;
+      paint.push(slab(0.11, 0.012, 5, x, 0.074, z));
+      const centre = x + pitch / 2;
+      if (i < count && !(yaw === 0 && Math.abs(centre) < 6)) bays.push({ x: centre, z, yaw });
+    }
+  }
+  for (const side of [-1, 1]) for (let x = 7; x < width / 2 - 4; x += 12) {
+    const z = depth > 17 ? middle : far - 4;
+    paint.push(slab(1.7, 0.012, 0.14, side * x, 0.074, z), new THREE.CylinderGeometry(0.42, 0.42, 0.012, 3).rotateY((side * Math.PI) / 2).translate(side * (x + 1.1), 0.074, z));
+  }
+  finish(paint, new THREE.MeshStandardMaterial({ color: '#e9ebea', roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 }));
+
+  const posts: THREE.BufferGeometry[] = [];
+  for (const side of [-1, 1]) {
+    const x = side * (width / 2 - 0.9);
+    posts.push(new THREE.CylinderGeometry(0.07, 0.1, 7, 8).translate(x, 3.5, middle), slab(1.5, 0.12, 0.34, x - side * 0.7, 7, middle), new THREE.CylinderGeometry(0.22, 0.24, 0.5, 10).translate(x, 0.3, middle));
+  }
+  finish(posts, new THREE.MeshStandardMaterial({ color: '#4b535a', roughness: 0.5, metalness: 0.4 }));
+
+  // Live bays are spread over the lot. Positions are local units: the venue is scaled afterwards.
+  const live = Math.min(opts.stallCount, bays.length);
+  const [entryX, entryZ] = toWorldXZ(placement.x, placement.z, placement.rotY, 0, (far + 3) / scale);
+  for (let i = 0; i < live; i++) {
+    const bay = bays[Math.floor(((i + 0.5) * bays.length) / live)];
+    const [x, z] = toWorldXZ(placement.x, placement.z, placement.rotY, bay.x / scale, bay.z / scale);
+    opts.parkingOut.push({ x, y: 0.09 / scale, z, yaw: placement.rotY + bay.yaw, roadAxis: placement.roadAxis, roadCoord: placement.roadCoord, entryX, entryZ, venue: opts.venueName });
   }
 }
 
@@ -374,7 +277,9 @@ function liftDarkWalls(root: THREE.Group): void {
     mesh.geometry.boundingBox!.getSize(size);
     if (size.y < 2.4 || size.x < 5 || size.z < 3) return;
     material.color.getHSL(hsl);
-    if (hsl.l < 0.36) material.color.setHSL(hsl.h, Math.min(hsl.s, 0.24), 0.36 + hsl.l * 0.4);
+    // Painted walls weather: no cladding stays as pure as the logo it carries, and no grey one reads as a hole.
+    const painted = hsl.s > 0.5;
+    material.color.setHSL(hsl.h, Math.min(hsl.s, painted ? 0.62 : 0.24), painted ? Math.max(hsl.l, 0.27) : hsl.l < 0.36 ? 0.36 + hsl.l * 0.4 : hsl.l);
     material.metalness = Math.min(material.metalness, 0.1);
   });
 }
@@ -409,7 +314,10 @@ function createVenueGlass(uniforms: UrbanShaderUniforms, kind: 'shopfront' | 'wi
         float slide = 1.5 / max( 0.35, abs( dot( ray, vn ) ) );
         vec2 deep = vec2( along + dot( ray.xz, vec2( vn.z, -vn.x ) ) * slide, vVenuePos.y + ray.y * slide );
         float soften = clamp( fwidth( along ) * 3.0, 0.0, 1.0 );
-        vec2 bay = floor( deep / vec2( 0.62, 0.52 ) );
+        // Tall glazing shows one floor above another.
+        float storey = floor( vVenuePos.y / 5.2 );
+        deep.y = clamp( deep.y - storey * 5.2, 0.0, 5.2 );
+        vec2 bay = floor( deep / vec2( 0.62, 0.52 ) ) + storey * 37.0;
         vec2 inBay = fract( deep / vec2( 0.62, 0.52 ) );
         float item = venueHash( bay );
         float goods = step( 0.12, inBay.x ) * step( inBay.x, 0.35 + item * 0.6 ) * step( inBay.y, 0.35 + fract( item * 7.0 ) * 0.5 ) * step( deep.y, 2.3 ) * step( 0.25, item );
@@ -419,7 +327,11 @@ function createVenueGlass(uniforms: UrbanShaderUniforms, kind: 'shopfront' | 'wi
         room = mix( room, stock * vec3( 0.9, 0.75, 0.55 ), goods * 0.8 * ( 1.0 - soften ) );
         room *= 1.0 - shelf * 0.55 * ( 1.0 - soften );
         room += vec3( 1.0, 0.9, 0.7 ) * smoothstep( 0.42, 0.5, abs( fract( deep.x / 2.4 ) - 0.5 ) ) * step( 3.0, deep.y ) * 0.9 * ( 1.0 - soften );
-        float frame = max( step( 0.955, fract( along / 1.9 ) ), step( abs( vVenuePos.y - 2.6 ), 0.05 ) );
+        // Mullions and transoms, never thinner than a pixel.
+        vec2 grid = abs( fract( vec2( along / 1.9, vVenuePos.y / 2.6 ) + 0.5 ) - 0.5 ) * vec2( 1.9, 2.6 );
+        vec2 blur = vec2( fwidth( along ), fwidth( vVenuePos.y ) );
+        vec2 bars = ( 1.0 - smoothstep( vec2( 0.05 ), vec2( 0.05 ) + blur * 1.4, grid ) ) / ( 1.0 + blur * 2.5 );
+        float frame = max( bars.x, bars.y );
         if ( abs( vn.y ) > 0.5 ) { room = vec3( 0.0 ); frame = 0.0; }
         diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.05 ), frame );
         totalEmissiveRadiance += room * ( 1.0 - frame ) * mix( 0.22, 0.95, uUfNightFactor );` : `
@@ -473,7 +385,7 @@ function dressVenueShells(root: THREE.Group, textures: ProceduralTextureBundle, 
     const base = mesh.position.y * scale - h / 2;
     // Brand colours belong on the fascia; seen from above, a roof is grey membrane.
     material.color.getHSL(hsl);
-    if (w > 8 && d > 5 && base + h > 3.5 && hsl.s > 0.4) {
+    if (w > 8 && d > 5 && base + h > 3.5 && (hsl.s > 0.4 || w > 40)) {
       roofs.push(new THREE.BoxGeometry(w - 0.5, 0.12, d - 0.5).translate(mesh.position.x * scale, base + h + 0.05, mesh.position.z * scale));
     }
     if (w < 12 || d < 10 || h < 5 || base > 1.5) continue;
@@ -528,10 +440,12 @@ function dressVenueShells(root: THREE.Group, textures: ProceduralTextureBundle, 
 }
 
 export function createRealWorldVenue(
-  placement: RealWorldVenuePlacement,
+  spec: RealWorldVenuePlacement,
   textures: ProceduralTextureBundle,
   uniforms: UrbanShaderUniforms
 ): RealWorldPlaceOutput {
+  // A copy: the car park may set the venue further back from its road.
+  const placement = { ...spec };
   const root = new THREE.Group();
   root.position.set(placement.x, 0, placement.z);
   root.rotation.y = placement.rotY;
@@ -542,7 +456,7 @@ export function createRealWorldVenue(
     // Keep exterior shell dimensions aligned with the metre-scale interior footprint.
     ikea: 2.8, tesco: 3.0, costco: 3.0, walmart: 3.0, target: 3.0,
     'apple-store': 2.4, uniqlo: 2.7, '7-eleven': 1.9,
-    starbucks: 1.8, 'shopping-centre': 4.0, gym: 2.5,
+    starbucks: 1.8, 'shopping-centre': 3.2, gym: 2.5,
     'parking-garage': 2.0, 'petrol-station': 2.0, cinema: 3.0,
     hospital: 4.0, mcdonalds: 1.9,
     'food-truck-meetup': 1.0, 'farmers-market': 1.3,
@@ -629,7 +543,7 @@ export function createRealWorldVenue(
     root.add(atrium, canopy);
 
     // Iconic IKEA oval signage on front & roof pylon
-    const signTex = getVenueSignTexture('ikea', { bg: '#0051ba', fg: '#ffda1a', title: 'IKEA', badge: 'ikea-oval' });
+    const signTex = venueSign('ikea');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -643,12 +557,12 @@ export function createRealWorldVenue(
 
     // Tall IKEA roadside totem pylon
     const totemPole = new THREE.Mesh(new THREE.BoxGeometry(2.4, 18, 1.2), blueMat);
-    totemPole.position.set(-16.5, 9, 14);
+    totemPole.position.set(-16.5, 9, 7);
     const totemSign = new THREE.Mesh(new THREE.BoxGeometry(5.6, 2.2, 1.4), signMat);
-    totemSign.position.set(-16.5, 16.5, 14);
+    totemSign.position.set(-16.5, 16.5, 7);
     root.add(totemPole, totemSign);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 34,
       lotDepth: 15,
       lotCenterZ: 15.5,
@@ -687,14 +601,7 @@ export function createRealWorldVenue(
     trolleyRoof.position.set(11.5, 2.4, 6.2);
     root.add(trolleyRoof);
 
-    const signTex = getVenueSignTexture('tesco', {
-      bg: '#ffffff',
-      fg: '#ee1c2e',
-      title: 'TESCO',
-      subtitle: 'EXTRA SUPERSTORE',
-      accentBar: '#00539f',
-      accentColor: '#00539f',
-    });
+    const signTex = venueSign('tesco');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -706,7 +613,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 9.6, 3.3);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 30,
       lotDepth: 14,
       lotCenterZ: 13.5,
@@ -746,14 +653,7 @@ export function createRealWorldVenue(
       root.add(bayDoor);
     }
 
-    const signTex = getVenueSignTexture('costco', {
-      bg: '#f8fafc',
-      fg: '#e31837',
-      title: 'COSTCO',
-      subtitle: 'WHOLESALE',
-      accentBar: '#005daa',
-      accentColor: '#005daa',
-    });
+    const signTex = venueSign('costco');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -765,7 +665,7 @@ export function createRealWorldVenue(
     signMesh.position.set(-2, 8.6, 4.35);
     root.add(signMesh);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 34,
       lotDepth: 15,
       lotCenterZ: 15.2,
@@ -805,13 +705,7 @@ export function createRealWorldVenue(
       root.add(pole, table, umb);
     }
 
-    const signTex = getVenueSignTexture('starbucks', {
-      bg: '#1c1917',
-      fg: '#ffffff',
-      title: 'STARBUCKS',
-      subtitle: 'COFFEE • ESPRESSO • BAKERY',
-      badge: 'circle-green',
-    });
+    const signTex = venueSign('starbucks');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -822,7 +716,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 5.6, 2.8);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 16,
       lotDepth: 10,
       lotCenterZ: 12.2,
@@ -834,18 +728,43 @@ export function createRealWorldVenue(
     addPortal('cafe', `Starbucks Coffee House${placement.cityTag ? ` (${placement.cityTag})` : ''}`, 0, 4.2);
   } else if (placement.kind === 'shopping-centre') {
     clearR = 42;
-    const stoneMat = new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#dfd6c7', roughness: 0.74 });
+    const stoneMat = new THREE.MeshStandardMaterial({ map: textures.concrete, normalMap: textures.concreteNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#e4ddcf', roughness: 0.78 });
     const leftWing = new THREE.Mesh(new THREE.BoxGeometry(14, 14, 22), stoneMat);
     leftWing.position.set(-14, 7, -8);
     const rightWing = new THREE.Mesh(new THREE.BoxGeometry(14, 14, 22), stoneMat);
     rightWing.position.set(14, 7, -8);
     const atrium = new THREE.Mesh(new THREE.BoxGeometry(16, 12.5, 20), warmGlassMat);
     atrium.position.set(0, 6.25, -7);
-    const vault = new THREE.Mesh(new THREE.CylinderGeometry(8.2, 8.2, 20, 14, 1, false, 0, Math.PI), glassMat);
-    vault.rotation.z = Math.PI / 2;
-    vault.rotation.y = Math.PI / 2;
+    // Barrel vault over the atrium: panes between steel ribs, with a glazed lunette at each end.
+    const vaultGlass = new THREE.MeshPhysicalMaterial({ color: '#c9dde4', roughness: 0.08, metalness: 0, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false });
+    const vaultSteel = new THREE.MeshStandardMaterial({ color: '#e4e7e8', roughness: 0.45, metalness: 0.3 });
+    const panes = new THREE.CylinderGeometry(8, 8, 20, 24, 1, true, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2).scale(1, 0.62, 1);
+    const ribs: THREE.BufferGeometry[] = [];
+    for (let i = 0; i <= 10; i++) ribs.push(new THREE.TorusGeometry(8, i % 5 ? 0.09 : 0.16, 5, 24, Math.PI).scale(1, 0.62, 1).translate(0, 0, -10 + i * 2));
+    for (let i = 0; i <= 12; i++) {
+      const angle = (i / 12) * Math.PI, x = Math.cos(angle) * 8, y = Math.sin(angle) * 4.96;
+      ribs.push(new THREE.BoxGeometry(0.1, 0.1, 20).translate(x, y, 0));
+      for (const z of [-10, 10]) if (i % 2 === 0 && i > 0 && i < 12) ribs.push(new THREE.BoxGeometry(0.09, y, 0.09).translate(x, y / 2, z));
+    }
+    const vault = new THREE.Group();
+    vault.add(new THREE.Mesh(panes, vaultGlass), new THREE.Mesh(mergeGeometries(ribs)!, vaultSteel));
+    ribs.forEach((rib) => rib.dispose());
+    for (const z of [-10, 10]) {
+      const lunette = new THREE.Mesh(new THREE.CircleGeometry(8, 24, 0, Math.PI).scale(1, 0.62, 1), vaultGlass);
+      lunette.position.z = z;
+      vault.add(lunette);
+    }
     vault.position.set(0, 12.5, -7);
     root.add(leftWing, rightWing, atrium, vault);
+    // Street front: display windows between stone piers, a string course and a coping.
+    const piers: THREE.BufferGeometry[] = [], displays: THREE.BufferGeometry[] = [];
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 5; i++) piers.push(new THREE.BoxGeometry(0.5, 13.6, 0.5).translate(side * (7.35 + i * 3.3), 6.8, 3.15));
+      for (const [y, h] of [[0.25, 0.5], [6.7, 0.6], [13.7, 0.7]]) piers.push(new THREE.BoxGeometry(14.2, h, 0.6).translate(side * 14, y, 3.15));
+      for (let i = 0; i < 4; i++) for (const [y, h] of [[3.45, 5.8], [10, 5]]) displays.push(new THREE.BoxGeometry(2.8, h, 0.16).translate(side * (9 + i * 3.3), y, 3.05));
+    }
+    root.add(new THREE.Mesh(mergeGeometries(piers)!, new THREE.MeshStandardMaterial({ color: '#d3cabb', roughness: 0.8 })), new THREE.Mesh(mergeGeometries(displays)!, warmGlassMat));
+    for (const part of [...piers, ...displays]) part.dispose();
 
     // Sculpted Multi-Tier Marble Entrance Plaza Fountain (textured stone rim, upper bowl, rippling water & central spray!)
     const fountainStone = new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#e2ddd4', roughness: 0.68 });
@@ -885,14 +804,7 @@ export function createRealWorldVenue(
     waterRippleRing.position.set(0, 0.77, 8.2);
     root.add(basinBase, basinRim, poolWater, pedestal, upperBowl, upperWater, waterJet, waterRippleRing);
 
-    const signTex = getVenueSignTexture('mall', {
-      bg: '#0f172a',
-      fg: '#fbbf24',
-      title: 'GRAND MALL',
-      subtitle: 'SHOPPING CENTRE • FOOD COURT • RETAIL',
-      accentBar: '#d97706',
-      accentColor: '#f8fafc',
-    });
+    const signTex = venueSign('mall');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -903,7 +815,7 @@ export function createRealWorldVenue(
     signMesh.position.set(0, 11.2, 3.4);
     root.add(signMesh);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 38,
       lotDepth: 14,
       lotCenterZ: 18.5,
@@ -927,14 +839,7 @@ export function createRealWorldVenue(
     neonStrip.position.set(0, 9.4, -5);
     root.add(hall, glassCurtain, neonStrip);
 
-    const signTex = getVenueSignTexture('gym', {
-      bg: '#0f172a',
-      fg: '#fb923c',
-      title: '24/7 FITNESS',
-      subtitle: 'ATHLETIC GYM • WEIGHTS • CARDIO',
-      accentBar: '#f97316',
-      accentColor: '#e2e8f0',
-    });
+    const signTex = venueSign('gym');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -945,7 +850,7 @@ export function createRealWorldVenue(
     signMesh.position.set(0, 8.3, 3.35);
     root.add(signMesh);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 22,
       lotDepth: 12,
       lotCenterZ: 12.0,
@@ -1026,12 +931,7 @@ export function createRealWorldVenue(
     root.add(stairTower, stairRoof);
 
     // Glowing blue "P PARKING" sign above the wide open vehicle portal
-    const signTex = getVenueSignTexture('parking-garage', {
-      bg: '#1d4ed8',
-      fg: '#ffffff',
-      title: 'PARKING',
-      badge: 'parking-p',
-    });
+    const signTex = venueSign('parking-garage');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1117,13 +1017,7 @@ export function createRealWorldVenue(
       }
     }
 
-    const signTex = getVenueSignTexture('petrol', {
-      bg: '#dc2626',
-      fg: '#facc15',
-      title: 'METRO FUEL',
-      subtitle: '24H PETROL • EV CHARGE • MART',
-      accentColor: '#ffffff',
-    });
+    const signTex = venueSign('petrol');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1134,7 +1028,7 @@ export function createRealWorldVenue(
     priceTotem.position.set(-10.5, 4.75, 10);
     root.add(priceTotem);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 20,
       lotDepth: 11,
       lotCenterZ: 7.5,
@@ -1148,10 +1042,9 @@ export function createRealWorldVenue(
     clearR = 28;
     const decoMat = new THREE.MeshStandardMaterial({ map: textures.brick, normalMap: textures.brickNormal, normalScale: new THREE.Vector2(0.28, 0.28), color: '#312e81', roughness: 0.65 });
     const goldMat = new THREE.MeshStandardMaterial({
-      color: '#fbbf24',
-      emissive: '#f59e0b',
-      emissiveIntensity: 0.45,
-      metalness: 0.65,
+      color: '#a9782a',
+      roughness: 0.4,
+      metalness: 0.4,
     });
 
     const theater = new THREE.Mesh(new THREE.BoxGeometry(22, 12, 18), decoMat);
@@ -1159,18 +1052,19 @@ export function createRealWorldVenue(
     theater.castShadow = true;
     const marquee = new THREE.Mesh(new THREE.BoxGeometry(16, 2.8, 3.8), goldMat);
     marquee.position.set(0, 5.4, 5.2);
+    // Lit letter board inside the gold frame, edged with bulbs.
+    const boardTex = venueSign('cinema-marquee');
+    const letterBoard = new THREE.Mesh(new THREE.BoxGeometry(14.6, 1.9, 0.12), new THREE.MeshStandardMaterial({ map: boardTex, emissiveMap: boardTex, emissive: '#ffffff', emissiveIntensity: 0.35 }));
+    letterBoard.position.set(0, 5.4, 7.12);
+    const bulbs = Array.from({ length: 48 }, (_, i) => new THREE.SphereGeometry(0.1, 7, 5).translate(-7.6 + (i % 24) * 0.661, i < 24 ? 4.2 : 6.6, 7.14));
+    const bulbRow = new THREE.Mesh(mergeGeometries(bulbs)!, new THREE.MeshStandardMaterial({ color: '#fff3d6', emissive: '#ffdf9e', emissiveIntensity: 1.1 }));
+    bulbs.forEach((bulb) => bulb.dispose());
+    root.add(letterBoard, bulbRow);
     const foyer = new THREE.Mesh(new THREE.BoxGeometry(12, 4.0, 0.5), warmGlassMat);
     foyer.position.set(0, 2.0, 4.1);
     root.add(theater, marquee, foyer);
 
-    const signTex = getVenueSignTexture('cinema', {
-      bg: '#1e1b4b',
-      fg: '#fde047',
-      title: 'IMAX CINEMA',
-      subtitle: 'NOW SHOWING • MULTIPLEX',
-      accentBar: '#dc2626',
-      accentColor: '#ffffff',
-    });
+    const signTex = venueSign('cinema');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1181,7 +1075,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 9.6, 4.3);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 22,
       lotDepth: 11,
       lotCenterZ: 13.0,
@@ -1208,13 +1102,7 @@ export function createRealWorldVenue(
     lobby.position.set(0, 2.2, 3.15);
     root.add(mainBlock, portico, lobby);
 
-    const signTex = getVenueSignTexture('hospital', {
-      bg: '#ffffff',
-      fg: '#0f172a',
-      title: 'CITY HOSPITAL',
-      subtitle: 'EMERGENCY • TRAUMA CENTER 24H',
-      badge: 'red-cross',
-    });
+    const signTex = venueSign('hospital');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1225,7 +1113,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 12.6, 3.35);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 26,
       lotDepth: 12,
       lotCenterZ: 14.5,
@@ -1263,14 +1151,7 @@ export function createRealWorldVenue(
       root.add(arch);
     }
 
-    const signTex = getVenueSignTexture('mcdonalds', {
-      bg: '#da291c',
-      fg: '#ffc72c',
-      title: "McDONALD'S",
-      subtitle: 'DRIVE-THRU • McCAFÉ • 24H',
-      accentBar: '#ffc72c',
-      accentColor: '#ffffff',
-    });
+    const signTex = venueSign('mcdonalds');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1281,7 +1162,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 4.6, 2.8);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 18,
       lotDepth: 11,
       lotCenterZ: 11.2,
@@ -1346,14 +1227,7 @@ export function createRealWorldVenue(
       }
     }
 
-    const signTex = getVenueSignTexture('apple-store', {
-      bg: '#0f172a',
-      fg: '#f8fafc',
-      title: 'APPLE STORE',
-      subtitle: 'FLAGSHIP PAVILION • GENIUS BAR',
-      accentBar: '#38bdf8',
-      accentColor: '#bae6fd',
-    });
+    const signTex = venueSign('apple-store');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1364,7 +1238,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 6.4, 4.15);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 20,
       lotDepth: 10,
       lotCenterZ: 13.0,
@@ -1388,14 +1262,7 @@ export function createRealWorldVenue(
     sparkBar.position.set(0, 9.6, -6.5);
     root.add(supercenter, blueCenterFront, sparkBar);
 
-    const signTex = getVenueSignTexture('walmart', {
-      bg: '#0071ce',
-      fg: '#ffffff',
-      title: 'WALMART ★',
-      subtitle: 'SUPERCENTER • GROCERY • PHARMACY',
-      accentBar: '#ffc220',
-      accentColor: '#fde047',
-    });
+    const signTex = venueSign('walmart');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1406,7 +1273,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 8.8, 4.85);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 34,
       lotDepth: 14,
       lotCenterZ: 14.8,
@@ -1434,14 +1301,7 @@ export function createRealWorldVenue(
       root.add(bollard);
     }
 
-    const signTex = getVenueSignTexture('target', {
-      bg: '#cc0000',
-      fg: '#ffffff',
-      title: '◎ TARGET',
-      subtitle: 'EXPECT MORE • PAY LESS',
-      accentBar: '#ffffff',
-      accentColor: '#fecaca',
-    });
+    const signTex = venueSign('target');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1452,7 +1312,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 8.2, 4.55);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 28,
       lotDepth: 13,
       lotCenterZ: 14.0,
@@ -1481,14 +1341,7 @@ export function createRealWorldVenue(
     glass.position.set(0, 1.6, 2.1);
     root.add(store, s1, s2, s3, glass);
 
-    const signTex = getVenueSignTexture('7-eleven', {
-      bg: '#008061',
-      fg: '#ffffff',
-      title: '7-ELEVEN',
-      subtitle: '24 HOURS • COFFEE • KONBINI',
-      accentBar: '#f58220',
-      accentColor: '#fde047',
-    });
+    const signTex = venueSign('7-eleven');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1499,7 +1352,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 5.7, 2.2);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 15,
       lotDepth: 9,
       lotCenterZ: 9.5,
@@ -1522,14 +1375,7 @@ export function createRealWorldVenue(
     redCubeLogo.position.set(-6.4, 11.2, 3.4);
     root.add(flagship, glassCurtain, redCubeLogo);
 
-    const signTex = getVenueSignTexture('uniqlo', {
-      bg: '#e60012',
-      fg: '#ffffff',
-      title: 'UNIQLO • ZARA',
-      subtitle: 'GLOBAL FASHION FLAGSHIP',
-      accentBar: '#1e293b',
-      accentColor: '#f8fafc',
-    });
+    const signTex = venueSign('uniqlo');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1540,7 +1386,7 @@ export function createRealWorldVenue(
     signBoard.position.set(1.5, 11.2, 3.4);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 20,
       lotDepth: 10,
       lotCenterZ: 11.5,
@@ -1611,14 +1457,7 @@ export function createRealWorldVenue(
     festivalArch.position.set(0, 4.4, 2.5);
     root.add(festivalArch);
 
-    const signTex = getVenueSignTexture('food-truck-meetup', {
-      bg: '#1c1917',
-      fg: '#fbbf24',
-      title: 'FOOD TRUCK MEETUP',
-      subtitle: 'STREET TACOS • RAMEN • CRAFT COFFEE',
-      accentBar: '#f97316',
-      accentColor: '#fde68a',
-    });
+    const signTex = venueSign('food-truck-meetup');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1629,7 +1468,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 4.8, 6.8);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 22,
       lotDepth: 9,
       lotCenterZ: 12.8,
@@ -1673,14 +1512,7 @@ export function createRealWorldVenue(
       }
     }
 
-    const signTex = getVenueSignTexture('farmers-market', {
-      bg: '#14532d',
-      fg: '#fef08a',
-      title: 'FARMERS MARKET',
-      subtitle: 'ORGANIC PRODUCE • BAKERY • MEETUP',
-      accentBar: '#22c55e',
-      accentColor: '#dcfce7',
-    });
+    const signTex = venueSign('farmers-market');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1691,7 +1523,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 4.5, 6.8);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 22,
       lotDepth: 9,
       lotCenterZ: 12.8,
@@ -1750,14 +1582,7 @@ export function createRealWorldVenue(
     grindRail.position.set(-7.0, 0.32, -1.0);
     root.add(grindRail);
 
-    const signTex = getVenueSignTexture('skatepark-meetup', {
-      bg: '#0f172a',
-      fg: '#38bdf8',
-      title: 'SKATE & STREETBALL',
-      subtitle: 'COMMUNITY SPORTS PARK & MEETUP',
-      accentBar: '#f97316',
-      accentColor: '#fdba74',
-    });
+    const signTex = venueSign('skatepark-meetup');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1768,7 +1593,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 4.4, 7.5);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 22,
       lotDepth: 9,
       lotCenterZ: 13.0,
@@ -1816,14 +1641,7 @@ export function createRealWorldVenue(
       root.add(bench);
     }
 
-    const signTex = getVenueSignTexture('street-concert', {
-      bg: '#2e1065',
-      fg: '#f0abfc',
-      title: 'LIVE CONCERT PLAZA',
-      subtitle: 'OUTDOOR AMPHITHEATRE • MUSIC MEETUP',
-      accentBar: '#c084fc',
-      accentColor: '#ffffff',
-    });
+    const signTex = venueSign('street-concert');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1834,7 +1652,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 8.45, -1.25);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 20,
       lotDepth: 9,
       lotCenterZ: 12.2,
@@ -1865,14 +1683,7 @@ export function createRealWorldVenue(
     totem.position.set(1.5, 3.1, 3.8);
     root.add(canopyArch, metroWalls, busShelter, totem);
 
-    const signTex = getVenueSignTexture('transit-hub', {
-      bg: '#0c4a6e',
-      fg: '#38bdf8',
-      title: 'METRO & BUS HUB',
-      subtitle: 'CENTRAL TRANSIT STATION • EXPRESS LINES',
-      accentBar: '#0284c7',
-      accentColor: '#e0f2fe',
-    });
+    const signTex = venueSign('transit-hub');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1883,7 +1694,7 @@ export function createRealWorldVenue(
     signBoard.position.set(-3.5, 4.8, 1.2);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 18,
       lotDepth: 9,
       lotCenterZ: 10.5,
@@ -1980,14 +1791,7 @@ export function createRealWorldVenue(
       root.add(bollard);
     }
 
-    const signTex = getVenueSignTexture(placement.kind, {
-      bg: profile.accent,
-      fg: '#ffffff',
-      title: profile.title,
-      subtitle: profile.subtitle,
-      accentBar: profile.wall,
-      accentColor: '#ffffff',
-    });
+    const signTex = venueSign(placement.kind);
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1999,7 +1803,7 @@ export function createRealWorldVenue(
     sign.position.set(0, profile.height - 1.15, depth * 0.1);
     root.add(sign);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: Math.min(24, width + 5),
       lotDepth: 9,
       lotCenterZ: depth * 0.9 + 6,
@@ -2022,13 +1826,7 @@ export function createRealWorldVenue(
     frontGlass.position.set(0, 1.8, 1.65);
     root.add(body, roofBand, frontGlass);
 
-    const signTex = getVenueSignTexture('diner', {
-      bg: '#b911c1',
-      fg: '#fef08a',
-      title: 'STAR DINER',
-      subtitle: 'BURGERS • SHAKES • DRIVE-THRU',
-      accentColor: '#ffffff',
-    });
+    const signTex = venueSign('diner');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -2039,7 +1837,7 @@ export function createRealWorldVenue(
     signBoard.position.set(0, 6.2, 1.6);
     root.add(signBoard);
 
-    addSurfaceParkingLot(root, placement, textures, {
+    addSurfaceParkingLot(root, placement, textures, uniforms, venueScale, {
       lotWidth: 16,
       lotDepth: 10,
       lotCenterZ: 10.0,
@@ -2089,7 +1887,7 @@ export function createRealWorldVenue(
     portals,
     parkingSpots,
     obstacles,
-    clearCenter: { x: placement.x, z: placement.z, r: clearR * venueScale },
+    clearCenter: { x: placement.x, z: placement.z, r: clearR * venueScale, plaza: true },
   };
 }
 

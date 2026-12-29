@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { ALPS_ORIGIN, getAlpineMountainHeightAt, getGreatWallHeightAt, isNearGlobalHighway, sampleInfiniteGroundHeight } from './infiniteWorld';
 import {
-  createImperfectBuildingArchetypes,
   createOrganicTreeGeometries,
   perturbGeometryWatertight,
   safeMergeGeometries,
@@ -9,7 +8,8 @@ import {
 import { buildColosseum, buildTajGate, buildTajMausoleum } from './landmarkForms';
 import { buildAcropolis, buildBasaltRidge, buildMatterhorn, buildRioPeak, landformMaterial, landformMesh } from './rockForms';
 import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
-import { applyUrbanFidelityShader, type UrbanShaderUniforms } from './urbanShader';
+import { CityArchitecture, type BuildingSpec } from './cityArchitecture';
+import { applyUrbanFidelityShader, createCityFacadeMaterial, type UrbanShaderUniforms } from './urbanShader';
 
 function makeUrbanMat(
   color: string,
@@ -51,8 +51,8 @@ function makeMetalMat(
 export function createRioLandmarks(textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
   const graniteMat = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
-    normalMap: textures.sandstoneNormal,
+    map: textures.mountainRock,
+    normalMap: textures.mountainRockNormal,
     color: '#6b675e',
     roughness: 0.94,
   });
@@ -438,7 +438,7 @@ export function createAthensLandmarks(textures: ProceduralTextureBundle): THREE.
 /**
  * 4. SWISS ALPS / ZERMATT — Jagged Matterhorn Peak, Glacial Valley, Pine Slopes & Timber Chalets
  */
-export function createSwissAlpsTerrainAndLandmarks(textures: ProceduralTextureBundle): THREE.Group {
+export function createSwissAlpsTerrainAndLandmarks(textures: ProceduralTextureBundle, uniforms: UrbanShaderUniforms): THREE.Group {
   const g = new THREE.Group();
   // Continuous unified Alpine terrain is rendered seamlessly by infiniteWorld.ts (zero Z-fighting or seams!)
 
@@ -452,14 +452,11 @@ export function createSwissAlpsTerrainAndLandmarks(textures: ProceduralTextureBu
   g.add(matterhorn);
 
   // Cozy Gabled Swiss Timber Chalets in Zermatt Valley!
-  const arch = createImperfectBuildingArchetypes();
-  const chaletMat = new THREE.MeshStandardMaterial({ map: textures.woodFloor, normalMap: textures.woodFloorNormal, normalScale: new THREE.Vector2(0.24, 0.24), roughness: 0.88 });
-  const chalets = new THREE.InstancedMesh(arch.gabledTownhouse, chaletMat, 75);
-  const dummy = new THREE.Object3D();
+  const chalets: BuildingSpec[] = [];
   const [originX, originZ] = ALPS_ORIGIN;
   const onHorn = (x: number, z: number) => Math.hypot(x + 40, z + 240) < 290;
   const sites: Array<[number, number]> = [];
-  const timber = ['#8f9a9c', '#b3bcba', '#6f7a7c', '#c3c8c2'];
+  const timber = ['#8a5c3a', '#6b4a34', '#a57b52', '#75543c'];
   const tint = new THREE.Color();
   for (let i = 0; i < 240 && sites.length < 75; i++) {
     const a = i * 2.39996;
@@ -474,21 +471,19 @@ export function createSwissAlpsTerrainAndLandmarks(textures: ProceduralTextureBu
     if (low < 1.5 || Math.max(...corners) - low > 4.5) continue;
     // Gables face down the slope, towards the view.
     const facing = Math.atan2(corners[0] + corners[2] - corners[1] - corners[3], corners[0] + corners[1] - corners[2] - corners[3]);
-    dummy.position.set(cx, low - 0.4, cz);
-    dummy.rotation.set(0, facing + ((i % 5) - 2) * 0.08, 0);
-    dummy.scale.set(11 + (i % 5) * 1.4, 8 + (i % 4) * 1.5, 10 + (i % 3) * 1.8);
-    dummy.updateMatrix();
-    chalets.setMatrixAt(sites.length, dummy.matrix);
-    chalets.setColorAt(sites.length, tint.set(timber[i % timber.length]));
+    chalets.push({
+      x: cx, y: Math.max(...corners), z: cz, rotation: facing + ((i % 5) - 2) * 0.08, width: 10 + (i % 5) * 1.1, depth: 9 + (i % 3) * 1.4, height: 7.5 + (i % 4),
+      style: 'cabin', seed: i * 71 + 5, foundation: Math.max(...corners) - low + 0.6, tint: tint.set(timber[i % timber.length]).clone(),
+    });
     sites.push([cx, cz]);
   }
-  chalets.count = sites.length;
-  chalets.instanceMatrix.needsUpdate = true;
-  chalets.computeBoundingSphere();
-  g.add(chalets);
+  const village = new CityArchitecture(chalets, createCityFacadeMaterial(uniforms));
+  village.group.userData.architecture = village;
+  g.add(village.group);
 
   // Alpine Conifer Forest on valley slopes
   const trees = createOrganicTreeGeometries();
+  const dummy = new THREE.Object3D();
   const pineCount = 220;
   const trunks = new THREE.InstancedMesh(
     trees.trunk,
@@ -549,7 +544,7 @@ export function createDubaiLandmarks(
     for (let tier = 0; tier < 6; tier++) {
       const tierH = 295 - tier * 42 - wing * 12;
       if (tierH < 30) continue;
-      const radDist = 26 - tier * 3.4;
+      const radDist = 8 + tier * 4.5;
       const wRad = 11 - tier * 1.1;
       const lobe = new THREE.Mesh(new THREE.CylinderGeometry(wRad * 0.75, wRad, tierH, 10), glassMat);
       lobe.position.set(Math.cos(a) * radDist, tierH * 0.5, Math.sin(a) * radDist);
@@ -608,7 +603,7 @@ export function createDubaiLandmarks(
   heliSupport.position.set(8, 126.5, 0);
 
   // Curved causeway bridge connecting the private island cleanly toward mainland Dubai
-  const causeway = new THREE.Mesh(new THREE.BoxGeometry(110, 3.2, 12), new THREE.MeshStandardMaterial({ map: textures.asphalt, normalMap: getProceduralNormalMap(textures.asphalt), normalScale: new THREE.Vector2(0.24, 0.24), roughness: 0.78 }));
+  const causeway = new THREE.Mesh(new THREE.BoxGeometry(110, 3.2, 12), new THREE.MeshStandardMaterial({ map: textures.roadLanes, normalMap: getProceduralNormalMap(textures.roadLanes), normalScale: new THREE.Vector2(0.24, 0.24), roughness: 0.78 }));
   causeway.position.set(-92, 3.2, 0);
 
   sailGroup.add(island, seawallRing, sailMesh, skyRestaurant, mast, helipad, heliSupport, causeway);
@@ -1056,7 +1051,7 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
   const sDeckY = 32;
   const sDeckThick = 4;
   const sDeckTopY = sDeckY + sDeckThick * 0.5; // 34.0
-  const sRoadTex = textures.asphalt.clone();
+  const sRoadTex = textures.roadLanes.clone();
   sRoadTex.needsUpdate = true;
   sRoadTex.repeat.set(1, 14);
   const sRoadMat = new THREE.MeshStandardMaterial({ map: sRoadTex, roughness: 0.8 });

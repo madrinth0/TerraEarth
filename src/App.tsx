@@ -45,7 +45,6 @@ const INITIAL_VR_CONFIG: VrPerformanceConfig = {
   comfortVignette: true,
   snapTurn: true,
   turnSpeed: 1.0,
-  invertPitch: false,
   controlScheme: 'standard',
   flySteering: 'controller',
   playerScale: 1.0,
@@ -53,20 +52,9 @@ const INITIAL_VR_CONFIG: VrPerformanceConfig = {
   movementMode: 'fly',
   audioEnabled: false,
   autopilotOrbit: true,
-  peopleDensity: 1.0,
-  gravityScale: 1.0,
-  timeRate: 0,
-  globalTimeScale: 1.0,
-  experimentalHyperSpeed: false,
-  experimentalSuperJump: false,
-  experimentalBouncyPhysics: false,
-  experimentalDestructionScale: 1.0,
-  experimentalWireframe: false,
   showPerfOverlay: false,
-  foveationLevel: 0.6,
+  foveationLevel: 0.7,
   xrFramebufferScale: 1.0,
-  dynamicResolution: true,
-  qualityPreset: 'auto',
 };
 
 const INITIAL_GOD_CONFIG: GodModeConfig = {
@@ -96,14 +84,9 @@ const INITIAL_TELEMETRY: FlightTelemetry = {
   activeDialogue: null,
   realm: 'city',
   infiniteBiome: 'Manhattan Core',
-  cosmicLayer: 1,
   landedPlanet: 'earth',
   landedPlanetName: 'Earth',
   nearPlanetName: null,
-  activeGalaxyName: null,
-  activeStarSystemName: null,
-  universeIndex: 1,
-  universeName: 'Universe Prime (Alpha)',
   oceanHeadingCountry: null,
   oceanProgress: 0,
   carCount: 124,
@@ -112,13 +95,14 @@ const INITIAL_TELEMETRY: FlightTelemetry = {
   score: 0,
   ringsCollected: 0,
   totalRings: DESTINATIONS[0].rings.length,
+  ringTime: 0,
+  ringBest: 0,
   combo: 1,
   nextRingDist: null,
   activeWeather: 'Partly Cloudy',
   surfaceWetnessPct: 34,
   planetTransitionText: null,
   wildlifeCount: 230,
-  alienCivilizationName: null,
   godStats: {
     chaosScore: 0,
     chaosCombo: 1,
@@ -231,6 +215,11 @@ export default function App() {
         onTelemetry: (next) => setTelemetry(next),
         onDestinationAutoChange: (nextDest) => setDestination(nextDest),
         onInteriorChange: (interior) => setActiveInterior(interior),
+        onLoading: (done) => {
+          const boot = document.getElementById('boot');
+          boot?.style.setProperty('--done', String(done));
+          if (done >= 1) boot?.remove();
+        },
         onSyncConfigs: (sync) => {
           if (sync.gameMode) setGameMode(sync.gameMode);
           if (sync.godConfig) setGodConfig(sync.godConfig);
@@ -282,13 +271,19 @@ export default function App() {
             profile: vrConfig.profile,
             snapTurn: vrConfig.snapTurn,
             comfortVignette: vrConfig.comfortVignette,
+            turnSpeed: vrConfig.turnSpeed,
+            controlScheme: vrConfig.controlScheme,
+            flySteering: vrConfig.flySteering,
+            audioEnabled: vrConfig.audioEnabled,
+            foveationLevel: vrConfig.foveationLevel,
+            xrFramebufferScale: vrConfig.xrFramebufferScale,
           },
         })
       );
     } catch {
       // Ignore storage quota errors
     }
-  }, [shaderConfig, vrConfig.profile, vrConfig.snapTurn, vrConfig.comfortVignette]);
+  }, [shaderConfig, vrConfig]);
 
   const handleSelectDestination = useCallback(
     (dest: DestinationConfig) => {
@@ -381,7 +376,7 @@ export default function App() {
     engineRef.current?.jumpToCosmicRealm(realm);
   }, []);
 
-  const handleLandPlanet = useCallback((planet: Exclude<PlanetId, 'earth' | 'procedural'>) => {
+  const handleLandPlanet = useCallback((planet: Exclude<PlanetId, 'earth'>) => {
     engineRef.current?.landOnPlanet(planet);
   }, []);
 

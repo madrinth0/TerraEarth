@@ -45,6 +45,61 @@ const FRINGE_END = 2500;
 const FRINGE_FADE_START = 2700;
 const FRINGE_FADE_END = 3400;
 
+/** How far a city's level building ground reaches: 1 on the pad, 0 out in the countryside. */
+export function cityPad(distance: number): number {
+  return 1 - smoothstep(1120, 1480, distance);
+}
+
+export interface RiverChannel {
+  axis: 'x' | 'z';
+  center: number;
+  halfWidth: number;
+}
+
+const CITY_RIVERS: Partial<Record<DestinationId, RiverChannel>> = {
+  'new-york': { axis: 'z', center: 390, halfWidth: 120 },
+  london: { axis: 'x', center: 38, halfWidth: 82 },
+  tokyo: { axis: 'z', center: 420, halfWidth: 130 },
+  paris: { axis: 'x', center: 112, halfWidth: 54 },
+  'san-francisco': { axis: 'x', center: 15, halfWidth: 165 },
+  rio: { axis: 'x', center: 270, halfWidth: 110 },
+  rome: { axis: 'z', center: -360, halfWidth: 58 },
+  dubai: { axis: 'z', center: 390, halfWidth: 145 },
+  'taj-mahal': { axis: 'x', center: -155, halfWidth: 72 },
+  sydney: { axis: 'x', center: -25, halfWidth: 145 },
+  reykjavik: { axis: 'x', center: 255, halfWidth: 120 },
+};
+const DRY_LANDMARKS = new Set<DestinationId>([...NON_URBAN_DESTINATIONS, 'athens', 'disneyland']);
+
+for (const destination of DESTINATIONS) {
+  if (destination.hasWater && !CITY_RIVERS[destination.id] && !DRY_LANDMARKS.has(destination.id)) {
+    CITY_RIVERS[destination.id] = { axis: 'x', center: 225, halfWidth: 64 };
+  }
+}
+
+const CITY_ORIGINS = new Map(DESTINATIONS.map((d) => [d.id, d.worldOrigin]));
+
+export const cityRiver = (id: DestinationId): RiverChannel | undefined => CITY_RIVERS[id];
+
+/**
+ * How deep in a city's river a point lies: 1 in the bed, 0 on dry land. The channel runs straight
+ * through town, then meanders and narrows away into the countryside.
+ */
+export function riverDepth(id: DestinationId, worldX: number, worldZ: number): number {
+  const river = CITY_RIVERS[id];
+  if (!river) return 0;
+  const [originX, originZ] = CITY_ORIGINS.get(id)!;
+  const localX = worldX - originX, localZ = worldZ - originZ;
+  const along = river.axis === 'x' ? localX : localZ;
+  const outside = Math.max(0, Math.abs(along) - 1150);
+  if (outside > 2100) return 0;
+  const bend = Math.sin(outside * 0.0031 + river.center) - Math.sin(river.center);
+  const center = river.center + bend * 130 * smoothstep(0, 700, outside) * Math.sign(along);
+  const halfWidth = river.halfWidth * (1 - smoothstep(300, 2100, outside));
+  const across = Math.abs((river.axis === 'x' ? localZ : localX) - center);
+  return (1 - smoothstep(halfWidth, halfWidth + 48, across)) * (1 - smoothstep(1700, 2100, outside));
+}
+
 const URBAN_GRID_CELL_SIZE = 4096;
 interface UrbanGridEntry {
   cellX: number;

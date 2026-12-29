@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import type { InteriorArchetype } from '../types';
 import type { StreetPortal } from './interiors';
+import { CityArchitecture, streetEntrance, type ArchStyle, type BuildingSpec } from './cityArchitecture';
+import { buildEntrance } from './entrance';
 import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
-import { applyUrbanFidelityShader, type UrbanShaderUniforms } from './urbanShader';
+import { applyUrbanFidelityShader, createCityFacadeMaterial, type UrbanShaderUniforms } from './urbanShader';
 
 export interface StructuralEnvelope {
   podiumW: number;
@@ -165,7 +167,7 @@ export function createEngineeredSuspensionBridge(opts: {
     metalness: 0.06,
   });
 
-  const deckTex = opts.textures.asphalt.clone();
+  const deckTex = opts.textures.roadLanes.clone();
   deckTex.needsUpdate = true;
   deckTex.repeat.set(1, Math.max(8, Math.round(opts.spanLength / 24)));
   const deckMat = new THREE.MeshStandardMaterial({
@@ -246,7 +248,7 @@ export function createEngineeredSuspensionBridge(opts: {
   }
 
   // 3. Open-Portal Flanking Cable Anchorages & Smooth Drivable Approach Ramps (ZERO road obstructions!)
-  const rampTex = opts.textures.asphalt.clone();
+  const rampTex = opts.textures.roadLanes.clone();
   rampTex.needsUpdate = true;
   rampTex.repeat.set(1, Math.max(4, Math.round(rampLen / 18)));
   const rampMat = new THREE.MeshStandardMaterial({
@@ -410,7 +412,7 @@ export function createStoneArchBridge(opts: {
     roughness: 0.8,
     metalness: 0.06,
   });
-  const roadTex = opts.textures.asphalt.clone();
+  const roadTex = opts.textures.roadLanes.clone();
   roadTex.needsUpdate = true;
   roadTex.repeat.set(1, Math.max(4, Math.round(opts.spanLength / 18)));
   const roadMat = new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.76 });
@@ -545,7 +547,7 @@ export function addWaterfrontSeawalls(
     metalness: 0.15,
   });
 
-  const length = 2400;
+  const length = 2270;
   for (const side of [-1, 1]) {
     const pos = channel.center + side * channel.halfWidth;
     const wall = new THREE.Mesh(
@@ -572,151 +574,49 @@ export function addWaterfrontSeawalls(
   }
 }
 
-const ARCHETYPE_PORTAL_STYLE: Record<
-  InteriorArchetype,
-  { accent: string; facade: string; metal: string; w: number; d: number; h: number; glassTint: string }
-> = {
-  shop: { accent: '#f59e0b', facade: '#d6c8b4', metal: '#453428', w: 15, d: 13, h: 12, glassTint: '#fde68a' },
-  cafe: { accent: '#fb923c', facade: '#c78c68', metal: '#3b2c23', w: 14, d: 12, h: 11, glassTint: '#fed7aa' },
-  office: { accent: '#38bdf8', facade: '#7d8fa3', metal: '#cbd5e1', w: 18, d: 16, h: 46, glassTint: '#bae6fd' },
-  penthouse: { accent: '#a855f7', facade: '#64748b', metal: '#e2e8f0', w: 20, d: 18, h: 64, glassTint: '#e9d5ff' },
-  house: { accent: '#34d399', facade: '#b97b62', metal: '#334155', w: 13, d: 12, h: 10, glassTint: '#fef3c7' },
-  apartment: { accent: '#60a5fa', facade: '#c4b5a3', metal: '#475569', w: 16, d: 14, h: 28, glassTint: '#fef08a' },
-  museum: { accent: '#eab308', facade: '#e5dfd3', metal: '#78716c', w: 22, d: 18, h: 18, glassTint: '#fef9c3' },
-  library: { accent: '#f59e0b', facade: '#cbbba4', metal: '#44403c', w: 20, d: 16, h: 16, glassTint: '#fde68a' },
-  temple: { accent: '#fbbf24', facade: '#ebe2cf', metal: '#a8a29e', w: 18, d: 16, h: 14, glassTint: '#fef3c7' },
-  observatory: { accent: '#22d3ee', facade: '#cbd5e1', metal: '#94a3b8', w: 16, d: 16, h: 24, glassTint: '#a5f3fc' },
-  chalet: { accent: '#fb923c', facade: '#8f5e3e', metal: '#44403c', w: 14, d: 13, h: 10, glassTint: '#fed7aa' },
-  barn: { accent: '#f97316', facade: '#9c362c', metal: '#64748b', w: 18, d: 14, h: 11, glassTint: '#fde68a' },
-  pyramid: { accent: '#f59e0b', facade: '#d5b17a', metal: '#92400e', w: 14, d: 12, h: 10, glassTint: '#fbbf24' },
-  mall: { accent: '#38bdf8', facade: '#e2e8f0', metal: '#334155', w: 82, d: 64, h: 22, glassTint: '#bae6fd' },
-  cinema: { accent: '#f43f5e', facade: '#1e1b4b', metal: '#f59e0b', w: 52, d: 40, h: 18, glassTint: '#fda4af' },
-  airport: { accent: '#0ea5e9', facade: '#cbd5e1', metal: '#475569', w: 120, d: 80, h: 18, glassTint: '#7dd3fc' },
-  'airplane-cabin': { accent: '#38bdf8', facade: '#f8fafc', metal: '#64748b', w: 18, d: 42, h: 10, glassTint: '#bae6fd' },
-  'tech-store': { accent: '#22d3ee', facade: '#f8fafc', metal: '#0f172a', w: 56, d: 40, h: 12, glassTint: '#bae6fd' },
-  supermarket: { accent: '#10b981', facade: '#e2e8f0', metal: '#00539f', w: 64, d: 44, h: 11, glassTint: '#d1fae5' },
-  hospital: { accent: '#ef4444', facade: '#f8fafc', metal: '#dc2626', w: 72, d: 54, h: 20, glassTint: '#fee2e2' },
-  arcade: { accent: '#ec4899', facade: '#1e1b4b', metal: '#22d3ee', w: 40, d: 28, h: 11, glassTint: '#f5d0fe' },
-  school: { accent: '#eab308', facade: '#e7dfc9', metal: '#475569', w: 72, d: 52, h: 16, glassTint: '#fef3c7' },
-  hotel: { accent: '#c08457', facade: '#d8c5ad', metal: '#334155', w: 48, d: 38, h: 52, glassTint: '#fef3c7' },
-  bank: { accent: '#60a5fa', facade: '#cbd5e1', metal: '#334155', w: 36, d: 28, h: 22, glassTint: '#dbeafe' },
+const PORTAL_BUILDING: Partial<Record<InteriorArchetype, [style: ArchStyle, width: number, depth: number, height: number, tint: string]>> = {
+  shop: ['prewar', 16, 12.8, 15.4, '#a8604a'],
+  cafe: ['prewar', 12.8, 12.8, 11.8, '#c9b08c'],
+  office: ['modern', 19.2, 16, 46, '#b9c0c6'],
+  museum: ['deco', 22.4, 19.2, 18, '#ddd3bf'],
+  observatory: ['modern', 16, 16, 24, '#c3cbd1'],
 };
 
-/**
- * Grounded Architectural Streetfront Entrance Building for every supported interior archetype:
- * Real load-bearing architectural entrance with concrete plinth, columns, cantilevered awning,
- * warm illuminated glass doors, and subtle sky-guide beam.
- */
+/** A whole small building with a street door at the origin, facing +z. */
 export function createGroundedPortalBuilding(
   id: InteriorArchetype,
   label: string,
   x: number,
   y: number,
   z: number,
-  textures: ProceduralTextureBundle,
   uniforms: UrbanShaderUniforms,
-  seed = 101
+  seed = 101,
+  /** For places where a tower would be out of keeping: two or three storeys in the local manner. */
+  local?: ArchStyle
 ): StreetPortal {
   const mesh = new THREE.Group();
   mesh.position.set(x, y, z);
-
-  const st = ARCHETYPE_PORTAL_STYLE[id];
-  const isGlassTower = id === 'office' || id === 'penthouse' || id === 'observatory';
-
-  const facadeMat = makeEngineeredMat(st.facade, uniforms, {
-    roughness: isGlassTower ? 0.34 : 0.7,
-    metalness: isGlassTower ? 0.52 : 0.12,
-    style: isGlassTower ? 0.78 : 0.22,
-  });
-  const metalMat = makeBrushedMetal(textures, st.metal, 0.28, 0.8);
-  const concreteMat = new THREE.MeshStandardMaterial({
-    map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
-    color: '#9ca3af',
-    roughness: 0.86,
-  });
-  const glassMat = new THREE.MeshPhysicalMaterial({
-    color: st.glassTint,
-    emissive: st.accent,
-    emissiveIntensity: 0.42,
-    roughness: 0.12,
-    metalness: 0.35,
-    clearcoat: 1.0,
-  });
-  const accentMat = new THREE.MeshStandardMaterial({
-    color: st.accent,
-    emissive: st.accent,
-    emissiveIntensity: 1.5,
-    roughness: 0.25,
-    metalness: 0.65,
-  });
-
-  const bW = st.w;
-  const bD = st.d;
-  const bH = st.h;
-
-  const plinth = new THREE.Mesh(new THREE.BoxGeometry(bW + 1.6, 3.6, bD + 1.6), concreteMat);
-  plinth.position.set(0, -1.5, -bD * 0.5 - 1.5);
-  mesh.add(plinth);
-
-  const body = new THREE.Mesh(new THREE.BoxGeometry(bW, bH, bD), facadeMat);
-  body.position.set(0, bH * 0.5, -bD * 0.5 - 1.5);
-  body.castShadow = true;
-  body.receiveShadow = true;
-  mesh.add(body);
-
-  const parapet = new THREE.Mesh(new THREE.BoxGeometry(bW + 0.9, 1.2, bD + 0.9), metalMat);
-  parapet.position.set(0, bH + 0.6, -bD * 0.5 - 1.5);
-  mesh.add(parapet);
-
-  const awningW = Math.min(9.4, bW * 0.72);
-  const awningH = 4.6;
-  const awning = new THREE.Mesh(new THREE.BoxGeometry(awningW, 0.55, 3.6), metalMat);
-  awning.position.set(0, awningH, 0.2);
-  awning.castShadow = true;
-  mesh.add(awning);
-
-  const trim = new THREE.Mesh(new THREE.BoxGeometry(awningW + 0.15, 0.24, 0.24), accentMat);
-  trim.position.set(0, awningH, 2.02);
-  mesh.add(trim);
-
-  for (const px of [-awningW * 0.44, awningW * 0.44]) {
-    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.32, awningH, 10), metalMat);
-    col.position.set(px, awningH * 0.5, 1.55);
-    const pad = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.35, 0.95), concreteMat);
-    pad.position.set(px, 0.18, 1.55);
-    mesh.add(col, pad);
+  const usual = PORTAL_BUILDING[id] ?? PORTAL_BUILDING.shop!;
+  const [style, width, depth, height, tint]: typeof usual = local ? [local, usual[1], usual[2], local === 'adobe' ? 7.5 : 14, '#d8bd92'] : usual;
+  const spec: BuildingSpec = { x: 0, y: 0, z: -1.5 - depth / 2, rotation: 0, width, depth, height, style, seed, shop: id === 'shop' || id === 'cafe', foundation: 1.8, tint: new THREE.Color(tint).offsetHSL(((seed * 0.37) % 1 - 0.5) * 0.06, 0, ((seed * 0.61) % 1 - 0.5) * 0.12) };
+  const door = streetEntrance(spec);
+  spec.x = door ? -door.x : 0;
+  const building = new CityArchitecture([spec], createCityFacadeMaterial(uniforms));
+  building.group.userData.architecture = building;
+  mesh.add(building.group);
+  if (!door) {
+    const entrance = buildEntrance('glazed');
+    entrance.position.z = -1.5;
+    mesh.add(entrance);
   }
-
-  const lobbyGlass = new THREE.Mesh(new THREE.BoxGeometry(Math.min(6.2, awningW * 0.68), 4.1, 0.35), glassMat);
-  lobbyGlass.position.set(0, 2.05, -1.45);
-  mesh.add(lobbyGlass);
-
-  const beam = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.55, 2.0, 68, 10, 1, true),
-    new THREE.MeshBasicMaterial({
-      color: st.accent,
-      transparent: true,
-      opacity: 0.12,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    })
-  );
-  beam.position.set(0, bH + 34, -bD * 0.5 - 1.5);
-  mesh.add(beam);
-
-  return {
-    id,
-    label,
-    position: new THREE.Vector3(x, y, z),
-    mesh,
-    seed,
-  };
+  return { id, label, position: new THREE.Vector3(x, y, z), mesh, seed };
 }
 
-/**
- * Lightweight Portal Marker attached directly to an existing Landmark or City Building facade
- * (allows hundreds of enterable buildings per city at minimal draw-call cost!).
- */
+const PORTAL_DOOR: Partial<Record<InteriorArchetype, Parameters<typeof buildEntrance>[0]>> = {
+  house: 'panelled', library: 'panelled', museum: 'bronze', temple: 'bronze', chalet: 'plank', barn: 'plank', pyramid: 'plank',
+};
+
+/** A way into an existing building. With `ownDoor` the building's facade already shows the door. */
 export function createLandmarkDoorPortal(
   id: InteriorArchetype,
   label: string,
@@ -724,28 +624,14 @@ export function createLandmarkDoorPortal(
   y: number,
   z: number,
   seed: number,
-  rotY = 0
+  rotY = 0,
+  ownDoor = false
 ): StreetPortal {
   const mesh = new THREE.Group();
   mesh.position.set(x, y, z);
   mesh.rotation.y = rotY;
 
-  const st = ARCHETYPE_PORTAL_STYLE[id];
-  const frameMat = new THREE.MeshStandardMaterial({ color: st.metal, roughness: 0.35, metalness: 0.72 });
-  const glowMat = new THREE.MeshStandardMaterial({
-    color: st.glassTint,
-    emissive: st.accent,
-    emissiveIntensity: 0.75,
-    roughness: 0.18,
-  });
-
-  const frame = new THREE.Mesh(new THREE.BoxGeometry(4.4, 4.2, 0.65), frameMat);
-  frame.position.set(0, 2.1, 0);
-  const door = new THREE.Mesh(new THREE.BoxGeometry(3.4, 3.6, 0.72), glowMat);
-  door.position.set(0, 1.85, 0.04);
-  const canopy = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.34, 2.2), frameMat);
-  canopy.position.set(0, 4.3, 0.9);
-  mesh.add(frame, door, canopy);
+  if (!ownDoor) mesh.add(buildEntrance(PORTAL_DOOR[id] ?? 'glazed'));
 
   return {
     id,

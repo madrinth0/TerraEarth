@@ -424,6 +424,14 @@ export const DESTINATIONS: DestinationConfig[] = [
   ...WORLD_CITIES_ATLAS,
 ];
 
+const LEFT_HAND_TRAFFIC = new Set(['United Kingdom', 'Ireland', 'Japan', 'Australia', 'New Zealand', 'India', 'Hong Kong', 'Singapore', 'Thailand', 'Malaysia', 'Indonesia', 'South Africa', 'Kenya', 'Tanzania', 'Uganda', 'Pakistan', 'Bangladesh', 'Sri Lanka', 'Nepal', 'Jamaica', 'Malta', 'Cyprus']);
+
+/** How far off the centre line a car keeps, along the road's cross axis, for traffic going up (1) or down (-1) the road. */
+export function laneSide(country: string, axis: 'x' | 'z', dir: 1 | -1): 1 | -1 {
+  // Looking along +z the right-hand side is -x; looking along +x it is +z.
+  return ((axis === 'z') === LEFT_HAND_TRAFFIC.has(country) ? dir : -dir) as 1 | -1;
+}
+
 export function getDestinationById(id: string): DestinationConfig {
   return DESTINATIONS.find((d) => d.id === id) ?? DESTINATIONS[0];
 }

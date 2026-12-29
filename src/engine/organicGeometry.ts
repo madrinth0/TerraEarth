@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { buildPyramid, limestone } from './landmarkForms';
-import { createBroadCrown, createConiferCrown, createFernCluster, createWillowCrown } from './foliage';
+import { createBroadCrown, createConiferCrown, createFernCluster, createWillowCrown, type CrownLobe } from './foliage';
+import { blend, mould, solid, type P3, type Solid } from './skin';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { ProceduralTextureBundle } from './proceduralTextures';
 
@@ -124,586 +125,81 @@ export function perturbGeometryWatertight(
   return geo;
 }
 
-/**
- * Generates a rich suite of architectural building geometries with fine structural relief
- * (normalized to unit footprint ~1x1x1 with bottom-center pivot at y=0) so cities
- * have deep mullions, colonnades, cornices, dormers, and setbacks while keeping draw calls ultra-low via InstancedMesh!
- */
-export interface ImperfectBuildingArchetypes {
-  /** Stepped skyscraper shaft with chamfered bay recesses, cornice ledge & subtle hand-built settling */
-  chamferedTower: THREE.BufferGeometry;
-  /** Weathered masonry podium with recessed ground arcade & uneven limestone belt course */
-  weatheredPodium: THREE.BufferGeometry;
-  /** Asymmetric European/Brownstone townhouse with pitched gable roof, chimney & bay bump-out */
-  gabledTownhouse: THREE.BufferGeometry;
-  /** Industrial sawtooth-roof factory/warehouse with loading bay awning & vent stacks */
-  sawtoothWarehouse: THREE.BufferGeometry;
-  /** Imperfect rooftop mechanical clutter (asymmetrical cooling unit + offset water tank + vent) */
-  rooftopClutter: THREE.BufferGeometry;
-  /** Terracotta Mediterranean / Desert / Vernacular uneven stepped stucco dwelling */
-  stuccoVilla: THREE.BufferGeometry;
-  /** 3-tier setback Art Deco tower with fluted corner buttresses & stepped crown lantern */
-  steppedArtDeco: THREE.BufferGeometry;
-  /** Vernacular Desert Adobe & Thatch Hut with battered mud-brick walls, protruding vigas, reed shade porch & clay beehive oven */
-  desertAdobeHut: THREE.BufferGeometry;
-  /** Heavy stepped concrete tower with deep slab edges, vertical fins and recessed bays */
-  brutalistTower: THREE.BufferGeometry;
-  /** Setback mid-rise with layered terraces, roof gardens and pronounced floor plates */
-  terracedMidrise: THREE.BufferGeometry;
-  /** Gothic civic block with buttresses, lancet ribs and corner pinnacles */
-  gothicCivic: THREE.BufferGeometry;
-  /** Octagonal glass atrium tower with exposed vertical fins and floor bands */
-  glassAtrium: THREE.BufferGeometry;
-  /** Offset high-rise volumes with deep wraparound terrace plates */
-  terraceTower: THREE.BufferGeometry;
-  dispose: () => void;
-}
+/** Leaf masses of the broadleaf tree; the boughs of `createTreeTrunk` run into them. */
+export const BROAD_LOBES: ReadonlyArray<CrownLobe> = [
+  [0.12, 6.15, -0.08, 2.75, 2.25, 2.65],
+  [-1.48, 5.35, 0.82, 2.15, 1.82, 2.05],
+  [1.52, 5.55, -0.72, 2.25, 1.8, 2.15],
+  [-0.22, 7.55, 0.32, 2.05, 1.65, 1.95],
+  [0.85, 6.75, 1.15, 1.85, 1.55, 1.82],
+  [-1.12, 6.45, -1.05, 1.92, 1.6, 1.85],
+  [1.25, 4.95, 0.95, 1.72, 1.42, 1.68],
+  [-0.65, 4.85, -1.18, 1.75, 1.45, 1.72],
+];
 
-function addArchitecturalSurfaceRelief(
-  geometry: THREE.BufferGeometry,
-  floors: number,
-  roofLine: number,
-  profile: 'building' | 'industrial' | 'mechanical' = 'building'
-): void {
-  const top = roofLine;
-  const detailParts: THREE.BufferGeometry[] = [];
-  if (profile === 'mechanical') {
-    for (const x of [-0.32, 0, 0.32]) {
-      const pipe = new THREE.CylinderGeometry(0.012, 0.016, 0.72, 7);
-      pipe.translate(x, 0.36, -0.34);
-      detailParts.push(pipe);
+/** Broadleaf trunk: boughs fork out of the stem and the foot flares into the ground, all in one skin. */
+export function createTreeTrunk(): THREE.BufferGeometry {
+  const limbs: Array<[P3, P3, number, number]> = [];
+  const solids: Solid[] = [];
+  const far: THREE.BufferGeometry[] = [];
+  const path = (points: P3[], from: number, to: number) => {
+    const start = limbs.length;
+    for (let i = 1; i < points.length; i++) {
+      const radius = (k: number) => THREE.MathUtils.lerp(from, to, k / (points.length - 1));
+      limbs.push([points[i - 1], points[i], radius(i - 1), radius(i)]);
     }
-    for (const z of [-0.28, 0.28]) {
-      const rail = new THREE.BoxGeometry(0.82, 0.022, 0.025);
-      rail.translate(0, 0.12, z);
-      detailParts.push(rail);
-    }
-    for (const x of [-0.24, 0.24]) {
-      const vent = new THREE.BoxGeometry(0.18, 0.055, 0.16);
-      vent.translate(x, top * 0.78, 0.16);
-      detailParts.push(vent);
-    }
-  } else {
-    geometry.computeBoundingBox();
-    const bb = geometry.boundingBox;
-    const hx = bb ? Math.min(0.49, Math.max(0.32, Math.max(Math.abs(bb.min.x), Math.abs(bb.max.x)))) : 0.45;
-    const hz = bb ? Math.min(0.49, Math.max(0.32, Math.max(Math.abs(bb.min.z), Math.abs(bb.max.z)))) : 0.45;
-    // Clamp slightly inside the narrowest core wall so bars never float outside chamfered/stepped corners.
-    const wx = hx * 0.96;
-    const wz = hz * 0.96;
-    for (let floor = 1; floor < floors; floor++) {
-      const y = THREE.MathUtils.lerp(0.10, top - 0.07, floor / floors);
-      const bandFront = new THREE.BoxGeometry(wx * 2.0, 0.012, 0.016);
-      bandFront.translate(0, y, wz);
-      const bandBack = new THREE.BoxGeometry(wx * 2.0, 0.012, 0.016);
-      bandBack.translate(0, y, -wz);
-      const bandRight = new THREE.BoxGeometry(0.016, 0.012, wz * 2.0);
-      bandRight.translate(wx, y, 0);
-      const bandLeft = new THREE.BoxGeometry(0.016, 0.012, wz * 2.0);
-      bandLeft.translate(-wx, y, 0);
-      detailParts.push(bandFront, bandBack, bandRight, bandLeft);
-      if (profile === 'building') {
-        for (const xFrac of [-0.55, 0, 0.55]) {
-          const sx = xFrac * wx;
-          const sz = xFrac * wz;
-          const sillFront = new THREE.BoxGeometry(wx * 0.34, 0.012, 0.014);
-          sillFront.translate(sx, y + 0.055, wz + 0.004);
-          const sillBack = new THREE.BoxGeometry(wx * 0.34, 0.012, 0.014);
-          sillBack.translate(sx, y + 0.055, -(wz + 0.004));
-          const sillRight = new THREE.BoxGeometry(0.014, 0.012, wz * 0.34);
-          sillRight.translate(wx + 0.004, y + 0.055, sz);
-          const sillLeft = new THREE.BoxGeometry(0.014, 0.012, wz * 0.34);
-          sillLeft.translate(-(wx + 0.004), y + 0.055, sz);
-          detailParts.push(sillFront, sillBack, sillRight, sillLeft);
-        }
-      }
-    }
-    for (const sx of [-wx, wx]) {
-      for (const sz of [-wz, wz]) {
-        const pier = new THREE.BoxGeometry(0.022, top, 0.022);
-        pier.translate(sx, top * 0.5, sz);
-        detailParts.push(pier);
-      }
-    }
-    if (profile === 'building') {
-      const cornice = new THREE.BoxGeometry(wx * 2.04, 0.024, wz * 2.04);
-      cornice.translate(0, top - 0.012, 0);
-      detailParts.push(cornice);
-    }
-  }
-  if (detailParts.length === 0) return;
-  const merged = safeMergeGeometries([geometry, ...detailParts]);
-  geometry.copy(merged);
-  merged.dispose();
-  detailParts.forEach((part) => part.dispose());
-  geometry.computeBoundingBox();
-  geometry.computeBoundingSphere();
-}
-
-export function createImperfectBuildingArchetypes(): ImperfectBuildingArchetypes {
-  // 1. Chamfered Tower Shaft (deep facade mullions, corner chamfer piers, setback bay wings, spandrel ledges & crown spire)
-  const towerParts: THREE.BufferGeometry[] = [];
-  const mainShaft = new THREE.BoxGeometry(0.90, 0.94, 0.88);
-  mainShaft.translate(0, 0.47, 0);
-  const bayWingFront = new THREE.BoxGeometry(0.46, 0.88, 0.96);
-  bayWingFront.translate(0.14, 0.44, 0.0);
-  const bayWingSide = new THREE.BoxGeometry(0.96, 0.82, 0.42);
-  bayWingSide.translate(0.0, 0.41, -0.12);
-  towerParts.push(mainShaft, bayWingFront, bayWingSide);
-
-  for (let m = -0.32; m <= 0.32; m += 0.16) {
-    const finX = new THREE.BoxGeometry(0.032, 0.92, 0.94);
-    finX.translate(m, 0.46, 0);
-    const finZ = new THREE.BoxGeometry(0.94, 0.92, 0.032);
-    finZ.translate(0, 0.46, m);
-    towerParts.push(finX, finZ);
-  }
-  for (const cx of [-0.44, 0.44]) {
-    for (const cz of [-0.43, 0.43]) {
-      const col = new THREE.CylinderGeometry(0.055, 0.065, 0.95, 12);
-      col.translate(cx, 0.475, cz);
-      towerParts.push(col);
-    }
-  }
-  for (const by of [0.24, 0.48, 0.72, 0.94]) {
-    const belt = new THREE.BoxGeometry(0.99, 0.026, 0.97);
-    belt.translate(0, by, 0);
-    towerParts.push(belt);
-  }
-  const crownTier1 = new THREE.BoxGeometry(0.72, 0.07, 0.70);
-  crownTier1.translate(-0.04, 0.985, -0.02);
-  const crownDome = new THREE.CylinderGeometry(0.18, 0.28, 0.08, 14);
-  crownDome.translate(-0.04, 1.05, -0.02);
-  towerParts.push(crownTier1, crownDome);
-
-  const chamferedTower = safeMergeGeometries(towerParts);
-  towerParts.forEach((p) => p.dispose());
-
-  // 2. Architectural Masonry Podium (granite plinth, colonnade pilasters, arched loggia piers, window hoods & dentil cornice)
-  const podBase = new THREE.BoxGeometry(1.02, 0.18, 1.02);
-  podBase.translate(0, 0.09, 0);
-  const podBody = new THREE.BoxGeometry(0.92, 0.74, 0.92);
-  podBody.translate(0, 0.55, 0);
-  const podBelt = new THREE.BoxGeometry(1.00, 0.035, 1.00);
-  podBelt.translate(0, 0.34, 0);
-  const podCornice = new THREE.BoxGeometry(1.05, 0.065, 1.05);
-  podCornice.translate(0, 0.95, 0);
-  const podParapet = new THREE.BoxGeometry(0.98, 0.045, 0.98);
-  podParapet.translate(0, 1.00, 0);
-  const podParts: THREE.BufferGeometry[] = [podBase, podBody, podBelt, podCornice, podParapet];
-
-  for (const px of [-0.45, -0.15, 0.15, 0.45]) {
-    for (const pz of [-0.45, 0.45]) {
-      const colA = new THREE.CylinderGeometry(0.042, 0.05, 0.90, 10);
-      colA.translate(px, 0.47, pz);
-      const colB = new THREE.CylinderGeometry(0.042, 0.05, 0.90, 10);
-      colB.translate(pz, 0.47, px);
-      podParts.push(colA, colB);
-    }
-  }
-  const weatheredPodium = safeMergeGeometries(podParts);
-  podParts.forEach((p) => p.dispose());
-
-  // 3. Detailed Gabled Townhouse / Brownstone (molded bay windows, pitched gable roof, dual dormers, chimney pots & front stoop with railings)
-  const houseBody = new THREE.BoxGeometry(0.92, 0.72, 0.88);
-  houseBody.translate(0, 0.36, 0);
-  const foundationPlinth = new THREE.BoxGeometry(0.98, 0.12, 0.94);
-  foundationPlinth.translate(0, 0.06, 0);
-  const frontBay = new THREE.CylinderGeometry(0.19, 0.20, 0.64, 8);
-  frontBay.translate(-0.21, 0.36, 0.43);
-  const bayCap = new THREE.ConeGeometry(0.22, 0.14, 8);
-  bayCap.translate(-0.21, 0.75, 0.43);
-  const eaveTrim = new THREE.BoxGeometry(1.02, 0.045, 0.98);
-  eaveTrim.translate(0, 0.73, 0);
-
-  const gableShape = new THREE.Shape();
-  gableShape.moveTo(-0.54, 0);
-  gableShape.lineTo(0.54, 0);
-  gableShape.lineTo(0.0, 0.30);
-  gableShape.closePath();
-  const roofGeo = new THREE.ExtrudeGeometry(gableShape, {
-    depth: 0.98,
-    bevelEnabled: true,
-    bevelThickness: 0.015,
-    bevelSize: 0.015,
-    bevelSegments: 2,
-    steps: 1,
-  });
-  roofGeo.translate(0, 0.74, -0.49);
-
-  const dormer = new THREE.BoxGeometry(0.22, 0.16, 0.26);
-  dormer.translate(0.18, 0.86, 0.26);
-  const dormerRoof = new THREE.ConeGeometry(0.17, 0.11, 4);
-  dormerRoof.rotateY(Math.PI * 0.25);
-  dormerRoof.translate(0.18, 0.98, 0.26);
-
-  // Recessed window openings with projecting stone sills and lintels on the street face.
-  const townhouseWindowParts: THREE.BufferGeometry[] = [];
-  for (const wx of [-0.30, 0.30]) {
-    for (const wy of [0.27, 0.56]) {
-      const recess = new THREE.BoxGeometry(0.22, 0.19, 0.035);
-      recess.translate(wx, wy, 0.452);
-      const sill = new THREE.BoxGeometry(0.28, 0.035, 0.075);
-      sill.translate(wx, wy - 0.12, 0.465);
-      const lintel = new THREE.BoxGeometry(0.28, 0.035, 0.075);
-      lintel.translate(wx, wy + 0.12, 0.465);
-      const mullion = new THREE.BoxGeometry(0.018, 0.19, 0.045);
-      mullion.translate(wx, wy, 0.468);
-      const transom = new THREE.BoxGeometry(0.22, 0.016, 0.045);
-      transom.translate(wx, wy + 0.005, 0.468);
-      townhouseWindowParts.push(recess, sill, lintel, mullion, transom);
-    }
-  }
-  const entryDoor = new THREE.BoxGeometry(0.18, 0.34, 0.045);
-  entryDoor.translate(0.18, 0.19, 0.466);
-  const doorPanel = new THREE.BoxGeometry(0.12, 0.12, 0.02);
-  doorPanel.translate(0.18, 0.25, 0.495);
-  const doorKnob = new THREE.SphereGeometry(0.018, 6, 5);
-  doorKnob.translate(0.24, 0.18, 0.50);
-  townhouseWindowParts.push(entryDoor, doorPanel, doorKnob);
-
-  // Paired cornice bands and roof edge fascia add a layered silhouette when viewed from above.
-  const fasciaFront = new THREE.BoxGeometry(1.04, 0.035, 0.055);
-  fasciaFront.translate(0, 0.765, 0.49);
-  const fasciaBack = new THREE.BoxGeometry(1.04, 0.035, 0.055);
-  fasciaBack.translate(0, 0.765, -0.49);
-  townhouseWindowParts.push(fasciaFront, fasciaBack);
-
-  const chimney = new THREE.BoxGeometry(0.14, 0.32, 0.14);
-  chimney.translate(-0.26, 0.94, -0.14);
-  const chimneyCap = new THREE.BoxGeometry(0.18, 0.035, 0.18);
-  chimneyCap.translate(-0.26, 1.10, -0.14);
-  const chimneyPot = new THREE.CylinderGeometry(0.035, 0.042, 0.09, 10);
-  chimneyPot.translate(-0.26, 1.15, -0.14);
-
-  const frontStoop = new THREE.BoxGeometry(0.30, 0.11, 0.18);
-  frontStoop.translate(0.18, 0.055, 0.50);
-  const porchCanopy = new THREE.CylinderGeometry(0.18, 0.18, 0.34, 12, 1, false, 0, Math.PI);
-  porchCanopy.rotateZ(Math.PI / 2);
-  porchCanopy.scale(1, 0.45, 0.65);
-  porchCanopy.translate(0.18, 0.35, 0.49);
-
-  const townhouseParts: THREE.BufferGeometry[] = [
-    houseBody,
-    foundationPlinth,
-    frontBay,
-    bayCap,
-    eaveTrim,
-    roofGeo,
-    dormer,
-    dormerRoof,
-    chimney,
-    chimneyCap,
-    chimneyPot,
-    frontStoop,
-    porchCanopy,
-    ...townhouseWindowParts,
-  ];
-  for (const px of [0.06, 0.30]) {
-    const col = new THREE.CylinderGeometry(0.022, 0.026, 0.26, 10);
-    col.translate(px, 0.22, 0.55);
-    townhouseParts.push(col);
-  }
-  const gabledTownhouse = safeMergeGeometries(townhouseParts);
-  townhouseParts.forEach((p) => p.dispose());
-
-  // 4. Industrial Sawtooth Warehouse (brick hall with pilasters, 3 sawtooth skylight ridges, rooftop ventilator turbines & loading dock)
-  const whBody = new THREE.BoxGeometry(0.96, 0.72, 0.92);
-  whBody.translate(0, 0.36, 0);
-  const whParts: THREE.BufferGeometry[] = [whBody];
-  for (let p = -0.38; p <= 0.38; p += 0.253) {
-    const pil = new THREE.BoxGeometry(0.045, 0.74, 0.96);
-    pil.translate(p, 0.37, 0);
-    whParts.push(pil);
-  }
-  for (let i = -1; i <= 1; i++) {
-    const tooth = new THREE.Shape();
-    tooth.moveTo(-0.16, 0);
-    tooth.lineTo(0.16, 0);
-    tooth.lineTo(-0.11, 0.24);
-    tooth.closePath();
-    const tGeo = new THREE.ExtrudeGeometry(tooth, {
-      depth: 0.90,
-      bevelEnabled: true,
-      bevelThickness: 0.01,
-      bevelSize: 0.01,
-      bevelSegments: 2,
-    });
-    tGeo.translate(i * 0.31, 0.72, -0.45);
-    whParts.push(tGeo);
-
-    const turbine = new THREE.CylinderGeometry(0.055, 0.04, 0.11, 12);
-    turbine.translate(i * 0.31 - 0.08, 0.97, 0.12 * i);
-    whParts.push(turbine);
-  }
-  const awning = new THREE.BoxGeometry(0.50, 0.05, 0.24);
-  awning.rotateX(0.12);
-  awning.translate(0.15, 0.37, 0.52);
-  const dock = new THREE.BoxGeometry(0.58, 0.12, 0.20);
-  dock.translate(0.15, 0.06, 0.51);
-  whParts.push(awning, dock);
-  const sawtoothWarehouse = safeMergeGeometries(whParts);
-  whParts.forEach((p) => p.dispose());
-
-  // 5. Detailed Rooftop Mechanical Clutter (smooth 16-segment cedar water tank, steel trestle legs, twin HVAC fan shrouds & bulkhead)
-  const bulkhead = new THREE.BoxGeometry(0.52, 0.68, 0.46);
-  bulkhead.translate(-0.14, 0.34, -0.08);
-  const bulkheadCap = new THREE.BoxGeometry(0.58, 0.05, 0.52);
-  bulkheadCap.translate(-0.14, 0.70, -0.08);
-  const tankLegs = new THREE.CylinderGeometry(0.12, 0.17, 0.36, 12);
-  tankLegs.translate(0.28, 0.18, 0.22);
-  const tankBody = new THREE.CylinderGeometry(0.18, 0.18, 0.42, 16);
-  tankBody.translate(0.28, 0.53, 0.22);
-  const tankRoof = new THREE.ConeGeometry(0.21, 0.18, 16);
-  tankRoof.translate(0.28, 0.83, 0.22);
-  const hvac = new THREE.BoxGeometry(0.34, 0.24, 0.28);
-  hvac.translate(0.22, 0.12, -0.24);
-  const fanShroud = new THREE.CylinderGeometry(0.11, 0.12, 0.08, 14);
-  fanShroud.translate(0.22, 0.27, -0.24);
-  const rooftopParts = [bulkhead, bulkheadCap, tankLegs, tankBody, tankRoof, hvac, fanShroud];
-  const rooftopClutter = safeMergeGeometries(rooftopParts);
-  rooftopParts.forEach((p) => p.dispose());
-
-  // 6. Mediterranean / Desert Vernacular Terraced Stucco Villa (arched colonnade pillars, barrel-tile hip roof & loggia terrace)
-  const vBase = new THREE.BoxGeometry(0.94, 0.64, 0.92);
-  vBase.translate(0, 0.32, 0);
-  const vUpper = new THREE.BoxGeometry(0.56, 0.34, 0.56);
-  vUpper.translate(-0.15, 0.81, -0.13);
-  const vParapet = new THREE.BoxGeometry(1.00, 0.06, 0.98);
-  vParapet.translate(0, 0.66, 0);
-  const vHipRoof = new THREE.ConeGeometry(0.46, 0.16, 4);
-  vHipRoof.rotateY(Math.PI * 0.25);
-  vHipRoof.translate(-0.15, 1.05, -0.13);
-  const vBalcony = new THREE.BoxGeometry(0.46, 0.055, 0.24);
-  vBalcony.translate(0.20, 0.38, 0.51);
-  const villaParts: THREE.BufferGeometry[] = [vBase, vUpper, vParapet, vHipRoof, vBalcony];
-  for (const cx of [-0.02, 0.20, 0.40]) {
-    const pillar = new THREE.CylinderGeometry(0.032, 0.038, 0.36, 12);
-    pillar.translate(cx, 0.18, 0.56);
-    villaParts.push(pillar);
-  }
-  const stuccoVilla = safeMergeGeometries(villaParts);
-  villaParts.forEach((p) => p.dispose());
-
-  // 7. 4-tier Setback Art Deco Skyscraper (fluted vertical piers, stepped setbacks, cylindrical lantern & needle spire)
-  const decoTier1 = new THREE.BoxGeometry(0.94, 0.52, 0.92);
-  decoTier1.translate(0, 0.26, 0);
-  const decoCornice1 = new THREE.BoxGeometry(1.00, 0.035, 0.98);
-  decoCornice1.translate(0, 0.53, 0);
-  const decoTier2 = new THREE.BoxGeometry(0.74, 0.26, 0.72);
-  decoTier2.translate(0, 0.67, 0);
-  const decoCornice2 = new THREE.BoxGeometry(0.79, 0.03, 0.77);
-  decoCornice2.translate(0, 0.81, 0);
-  const decoCrown = new THREE.BoxGeometry(0.50, 0.14, 0.50);
-  decoCrown.translate(0, 0.89, 0);
-  const decoLantern = new THREE.CylinderGeometry(0.12, 0.21, 0.11, 16);
-  decoLantern.translate(0, 1.01, 0);
-  const decoSpire = new THREE.ConeGeometry(0.06, 0.16, 14);
-  decoSpire.translate(0, 1.14, 0);
-  const decoParts: THREE.BufferGeometry[] = [
-    decoTier1,
-    decoCornice1,
-    decoTier2,
-    decoCornice2,
-    decoCrown,
-    decoLantern,
-    decoSpire,
-  ];
-  for (const fx of [-0.28, 0.0, 0.28]) {
-    const finA = new THREE.BoxGeometry(0.04, 0.80, 0.96);
-    finA.translate(fx, 0.40, 0);
-    const finB = new THREE.BoxGeometry(0.96, 0.80, 0.04);
-    finB.translate(0, 0.40, fx);
-    decoParts.push(finA, finB);
-  }
-  const steppedArtDeco = safeMergeGeometries(decoParts);
-  decoParts.forEach((p) => p.dispose());
-
-  // 8. Vernacular Desert Adobe & Thatch Hut (hand-formed rounded mud-brick walls, 12-segment corner buttresses, timber vigas & smooth horno oven)
-  const hutMain = new THREE.BoxGeometry(0.84, 0.72, 0.78, 6, 4, 6);
-  hutMain.translate(0, 0.36, -0.04);
-  perturbGeometryWatertight(hutMain, {
-    amplitudeX: 0.024,
-    amplitudeY: 0.016,
-    amplitudeZ: 0.024,
-    seed: 771,
-    keepBottomFlat: true,
-    taperTop: 0.08,
-  });
-  const hutParts: THREE.BufferGeometry[] = [hutMain];
-  for (const bx of [-0.40, 0.40]) {
-    for (const bz of [-0.41, 0.33]) {
-      const buttress = new THREE.CylinderGeometry(0.065, 0.115, 0.76, 12);
-      buttress.translate(bx, 0.38, bz);
-      hutParts.push(buttress);
-    }
-  }
-  const hutRoofCap = new THREE.CylinderGeometry(0.36, 0.49, 0.12, 16);
-  hutRoofCap.scale(1.05, 1.0, 0.95);
-  hutRoofCap.translate(0, 0.76, -0.04);
-  hutParts.push(hutRoofCap);
-  for (let vx = -0.30; vx <= 0.30; vx += 0.20) {
-    const viga = new THREE.CylinderGeometry(0.024, 0.028, 0.96, 8);
-    viga.rotateX(Math.PI / 2);
-    viga.translate(vx, 0.65, -0.03);
-    hutParts.push(viga);
-  }
-  const reedShade = new THREE.BoxGeometry(0.76, 0.04, 0.34, 4, 1, 2);
-  reedShade.rotateX(0.16);
-  reedShade.translate(0, 0.56, 0.48);
-  hutParts.push(reedShade);
-  for (const px of [-0.32, 0.32]) {
-    const pole = new THREE.CylinderGeometry(0.025, 0.032, 0.55, 10);
-    pole.translate(px, 0.275, 0.61);
-    hutParts.push(pole);
-  }
-  const hornoDome = new THREE.SphereGeometry(0.18, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55);
-  hornoDome.translate(0.46, 0.06, 0.18);
-  const hornoPlinth = new THREE.CylinderGeometry(0.19, 0.21, 0.12, 14);
-  hornoPlinth.translate(0.46, 0.06, 0.18);
-  hutParts.push(hornoDome, hornoPlinth);
-
-  const desertAdobeHut = safeMergeGeometries(hutParts);
-  hutParts.forEach((p) => p.dispose());
-
-  // Brutalist tower: deep floor plates, vertical piers and inset facade bays.
-  const brutalistParts: THREE.BufferGeometry[] = [];
-  const brutalistCore = new THREE.BoxGeometry(0.82, 0.94, 0.82);
-  brutalistCore.translate(0, 0.47, 0);
-  brutalistParts.push(brutalistCore);
-  for (const y of [0.12, 0.31, 0.50, 0.69, 0.88]) {
-    const slab = new THREE.BoxGeometry(1.0, 0.045, 1.0);
-    slab.translate(0, y, 0);
-    brutalistParts.push(slab);
-  }
-  for (const x of [-0.43, -0.22, 0.22, 0.43]) {
-    const fin = new THREE.BoxGeometry(0.055, 0.96, 0.94);
-    fin.translate(x, 0.48, 0);
-    brutalistParts.push(fin);
-  }
-  for (const z of [-0.43, 0.43]) {
-    const spine = new THREE.BoxGeometry(0.94, 0.96, 0.055);
-    spine.translate(0, 0.48, z);
-    brutalistParts.push(spine);
-  }
-  const brutalistTower = safeMergeGeometries(brutalistParts);
-  brutalistParts.forEach((part) => part.dispose());
-
-  // Terraced mid-rise: offset upper volumes, roof decks and thick balcony bands.
-  const terraceParts: THREE.BufferGeometry[] = [];
-  const lowerWing = new THREE.BoxGeometry(0.96, 0.54, 0.96);
-  lowerWing.translate(0, 0.27, 0);
-  const upperWing = new THREE.BoxGeometry(0.72, 0.38, 0.74);
-  upperWing.translate(0.08, 0.73, -0.04);
-  const crown = new THREE.BoxGeometry(0.46, 0.12, 0.48);
-  crown.translate(-0.06, 0.98, 0.05);
-  terraceParts.push(lowerWing, upperWing, crown);
-  for (const y of [0.16, 0.34, 0.52, 0.70, 0.88]) {
-    const frontDeck = new THREE.BoxGeometry(1.04, 0.035, 0.16);
-    frontDeck.translate(0, y, 0.49);
-    const sideDeck = new THREE.BoxGeometry(0.16, 0.035, 0.96);
-    sideDeck.translate(0.49, y, 0);
-    terraceParts.push(frontDeck, sideDeck);
-  }
-  const terracedMidrise = safeMergeGeometries(terraceParts);
-  terraceParts.forEach((part) => part.dispose());
-
-  // Gothic civic archetype: deep buttresses, pointed roofline and corner pinnacles.
-  const gothicParts: THREE.BufferGeometry[] = [];
-  const gothicBody = new THREE.BoxGeometry(0.84, 0.78, 0.84, 4, 3, 4);
-  gothicBody.translate(0, 0.39, 0);
-  gothicParts.push(gothicBody);
-  for (const x of [-0.43, 0.43]) for (const z of [-0.43, 0.43]) {
-    const buttress = new THREE.BoxGeometry(0.13, 0.98, 0.13);
-    buttress.translate(x, 0.49, z); gothicParts.push(buttress);
-    const pinnacle = new THREE.ConeGeometry(0.10, 0.22, 4);
-    pinnacle.translate(x, 1.08, z); gothicParts.push(pinnacle);
-  }
-  for (const z of [-0.445, 0.445]) {
-    for (const x of [-0.28, 0, 0.28]) {
-      const lancet = new THREE.BoxGeometry(0.10, 0.62, 0.035);
-      lancet.translate(x, 0.48, z); gothicParts.push(lancet);
-      const hood = new THREE.ConeGeometry(0.075, 0.16, 4);
-      hood.rotateZ(Math.PI); hood.translate(x, 0.87, z); gothicParts.push(hood);
-    }
-  }
-  const gothicCornice = new THREE.BoxGeometry(1.02, 0.055, 1.02);
-  gothicCornice.translate(0, 0.91, 0); gothicParts.push(gothicCornice);
-  const gothicCivic = safeMergeGeometries(gothicParts);
-  gothicParts.forEach((part) => part.dispose());
-
-  // Glass atrium archetype: tapered octagonal curtain wall, floor spandrels and external fins.
-  const atriumParts: THREE.BufferGeometry[] = [];
-  const atriumCore = new THREE.CylinderGeometry(0.42, 0.56, 0.94, 8, 3, false);
-  atriumCore.translate(0, 0.47, 0); atriumParts.push(atriumCore);
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2;
-    const fin = new THREE.BoxGeometry(0.045, 0.98, 0.08);
-    fin.rotateY(a);
-    fin.translate(Math.sin(a) * 0.48, 0.49, Math.cos(a) * 0.48);
-    atriumParts.push(fin);
-  }
-  for (const y of [0.12, 0.30, 0.48, 0.66, 0.84, 0.98]) {
-    const band = new THREE.TorusGeometry(0.49 - y * 0.08, 0.025, 5, 8);
-    band.rotateX(Math.PI / 2); band.translate(0, y, 0); atriumParts.push(band);
-  }
-  const atriumCrown = new THREE.CylinderGeometry(0.16, 0.30, 0.15, 8);
-  atriumCrown.translate(0, 1.04, 0); atriumParts.push(atriumCrown);
-  const glassAtrium = safeMergeGeometries(atriumParts);
-  atriumParts.forEach((part) => part.dispose());
-
-  // Offset terrace tower: three asymmetrical masses with projecting floor plates.
-  const terraceTowerParts: THREE.BufferGeometry[] = [];
-  const massA = new THREE.BoxGeometry(0.92, 0.42, 0.90); massA.translate(-0.02, 0.21, 0);
-  const massB = new THREE.BoxGeometry(0.68, 0.34, 0.70); massB.translate(0.11, 0.59, -0.06);
-  const massC = new THREE.BoxGeometry(0.42, 0.20, 0.46); massC.translate(-0.08, 0.86, 0.10);
-  terraceTowerParts.push(massA, massB, massC);
-  for (const y of [0.12, 0.34, 0.54, 0.73, 0.96]) {
-    const front = new THREE.BoxGeometry(1.04, 0.035, 0.16); front.translate(0, y, 0.47);
-    const side = new THREE.BoxGeometry(0.16, 0.035, 0.98); side.translate(0.48, y, 0);
-    terraceTowerParts.push(front, side);
-  }
-  const terraceTower = safeMergeGeometries(terraceTowerParts);
-  terraceTowerParts.forEach((part) => part.dispose());
-
-
-  // Apply physical facade relief only to simple rectangular box archetypes so
-  // stepped/chamfered/tapered towers never get floating exterior grid lines outside setbacks.
-  addArchitecturalSurfaceRelief(weatheredPodium, 3, 0.96);
-  addArchitecturalSurfaceRelief(gabledTownhouse, 3, 0.72);
-  addArchitecturalSurfaceRelief(sawtoothWarehouse, 4, 0.76, 'industrial');
-  addArchitecturalSurfaceRelief(rooftopClutter, 2, 0.82, 'mechanical');
-
-  return {
-    chamferedTower,
-    weatheredPodium,
-    gabledTownhouse,
-    sawtoothWarehouse,
-    rooftopClutter,
-    stuccoVilla,
-    steppedArtDeco,
-    desertAdobeHut,
-    brutalistTower,
-    terracedMidrise,
-    gothicCivic,
-    glassAtrium,
-    terraceTower,
-    dispose: () => {
-      chamferedTower.dispose();
-      weatheredPodium.dispose();
-      gabledTownhouse.dispose();
-      sawtoothWarehouse.dispose();
-      rooftopClutter.dispose();
-      stuccoVilla.dispose();
-      steppedArtDeco.dispose();
-      desertAdobeHut.dispose();
-      brutalistTower.dispose();
-      terracedMidrise.dispose();
-      gothicCivic.dispose();
-      glassAtrium.dispose();
-      terraceTower.dispose();
-    },
+    const own = limbs.slice(start).map((limb) => solid.limb(...limb));
+    solids.push((x, y, z) => Math.min(...own.map((part) => part(x, y, z))));
+    // From a distance each limb is one tapering stick.
+    if (points.length < 4) return;
+    const a = new THREE.Vector3(...points[0]), b = new THREE.Vector3(...points[points.length - 1]), along = b.clone().sub(a), length = along.length();
+    far.push(new THREE.CylinderGeometry(to, from, length, 5, 1, true)
+      .applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), along.normalize()))
+      .translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2).toNonIndexed());
   };
+  path([[0, -0.4, 0], [0.05, 1.2, 0.03], [0.12, 2.5, 0.08], [0.05, 3.7, 0.02], [0.14, 5.1, -0.05], [0.02, 6.6, 0.16]], 0.34, 0.11);
+  path([[0.1, 2.7, 0.07], [0.62, 3.7, 0.02], [1.2, 4.6, -0.4], [1.75, 5.7, -0.85]], 0.2, 0.1);
+  path([[0.1, 2.4, 0.08], [-0.5, 3.4, 0.3], [-1.1, 4.3, 0.55], [-1.65, 5.5, 0.95]], 0.19, 0.1);
+  path([[0.05, 3.6, 0.03], [-0.35, 4.4, -0.5], [-0.8, 5.3, -0.95], [-1.15, 6.4, -1.15]], 0.16, 0.1);
+  path([[0.05, 3.9, 0], [0.4, 4.7, 0.55], [0.8, 5.6, 1.0], [0.95, 6.6, 1.2]], 0.15, 0.1);
+  for (let i = 0; i < 5; i++) {
+    const angle = i * 1.2566 + 0.4 * Math.sin(i * 2.7), reach = 0.62 + 0.16 * Math.sin(i * 5.1);
+    path([[Math.cos(angle) * 0.1, 0.75, Math.sin(angle) * 0.1], [Math.cos(angle) * 0.36, 0.14, Math.sin(angle) * 0.36], [Math.cos(angle) * reach, -0.14, Math.sin(angle) * reach]], 0.2, 0.09);
+  }
+  const shape = blend(0.3, ...solids);
+  const build = (cell: number) => {
+    // Moulded squashed, then pulled out, so the triangles run long along the grain.
+    const grain = 2.4;
+    const skinned = mould((x, y, z) => shape(x, y * grain, z), [-2.1, -0.3 / grain, -1.6], [2.2, 6.9 / grain, 1.7], cell, () => 0xffffff).scale(1, grain, 1);
+    skinned.deleteAttribute('color');
+    const geometry = skinned.toNonIndexed(), p = geometry.attributes.position, uv = new Float32Array(p.count * 2);
+    // Bark wraps once around whichever limb a face belongs to.
+    for (let i = 0; i < p.count; i += 3) {
+      const mean = (f: (v: number) => number) => (f(i) + f(i + 1) + f(i + 2)) / 3;
+      const x = mean((v) => p.getX(v)), y = mean((v) => p.getY(v)), z = mean((v) => p.getZ(v));
+      let nearest = limbs[0], best = Infinity;
+      for (const limb of limbs) {
+        const d = solid.limb(...limb)(x, y, z);
+        if (d < best) { best = d; nearest = limb; }
+      }
+      const [a, b] = nearest;
+      let first = 0;
+      for (let v = i; v < i + 3; v++) {
+        const t = (p.getY(v) - a[1]) / (b[1] - a[1]);
+        let u = Math.atan2(p.getZ(v) - a[2] - (b[2] - a[2]) * t, p.getX(v) - a[0] - (b[0] - a[0]) * t) / (Math.PI * 2);
+        if (v === i) first = u;
+        else u -= Math.round(u - first);
+        uv[v * 2] = u;
+        uv[v * 2 + 1] = p.getY(v) / 3.2;
+      }
+    }
+    geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    skinned.dispose();
+    return geometry;
+  };
+  const trunk = build(0.125);
+  trunk.userData.lod = mergeGeometries(far)!;
+  return trunk;
 }
 
 /**
@@ -725,104 +221,11 @@ export function createOrganicTreeGeometries(): {
   fungiMushroomCluster: THREE.BufferGeometry;
   dispose: () => void;
 } {
-  // 1. Organically curved trunk with flared root buttresses and 4 sinuous primary/secondary limbs
-  const trunkParts: THREE.BufferGeometry[] = [];
-  const mainT = new THREE.CylinderGeometry(0.24, 0.62, 5.0, 14, 8);
-  mainT.translate(0, 2.5, 0);
-  const posT = mainT.getAttribute('position') as THREE.BufferAttribute;
-  for (let i = 0; i < posT.count; i++) {
-    const x = posT.getX(i);
-    const y = posT.getY(i);
-    const z = posT.getZ(i);
-    const rootFlare = y < 1.1 ? (1.1 - y) * 0.36 * (0.6 + 0.4 * Math.cos(Math.atan2(z, x) * 4)) : 0;
-    const bendX = Math.sin(y * 0.62) * 0.22;
-    const bendZ = Math.cos(y * 0.48) * 0.15;
-    posT.setX(i, x * (1 + rootFlare) + bendX);
-    posT.setZ(i, z * (1 + rootFlare) + bendZ);
-  }
-  mainT.computeVertexNormals();
-  trunkParts.push(mainT);
-
-  const limbCurves = [
-    [
-      new THREE.Vector3(0.08, 3.1, 0.04),
-      new THREE.Vector3(0.62, 3.95, 0.18),
-      new THREE.Vector3(1.38, 4.85, 0.36),
-    ],
-    [
-      new THREE.Vector3(-0.06, 2.85, -0.05),
-      new THREE.Vector3(-0.58, 3.65, -0.28),
-      new THREE.Vector3(-1.26, 4.55, -0.58),
-    ],
-    [
-      new THREE.Vector3(0.04, 3.45, -0.08),
-      new THREE.Vector3(0.28, 4.25, -0.62),
-      new THREE.Vector3(0.56, 5.05, -1.18),
-    ],
-    [
-      new THREE.Vector3(-0.05, 3.6, 0.08),
-      new THREE.Vector3(-0.34, 4.35, 0.58),
-      new THREE.Vector3(-0.72, 5.15, 1.12),
-    ],
-  ];
-  for (let i = 0; i < limbCurves.length; i++) {
-    const curve = new THREE.CatmullRomCurve3(limbCurves[i]);
-    const limb = new THREE.TubeGeometry(curve, 8, i < 2 ? 0.16 : 0.13, 10, false);
-    trunkParts.push(limb);
-  }
-  // Broad surface roots radiate from the trunk and taper into the forest floor.
-  // Each root follows a shallow curved path instead of ending as a blunt cylinder.
-  for (let rootIndex = 0; rootIndex < 7; rootIndex++) {
-    const angle = (rootIndex / 7) * Math.PI * 2 + 0.17;
-    const dx = Math.cos(angle);
-    const dz = Math.sin(angle);
-    const rootCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(dx * 0.16, 0.42, dz * 0.16),
-      new THREE.Vector3(dx * 0.58, 0.25, dz * 0.58),
-      new THREE.Vector3(dx * 1.22, 0.08, dz * 1.22),
-      new THREE.Vector3(dx * 1.72, -0.02, dz * 1.72),
-    ]);
-    const root = new THREE.TubeGeometry(rootCurve, 9, 0.19, 7, false);
-    const rootPos = root.getAttribute('position') as THREE.BufferAttribute;
-    const radialSegs = 7;
-    const tubularSegs = 9;
-    const ringCenter = new THREE.Vector3();
-    for (let ring = 0; ring <= tubularSegs; ring++) {
-      const t = ring / tubularSegs;
-      rootCurve.getPointAt(t, ringCenter);
-      const taper = 1 - Math.pow(t, 1.25) * 0.72;
-      for (let seg = 0; seg <= radialSegs; seg++) {
-        const vertex = ring * (radialSegs + 1) + seg;
-        if (vertex >= rootPos.count) break;
-        const ox = rootPos.getX(vertex) - ringCenter.x;
-        const oy = rootPos.getY(vertex) - ringCenter.y;
-        const oz = rootPos.getZ(vertex) - ringCenter.z;
-        rootPos.setXYZ(
-          vertex,
-          ringCenter.x + ox * taper,
-          ringCenter.y + oy * taper,
-          ringCenter.z + oz * taper
-        );
-      }
-    }
-    root.computeVertexNormals();
-    trunkParts.push(root);
-  }
-
-  const trunk = safeMergeGeometries(trunkParts);
-  trunkParts.forEach((p) => p.dispose());
+  // 1. Trunk, boughs and root flare in one skin
+  const trunk = createTreeTrunk();
 
   // 2. Broad deciduous crown of leaf sprays
-  const broadCanopy = createBroadCrown([
-    [0.12, 6.15, -0.08, 2.75, 2.25, 2.65],
-    [-1.48, 5.35, 0.82, 2.15, 1.82, 2.05],
-    [1.52, 5.55, -0.72, 2.25, 1.8, 2.15],
-    [-0.22, 7.55, 0.32, 2.05, 1.65, 1.95],
-    [0.85, 6.75, 1.15, 1.85, 1.55, 1.82],
-    [-1.12, 6.45, -1.05, 1.92, 1.6, 1.85],
-    [1.25, 4.95, 0.95, 1.72, 1.42, 1.68],
-    [-0.65, 4.85, -1.18, 1.75, 1.45, 1.72],
-  ], 1.0, 910);
+  const broadCanopy = createBroadCrown(BROAD_LOBES, 1.0, 910);
 
   // 3. Conifer with tiers of drooping boughs
   const pineCanopy = createConiferCrown(2.6, 9.2, 3.5, 941);
@@ -1032,6 +435,7 @@ export function createOrganicTreeGeometries(): {
     wildflowerPatch,
     fungiMushroomCluster,
     dispose: () => {
+      (trunk.userData.lod as THREE.BufferGeometry).dispose();
       trunk.dispose();
       (broadCanopy.userData.lod as THREE.BufferGeometry).dispose();
       broadCanopy.dispose();

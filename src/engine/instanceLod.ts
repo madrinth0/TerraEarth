@@ -31,7 +31,7 @@ const HIDDEN_Y = -380;
 const simplified = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry | null>();
 
 /** Vertex-cluster decimation; returns null when it would not save at least 40% of triangles. */
-export function simplifyGeometry(source: THREE.BufferGeometry, resolution = 9): THREE.BufferGeometry | null {
+export function simplifyGeometry(source: THREE.BufferGeometry, resolution = 16): THREE.BufferGeometry | null {
   const position = source.attributes.position;
   const normal = source.attributes.normal;
   if (!position || !normal || source.groups.length > 1 || source.morphAttributes.position) return null;
@@ -48,34 +48,43 @@ export function simplifyGeometry(source: THREE.BufferGeometry, resolution = 9): 
   const clusterOf = new Uint32Array(position.count);
   const clusters = new Map<string, number>();
   const sums: number[] = [];
-  const counts: number[] = [];
   const first: number[] = [];
+  // Corners that meet must move together, or the skin tears: position is pooled per cell, shading per side.
+  const cells = new Map<string, number>();
+  const cellOf: number[] = [];
+  const middle: number[] = [];
   for (let i = 0; i < position.count; i++) {
     const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
     const nx = normal.getX(i), ny = normal.getY(i), nz = normal.getZ(i);
     const ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
     // Dominant normal direction keeps thin shells and hard edges from collapsing together.
     const side = ax > ay && ax > az ? (nx > 0 ? 0 : 1) : ay > az ? (ny > 0 ? 2 : 3) : nz > 0 ? 4 : 5;
-    let key = `${Math.round((x - box.min.x) / step)},${Math.round((y - box.min.y) / step)},${Math.round((z - box.min.z) / step)},${side}`;
+    const place = `${Math.round((x - box.min.x) / step)},${Math.round((y - box.min.y) / step)},${Math.round((z - box.min.z) / step)}`;
+    let cell = cells.get(place);
+    if (cell === undefined) {
+      cells.set(place, (cell = middle.length / 4));
+      middle.push(0, 0, 0, 0);
+    }
+    middle[cell * 4] += x;
+    middle[cell * 4 + 1] += y;
+    middle[cell * 4 + 2] += z;
+    middle[cell * 4 + 3]++;
+    let key = `${place},${side}`;
     const color = source.attributes.color;
     if (color) key += `,${Math.round(color.getX(i) * 5)},${Math.round(color.getY(i) * 5)},${Math.round(color.getZ(i) * 5)}`;
     let id = clusters.get(key);
     if (id === undefined) {
-      id = counts.length;
+      id = first.length;
       clusters.set(key, id);
-      counts.push(0);
       first.push(i);
-      sums.push(0, 0, 0, 0, 0, 0);
+      cellOf.push(cell);
+      sums.push(0, 0, 0);
     }
     clusterOf[i] = id;
-    counts[id]++;
-    const o = id * 6;
-    sums[o] += x;
-    sums[o + 1] += y;
-    sums[o + 2] += z;
-    sums[o + 3] += nx;
-    sums[o + 4] += ny;
-    sums[o + 5] += nz;
+    const o = id * 3;
+    sums[o] += nx;
+    sums[o + 1] += ny;
+    sums[o + 2] += nz;
   }
   const triangles: number[] = [];
   const seen = new Set<string>();
@@ -83,21 +92,23 @@ export function simplifyGeometry(source: THREE.BufferGeometry, resolution = 9): 
     const a = clusterOf[index ? index.getX(i) : i];
     const b = clusterOf[index ? index.getX(i + 1) : i + 1];
     const c = clusterOf[index ? index.getX(i + 2) : i + 2];
-    if (a === b || b === c || a === c) continue;
+    if (cellOf[a] === cellOf[b] || cellOf[b] === cellOf[c] || cellOf[a] === cellOf[c]) continue;
     const key = a < b && a < c ? `${a},${b},${c}` : b < c ? `${b},${c},${a}` : `${c},${a},${b}`;
     if (seen.has(key)) continue;
     seen.add(key);
     triangles.push(a, b, c);
   }
   if (triangles.length < 36 || triangles.length > corners * 0.6) return null;
-  const n = counts.length;
+  const n = first.length;
   const positions = new Float32Array(n * 3);
   const normals = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) {
-    const o = i * 6;
-    for (let k = 0; k < 3; k++) positions[i * 3 + k] = sums[o + k] / counts[i];
-    const l = Math.hypot(sums[o + 3], sums[o + 4], sums[o + 5]) || 1;
-    for (let k = 0; k < 3; k++) normals[i * 3 + k] = sums[o + 3 + k] / l;
+    const o = i * 3, m = cellOf[i] * 4;
+    const l = Math.hypot(sums[o], sums[o + 1], sums[o + 2]) || 1;
+    for (let k = 0; k < 3; k++) {
+      positions[o + k] = middle[m + k] / middle[m + 3];
+      normals[o + k] = sums[o + k] / l;
+    }
   }
   const result = new THREE.BufferGeometry();
   result.setAttribute('position', new THREE.BufferAttribute(positions, 3));
@@ -267,7 +278,8 @@ export function manageInstancesIn(root: THREE.Object3D, options: InstanceLodOpti
     const mesh = object as THREE.InstancedMesh;
     if (mesh.isInstancedMesh && !mesh.userData.instanceProxy && mesh.layers.mask === 1 && mesh.instanceMatrix.count > 1) found.push(mesh);
   });
-  for (const mesh of found) manageInstances(mesh, options);
+  // `userData.reach`: things meant to be seen from afar, always in full detail.
+  for (const mesh of found) manageInstances(mesh, mesh.userData.reach ? { ...options, maxDistance: mesh.userData.reach, lodDistance: undefined } : options);
 }
 
 export function updateManagedInstances(camera: THREE.Camera): void {

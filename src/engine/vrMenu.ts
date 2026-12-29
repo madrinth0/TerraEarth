@@ -20,9 +20,10 @@ import type {
   VrPerformanceConfig,
   WeatherPreset,
 } from '../types';
+import { SPACE_VIEWS, SPACE_WORLDS } from '../data/spacePlaces';
 import { TIME_OF_DAY_PRESETS } from './atmosphere';
 
-type VrMenuTab = 'controls' | 'cosmos' | 'shader' | 'atmosphere' | 'settings' | 'experimental' | 'spawner';
+type VrMenuTab = 'controls' | 'cosmos' | 'shader' | 'atmosphere' | 'settings' | 'spawner';
 
 export interface VrMenuStateSnapshot {
   destination: DestinationConfig;
@@ -38,7 +39,6 @@ export interface VrMenuStateSnapshot {
   godConfig: GodModeConfig;
   godStats: GodModeStats;
   biomeName: string;
-  alienCivilizationName?: string | null;
 }
 
 export interface VrMenuCallbacks {
@@ -51,12 +51,11 @@ export interface VrMenuCallbacks {
   onExitInterior: () => void;
   onSelectFloor: (floor: number) => void;
   onJumpCosmicRealm: (realm: CosmicRealm) => void;
-  onLandPlanet: (planet: Exclude<PlanetId, 'earth' | 'procedural'>) => void;
+  onLandPlanet: (planet: Exclude<PlanetId, 'earth'>) => void;
   onReturnEarth: () => void;
   onChangeShaderConfig: (next: ShaderEnhancementConfig) => void;
   onChangeAtmosphereConfig: (next: AtmosphereConfig) => void;
   onChangeVrConfig: (next: VrPerformanceConfig) => void;
-  onDumpPerfTelemetry?: () => void;
   onResetCamera: () => void;
   onExitVR: () => void;
 }
@@ -76,6 +75,8 @@ interface HitRegion {
 
 const CANVAS_W = 1024;
 const CANVAS_H = 640;
+/** Texture pixels per layout unit: text is drawn sharper than the grid it is laid out on. */
+const SHARPNESS = 2;
 const PANEL_W = 1.38;
 const PANEL_H = 0.86;
 
@@ -84,6 +85,20 @@ const PANEL_H = 0.86;
  * Open/close anytime inside Quest 3 VR (Left X/Y button, Left Grip, or click Wrist Menu badge)
  * and interact with laser-pointer raycasting + trigger clicks/slider drags.
  */
+/** Panels and pointers held in front of the wearer must never be sliced by stairs, walls or rocks. */
+export function drawOverWorld(...objects: THREE.Object3D[]): void {
+  objects.forEach((object, layer) =>
+    object.traverse((child) => {
+      const material = (child as THREE.Mesh).material as THREE.Material | undefined;
+      if (!material) return;
+      material.depthTest = false;
+      material.depthWrite = false;
+      material.transparent = true; // drawn after every opaque surface
+      child.renderOrder = 9000 + layer;
+    })
+  );
+}
+
 export class VrInteractiveMenu {
   public readonly group: THREE.Group;
   public readonly panelMesh: THREE.Mesh;
@@ -120,9 +135,10 @@ export class VrInteractiveMenu {
     this.group.visible = false;
 
     this.canvas = document.createElement('canvas');
-    this.canvas.width = CANVAS_W;
-    this.canvas.height = CANVAS_H;
+    this.canvas.width = CANVAS_W * SHARPNESS;
+    this.canvas.height = CANVAS_H * SHARPNESS;
     this.ctx = this.canvas.getContext('2d')!;
+    this.ctx.scale(SHARPNESS, SHARPNESS);
 
     this.texture = new THREE.CanvasTexture(this.canvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;
@@ -153,6 +169,7 @@ export class VrInteractiveMenu {
     );
     this.hitDot.visible = false;
 
+    drawOverWorld(frame, this.panelMesh, new THREE.Object3D(), this.hitDot);
     this.group.add(frame, this.panelMesh, this.hitDot);
   }
 
@@ -172,7 +189,8 @@ export class VrInteractiveMenu {
       this._camDir.normalize();
 
       const localPos = flightRig.worldToLocal(this._camPos.clone());
-      const worldTarget = this._camPos.clone().addScaledVector(this._camDir, 1.48);
+      // Distances grow with the player, so a giant can still reach the menu.
+      const worldTarget = this._camPos.clone().addScaledVector(this._camDir, 1.48 * flightRig.scale.x);
       const localTarget = flightRig.worldToLocal(worldTarget);
       localTarget.y = localPos.y - 0.04;
 
@@ -218,7 +236,7 @@ export class VrInteractiveMenu {
       ctrl.getWorldQuaternion(this._rayQuat);
       this._rayDir.set(0, 0, -1).applyQuaternion(this._rayQuat).normalize();
       this._raycaster.set(this._rayOrigin, this._rayDir);
-      this._raycaster.far = 6.0;
+      this._raycaster.far = 6.0 * (this.group.parent?.scale.x ?? 1);
 
       const hits = this._raycaster.intersectObject(this.panelMesh, false);
       const trigDown = triggers[i] ?? false;
@@ -314,33 +332,32 @@ export class VrInteractiveMenu {
     ctx.fillRect(8, 8, CANVAS_W - 16, 68);
     ctx.fillStyle = '#f8fafc';
     ctx.font = '700 26px sans-serif';
-    ctx.fillText('TerraFlight VR · Interactive Control Deck', 26, 48);
+    ctx.fillText('TerraEarth', 26, 48);
     ctx.fillStyle = '#fbbf24';
-    ctx.font = '500 18px sans-serif';
-    ctx.fillText(`${snap.destination.name} · ${snap.biomeName}`, 525, 48);
+    ctx.font = '600 24px sans-serif';
+    ctx.fillText(snap.realm === 'city' || snap.realm === 'ocean' ? (snap.biomeName === snap.destination.name ? snap.biomeName : `${snap.destination.name} · ${snap.biomeName}`) : snap.biomeName, 210, 48);
 
     // Close button top-right
     this.drawButton('close_vr_menu', CANVAS_W - 122, 18, 100, 44, 'Close', false, '#ef4444', () => {
       this.close();
     });
 
-    // 7 Main Tabs matching the Desktop Control Dock + Live Sandbox Spawner & Disasters
+    // Main tabs matching the Desktop Control Dock + Live Sandbox Spawner & Disasters
     const tabs: Array<{ id: VrMenuTab; label: string; accent: string }> = [
       { id: 'controls', label: '1. World', accent: '#f59e0b' },
       { id: 'spawner', label: '2. Spawn', accent: '#ef4444' },
-      { id: 'cosmos', label: '3. Cosmos', accent: '#f59e0b' },
+      { id: 'cosmos', label: '3. Space', accent: '#f59e0b' },
       { id: 'shader', label: '4. Graphics', accent: '#f59e0b' },
       { id: 'atmosphere', label: '5. Sky', accent: '#f59e0b' },
       { id: 'settings', label: '6. Settings', accent: '#38bdf8' },
-      { id: 'experimental', label: '7. Lab', accent: '#e879f9' },
     ];
     tabs.forEach((t, idx) => {
-      const tx = 18 + idx * 142;
+      const tx = 18 + idx * 166;
       this.drawButton(
         `tab_${t.id}`,
         tx,
         88,
-        136,
+        158,
         46,
         t.label,
         this.activeTab === t.id,
@@ -454,7 +471,7 @@ export class VrInteractiveMenu {
           `${snap.vrConfig.speedMultiplier.toFixed(1)}x`,
           snap.vrConfig.speedMultiplier,
           0.15,
-          snap.vrConfig.experimentalHyperSpeed ? 80 : 25,
+          25,
           '#ef4444',
           (val) => cb.onChangeVrConfig({ ...snap.vrConfig, speedMultiplier: val, autopilotOrbit: false })
         );
@@ -646,11 +663,11 @@ export class VrInteractiveMenu {
           cy + 56,
           976,
           56,
-          snap.vrConfig.experimentalHyperSpeed ? 'Movement Speed (Hyper-Speed 80x Unlocked)' : 'Movement Speed',
+          'Movement Speed',
           `${snap.vrConfig.speedMultiplier.toFixed(1)}x`,
           snap.vrConfig.speedMultiplier,
           0.15,
-          snap.vrConfig.experimentalHyperSpeed ? 80 : 25,
+          25,
           '#f59e0b',
           (val) => cb.onChangeVrConfig({ ...snap.vrConfig, speedMultiplier: val, autopilotOrbit: false })
         );
@@ -716,83 +733,31 @@ export class VrInteractiveMenu {
         }
       }
     } else if (this.activeTab === 'cosmos') {
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '600 19px sans-serif';
-      ctx.fillText('Ascend continuously straight into Space, Galaxies & Infinite Hyper-Cosmos — or warp directly:', 24, contentY + 24);
-
-      const realms: Array<{ id: CosmicRealm; label: string }> = [
-        { id: 'city', label: 'Earth Surface' },
-        { id: 'ocean', label: 'Open Ocean' },
-        { id: 'orbit', label: 'Low Earth Orbit' },
-        { id: 'planets', label: 'Solar System' },
-        { id: 'galaxies', label: 'Spiral Galaxies' },
-        { id: 'multiverse', label: 'Multiverse Web' },
-        { id: 'hypercosmos', label: 'Infinite Hyper-Cosmos' },
-      ];
-      realms.forEach((r, idx) => {
-        const bx = 24 + (idx % 4) * 246;
-        const by = contentY + 46 + Math.floor(idx / 4) * 62;
-        this.drawButton(
-          `realm_${r.id}`,
-          bx,
-          by,
-          234,
-          50,
-          r.label,
-          snap.realm === r.id && snap.landedPlanet === 'earth',
-          '#f59e0b',
-          () => {
-            cb.onJumpCosmicRealm(r.id);
-            this.close();
-          }
-        );
-      });
-
-      ctx.fillStyle = '#34d399';
-      ctx.font = '600 19px sans-serif';
-      ctx.fillText('Landable Alien Worlds (or fly directly into any planet in Solar System space):', 24, contentY + 206);
-
-      const planets: Array<{ id: Exclude<PlanetId, 'earth' | 'procedural'>; label: string }> = [
-        { id: 'moon', label: 'The Moon (0.16g)' },
-        { id: 'mars', label: 'Mars (Red Canyon)' },
-        { id: 'europa', label: 'Europa (Ice Spires)' },
-        { id: 'titan', label: 'Titan (Saturn Rings)' },
-        { id: 'kepler', label: 'Kepler-442b (Emerald)' },
-      ];
-      planets.forEach((p, idx) => {
-        const bx = 24 + idx * 196;
-        this.drawButton(
-          `planet_${p.id}`,
-          bx,
-          contentY + 226,
-          188,
-          56,
-          p.label,
-          snap.landedPlanet === p.id,
-          '#10b981',
-          () => {
-            cb.onLandPlanet(p.id);
-            this.close();
-          }
-        );
-      });
-
-      if (snap.landedPlanet !== 'earth') {
-        this.drawButton('return_earth', 24, contentY + 312, 260, 52, 'Return to Earth', false, '#f59e0b', () => {
-          cb.onReturnEarth();
+      const heading = (text: string, y: number) => {
+        ctx.fillStyle = '#cbd5e1';
+        ctx.font = '600 24px sans-serif';
+        ctx.fillText(text, 24, y);
+      };
+      const grid = (key: string, idx: number, top: number, label: string, active: boolean, accent: string, go: () => void) =>
+        this.drawButton(key, 24 + (idx % 5) * 196, top + Math.floor(idx / 5) * 64, 186, 54, label, active, accent, () => {
+          go();
           this.close();
         });
-        if (snap.alienCivilizationName) {
-          ctx.fillStyle = '#062636';
-          ctx.fillRect(306, contentY + 312, 694, 52);
-          ctx.strokeStyle = '#22d3ee';
-          ctx.lineWidth = 2;
-          ctx.strokeRect(306, contentY + 312, 694, 52);
-          ctx.fillStyle = '#67e8f9';
-          ctx.font = '700 18px sans-serif';
-          ctx.fillText(`RARE DISCOVERY: ${snap.alienCivilizationName} · Bio-Citadel & Craft Active`, 324, contentY + 344);
-        }
-      }
+      heading('Views', contentY + 22);
+      SPACE_VIEWS.forEach((view, i) =>
+        grid(`realm_${view.id}`, i, contentY + 38, view.label, snap.realm === view.id && snap.landedPlanet === 'earth', '#f59e0b', () => cb.onJumpCosmicRealm(view.id))
+      );
+      heading('Land on', contentY + 196);
+      SPACE_WORLDS.filter((world) => world.land).forEach((world, i) =>
+        grid(`planet_${world.id}`, i, contentY + 212, world.label, snap.landedPlanet === world.id, '#10b981', () => cb.onLandPlanet(world.id))
+      );
+      heading('Fly to', contentY + 370);
+      SPACE_WORLDS.filter((world) => !world.land).forEach((world, i) =>
+        this.drawButton(`planet_${world.id}`, 24 + i * 163, contentY + 386, 154, 54, world.label, false, '#38bdf8', () => {
+          cb.onLandPlanet(world.id);
+          this.close();
+        })
+      );
     } else if (this.activeTab === 'shader') {
       (['cinematic', 'natural', 'vivid', 'off'] as const).forEach((look, idx) => {
         const active = snap.shaderConfig.look === look;
@@ -1011,7 +976,6 @@ export class VrInteractiveMenu {
         cb.onExitVR();
       });
     } else if (this.activeTab === 'settings') {
-      // TAB 5: SETTINGS (Controls, Controller vs Head Fly, Turn Speed, People Density, Gravity, Time Rate)
       ctx.fillStyle = '#38bdf8';
       ctx.font = '700 17px sans-serif';
       ctx.fillText('VR Controls & Steering:', 24, contentY + 18);
@@ -1019,14 +983,13 @@ export class VrInteractiveMenu {
       const schemes: Array<{ id: ControlScheme; label: string }> = [
         { id: 'standard', label: 'Standard' },
         { id: 'left-handed', label: 'Left-Handed' },
-        { id: 'stick-only', label: 'Stick-Only' },
       ];
       schemes.forEach((s, idx) => {
         this.drawButton(
           `set_scheme_${s.id}`,
-          24 + idx * 164,
+          24 + idx * 246,
           contentY + 28,
-          156,
+          236,
           44,
           s.label,
           snap.vrConfig.controlScheme === s.id,
@@ -1055,8 +1018,8 @@ export class VrInteractiveMenu {
 
       // Row 2: Independent comfort controls plus a one-tap full-experience preset.
       const fullExperience = !snap.vrConfig.comfortVignette && !snap.vrConfig.snapTurn;
-      const row2X = [24, 222, 420, 618, 816];
-      const row2W = 184;
+      const row2X = [24, 272, 520, 768];
+      const row2W = 232;
       this.drawButton(
         'set_snap',
         row2X[0],
@@ -1069,19 +1032,8 @@ export class VrInteractiveMenu {
         () => cb.onChangeVrConfig({ ...snap.vrConfig, snapTurn: !snap.vrConfig.snapTurn })
       );
       this.drawButton(
-        'set_invert',
-        row2X[1],
-        contentY + 86,
-        row2W,
-        44,
-        `Invert Pitch: ${snap.vrConfig.invertPitch ? 'ON' : 'OFF'}`,
-        snap.vrConfig.invertPitch,
-        '#38bdf8',
-        () => cb.onChangeVrConfig({ ...snap.vrConfig, invertPitch: !snap.vrConfig.invertPitch })
-      );
-      this.drawButton(
         'set_vignette',
-        row2X[2],
+        row2X[1],
         contentY + 86,
         row2W,
         44,
@@ -1092,7 +1044,7 @@ export class VrInteractiveMenu {
       );
       this.drawButton(
         'set_audio',
-        row2X[3],
+        row2X[2],
         contentY + 86,
         row2W,
         44,
@@ -1103,7 +1055,7 @@ export class VrInteractiveMenu {
       );
       this.drawButton(
         'set_full_experience',
-        row2X[4],
+        row2X[3],
         contentY + 86,
         row2W,
         44,
@@ -1117,12 +1069,11 @@ export class VrInteractiveMenu {
         })
       );
 
-      // Row 3: Sliders — Turn Speed & People Density
       this.drawSlider(
         'set_turnspd',
         24,
         contentY + 148,
-        476,
+        976,
         62,
         'Turn Speed',
         `${snap.vrConfig.turnSpeed.toFixed(2)}x`,
@@ -1133,278 +1084,32 @@ export class VrInteractiveMenu {
         (val) => cb.onChangeVrConfig({ ...snap.vrConfig, turnSpeed: val })
       );
       this.drawSlider(
-        'set_people',
-        524,
-        contentY + 148,
-        476,
-        62,
-        'People Density',
-        `${Math.round(snap.vrConfig.peopleDensity * 100)}%`,
-        snap.vrConfig.peopleDensity,
-        0,
-        2.0,
-        '#38bdf8',
-        (val) => cb.onChangeVrConfig({ ...snap.vrConfig, peopleDensity: val })
-      );
-
-      // Row 4: Sliders — World Gravity & Time Progression Rate
-      this.drawSlider(
-        'set_gravity',
-        24,
-        contentY + 226,
-        476,
-        62,
-        'World Gravity',
-        snap.vrConfig.gravityScale <= 0.02 ? 'Zero-G' : `${snap.vrConfig.gravityScale.toFixed(2)}g`,
-        snap.vrConfig.gravityScale,
-        0,
-        2.5,
-        '#10b981',
-        (val) => cb.onChangeVrConfig({ ...snap.vrConfig, gravityScale: val })
-      );
-      this.drawSlider(
-        'set_timerate',
-        524,
-        contentY + 226,
-        476,
-        62,
-        'Time Progression Rate',
-        snap.vrConfig.timeRate < 1 ? 'Paused' : `${Math.round(snap.vrConfig.timeRate)}x`,
-        snap.vrConfig.timeRate,
-        0,
-        300,
-        '#f59e0b',
-        (val) => cb.onChangeVrConfig({ ...snap.vrConfig, timeRate: val })
-      );
-
-      // Quick Gravity & Time Presets Row
-      const gravPresets = [
-        { id: 'g0', label: '0g Space', val: 0 },
-        { id: 'g16', label: 'Moon 0.16g', val: 0.16 },
-        { id: 'g1', label: 'Earth 1g', val: 1.0 },
-        { id: 'g25', label: 'Heavy 2.5g', val: 2.5 },
-      ];
-      gravPresets.forEach((g, idx) => {
-        this.drawButton(
-          `set_${g.id}`,
-          24 + idx * 120,
-          contentY + 304,
-          112,
-          40,
-          g.label,
-          Math.abs(snap.vrConfig.gravityScale - g.val) < 0.04,
-          '#10b981',
-          () => cb.onChangeVrConfig({ ...snap.vrConfig, gravityScale: g.val })
-        );
-      });
-
-      const timePresets = [
-        { id: 't0', label: 'Pause Time', val: 0 },
-        { id: 't60', label: '60x Cycle', val: 60 },
-        { id: 't300', label: '300x Warp', val: 300 },
-      ];
-      timePresets.forEach((t, idx) => {
-        this.drawButton(
-          `set_${t.id}`,
-          524 + idx * 160,
-          contentY + 304,
-          152,
-          40,
-          t.label,
-          Math.abs(snap.vrConfig.timeRate - t.val) < 3,
-          '#f59e0b',
-          () => cb.onChangeVrConfig({ ...snap.vrConfig, timeRate: t.val })
-        );
-      });
-
-      this.drawButton(
-        'set_perf_overlay',
-        24,
-        contentY + 356,
-        142,
-        42,
-        `Perf: ${snap.vrConfig.showPerfOverlay ? 'ON' : 'OFF'}`,
-        snap.vrConfig.showPerfOverlay,
-        '#22d3ee',
-        () => cb.onChangeVrConfig({ ...snap.vrConfig, showPerfOverlay: !snap.vrConfig.showPerfOverlay })
-      );
-      this.drawButton(
-        'set_perf_dump',
-        172,
-        contentY + 356,
-        118,
-        42,
-        'Dump Perf',
-        false,
-        '#a855f7',
-        () => cb.onDumpPerfTelemetry?.()
-      );
-      const qSteps: Array<'low' | 'medium' | 'high' | 'auto'> = ['auto', 'low', 'medium', 'high'];
-      const nextQ = qSteps[(qSteps.indexOf(snap.vrConfig.qualityPreset ?? 'auto') + 1) % qSteps.length];
-      this.drawButton(
-        'set_qpreset',
-        296,
-        contentY + 356,
-        154,
-        42,
-        `Qual: ${(snap.vrConfig.qualityPreset ?? 'auto').toUpperCase()}`,
-        snap.vrConfig.qualityPreset === 'auto',
-        '#10b981',
-        () => cb.onChangeVrConfig({ ...snap.vrConfig, qualityPreset: nextQ })
-      );
-      this.drawButton(
-        'set_dynres',
-        456,
-        contentY + 356,
-        146,
-        42,
-        `DynRes: ${snap.vrConfig.dynamicResolution ? 'ON' : 'OFF'}`,
-        snap.vrConfig.dynamicResolution,
-        '#f59e0b',
-        () => cb.onChangeVrConfig({ ...snap.vrConfig, dynamicResolution: !snap.vrConfig.dynamicResolution })
-      );
-      const fovSteps = [0.3, 0.6, 1.0];
-      const nextFov = fovSteps[(fovSteps.findIndex((v) => Math.abs(v - snap.vrConfig.foveationLevel) < 0.08) + 1) % fovSteps.length];
-      this.drawButton(
         'set_foveation',
-        608,
-        contentY + 356,
-        186,
-        42,
-        `Fov: ${snap.vrConfig.foveationLevel.toFixed(1)} (Cycle)`,
-        snap.vrConfig.foveationLevel <= 0.65,
+        24,
+        contentY + 226,
+        476,
+        62,
+        'Edge Sharpness',
+        `${Math.round((1 - snap.vrConfig.foveationLevel) * 100)}%`,
+        1 - snap.vrConfig.foveationLevel,
+        0,
+        1,
         '#38bdf8',
-        () => cb.onChangeVrConfig({ ...snap.vrConfig, foveationLevel: nextFov })
+        (val) => cb.onChangeVrConfig({ ...snap.vrConfig, foveationLevel: 1 - val })
       );
-      const scaleSteps = [1.0, 1.15, 1.3];
-      const nextScale = scaleSteps[(scaleSteps.findIndex((v) => Math.abs(v - snap.vrConfig.xrFramebufferScale) < 0.05) + 1) % scaleSteps.length];
-      this.drawButton(
+      this.drawSlider(
         'set_xrscale',
-        800,
-        contentY + 356,
-        200,
-        42,
-        `XR Res: ${snap.vrConfig.xrFramebufferScale.toFixed(2)}x`,
-        snap.vrConfig.xrFramebufferScale >= 1.0,
+        524,
+        contentY + 226,
+        476,
+        62,
+        'Headset Resolution (next VR start)',
+        `${Math.round(snap.vrConfig.xrFramebufferScale * 100)}%`,
+        snap.vrConfig.xrFramebufferScale,
+        0.7,
+        1.3,
         '#f59e0b',
-        () => cb.onChangeVrConfig({ ...snap.vrConfig, xrFramebufferScale: nextScale })
-      );
-    } else if (this.activeTab === 'experimental') {
-      // TAB 6: EXPERIMENTAL LAB
-      ctx.fillStyle = '#e879f9';
-      ctx.font = '700 18px sans-serif';
-      ctx.fillText('Experimental Sandbox Modifiers (Works on Earth & in Outer Space):', 24, contentY + 20);
-
-      this.drawSlider(
-        'exp_timescale',
-        24,
-        contentY + 36,
-        476,
-        66,
-        'Global Time Dilation',
-        `${snap.vrConfig.globalTimeScale.toFixed(2)}x`,
-        snap.vrConfig.globalTimeScale,
-        0.15,
-        2.5,
-        '#e879f9',
-        (val) => cb.onChangeVrConfig({ ...snap.vrConfig, globalTimeScale: val })
-      );
-      this.drawSlider(
-        'exp_blast',
-        524,
-        contentY + 36,
-        476,
-        66,
-        'Building Destruction Blast Scale',
-        `${snap.vrConfig.experimentalDestructionScale.toFixed(1)}x`,
-        snap.vrConfig.experimentalDestructionScale,
-        1.0,
-        3.0,
-        '#ef4444',
-        (val) => cb.onChangeVrConfig({ ...snap.vrConfig, experimentalDestructionScale: val })
-      );
-
-      this.drawButton(
-        'exp_hyper',
-        24,
-        contentY + 124,
-        476,
-        58,
-        `Hyper-Speed 80x Unlock: ${snap.vrConfig.experimentalHyperSpeed ? 'ON' : 'OFF'}`,
-        snap.vrConfig.experimentalHyperSpeed,
-        '#e879f9',
-        () =>
-          cb.onChangeVrConfig({
-            ...snap.vrConfig,
-            experimentalHyperSpeed: !snap.vrConfig.experimentalHyperSpeed,
-          })
-      );
-      this.drawButton(
-        'exp_jump',
-        524,
-        contentY + 124,
-        476,
-        58,
-        `Super Jump & Low-G Glide: ${snap.vrConfig.experimentalSuperJump ? 'ON' : 'OFF'}`,
-        snap.vrConfig.experimentalSuperJump,
-        '#38bdf8',
-        () =>
-          cb.onChangeVrConfig({
-            ...snap.vrConfig,
-            experimentalSuperJump: !snap.vrConfig.experimentalSuperJump,
-          })
-      );
-      this.drawButton(
-        'exp_bouncy',
-        24,
-        contentY + 200,
-        476,
-        58,
-        `Bouncy Superball Physics: ${snap.vrConfig.experimentalBouncyPhysics ? 'ON' : 'OFF'}`,
-        snap.vrConfig.experimentalBouncyPhysics,
-        '#10b981',
-        () =>
-          cb.onChangeVrConfig({
-            ...snap.vrConfig,
-            experimentalBouncyPhysics: !snap.vrConfig.experimentalBouncyPhysics,
-          })
-      );
-      this.drawButton(
-        'exp_wireframe',
-        524,
-        contentY + 200,
-        476,
-        58,
-        `Wireframe Reality Scanner: ${snap.vrConfig.experimentalWireframe ? 'ON' : 'OFF'}`,
-        snap.vrConfig.experimentalWireframe,
-        '#22d3ee',
-        () =>
-          cb.onChangeVrConfig({
-            ...snap.vrConfig,
-            experimentalWireframe: !snap.vrConfig.experimentalWireframe,
-          })
-      );
-
-      this.drawButton(
-        'exp_reset',
-        24,
-        contentY + 268,
-        976,
-        44,
-        'Reset All Experimental Modifiers to Default',
-        false,
-        '#f59e0b',
-        () =>
-          cb.onChangeVrConfig({
-            ...snap.vrConfig,
-            globalTimeScale: 1.0,
-            experimentalHyperSpeed: false,
-            experimentalSuperJump: false,
-            experimentalBouncyPhysics: false,
-            experimentalDestructionScale: 1.0,
-            experimentalWireframe: false,
-            speedMultiplier: Math.min(25, snap.vrConfig.speedMultiplier),
-          })
+        (val) => cb.onChangeVrConfig({ ...snap.vrConfig, xrFramebufferScale: val })
       );
     } else if (this.activeTab === 'spawner') {
       ctx.fillStyle = '#fb923c';

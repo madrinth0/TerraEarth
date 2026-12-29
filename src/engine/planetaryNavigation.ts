@@ -1,26 +1,4 @@
 import * as THREE from 'three';
-import type { CosmicRealm } from '../types';
-
-/**
- * Scale, rather than altitude, selects the visible cosmic hierarchy.
- * Avatar scale remains independent: this value is the user's chosen navigation scale.
- */
-export interface CosmicScaleState {
-  realm: CosmicRealm;
-  layer: number;
-  showSolarSystem: boolean;
-  showGalaxies: boolean;
-  showUniverses: boolean;
-  showHypercosmos: boolean;
-}
-
-export function resolveCosmicScale(playerScale: number): CosmicScaleState {
-  const scale = Math.max(0.15, Number.isFinite(playerScale) ? playerScale : 1);
-  if (scale >= 24) return { realm: 'hypercosmos', layer: 4, showSolarSystem: true, showGalaxies: true, showUniverses: true, showHypercosmos: true };
-  if (scale >= 12) return { realm: 'multiverse', layer: 3, showSolarSystem: true, showGalaxies: true, showUniverses: true, showHypercosmos: false };
-  if (scale >= 4) return { realm: 'galaxies', layer: 2, showSolarSystem: true, showGalaxies: true, showUniverses: false, showHypercosmos: false };
-  return { realm: 'planets', layer: 1, showSolarSystem: true, showGalaxies: false, showUniverses: false, showHypercosmos: false };
-}
 
 /** Clamp combined keyboard/gamepad input so diagonals never get a free speed boost. */
 export function clampMovementVector(vector: THREE.Vector3, maxSpeed: number): THREE.Vector3 {
@@ -30,7 +8,11 @@ export function clampMovementVector(vector: THREE.Vector3, maxSpeed: number): TH
   return vector;
 }
 
-/** Base cruise speed is fixed; the explicit speed multiplier and boost controls are applied by the flight controller. */
-export function getSpaceTravelSpeed(_speedMultiplier: number, _wheelBoost: number, _boost: number): number {
-  return 220;
+/**
+ * Flying speed in metres per second. It follows the room around the player: a stroll beside a wall, half
+ * the remaining gap each second in the open, so a street and the way to Neptune are both easy to steer.
+ */
+export function cruiseSpeed(inSpace: boolean, room: number, multiplier: number): number {
+  if (inSpace) return Math.min(Math.max(40, room * 0.5) * multiplier, Math.max(200, room * 3));
+  return Math.min((22 + Math.max(0, room) * 0.5) * multiplier, 4000);
 }

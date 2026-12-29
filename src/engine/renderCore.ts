@@ -19,9 +19,9 @@ export const coreUniforms = {
   tfSun: { value: v4(0.6, 0.35, 0.7, 0.6) },
   /** rgb: linear sunlight colour in haze */
   tfSunColor: { value: v4(1, 0.8, 0.6, 0) },
-  /** rgb: haze colour toward the horizon */
+  /** rgb: haze colour toward the horizon, w: distance at which streamed land ends (0: never) */
   tfHazeLow: { value: v4(0.55, 0.62, 0.72, 0) },
-  /** rgb: haze colour looking up/down through the air column */
+  /** rgb: haze colour looking up/down through the air column, w: how fully haze hides that edge */
   tfHazeHigh: { value: v4(0.25, 0.4, 0.68, 0) },
   /** x: ground fog density, y: height falloff, z: ground level, w: uniform aerial density */
   tfFog: { value: v4(0.0004, 0.012, 0, 0.0001) },
@@ -57,6 +57,8 @@ vec3 tfApplyFog( vec3 color, vec3 worldPos ) {
   float column = abs( slope ) > 1e-3 ? ( 1.0 - exp( -clamp( slope, -30.0, 30.0 ) ) ) / slope : 1.0;
   float ground = tfFog.x * exp( -clamp( ( cameraPosition.y - tfFog.z ) * tfFog.y, -1.0, 40.0 ) );
   float transmittance = exp( -min( len * ( ground * column + tfFog.w ), 40.0 ) );
+  // Land is only streamed so far; let the air close over it before it runs out.
+  if ( tfHazeLow.w > 0.0 ) transmittance *= 1.0 - tfHazeHigh.w * smoothstep( tfHazeLow.w * 0.62, tfHazeLow.w * 0.97, length( ray.xz ) );
   return mix( tfHazeColor( dir ), color, transmittance );
 }
 #endif
@@ -103,6 +105,66 @@ export const LEGACY_OUTPUT_GLSL = /* glsl */ `
   #include <colorspace_fragment>
 `;
 
+/**
+ * Depth inside a flat surface, for materials given `defines.TF_RELIEF` (metres from the lowest
+ * point to the highest) and a surface map. The view ray is walked down through the height field,
+ * then everything after this chunk reads its textures where the ray landed.
+ */
+const RELIEF_GLSL = /* glsl */ `
+#ifdef TF_RELIEF
+ vec2 tfFlatUv = vNormalMapUv, tfColorUv = vMapUv, tfReliefUv = vNormalMapUv;
+ {
+  float dist = length( vViewPosition );
+  float near = 1.0 - smoothstep( 9.0, 20.0, dist );
+  #ifdef TF_RELIEF_MASK
+  near *= TF_RELIEF_MASK;
+  #endif
+  vec2 dx = dFdx( tfFlatUv ), dy = dFdy( tfFlatUv );
+  vec3 px = dFdx( vViewPosition ), py = dFdy( vViewPosition );
+  if ( near > 0.0 ) {
+   // How far the texture slides per metre moved along any direction across the surface.
+   vec3 n = normalize( cross( px, py ) ), a = cross( py, n ), b = cross( n, px );
+   float det = dot( px, a );
+   vec3 gu = -( a * dx.x + b * dy.x ) / det, gv = -( a * dx.y + b * dy.y ) / det;
+   vec3 v = vViewPosition / dist;
+   float facing = max( abs( dot( n, v ) ), 0.22 );
+   float steps = mix( 12.0, 6.0, smoothstep( 3.0, 14.0, dist ) );
+   vec2 stride = -vec2( dot( gu, v ), dot( gv, v ) ) / facing * float( TF_RELIEF ) * near / steps;
+   float level = 1.0, h = textureGrad( normalMap, tfReliefUv, dx, dy ).b, wasLevel = 1.0, was = h;
+   for ( int i = 0; i < 12; i++ ) {
+    if ( h >= level ) break;
+    wasLevel = level; was = h;
+    tfReliefUv += stride; level -= 1.0 / steps;
+    h = textureGrad( normalMap, tfReliefUv, dx, dy ).b;
+   }
+   float under = h - level, over = wasLevel - was;
+   tfReliefUv -= stride * clamp( under / max( under + over, 1e-4 ), 0.0, 1.0 );
+   level = textureGrad( normalMap, tfReliefUv, dx, dy ).b;
+   float shade = mix( 1.0, 0.62 + 0.38 * level, near );
+   #ifdef USE_FOG
+   // Bumps throw their own small shadows.
+   vec3 sun = ( viewMatrix * vec4( tfSun.xyz, 0.0 ) ).xyz;
+   vec2 toSun = vec2( dot( gu, sun ), dot( gv, sun ) ) / max( abs( dot( n, sun ) ), 0.25 ) * float( TF_RELIEF ) * 0.6;
+   float block = 0.0;
+   for ( int i = 1; i <= 4; i++ ) {
+    float t = float( i ) * 0.25;
+    block = max( block, textureGrad( normalMap, tfReliefUv + toSun * t, dx, dy ).b - level - t * 0.6 );
+   }
+   shade *= 1.0 - smoothstep( 0.02, 0.24, block ) * 0.5 * near;
+   #endif
+   diffuseColor.rgb *= shade;
+   // The colour map may be tiled at another scale.
+   mat2 toMap = mat2( dFdx( tfColorUv ), dFdy( tfColorUv ) );
+   mat2 flat2 = mat2( dx, dy );
+   float size = determinant( flat2 );
+   if ( abs( size ) > 1e-20 ) tfColorUv += toMap * ( inverse( flat2 ) * ( tfReliefUv - tfFlatUv ) );
+  }
+ }
+ #define vMapUv tfColorUv
+ #define vNormalMapUv tfReliefUv
+#endif
+`;
+
 let installed = false;
 
 export function installRenderCore(): void {
@@ -126,10 +188,44 @@ export function installRenderCore(): void {
   if (!chunk.tonemapping_pars_fragment.includes('tfGrade')) {
     throw new Error('renderCore: three.js tone-mapping chunk changed; colour grading could not be installed');
   }
+  // Shadows cover a moving box around the viewer; fade them out before its edge.
+  const lit = 'return mix( 1.0, shadow, shadowIntensity );';
+  if (!chunk.shadowmap_pars_fragment.includes(lit)) throw new Error('renderCore: three.js shadow chunk changed');
+  chunk.shadowmap_pars_fragment = chunk.shadowmap_pars_fragment.replace(
+    lit,
+    `vec2 tfEdge = min( shadowCoord.xy, 1.0 - shadowCoord.xy );
+    return mix( 1.0, shadow, shadowIntensity * clamp( min( tfEdge.x, tfEdge.y ) * 9.0, 0.0, 1.0 ) );`
+  );
   chunk.project_vertex = chunk.project_vertex.replace(
     'gl_Position = projectionMatrix * mvPosition;',
     `${CURVATURE_GLSL}\ngl_Position = projectionMatrix * mvPosition;`
   );
+
+  // Surface maps carry slope, height and roughness together; see surfaceTextures.ts.
+  const swap = (name: string, from: string, to: string) => {
+    if (!chunk[name].includes(from)) throw new Error(`renderCore: three.js ${name} changed`);
+    chunk[name] = chunk[name].replace(from, to);
+  };
+  chunk.roughnessmap_fragment += `
+#ifdef USE_NORMALMAP_TANGENTSPACE
+ #define TF_SURFACE
+ vec4 tfSurface = texture2D( normalMap, vNormalMapUv );
+ roughnessFactor = clamp( roughnessFactor + ( tfSurface.a - 0.5 ) * 0.75, 0.04, 1.0 );
+#endif
+`;
+  swap('normal_fragment_maps', 'vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;', `
+#ifndef TF_SURFACE
+ vec4 tfSurface = texture2D( normalMap, vNormalMapUv );
+#endif
+ vec3 mapN = vec3( tfSurface.xy * 2.0 - 1.0, 0.0 );
+ mapN.z = sqrt( saturate( 1.0 - dot( mapN.xy, mapN.xy ) ) );
+`);
+  swap('normal_fragment_begin', `#if defined( USE_NORMALMAP )
+			vNormalMapUv`, `#if defined( TF_RELIEF )
+			tfFlatUv
+		#elif defined( USE_NORMALMAP )
+			vNormalMapUv`);
+  chunk.clipping_planes_fragment += RELIEF_GLSL;
 
   for (const lib of Object.values(THREE.ShaderLib)) Object.assign(lib.uniforms, coreUniforms);
 }

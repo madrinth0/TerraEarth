@@ -37,7 +37,7 @@ page.on('pageerror', (error) => {
   console.error('page error:', error.message);
 });
 await page.goto(`${url}/?debug`);
-await page.waitForFunction(() => window.__terra, null, { timeout: 90_000 });
+await page.waitForFunction(() => window.__terra && !window.__terra.warming, null, { timeout: 90_000 });
 
 const rows = {};
 for (const name of names) {

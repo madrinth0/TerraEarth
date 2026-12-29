@@ -72,14 +72,10 @@ export class PostPipeline {
     renderer.render(this.scene, this.camera);
   }
 
-  /** Warm up shaders for the target the scene is really drawn to; output encoding is part of the program. */
-  compile(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): void {
-    renderer.setRenderTarget(this.enabled ? this.hdr : null);
-    renderer.compile(scene, camera);
-    renderer.setRenderTarget(null);
-  }
-
-  /** Compiles an object's shaders in the background, against the lights of the scene it is about to join. */
+  /**
+   * Compiles an object's shaders in the background, against the lights of the scene it is about to join.
+   * The target matters: output encoding is part of the program.
+   */
   compileAsync(renderer: THREE.WebGLRenderer, object: THREE.Object3D, camera: THREE.Camera, scene: THREE.Scene): Promise<unknown> {
     const target = renderer.getRenderTarget();
     if (this.enabled && !renderer.xr.isPresenting) renderer.setRenderTarget(this.hdr);
