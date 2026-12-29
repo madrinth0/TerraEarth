@@ -268,8 +268,9 @@ function injectFacade(shader: THREE.WebGLProgramParametersWithUniforms, uniforms
       `#include <project_vertex>
       ${WORLD_VARYINGS_VERTEX}
       ${perVertex
-        ? 'vFacade = aFacade; vTfTint = vec4( aTint.rgb * aTint.rgb, aTint.a ); vFacadeUv = uv;'
+        ? 'vFacade = aFacade; vTfTint = vec4( aTint.rgb * aTint.rgb, aTint.a ); vFacadeUv = uv; if ( abs( normal.y ) < 0.5 ) vFacadeUv.y -= tfCrushed / 3.6;'
         : `vFacade = TF_FACADE; vFacadeUv = uv;
+        if ( abs( normal.y ) < 0.5 ) vFacadeUv.y -= tfCrushed / 3.6;
         #ifdef USE_INSTANCING
           // Unit archetypes: derive whole bays and storeys from the instance scale.
           vec3 tfScale = sqrt( tfS2 );

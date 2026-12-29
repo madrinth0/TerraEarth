@@ -419,6 +419,7 @@ export class VrInteractiveMenu {
           { id: 'tornado', label: '6. EF5 Tornado' },
           { id: 'laser-beam', label: '7. Heat Laser' },
           { id: 'freeze-ray', label: '8. Freeze Ray' },
+          { id: 'incursion', label: '9. Incursion' },
         ];
         powers.forEach((p, idx) => {
           const col = idx % 4;

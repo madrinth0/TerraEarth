@@ -35,6 +35,7 @@ import {
   type AtmosphereSystem,
   type ResolvedWeather,
 } from './atmosphere';
+import { Incursion } from './incursion';
 import { FlightAudioEngine } from './audio';
 import { bakeFacadeAtlas, type FacadeAtlas } from './facadeAtlas';
 import { createWorldRaycaster, manageInstancesIn, updateManagedInstances } from './instanceLod';
@@ -355,6 +356,9 @@ export class TerraFlightEngine {
   private godPhysics: GodModePhysicsSystem;
   private buildingDestruction: BuildingDestructionSystem;
   private godBridge: GodModeWorldBridge;
+  private readonly incursion: Incursion;
+  /** Where the blast takes the player, from the centre of the Earth, since space slides to keep them near its origin. */
+  private flung: { from: THREE.Vector3; to: THREE.Vector3; t: number } | null = null;
   private godHand0: THREE.Group;
   private godHand1: THREE.Group;
   private readonly _xrControllers: [THREE.Group, THREE.Group];
@@ -714,7 +718,9 @@ export class TerraFlightEngine {
           this.addCameraShake(falloff * Math.min(0.95, radius / 95));
         }
       },
+      startIncursion: () => this.startIncursion(),
       restoreAllWorldEntities: () => {
+        this.incursion.reset();
         this.buildingDestruction.resetAll();
         this.infiniteWorld.resetTerrainDamage();
         this.heroCity?.restoreAllHijacked();
@@ -738,6 +744,30 @@ export class TerraFlightEngine {
         }
       },
     };
+
+    this.incursion = new Incursion(this.urbanUniforms.tfNoise, {
+      effects: this.godPhysics.effects,
+      audio: this.audio,
+      ground: (x, z) => this.getOutdoorGroundHeight(x, z),
+      shake: (amount) => this.addCameraShake(amount),
+      panic: this.godBridge.triggerCityPanic,
+      sky: (red) => {
+        this.atmosphere.setPlanetOverride(red ? { skyZenith: '#140a10', skyHorizon: '#94492f', fogColor: '#4d2a24', sunColor: '#ffb28c', cloudCover: 0, fog: [0.00012, 0.004, 0.000012, 9000] } : null);
+        this.atmosphere.cloudGroup.visible = !red;
+        // The streets overhead are lit from this side.
+        if (red) this.atmosphere.hemiLight.groundColor.set('#b06a4c');
+      },
+      launch: () => this.fadeTo('Thrown clear', () => {
+        this.incursion.reset();
+        this.leavePlanetSurface();
+        if (!this.space.active) this.space.enter(new THREE.Vector3(0, 0, 0), this._scratchVec.set(0.5, 0.42, 0.76), null);
+        const view = this.space.meetTwin(0), to = view.position.clone();
+        to.sub(this.space.earthAt);
+        this.flung = { from: to.clone().multiplyScalar(0.38), to, t: 0 };
+        this.placeRig(this.flung.from.clone().add(this.space.earthAt), view.yaw, view.pitch);
+      }, '#fff1dc'),
+    });
+    this.scene.add(this.incursion.group);
 
     for (const root of [this.wildlife.group, this.godPhysics.group, this.worldEvents.group, this.buildingDestruction.group]) {
       manageInstancesIn(root, { maxDistance: 700, lodDistance: 45 });
@@ -1137,6 +1167,7 @@ export class TerraFlightEngine {
   }
 
   private unmountHeroHub(): void {
+    this.incursion.reset();
     this.buildingDestruction.resetAll();
     this.closeDialogue();
     this.crowdBehavior.unbindCity();
@@ -2138,6 +2169,22 @@ export class TerraFlightEngine {
       this.audio.setTimeScale(this.godConfig.timeScale);
     }
     this.vrMenu.markDirty();
+  }
+
+  /** Carried off by the blast, quickly at first. */
+  private updateFlung(dt: number): void {
+    const { flung } = this;
+    if (!flung) return;
+    if (!this.space.active) { this.flung = null; return; }
+    flung.t = Math.min(1, flung.t + dt / 6);
+    this.flightRig.position.lerpVectors(flung.from, flung.to, 1 - (1 - flung.t) ** 3).add(this.space.earthAt);
+    if (flung.t >= 1) this.flung = null;
+  }
+
+  private startIncursion(): void {
+    if (this.landedPlanet !== 'earth' || this.space.active || this.activeInterior !== 'none') return;
+    const at = this.heroCity && this.loadedHubOrigin;
+    this.incursion.start(at ? this.heroCity : null, at || [this._worldPos.x, this._worldPos.z]);
   }
 
   public rebuildWorld(): void {
@@ -3573,6 +3620,14 @@ export class TerraFlightEngine {
         place: this.spacePlace, travel: this.velocity, dt, pixel: this.renderer.getPixelRatio(), pace: this.gameMode === 'god-mode' ? this.godConfig.timeScale : 1,
       });
       const inSpace = this.space.active;
+      if (!inSpace && (this.incursion.running || this._worldPos.y > 700)) this.space.prepare();
+      this.updateFlung(dt);
+      if (inSpace && this.incursion.running) {
+        // Got away in time: from up here it is two globes falling together.
+        const { left } = this.incursion;
+        this.incursion.reset();
+        this.space.meetTwin(left);
+      }
       this.nearPlanetName = inSpace ? this.space.nearest.name : null;
 
       if (this.landedPlanet !== 'earth') {
@@ -3903,6 +3958,7 @@ export class TerraFlightEngine {
             this.godConfig,
             this.godBridge
           );
+          this.incursion.update(dt * this.godConfig.timeScale, elapsed, this._worldPos);
           this.buildingDestruction.syncIfDirty();
 
           this.updateSunShadow(dt);
@@ -4211,6 +4267,7 @@ export class TerraFlightEngine {
     this.space.dispose();
     this.wildlife.dispose();
     this.worldEvents.dispose();
+    this.incursion.dispose();
     this.godPhysics.dispose();
     this.buildingDestruction.dispose();
     this.activeInteriorHandle?.dispose();

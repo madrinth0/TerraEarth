@@ -102,7 +102,8 @@ export type GodPowerMode =
   | 'black-hole'
   | 'tornado'
   | 'laser-beam'
-  | 'freeze-ray';
+  | 'freeze-ray'
+  | 'incursion';
 export type GoreLevel = 'off' | 'arcade' | 'max';
 
 export interface GodModeConfig {
