@@ -3788,7 +3788,7 @@ export class TerraFlightEngine {
           const effectiveHasWater = inHeroHubZone
             ? nearest.dest.hasWater && !isDesert
             : !isDesert && currentBiomeKind !== 'canyon' && currentBiomeKind !== 'badlands-mesa';
-          const effectiveWaterY = isGrandCanyonZone ? 5.2 : -2.2;
+          const effectiveWaterY = isGrandCanyonZone ? 6.5 : -2.2;
           this._waterStateCache.hasWater = effectiveHasWater;
           this._waterStateCache.waterLevel = effectiveWaterY;
 
@@ -3867,7 +3867,8 @@ export class TerraFlightEngine {
             dt,
             this._worldPos,
             this.velocity,
-            effectiveWaterY,
+            // The canyon's river is part of the land; the sea stays where it is.
+            -2.2,
             effectiveHasWater,
             0,
             groundFloorY

@@ -191,37 +191,44 @@ function chunkRand(cx: number, cz: number, salt = 0): () => number {
  * Shared mathematical heightfield for the Grand Canyon so hero gorge & infinite chunks stitch seamlessly forever!
  */
 const COLORADO_BED = 6;
+/** Edge of the rim where the glass walkway leaves it, relative to the canyon's centre; the ground behind is level. */
+export const SKYWALK = { x: 1038, y: 208, z: 45 };
+export const CANYON_REACH = { full: 1900, gone: 3000 };
 
-/** Distance from the centre line of the Colorado River, which follows the canyon floor. */
+/** Metres from the centre line of the Colorado River, which follows the canyon floor. */
 function distanceToColorado(localX: number, localZ: number): number {
-  return Math.abs(localX - Math.sin(localZ * 0.0032) * 245 - Math.cos(localZ * 0.0074) * 72 - Math.sin(localZ * 0.0011) * 320);
+  const lean = Math.cos(localZ * 0.0032) * 0.784 - Math.sin(localZ * 0.0074) * 0.533 + Math.cos(localZ * 0.0011) * 0.352;
+  return Math.abs(localX - Math.sin(localZ * 0.0032) * 245 - Math.cos(localZ * 0.0074) * 72 - Math.sin(localZ * 0.0011) * 320) / Math.sqrt(1 + lean * lean);
 }
 
+/** The wall from river to rim, as [metres out, metres up]: soft beds weather into slopes, hard ones stand as cliffs. */
+const CANYON_WALL: ReadonlyArray<readonly [number, number]> = [
+  [0, 0], [44, 0], [58, 5], [104, 34], [205, 45], [232, 88], [286, 104], [298, 118], [340, 132], [354, 148], [398, 164], [420, 199], [450, 203],
+];
+
 export function getGrandCanyonHeightAt(localX: number, localZ: number): number {
-  const distFromMain = distanceToColorado(localX, localZ);
-
-  const sideZ = Math.round(localZ / 1650) * 1650 + Math.sin(localX * 0.0035) * 180;
-  const distFromSide = Math.abs(localZ - sideZ) + (distFromMain < 140 ? 999 : 0);
-  const distFromGorge = Math.min(distFromMain, distFromSide * 1.15);
-
-  const ridgeNoise =
-    Math.sin(localX * 0.0068 + localZ * 0.0049) * 28 +
-    Math.cos(localX * 0.014 - localZ * 0.011) * 14 +
-    Math.sin(localX * 0.029 + localZ * 0.023) * 6;
-
-  const rawWall = THREE.MathUtils.smoothstep(distFromGorge, 38, 410) * 218;
-  const stepped =
-    Math.floor(rawWall / 28) * 28 + THREE.MathUtils.smoothstep(rawWall % 28, 6, 22) * 28;
-
-  const butte =
-    Math.max(0, Math.sin(localX * 0.0075) * Math.cos(localZ * 0.0068)) *
-    78 *
-    THREE.MathUtils.smoothstep(distFromGorge, 80, 185);
-
-  return Math.max(
-    COLORADO_BED,
-    COLORADO_BED + stepped + butte + ridgeNoise * THREE.MathUtils.smoothstep(distFromGorge, 30, 140)
-  );
+  const river = distanceToColorado(localX, localZ);
+  const rim = CANYON_WALL[CANYON_WALL.length - 1];
+  // Side canyons run along one contour of a broad noise field; dividing by its slope gives metres.
+  const nx = localX * 0.00125 + 9.3, nz = localZ * 0.00125 - 4.1, e = 0.02;
+  const n = valueNoise2D(nx, nz), slope = Math.hypot(valueNoise2D(nx + e, nz) - n, valueNoise2D(nx, nz + e) - n) / e * 0.00125;
+  const side = Math.abs(n - 0.5) / Math.max(slope, 0.0005) + 50 + THREE.MathUtils.smoothstep(river, 150, 1100) * 420;
+  const soft = Math.max(0, 70 - Math.abs(river - side)) / 70;
+  // Rain gullies fret every ledge.
+  const fret = (ridgedFbm2D(localX * 0.0078 + 3.1, localZ * 0.0078 - 8.4, 2) - 0.45) * 74 + (valueNoise2D(localX * 0.026, localZ * 0.026) - 0.5) * 16;
+  const d = Math.min(river, side) - soft * soft * 17 + fret * THREE.MathUtils.smoothstep(river, 60, 260);
+  let height = rim[1];
+  for (let i = 1; i < CANYON_WALL.length; i++) {
+    const [d1, h1] = CANYON_WALL[i];
+    if (d >= d1) continue;
+    const [d0, h0] = CANYON_WALL[i - 1];
+    height = h0 + (h1 - h0) * Math.max(0, d - d0) / (d1 - d0);
+    break;
+  }
+  const plateau = THREE.MathUtils.smoothstep(d, 420, 760) * (fbm2D(localX * 0.0021 + 5, localZ * 0.0021, 2) * 26 - 6);
+  const rough = (valueNoise2D(localX * 0.031 + 7, localZ * 0.031) - 0.5) * 5 * THREE.MathUtils.smoothstep(d, 50, 110);
+  const level = 1 - THREE.MathUtils.smoothstep(Math.hypot(localX - SKYWALK.x - 24, localZ - SKYWALK.z), 36, 84);
+  return THREE.MathUtils.lerp(COLORADO_BED + height + plateau + rough, SKYWALK.y, level * THREE.MathUtils.smoothstep(d, 392, 418));
 }
 
 /**
@@ -269,7 +276,7 @@ export function getGreatWallHeightAt(localX: number, localZ: number): number {
   return Math.max(8, 22 + spine + undulation);
 }
 
-const CANYON_ORIGIN = DESTINATIONS.find((d) => d.id === 'grand-canyon')?.worldOrigin ?? [-3800, 2800];
+const CANYON_ORIGIN = DESTINATIONS.find((d) => d.id === 'grand-canyon')?.worldOrigin ?? [-9600, 640];
 const GIZA_ORIGIN = DESTINATIONS.find((d) => d.id === 'giza')?.worldOrigin ?? [4200, 6200];
 const RIO_ORIGIN = DESTINATIONS.find((d) => d.id === 'rio')?.worldOrigin ?? [-600, 5600];
 export const ALPS_ORIGIN = DESTINATIONS.find((d) => d.id === 'swiss-alps')?.worldOrigin ?? [7600, -1800];
@@ -336,7 +343,7 @@ export function sampleInfiniteBiome(worldX: number, worldZ: number): InfiniteBio
   // perfect circles. The warp is world-anchored, so chunk load order cannot change it.
   const biomeEdgeWarp = (valueNoise2D(worldX * 0.00115 + 63.7, worldZ * 0.00115 - 28.4) - 0.5) * 260;
   const organicDistance = (dx: number, dz: number) => Math.hypot(dx, dz) + biomeEdgeWarp;
-  if (organicDistance(worldX - CANYON_ORIGIN[0], worldZ - CANYON_ORIGIN[1]) < 2350) return 'canyon';
+  if (organicDistance(worldX - CANYON_ORIGIN[0], worldZ - CANYON_ORIGIN[1]) < 2500) return 'canyon';
   if (organicDistance(worldX - GIZA_ORIGIN[0], worldZ - GIZA_ORIGIN[1]) < 2150) return 'desert';
 
   const urbanRegion = sampleUrbanRegion(worldX, worldZ, urbanRegionScratch);
@@ -509,8 +516,8 @@ function sampleNaturalGroundHeight(worldX: number, worldZ: number): number {
 
   // 2. Smoothly blend each hero region's signature terrain over a generous 650m transition skirt!
   const dCanyon = Math.hypot(worldX - CANYON_ORIGIN[0], worldZ - CANYON_ORIGIN[1]);
-  if (dCanyon < 2650) {
-    const w = 1 - THREE.MathUtils.smoothstep(dCanyon, 1850, 2650);
+  if (dCanyon < CANYON_REACH.gone) {
+    const w = 1 - THREE.MathUtils.smoothstep(dCanyon, CANYON_REACH.full, CANYON_REACH.gone);
     h = THREE.MathUtils.lerp(h, getGrandCanyonHeightAt(worldX - CANYON_ORIGIN[0], worldZ - CANYON_ORIGIN[1]), w);
   }
 
@@ -751,7 +758,7 @@ function streetLinkExists(axis: 'x' | 'z', corridorIdx: number, low: number): bo
   return exists;
 }
 
-/** Highways end at the open sea and at the rim of the canyon, and nowhere else. */
+/** Highways end at the open sea and at the foot of the canyon country, and nowhere else. */
 function highwayExistsAt(worldX: number, worldZ: number, axis: 'x' | 'z'): boolean {
   if (!highwayLandAt(worldX, worldZ)) return false;
   if (sampleNaturalGroundHeight(worldX, worldZ) > -0.5) return true;
@@ -770,7 +777,7 @@ function highwayLandAt(worldX: number, worldZ: number): boolean {
   const biome = sampleInfiniteBiome(worldX, worldZ);
   if (biome === 'ocean' || biome === 'coral-atoll') return false;
   if (sampleNaturalGroundHeight(worldX, worldZ) < -6.5) return false;
-  if (Math.hypot(worldX - CANYON_ORIGIN[0], worldZ - CANYON_ORIGIN[1]) < 2200) return sampleNaturalGroundHeight(worldX, worldZ) > 162;
+  if (Math.hypot(worldX - CANYON_ORIGIN[0], worldZ - CANYON_ORIGIN[1]) < CANYON_REACH.gone) return false;
   return true;
 }
 
@@ -781,11 +788,11 @@ const _tmpColB = new THREE.Color();
 const _splatTapCol = new THREE.Color();
 const evalBiomeBaseColor = (b: InfiniteBiomeKind, gx: number, gz: number, y: number, micro: number, target: THREE.Color) => {
   if (b === 'canyon' || b === 'badlands-mesa') {
-    if (y < 26) target.set(b === 'badlands-mesa' ? '#7d5443' : '#6e5344');
-    else if (y < 78) target.set(b === 'badlands-mesa' ? '#a86e52' : '#a3624a');
-    else if (y < 140) target.set(b === 'badlands-mesa' ? '#bd8a68' : '#bf8460');
-    else if (y < 188) target.set('#dfb078');
-    else target.set('#a8845c');
+    if (y < 26) target.set(b === 'badlands-mesa' ? '#7d5443' : '#8a6b54');
+    else if (y < 78) target.set(b === 'badlands-mesa' ? '#a86e52' : '#a58a63');
+    else if (y < 140) target.set(b === 'badlands-mesa' ? '#bd8a68' : '#ad7a58');
+    else if (y < 188) target.set('#b98a63');
+    else target.set('#a18762').lerp(_tmpColA.set('#6b7048'), micro * 0.7);
   } else if (b === 'volcanic') {
     if (y < 32) target.set('#3f4248');
     else if (y < 98) target.set('#303238');
@@ -1943,7 +1950,7 @@ export function createInfiniteWorld(
     // chunks trade triangles for normal-map detail. Edge skirts hide T-junctions
     // between adjacent tiers without forcing every streamed chunk to max density.
     const densityFactor = detailScale >= 0.9 ? 0.86 : detailScale >= 0.7 ? 0.64 : 0.43;
-    const denseSegs = THREE.MathUtils.clamp(Math.round(segs * densityFactor), 14, 36);
+    const denseSegs = THREE.MathUtils.clamp(Math.round(segs * densityFactor), 14, biome === 'canyon' ? 56 : 36);
     const geo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, denseSegs, denseSegs);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position as THREE.BufferAttribute;
@@ -1957,6 +1964,16 @@ export function createInfiniteWorld(
       pos.setY(i, y);
       // Continuous world-space UVs so texture never shows seams between chunks!
       uv.setXY(i, gx / 42.0, gz / 42.0);
+    }
+
+    // Fold each cell along whichever diagonal is flatter, so ridges and cliff edges run clean instead of as saw teeth.
+    const fold = geo.index!.array, row = denseSegs + 1;
+    for (let z = 0, k = 0; z < denseSegs; z++) {
+      for (let x = 0; x < denseSegs; x++, k += 6) {
+        const a = z * row + x, b = a + row, c = b + 1, d = a + 1;
+        const quad = Math.abs(pos.getY(a) - pos.getY(c)) < Math.abs(pos.getY(b) - pos.getY(d)) ? [a, b, c, a, c, d] : [a, b, d, b, c, d];
+        for (let i = 0; i < 6; i++) fold[k + i] = quad[i];
+      }
     }
 
     // Derive slope from the generated heightfield itself. The same normals drive
@@ -2105,7 +2122,7 @@ export function createInfiniteWorld(
       const worldX = at(i), worldZ = down(i);
       const hubDistance = Math.hypot(worldX - hub[0], worldZ - hub[1]);
       // Named places have their own water; in the Grand Canyon that is the river along its floor.
-      const colorado = hub === CANYON_ORIGIN && hubDistance < 1800;
+      const colorado = hub === CANYON_ORIGIN && hubDistance < CANYON_REACH.gone - 100;
       let f = colorado
         ? (34 - distanceToColorado(worldX - hub[0], worldZ - hub[1])) / 20
         : Math.min(streamStrength(worldX, worldZ), (hubDistance - 720) / 80);
@@ -2113,7 +2130,7 @@ export function createInfiniteWorld(
       if (f <= -1 || (!colorado && isNearGlobalHighway(worldX, worldZ, 22))) continue;
       const height = sampleInfiniteGroundHeight(worldX, worldZ);
       // The canyon floor is level, so its river is too and meets the banks in a clean line.
-      bed[i] = colorado ? COLORADO_BED : height;
+      bed[i] = colorado && hubDistance < CANYON_REACH.full ? COLORADO_BED : height;
       // Standing water cannot lie on a hillside, nor below the tide line.
       const grade = Math.max(
         Math.abs(sampleInfiniteGroundHeight(worldX + step, worldZ) - height),
@@ -2296,7 +2313,7 @@ export function createInfiniteWorld(
       biome === 'wetlands' || biome === 'mangrove' || biome === 'steppe' || biome === 'salt-flat' || biome === 'cloud-forest' || biome === 'fjord'
     ) {
       const segs =
-        biome === 'canyon' || biome === 'badlands-mesa' || biome === 'mountains' || biome === 'volcanic' ? 42 : 34;
+        biome === 'canyon' ? 64 : biome === 'badlands-mesa' || biome === 'mountains' || biome === 'volcanic' ? 42 : 34;
       const { mesh, geo } = buildHeightfieldMesh(wx0, wz0, segs, biome, detailScale);
       disposableGeos.push(geo);
       cg.add(mesh);
@@ -2638,8 +2655,8 @@ export function createInfiniteWorld(
         }
       }
 
-      // Desert Saguaro Cacti & Spiny Agave Succulents across Desert, Badlands, Canyon & Savanna
-      if (biome === 'desert' || biome === 'badlands-mesa' || biome === 'canyon' || biome === 'savanna') {
+      // Desert Saguaro Cacti & Spiny Agave Succulents across Desert, Badlands & Savanna
+      if (biome === 'desert' || biome === 'badlands-mesa' || biome === 'savanna') {
         const cactusTarget = biome === 'desert' ? 34 : 20;
         const cacti = new THREE.InstancedMesh(organicTrees.desertCactusAgave, sharedMats.cactusFoliage, cactusTarget);
         let cPlaced = 0;
@@ -2648,7 +2665,7 @@ export function createInfiniteWorld(
           const czPos = wz0 + (rand() - 0.5) * (CHUNK_SIZE - 28);
           if (isOffLimits(cxPos, czPos, 17)) continue;
           const cyPos = sampleInfiniteGroundHeight(cxPos, czPos);
-          if (cyPos < 1.2 || ((biome === 'canyon' || biome === 'badlands-mesa') && cyPos < 175)) continue;
+          if (cyPos < 1.2) continue;
           const cs = 0.75 + rand() * 0.85;
           dummy.position.set(cxPos, cyPos - 0.15, czPos);
           dummy.rotation.set(0, rand() * Math.PI * 2, 0);

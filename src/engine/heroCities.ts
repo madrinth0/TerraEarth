@@ -14,7 +14,7 @@ import {
   createStrutBetween,
   evaluateBridgeElevation,
 } from './architecture';
-import { getGizaDesertHeightAt, getGrandCanyonHeightAt, getGreatWallHeightAt, HERO_CITY_CORE_RADIUS, INFINITE_WORLD_CHUNK_SIZE, sampleInfiniteGroundHeight, sampleSeamlessTerrainColor, sharedTerrain } from './infiniteWorld';
+import { getGizaDesertHeightAt, getGreatWallHeightAt, HERO_CITY_CORE_RADIUS, INFINITE_WORLD_CHUNK_SIZE, sampleInfiniteGroundHeight, sampleSeamlessTerrainColor, sharedTerrain, SKYWALK } from './infiniteWorld';
 import { cityRiver, isCityTerrainChunkOwned } from './worldRegions';
 import type { StreetPortal } from './interiors';
 import {
@@ -1748,43 +1748,45 @@ function* populateExpandedUrbanDistrict(
   return clippedRoads;
 }
 
-/**
- * Endless Stratified Grand Canyon Core — uses shared getGrandCanyonHeightAt() with ZERO edge drop
- * so it stitches seamlessly into infinite red-rock canyon chunks forever!
- * Zero buildings placed inside the canyon — only the bedrock-anchored Horseshoe Glass Skywalk on the solid rim!
- */
-function createGrandCanyonTerrain(
-  uniforms: UrbanShaderUniforms,
-  textures: ProceduralTextureBundle
-): THREE.Group {
+/** A horseshoe of glass on steel box beams, reaching out over the drop. Faces west; the origin is the edge of the rim. */
+function createSkywalk(textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
-  // Continuous unified Grand Canyon terrain is rendered seamlessly by infiniteWorld.ts (zero seams or Z-fighting!)
-
-  // Structurally Grounded Horseshoe Glass Skywalk anchored directly into the high solid east rim cliff!
-  const skywalk = new THREE.Group();
-  const steelMat = makeMetalMat(textures, '#cbd5e1', 0.25, 0.88);
-  const concreteMat = new THREE.MeshStandardMaterial({ map: textures.concrete, normalMap: textures.concreteNormal, color: '#9ca3af', roughness: 0.85 });
-  const rimX = 335;
-  const rimZ = 45;
-  const rimY = getGrandCanyonHeightAt(rimX, rimZ);
-
-  const anchorBlock = new THREE.Mesh(new THREE.BoxGeometry(42, 64, 54), concreteMat);
-  anchorBlock.position.set(22, -31, 0);
-  const glassDeck = new THREE.Mesh(
-    new THREE.TorusGeometry(28, 3.2, 8, 28, Math.PI),
-    new THREE.MeshPhysicalMaterial({ color: '#bae6fd', roughness: 0.08, transparent: true, opacity: 0.48 })
-  );
-  glassDeck.rotation.x = Math.PI / 2;
-  glassDeck.rotation.z = Math.PI / 2;
-  const rail = new THREE.Mesh(new THREE.TorusGeometry(31, 0.5, 8, 28, Math.PI), steelMat);
-  rail.rotation.x = Math.PI / 2;
-  rail.rotation.z = Math.PI / 2;
-  rail.position.y = 1.6;
-  skywalk.add(anchorBlock, glassDeck, rail);
-  skywalk.position.set(rimX, rimY + 0.4, rimZ);
-  g.add(skywalk);
-
-  void uniforms;
+  const mid = 11, out = 13, back = 16;
+  // Plan view of the walkway at `inner`..`outer` metres either side of the centre line, extruded upwards.
+  const band = (inner: number, outer: number, y: number, height: number) => {
+    const shape = new THREE.Shape();
+    shape.moveTo(back, -outer).lineTo(-out, -outer).absarc(-out, 0, outer, -Math.PI / 2, -Math.PI * 1.5, true);
+    shape.lineTo(back, outer).lineTo(back, inner).lineTo(-out, inner).absarc(-out, 0, inner, Math.PI / 2, Math.PI * 1.5, false);
+    shape.lineTo(back, -inner).closePath();
+    return new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false, curveSegments: 28 }).rotateX(-Math.PI / 2).translate(0, y, 0);
+  };
+  const steel = makeMetalMat(textures, '#8b9298', 0.45, 0.6);
+  const glass = new THREE.MeshStandardMaterial({ color: '#bfe0e8', roughness: 0.06, metalness: 0.1, transparent: true, opacity: 0.26, side: THREE.DoubleSide, depthWrite: false });
+  const add = (parts: THREE.BufferGeometry[], material: THREE.Material) => {
+    const flat = parts.map((part) => part.index ? part.toNonIndexed() : part);
+    const mesh = new THREE.Mesh(mergeGeometries(flat)!, material);
+    for (const part of [...parts, ...flat]) part.dispose();
+    mesh.castShadow = material !== glass;
+    mesh.receiveShadow = true;
+    g.add(mesh);
+  };
+  const beams: THREE.BufferGeometry[] = [band(mid - 1.9, mid - 1.2, -1.5, 1.6), band(mid + 1.2, mid + 1.9, -1.5, 1.6), band(mid - 1.56, mid - 1.48, 1.25, 0.07), band(mid + 1.48, mid + 1.56, 1.25, 0.07)];
+  // Cross ribs under the floor, square to the walkway all the way round.
+  const length = back + out, arc = Math.PI * mid;
+  for (let s = 1.5; s < length * 2 + arc; s += 3) {
+    const rib = new THREE.BoxGeometry(0.12, 0.16, 2.6);
+    if (s < length) rib.translate(back - s, 0.02, -mid);
+    else if (s > length + arc) rib.translate(-out + (s - length - arc), 0.02, mid);
+    else {
+      const angle = -Math.PI / 2 - (s - length) / mid;
+      rib.rotateY(-angle + Math.PI / 2).translate(-out + Math.cos(angle) * mid, 0.02, Math.sin(angle) * mid);
+    }
+    beams.push(rib);
+  }
+  add(beams, steel);
+  add([band(mid - 1.25, mid + 1.25, 0.1, 0.05), band(mid - 1.53, mid - 1.51, 0.12, 1.15), band(mid + 1.51, mid + 1.53, 0.12, 1.15)], glass);
+  const stone = new THREE.MeshStandardMaterial({ map: textures.concrete, normalMap: textures.concreteNormal, color: '#c4a78a', roughness: 0.92 });
+  add([new THREE.BoxGeometry(9, 7, 28).translate(7, -3.42, 0), new THREE.BoxGeometry(30, 3, 34).translate(26, -1.45, 0)], stone);
   return g;
 }
 
@@ -2484,9 +2486,11 @@ export function* buildHeroCityInStages(
       createLandmarkDoorPortal('penthouse', 'Transamerica Pyramid Sky Lobby', 185, 0, -240, 5053, 0)
     );
   } else if (destinationId === 'grand-canyon') {
-    group.add(createGrandCanyonTerrain(uniforms, textures));
-    // Place the visitor portal on the same sampled east-rim surface as the skywalk.
-    portals.push(createLandmarkDoorPortal('observatory', 'Grand Canyon Skywalk Visitor Centre', 382, getGrandCanyonHeightAt(382, 45), 45, 8114, Math.PI / 2));
+    // The land itself comes from infiniteWorld; only the Skywalk and its visitor centre stand here.
+    const skywalk = createSkywalk(textures);
+    skywalk.position.set(SKYWALK.x, SKYWALK.y + 0.12, SKYWALK.z);
+    group.add(skywalk);
+    portals.push(createGroundedPortalBuilding('observatory', 'Grand Canyon Skywalk Visitor Centre', SKYWALK.x + 28, SKYWALK.y + 0.12, SKYWALK.z, uniforms, 8114, 'adobe'));
   } else if (destinationId === 'rio') {
     group.add(createRioLandmarks(textures));
     activeParks = [{ x: -160, z: 100, w: 200, d: 180 }];
