@@ -1,3 +1,4 @@
+import { GOD_TOOLS } from '../data/godTools';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -33,7 +34,9 @@ import {
   Trophy,
   Volume2,
   VolumeX,
+  Snowflake,
   Waves,
+  Wind,
   X,
   Zap,
 } from 'lucide-react';
@@ -60,6 +63,10 @@ import type {
   WeatherPreset,
   WorldContinent,
 } from '../types';
+
+const TOOL_ICON: Record<GodPowerMode, React.ComponentType<{ className?: string }>> = {
+  'grab-throw': Hand, meteor: Flame, lightning: Zap, 'gravity-well': Orbit, shockwave: Waves, 'black-hole': Orbit, tornado: Wind, 'laser-beam': Sun, 'freeze-ray': Snowflake, incursion: Globe,
+};
 
 const GRAPHICS_SLIDERS = [
   { key: 'parallaxDepth', label: 'Window depth' },
@@ -884,22 +891,13 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                     <div className="flex flex-col gap-2.5 rounded-lg border border-red-500/35 bg-[#160a0d]/90 p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {(
-                            [
-                              { id: 'grab-throw', label: '1 · Grab & Throw', icon: Hand },
-                              { id: 'meteor', label: '2 · Meteor Strike', icon: Flame },
-                              { id: 'lightning', label: '3 · Lightning', icon: Zap },
-                              { id: 'gravity-well', label: '4 · Gravity Well', icon: Orbit },
-                              { id: 'shockwave', label: '5 · Shockwave Slam', icon: Waves },
-                              { id: 'black-hole', label: '6 · Black Hole', icon: Orbit },
-                              { id: 'incursion', label: '7 · Incursion', icon: Orbit },
-                            ] as Array<{ id: GodPowerMode; label: string; icon: React.ComponentType<{ className?: string }> }>
-                          ).map((pow) => {
-                            const Icon = pow.icon;
+                          {GOD_TOOLS.map((pow, i) => {
+                            const Icon = TOOL_ICON[pow.id];
                             const active = godConfig.power === pow.id;
                             return (
                               <button
                                 key={pow.id}
+                                title={pow.about}
                                 type="button"
                                 onClick={() => onChangeGodConfig({ ...godConfig, power: pow.id })}
                                 className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
@@ -909,7 +907,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                                 }`}
                               >
                                 <Icon className="h-3.5 w-3.5" />
-                                <span>{pow.label}</span>
+                                <span>{i < 6 ? `${i + 1} · ${pow.label}` : pow.label}</span>
                               </button>
                             );
                           })}
