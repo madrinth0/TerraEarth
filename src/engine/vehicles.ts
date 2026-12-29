@@ -374,7 +374,8 @@ function buildCockpit(make: Make, open: boolean, paint: string): THREE.BufferGeo
     parts.push(bar([[s * w, dash, front + 0.12], [s * w * 0.88, ey + 0.3, front - 0.5]], 0.035, back, 6, 4), bar([[s * w * 0.88, ey + 0.3, front - 0.5], [s * w * 0.88, ey + 0.33, ez - 0.9]], 0.03, back, 6, 3));
     parts.push(box(0.05, 0.5, 1.7, s * w, dash - 0.3, ez - 0.05, back));
   }
-  if (!open) parts.push(bar([[-w * 0.88, ey + 0.3, front - 0.5], [w * 0.88, ey + 0.3, front - 0.5]], 0.03, back, 6, 2));
+  // Not over a bubble canopy: nose down, it would cross the view of a level head.
+  if (!open && make.way !== 'heli' && make.way !== 'ship') parts.push(bar([[-w * 0.88, ey + 0.3, front - 0.5], [w * 0.88, ey + 0.3, front - 0.5]], 0.03, back, 6, 2));
   return join(parts);
 }
 

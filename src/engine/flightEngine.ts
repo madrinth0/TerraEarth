@@ -1829,6 +1829,7 @@ export class TerraFlightEngine {
     if (rig.lengthSq() > 5000 * 5000) {
       this.space.shift(rig);
       rig.set(0, 0, 0);
+      this.driver.carry();
     }
     this.camera.getWorldPosition(this._worldPos);
     const { id, height, radius } = this.space.nearest;
@@ -1838,6 +1839,7 @@ export class TerraFlightEngine {
       const map = this.space.mapPosition(this._worldPos);
       if (map) {
         rig.add(map.sub(this._worldPos));
+        this.driver.carry();
         this.camera.getWorldPosition(this._worldPos);
         this.leaveSpace();
       } else {

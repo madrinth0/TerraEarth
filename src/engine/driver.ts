@@ -127,10 +127,20 @@ export class Driver {
   /** Lets go without moving the player: they have been taken elsewhere. */
   private leave(): void { this.fleet.remove(this.mine!); this.host.engine(null, 0, 0); }
 
+  /** The map has been slid under the player: the ship slides with them before the next picture is drawn. */
+  carry(): void {
+    if (!this.mine) return;
+    const moved = _p.subVectors(this.host.rig.position, this.left);
+    this.mine.at.add(moved);
+    this.left.add(moved);
+    this.fleet.wheelOf(this.mine)?.parent?.parent?.position.add(moved);
+  }
+
   update(dt: number, elapsed: number, busy: boolean): void {
     const { host, fleet } = this, v = this.mine, place = host.place();
     fleet.place = place;
     if (!v) {
+      host.rig.rotation.x = host.rig.rotation.z = 0;
       fleet.update(dt, elapsed, null, false, host.rig.position);
       if ((this.asked -= dt) < 0) {
         this.asked = 0.3;
@@ -144,7 +154,7 @@ export class Driver {
     if (jump > 60 && v.make.way !== 'ship') { this.leave(); return; }
     if (jump > 1e-3) v.at.add(moved);
     if (jump > 1) {
-      const turned = xr ? host.rig.rotation.y - this.leftYaw : host.look.targetYaw - this.leftLook.x;
+      const turned = xr ? turnBetween(this.leftYaw, host.rig.rotation.y) : host.look.targetYaw - this.leftLook.x;
       v.yaw += turned; this.vehicleYaw = v.yaw;
       if (host.velocity.lengthSq() === 0) { v.pitch = v.roll = 0; }
     }
@@ -228,8 +238,12 @@ export class Driver {
     this.vehicleYaw = v.yaw;
     if (host.pads()) {
       // The horizon stays level in a headset; the cabin tilts around the player instead.
-      rig.rotation.y = v.yaw + Math.PI - this.headYaw;
-      _q.setFromAxisAngle(_up, rig.rotation.y);
+      // Only a ship, which can point straight up, takes its pilot round with it.
+      rig.rotation.order = 'YXZ';
+      _q.setFromAxisAngle(_up, Math.PI - this.headYaw);
+      if (v.make.way === 'ship') rig.quaternion.copy(v.turn).multiply(_q);
+      else rig.rotation.set(0, v.yaw + Math.PI - this.headYaw, 0);
+      _q.copy(rig.quaternion);
       rig.position.set(...eye).applyQuaternion(v.turn).add(v.at).sub(_p.copy(this.head).multiplyScalar(rig.scale.x).applyQuaternion(_q));
     } else {
       this.looked = look.targetYaw !== this.leftLook.x || look.targetPitch !== this.leftLook.y ? 1.8 : this.looked - dt;
