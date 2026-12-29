@@ -402,6 +402,10 @@ export class TerraFlightEngine {
   // Ring Run Scoring
   private score = 0;
   private ringsCollected = 0;
+  private ringStart = 0;
+  /** Seconds since the first ring, and the best full course here. */
+  private ringTime = 0;
+  private ringBest = 0;
   private activeRingIndex = 0;
   private combo = 1;
 
@@ -1684,7 +1688,9 @@ export class TerraFlightEngine {
     return this.paused;
   }
 
-  public getCurrentBookmarkSnapshot(customName?: string): FlightBookmark {
+  public getCurrentBookmarkSnapshot(customName?: string): FlightBookmark | null {
+    // Everything out there keeps moving, so a saved position in space would lead nowhere.
+    if (this.space.active) return null;
     const pos = this.flightRig.position;
     const alt = Math.round(Math.max(0, pos.y));
     const fallbackName = `${this.currentBiomeName} · ${alt}m`;
@@ -1697,15 +1703,20 @@ export class TerraFlightEngine {
       worldZ: pos.z,
       yaw: this.yaw,
       pitch: this.pitch,
+      world: this.landedPlanet,
       createdAt: Date.now(),
     };
   }
 
   public warpToBookmark(bm: FlightBookmark): void {
+    if (bm.world && bm.world !== 'earth' && bm.world !== this.landedPlanet) {
+      this.landOnPlanet(bm.world);
+      return;
+    }
     this.audio.playTeleportWhoosh();
     this.startSpatialPortalDissolve('#fbbf24', () => {
       if (this.activeInterior !== 'none') this.applyExitInteriorImmediate();
-      this.leavePlanetSurface();
+      if (!bm.world || bm.world === 'earth') this.leavePlanetSurface();
       this.leaveSpace();
       this.flightRig.position.set(bm.worldX, bm.worldY, bm.worldZ);
       this.yaw = bm.yaw;
@@ -1751,6 +1762,7 @@ export class TerraFlightEngine {
   }
 
   public resetCameraToDestination(dest: DestinationConfig): void {
+    Object.assign(this.spacePlace, { lat: dest.lat, lng: dest.lng, x: dest.worldOrigin[0], z: dest.worldOrigin[1] });
     if (this.activeInterior !== 'none') this.applyExitInteriorImmediate();
     const ox = dest.worldOrigin[0];
     const oz = dest.worldOrigin[1];
@@ -1961,6 +1973,8 @@ export class TerraFlightEngine {
     this.ringsGroup.visible = mode === 'ring-run' && this.activeInterior === 'none';
     if (mode === 'ring-run') {
       this.buildCourseRings(this.destination);
+      this.ringTime = 0;
+      this.ringBest = Number(this.readStored(`terraflight:ring-best:${this.destination.id}`)) || 0;
       this.manualOverride = true;
     }
 
@@ -2086,10 +2100,13 @@ export class TerraFlightEngine {
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
 
     const dom = this.renderer.domElement;
+    // Dragging a finger looks around; it must not scroll or zoom the page.
+    dom.style.touchAction = 'none';
     dom.addEventListener('pointerdown', this.handlePointerDown);
     dom.addEventListener('contextmenu', this.handleContextMenu);
     window.addEventListener('pointermove', this.handlePointerMove);
     window.addEventListener('pointerup', this.handlePointerUp);
+    window.addEventListener('pointercancel', this.handlePointerUp);
     dom.addEventListener('wheel', this.handleWheel, { passive: true });
     dom.addEventListener('webglcontextlost', this.handleContextLost);
     dom.addEventListener('webglcontextrestored', this.handleContextRestored);
@@ -2440,8 +2457,8 @@ export class TerraFlightEngine {
   };
 
   private handleContextRestored = (): void => {
-    this.contextLost = false;
-    this.emitImmediateContextState(false);
+    // Everything baked on the graphics chip went with it: façades, planets, signs. A reload makes them again.
+    window.location.reload();
   };
 
   private emitImmediateContextState(lost: boolean): void {
@@ -2486,6 +2503,8 @@ export class TerraFlightEngine {
       score: this.score,
       ringsCollected: this.ringsCollected,
       totalRings: this.destination.rings.length,
+      ringTime: this.ringTime,
+      ringBest: this.ringBest,
       combo: this.combo,
       nextRingDist: null,
       activeWeather: this.activeWeatherLabel,
@@ -3019,6 +3038,12 @@ export class TerraFlightEngine {
 
     // Only display the left-wrist HUD when the user intentionally turns their left wrist toward their face!
     // Eliminates the floating black/dark rectangle in lower-left peripheral vision both indoors & outdoors.
+    // Hands and shop counters come close to the eyes; high up, depth is better spent on the distance.
+    const near = this.activeInterior !== 'none' ? 0.1 : this._worldPos.y < 60 || this.landedPlanet !== 'earth' ? 0.3 : NEAR_PLANE;
+    if (this.camera.near !== near) {
+      this.camera.near = near;
+      this.camera.updateProjectionMatrix();
+    }
     this.wristPanel.getWorldPosition(this._wristWorldPos);
     this.wristPanel.getWorldQuaternion(this._wristQuat);
     this._wristForward.set(0, 0, 1).applyQuaternion(this._wristQuat).normalize();
@@ -3204,6 +3229,10 @@ export class TerraFlightEngine {
     this.desktopGodJustPressed = false;
   }
 
+  private readStored(key: string): string | null {
+    try { return window.localStorage.getItem(key); } catch { return null; }
+  }
+
   private updateRings(elapsed: number): number | null {
     if (
       this.gameMode !== 'ring-run' ||
@@ -3243,7 +3272,12 @@ export class TerraFlightEngine {
 
     const ringWorldPos = this._lookTarget.copy(active.group.position).add(this.ringsGroup.position);
     const dist = this._worldPos.distanceTo(ringWorldPos);
+    if (this.ringsCollected > 0) this.ringTime = elapsed - this.ringStart;
     if (dist < waypoint.radius + 14) {
+      if (this.ringsCollected === 0) {
+        this.ringStart = elapsed;
+        this.ringTime = 0;
+      }
       active.collected = true;
       this.ringsCollected++;
       this.score += 250 * this.combo;
@@ -3255,6 +3289,10 @@ export class TerraFlightEngine {
         });
         this.ringsCollected = 0;
         this.activeRingIndex = 0;
+        const key = `terraflight:ring-best:${this.destination.id}`, best = Number(this.readStored(key)) || Infinity;
+        this.ringBest = Math.min(best, this.ringTime);
+        try { window.localStorage.setItem(key, String(this.ringBest)); } catch { /* Private windows keep no records. */ }
+        if (this.ringTime < best) for (let i = 1; i <= 4; i++) window.setTimeout(() => this.audio.playRingChime(i * 2), i * 130);
       } else {
         this.activeRingIndex = (this.activeRingIndex + 1) % this.ringMeshes.length;
       }
@@ -3296,8 +3334,10 @@ export class TerraFlightEngine {
     key.age += dt;
     const version = this.atmosphere.getEnvironmentVersion();
     const direction = this.atmosphere.keyLightDir;
-    sun.target.position.set(x, 0, z);
-    sun.position.set(x + direction.x * 1100, Math.max(90, direction.y * 1100), z + direction.z * 1100);
+    // Aimed at the ground, which may be a mountain top or a crater floor.
+    const ground = this.landedPlanet === 'earth' ? this.getOutdoorGroundHeight(x, z) : (this.activePlanetSurface?.getGroundHeightAt(x, z) ?? 0);
+    sun.target.position.set(x, ground, z);
+    sun.position.set(x + direction.x * 1100, ground + Math.max(90, direction.y * 1100), z + direction.z * 1100);
     sun.target.updateMatrixWorld();
     // Streamed-in geometry gets picked up by the slow refresh.
     if (key.x === x && key.z === z && key.reach === reach && key.sun === version && key.age < 4) return;
@@ -3934,6 +3974,8 @@ export class TerraFlightEngine {
         score: this.score,
         ringsCollected: this.ringsCollected,
         totalRings: this.destination.rings.length,
+        ringTime: this.ringTime,
+        ringBest: this.ringBest,
         combo: this.combo,
         nextRingDist: nextRingDist !== null ? Math.round(nextRingDist) : null,
         activeWeather: this.activeWeatherLabel,
@@ -3990,6 +4032,7 @@ export class TerraFlightEngine {
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     window.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);
+    window.removeEventListener('pointercancel', this.handlePointerUp);
 
     const dom = this.renderer.domElement;
     dom.removeEventListener('pointerdown', this.handlePointerDown);

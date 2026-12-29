@@ -544,7 +544,7 @@ export function createDubaiLandmarks(
     for (let tier = 0; tier < 6; tier++) {
       const tierH = 295 - tier * 42 - wing * 12;
       if (tierH < 30) continue;
-      const radDist = 26 - tier * 3.4;
+      const radDist = 8 + tier * 4.5;
       const wRad = 11 - tier * 1.1;
       const lobe = new THREE.Mesh(new THREE.CylinderGeometry(wRad * 0.75, wRad, tierH, 10), glassMat);
       lobe.position.set(Math.cos(a) * radDist, tierH * 0.5, Math.sin(a) * radDist);

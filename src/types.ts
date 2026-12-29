@@ -299,6 +299,9 @@ export interface FlightTelemetry {
   score: number;
   ringsCollected: number;
   totalRings: number;
+  /** Seconds on this ring run, and the best full course at this place; 0 before there is one. */
+  ringTime: number;
+  ringBest: number;
   combo: number;
   nextRingDist: number | null;
   godStats: GodModeStats;
@@ -317,5 +320,7 @@ export interface FlightBookmark {
   worldZ: number;
   yaw: number;
   pitch: number;
+  /** Which world it is on; missing on ones saved before there were others. */
+  world?: PlanetId;
   createdAt: number;
 }

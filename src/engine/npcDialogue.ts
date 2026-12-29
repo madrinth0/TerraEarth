@@ -634,23 +634,11 @@ function buildChoices(state: NpcDialogueRuntimeState): NpcDialogueChoice[] {
   if (!state.askedTopics.has('directions')) {
     choices.push({ id: 'directions', label: 'Could you point me toward somewhere interesting?', tone: 'curious' });
   }
-  if (!state.askedTopics.has('photo')) {
-    choices.push({ id: 'photo', label: 'Would you mind helping me frame a photo?', tone: 'friendly' });
-  }
   if (!state.askedTopics.has('weather')) {
     choices.push({ id: 'weather', label: 'What’s the weather usually like around here?', tone: 'curious' });
   }
-  if (!state.askedTopics.has('vibe')) {
-    choices.push({ id: 'vibe', label: 'This neighborhood feels awesome today.', tone: 'friendly' });
-  }
   if (!state.askedTopics.has('hobby')) {
     choices.push({ id: 'hobby', label: 'What do you like doing when you’re off work?', tone: 'curious' });
-  }
-  if (!state.askedTopics.has('transport')) {
-    choices.push({ id: 'transport', label: 'What’s the easiest way to get around here?', tone: 'curious' });
-  }
-  if (!state.askedTopics.has('weekend')) {
-    choices.push({ id: 'weekend', label: 'Anything interesting happening around here?', tone: 'curious' });
   }
 
   choices.push({
@@ -751,11 +739,6 @@ export function advanceNpcDialogue(
     runtime.mood = 'chatting';
     moodChange = 'chatting';
     reply = `Head toward ${runtime.persona.favoriteSpot}. I’d take the quieter side street if you want a better view without the crowds. You can’t really miss it from this part of ${runtime.context.cityLabel}.`;
-  } else if (choiceId === 'photo') {
-    runtime.askedTopics.add('photo');
-    runtime.mood = 'interacting';
-    moodChange = 'interacting';
-    reply = `Sure! Stand a little to your left so the skyline sits behind you. The light is coming from a good angle right now. There, that should make a nice shot.`;
   } else if (choiceId === 'weather') {
     runtime.askedTopics.add('weather');
     reply = `${describeWeatherReaction(runtime.context.weatherLabel)} ${describeTimeReaction(runtime.context.timeOfDay)} The weather can change quickly, so keep an eye on the sky.`;
@@ -770,29 +753,6 @@ export function advanceNpcDialogue(
       `Mostly music, long walks, and catching up with friends. Nothing too complicated.`,
     ];
     reply = hobbies[hashInt(runtime.persona.npcId * 31 + runtime.turnCount * 17) % hobbies.length];
-  } else if (choiceId === 'transport') {
-    runtime.askedTopics.add('transport');
-    const transportTips = [
-      'The main bus routes are usually the easiest option. Just check the stop displays for the next arrival.',
-      'Walking is often quicker for a few blocks, but the main roads get busy around rush hour.',
-      'If you’re going farther across town, look for the nearest rail or metro stop rather than crossing the whole city on foot.',
-    ];
-    reply = transportTips[hashInt(runtime.persona.npcId + runtime.turnCount * 43) % transportTips.length];
-  } else if (choiceId === 'weekend') {
-    runtime.askedTopics.add('weekend');
-    const plans = [
-      `There’s usually something going on near ${runtime.persona.favoriteSpot}. It’s worth wandering over and seeing what’s happening.`,
-      `I’d keep an eye out for street performers and pop-up stalls around the busier squares.`,
-      `The quieter parks are lovely later in the day. People bring food, meet friends, and stay until sunset.`,
-    ];
-    reply = plans[hashInt(runtime.persona.npcId * 13 + runtime.turnCount * 29) % plans.length];
-  } else if (choiceId === 'vibe') {
-    runtime.askedTopics.add('vibe');
-    runtime.mood = 'chatting';
-    moodChange = 'chatting';
-    const pack = resolveCityCulturePack(runtime.context.destinationId);
-    const flavor = pack.streetFlavor[hashInt(runtime.persona.npcId + runtime.turnCount * 97) % pack.streetFlavor.length];
-    reply = `Right? ${flavor} Stick around long enough and you’ll see people parking, heading into cafés, or watching traffic roll over the bridges.`;
   } else {
     reply = `Always good meeting a friendly face around ${runtime.context.cityLabel}. Anything else you want to know?`;
   }

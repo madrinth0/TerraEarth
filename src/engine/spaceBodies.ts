@@ -120,7 +120,7 @@ void main() {
       // Clouds, water mask and city lights.
       vec3 w = s * 2.6 + vec3( fbm( s * 3.0 ), fbm( s * 3.0 + 9.0 ), fbm( s * 3.0 + 21.0 ) ) * 1.7;
       float wet = 0.10 * cos( lat * 9.4 ) + 0.05 * smoothstep( 0.7, 0.9, lat );
-      float cloud = smoothstep( 0.47, 0.72, fbm( w ) + wet + ( fbm( s * 30.0 + w ) - 0.5 ) * 0.22 );
+      float cloud = smoothstep( 0.52, 0.74, fbm( w ) + wet * 0.7 + ( fbm( s * 30.0 + w ) - 0.5 ) * 0.22 );
       float glint = smoothstep( 0.50, 0.75, fbm( s * 90.0 ) ) * smoothstep( 0.04, 0.6, cities + ( fine - 0.62 ) * 0.4 );
       gl_FragColor = vec4( cloud, 1.0 - land, uLook == 4 ? land * glint : 0.0, 1.0 );
       return;
@@ -445,6 +445,8 @@ function ringTexture(tint: string, seed: number): THREE.DataTexture {
 }
 
 const BALL = new THREE.SphereGeometry(1, 128, 80);
+/** For anything small in the view; swapped by distance. */
+const BALL_FAR = new THREE.SphereGeometry(1, 40, 24);
 const SHELL = new THREE.SphereGeometry(1, 48, 32);
 const CARD = new THREE.PlaneGeometry(2, 2);
 const _toBody = new THREE.Vector3();
@@ -557,6 +559,7 @@ export function createWorld(baker: SurfaceBaker, name: string, radius: number, s
     name, radius, position: new THREE.Vector3(), mesh, star: false, spin, distance: 0, fade: 1,
     update(elapsed, eye, sun, _camera, order) {
       const { distance } = this;
+      ball.geometry = distance > radius * 26 ? BALL_FAR : BALL;
       if (!map && baker.budget > 0 && distance < radius * PAINT_WITHIN) {
         baker.budget--;
         map = baker.surface(style, 0, width);

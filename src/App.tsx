@@ -95,6 +95,8 @@ const INITIAL_TELEMETRY: FlightTelemetry = {
   score: 0,
   ringsCollected: 0,
   totalRings: DESTINATIONS[0].rings.length,
+  ringTime: 0,
+  ringBest: 0,
   combo: 1,
   nextRingDist: null,
   activeWeather: 'Partly Cloudy',

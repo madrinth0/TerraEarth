@@ -616,6 +616,8 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
             <span>
               Rings {telemetry.ringsCollected}/{telemetry.totalRings}
             </span>
+            <span>{telemetry.ringTime.toFixed(1)} s</span>
+            {telemetry.ringBest > 0 && <span className="text-amber-300">Best {telemetry.ringBest.toFixed(1)} s</span>}
             <span>Combo x{telemetry.combo}</span>
             {telemetry.nextRingDist !== null && (
               <span className="text-sky-300">Next Gate {telemetry.nextRingDist} m</span>

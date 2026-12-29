@@ -33,7 +33,7 @@ interface BodySpec {
 }
 
 const SPECS: Partial<Record<BodyId, BodySpec>> = {
-  earth: { name: 'Earth', radius: EARTH_RADIUS, orbit: [AU, 0, 0], style: { look: 'earth', colors: ['#06182f', '#a8894f', '#23401c'], seed: 3, air: ['#4d8fe8', 0.08, 1.5] } },
+  earth: { name: 'Earth', radius: EARTH_RADIUS, orbit: [AU, 0, 0], style: { look: 'earth', colors: ['#06182f', '#a8894f', '#23401c'], seed: 3, air: ['#4d8fe8', 0.05, 0.95] } },
   moon: { name: 'The Moon', radius: 27_000, orbit: [30, 118, 12], parent: 'earth', style: { look: 'rock', colors: ['#3b3a3c', '#8d8a84', '#d8d4cc'], seed: 11 } },
   mercury: { name: 'Mercury', radius: 38_000, orbit: [0.39 * AU, 70, 3], style: { look: 'rock', colors: ['#4a433d', '#8f8579', '#cfc4b4'], seed: 24 } },
   venus: { name: 'Venus', radius: 95_000, orbit: [0.72 * AU, -42, -2], style: { look: 'gas', colors: ['#c79a5a', '#ead9ae', '#f4e9cb'], seed: 31, bands: 3.2, air: ['#f0d290', 0.05, 1.3] } },
@@ -49,7 +49,7 @@ const SPECS: Partial<Record<BodyId, BodySpec>> = {
   titan: { name: 'Titan', radius: 40_000, orbit: [8.5, 75, 3], parent: 'saturn', style: { look: 'gas', colors: ['#c47f27', '#e0a448', '#e8b45e'], seed: 17, bands: 1.2, air: ['#e39b3c', 0.11, 1.6] } },
   enceladus: { name: 'Enceladus', radius: 8000, orbit: [3.4, 300, 0], parent: 'saturn', style: { look: 'ice', colors: ['#c6d4dc', '#f3f6f7', '#7fa6bc'], seed: 19 } },
   uranus: { name: 'Uranus', radius: 400_000, orbit: [19 * AU, 50, -1], tilt: 97, style: { look: 'gas', colors: ['#8fcad2', '#b4e0e3', '#c4e8ea'], seed: 23, bands: 2, air: ['#a9e0e6', 0.02, 0.8], rings: [1.62, 2.02, '#56595c'] } },
-  neptune: { name: 'Neptune', radius: 388_000, orbit: [30 * AU, -58, 1], tilt: 28, style: { look: 'gas', colors: ['#2c4fb4', '#4e79d8', '#8db0ee'], seed: 29, bands: 6, air: ['#5a8cf0', 0.02, 0.9] } },
+  neptune: { name: 'Neptune', radius: 388_000, orbit: [30 * AU, -58, 1], tilt: 28, style: { look: 'gas', colors: ['#5f93c9', '#86b4dc', '#b5d3ea'], seed: 29, bands: 6, air: ['#86b4e8', 0.02, 0.8] } },
   triton: { name: 'Triton', radius: 21_000, orbit: [5.5, 160, 8], parent: 'neptune', style: { look: 'ice', colors: ['#a08a84', '#dccbc2', '#8c6f66'], seed: 37 } },
   pluto: { name: 'Pluto', radius: 19_000, orbit: [39 * AU, 20, 6], style: { look: 'ice', colors: ['#6b4331', '#dcc6a8', '#4a2c22'], seed: 41 } },
   charon: { name: 'Charon', radius: 10_000, orbit: [6, 100, 5], parent: 'pluto', style: { look: 'rock', colors: ['#4c4643', '#8c857f', '#6e4a3c'], seed: 43 } },
