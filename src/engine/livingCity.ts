@@ -30,6 +30,8 @@ export interface LivingCityHandle {
   pedestrianCount: number;
   moodCounts: CrowdMoodCounts;
   crowdAgents: CrowdAgentView[];
+  /** Emergency vehicles on the move, for traffic to stop for. */
+  sirens: Array<{ x: number; z: number; parked: boolean }>;
   update: (
     elapsed: number,
     dt: number,
@@ -339,6 +341,7 @@ export function createLivingCity(
       pedestrianCount: 0,
       moodCounts: emptyMoods,
       crowdAgents: [],
+      sirens: [],
       syncPedMoodVisual: () => {},
       update: () => {},
       getNearestNpc: () => null,
@@ -373,6 +376,7 @@ export function createLivingCity(
 
   const rand = seededRand(destinationId.length * 919 + 42);
   const vehicles: VehicleAgent[] = [];
+  const sirens: LivingCityHandle['sirens'] = [];
   const pedestrians: PedestrianAgent[] = [];
   const moodCounts: CrowdMoodCounts = { ...emptyMoods };
   const spotOccupant: number[] = new Array(parkingSpots.length).fill(-1);
@@ -1258,6 +1262,11 @@ export function createLivingCity(
               }
             }
           }
+        }
+
+        for (const s of sirens) {
+          const sx = s.x - v.worldX, sz = s.z - v.worldZ, ahead = sx * sinY + sz * cosY, beside = Math.abs(sx * cosY - sz * sinY);
+          if (s.parked ? ahead > 0 && ahead < v.length * 0.5 + 12 && beside < 2.4 : Math.abs(ahead) < 48 && beside < 7) targetSpeed = 0;
         }
 
         // D) Traffic signals at ground intersections (never stop on elevated bridge ramps!)
@@ -2471,6 +2480,7 @@ export function createLivingCity(
     pedestrianCount: pedN,
     moodCounts,
     crowdAgents: pedestrians,
+    sirens,
     update,
     getNearestNpc,
     setConversingNpc,

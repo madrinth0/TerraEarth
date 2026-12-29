@@ -52,6 +52,9 @@ export interface CrowdCityMetadata {
 
 export interface CrowdAgentView {
   readonly id: number;
+  /** Off the street for now. */
+  readonly away?: boolean;
+  readonly hijacked?: boolean;
   mode: 'walk' | 'stationary' | 'angry-bump' | 'walking-to-car' | 'in-car' | 'walking-to-building' | 'inside-building' | 'leaving-building';
   archetype: 'business' | 'leisure';
   mood: 'calm' | 'chatting' | 'nervous' | 'angry' | 'interacting';

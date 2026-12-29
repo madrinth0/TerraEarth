@@ -201,7 +201,7 @@ function addStreetFurniture(group: THREE.Group, plan: CityPlan, textures: Proced
   });
   instanced('StreetLightPools', pool, poolMaterial, plan.lamps, 280);
 
-  // Headsets skip the bloom pass, so lamps bring their own camera-facing glow there.
+  // Headsets that cannot run HeadsetGlow have lamps bring their own camera-facing glow there.
   const halo = new THREE.PlaneGeometry(1, 1).translate(0, 7.05, -1.85);
   const haloMaterial = new THREE.ShaderMaterial({
     uniforms: { uUfNightFactor: uniforms.uUfNightFactor, uUfLampHalo: uniforms.uUfLampHalo },

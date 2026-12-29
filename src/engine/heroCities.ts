@@ -83,6 +83,8 @@ export interface HeroCityHandle {
   moodCounts: CrowdMoodCounts;
   crowdMetadata: CrowdCityMetadata;
   crowdAgents: CrowdAgentView[];
+  /** Emergency vehicles on the move, for traffic to stop for. */
+  sirens: Array<{ x: number; z: number; parked: boolean }>;
   update: (
     elapsed: number,
     dt: number,
@@ -3135,6 +3137,7 @@ export function* buildHeroCityInStages(
     moodCounts: livingCity.moodCounts,
     crowdMetadata,
     crowdAgents: livingCity.crowdAgents,
+    sirens: livingCity.sirens,
     update,
     getNearestNpc: (pos, maxDist) => livingCity?.getNearestNpc(pos, maxDist) ?? null,
     setConversingNpc: (npcId, pos) => livingCity?.setConversingNpc(npcId, pos),

@@ -17,7 +17,7 @@ export interface UrbanShaderUniforms {
   uUfMicroDetail: { value: number };
   uUfWindowGlow: { value: number };
   uUfNightFactor: { value: number };
-  /** 1 while presenting in a headset, where glow sprites stand in for the bloom pass. */
+  /** 1 in a headset without HeadsetGlow, where sprites stand in for it. */
   uUfLampHalo: { value: number };
   uUfSunDir: { value: THREE.Vector3 };
   uUfSkyHorizon: { value: THREE.Color };

@@ -3,12 +3,12 @@ import { moverUniforms } from './moverGround';
 import { createBlackHole, createFunnel, createPuffNoise, Puffs } from './puffs';
 import * as THREE from 'three';
 import { aircraftMaterial, buildHelicopter, buildRotor, rotorBlurMaterial } from './aircraft';
+import { EmergencyService } from './emergency';
+import { EmergencyFleet } from './emergencyVehicles';
 import { dye, join } from './skin';
 import { buildCargoShip, buildHarbourBoat, wakeMaterial } from './boats';
 import { REFLECTION_LAYER } from './planarReflection';
 import type { GoreLevel } from '../types';
-import { buildCarBody, buildCarCabin } from './carBody';
-import { safeMergeGeometries } from './organicGeometry';
 import type { ProceduralTextureBundle } from './proceduralTextures';
 
 export type GrabbableEntityKind =
@@ -26,22 +26,6 @@ export type GrabbableEntityKind =
   | 'asteroid'
   | 'planet';
 
-export function buildSeatedPassengerGeo(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const torso = new THREE.CylinderGeometry(0.18, 0.2, 0.44, 7);
-  torso.scale(1.12, 1, 0.72);
-  torso.translate(0, 0.22, 0);
-  parts.push(torso);
-  const head = new THREE.SphereGeometry(0.145, 8, 7);
-  head.translate(0, 0.58, 0.02);
-  parts.push(head);
-  const hair = new THREE.SphereGeometry(0.155, 7, 5, 0, Math.PI * 2, 0, Math.PI * 0.6);
-  hair.translate(0, 0.61, -0.01);
-  parts.push(hair);
-  const merged = safeMergeGeometries(parts);
-  for (const p of parts) p.dispose();
-  return merged;
-}
 
 export interface GrabbableEntitySpec {
   kind: GrabbableEntityKind;
@@ -72,9 +56,8 @@ export interface GodModeEffectsContext {
   hasWater: boolean;
   waves: WaterSurface;
   goreLevel: GoreLevel;
-  chaosLevel: number; // 0..1 triggers emergency responders
-  chaosCenterX: number;
-  chaosCenterZ: number;
+  /** Out of the player's sight behind a building. */
+  hidden: (x: number, z: number) => boolean;
   gravityScale?: number;
   bouncyPhysics?: boolean;
   isSpace?: boolean;
@@ -200,19 +183,6 @@ interface SeaVesselAgent {
   color: string;
 }
 
-interface GroundResponderAgent {
-  kind: 'police' | 'firetruck';
-  active: boolean;
-  hijacked: boolean;
-  x: number;
-  y: number;
-  z: number;
-  yaw: number;
-  speed: number;
-  orbitAngle: number;
-  orbitRadius: number;
-}
-
 const RUBBLE_MAX = 420;
 const GLASS_MAX = 160;
 const WOOD_MAX = 160;
@@ -226,7 +196,6 @@ const SHOCKWAVE_MAX = 20;
 const SKY_CRAFT_COUNT = 4;
 const SEA_VESSEL_COUNT = 8;
 const CARGO_COUNT = 2;
-const RESPONDER_COUNT = 12;
 
 function createDebrisPool(count: number): DebrisParticle[] {
   const arr: DebrisParticle[] = [];
@@ -443,13 +412,9 @@ export class GodModeEffectsSystem {
   private seaCargoInst: THREE.InstancedMesh;
   private seaWakeInst: THREE.InstancedMesh;
 
-  private responders: GroundResponderAgent[] = [];
-  private respChassisInst: THREE.InstancedMesh;
-  private respCabinInst: THREE.InstancedMesh;
-  private respCrewInst: THREE.InstancedMesh;
-  private respWheelInst: THREE.InstancedMesh;
-  private respLightRedInst: THREE.InstancedMesh;
-  private respLightBlueInst: THREE.InstancedMesh;
+  public readonly emergency = new EmergencyService();
+  private readonly responders = this.emergency.units;
+  public readonly fleet = new EmergencyFleet(this.responders);
   public activeResponderCount = 0;
 
   // Reusable zero-GC math scratch objects
@@ -701,62 +666,8 @@ export class GodModeEffectsSystem {
       this.seaBoatInst.setColorAt(i, this._color.set(color));
     }
 
-    // 9. Sculpted Emergency Responders (Police Cruisers & Fire Trucks with translucent cabins, crew & 4 wheels!)
-    const respChassisMat = new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      roughness: 0.28,
-      metalness: 0.58,
-    });
-    this.respChassisInst = makeInst(buildCarBody(), respChassisMat, RESPONDER_COUNT);
-
-    const respCabinMat = new THREE.MeshStandardMaterial({
-      color: '#1e3a5f',
-      transparent: true,
-      opacity: 0.58,
-      roughness: 0.08,
-      metalness: 0.72,
-    });
-    this.respCabinInst = makeInst(buildCarCabin(), respCabinMat, RESPONDER_COUNT);
-    this.respCrewInst = makeInst(buildSeatedPassengerGeo(), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.72, metalness: 0.08 }), RESPONDER_COUNT * 2);
-    for (let i = 0; i < RESPONDER_COUNT * 2; i++) {
-      this._color.set(i % 2 === 0 ? '#1e3a8a' : '#f59e0b');
-      this.respCrewInst.setColorAt(i, this._color);
-    }
-    if (this.respCrewInst.instanceColor) this.respCrewInst.instanceColor.needsUpdate = true;
-
-    const respWheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.28, 12);
-    respWheelGeo.rotateZ(Math.PI / 2);
-    const respWheelMat = new THREE.MeshStandardMaterial({
-      color: '#111827',
-      roughness: 0.82,
-      metalness: 0.2,
-    });
-    this.respWheelInst = makeInst(respWheelGeo, respWheelMat, RESPONDER_COUNT * 4);
-
-    const sirenGeo = new THREE.BoxGeometry(0.42, 0.16, 0.24);
-    const redMat = new THREE.MeshBasicMaterial({ color: '#ef4444' });
-    const blueMat = new THREE.MeshBasicMaterial({ color: '#3b82f6' });
-    this.respLightRedInst = makeInst(sirenGeo, redMat, RESPONDER_COUNT);
-    this.respLightBlueInst = makeInst(sirenGeo, blueMat, RESPONDER_COUNT);
-
-    for (let i = 0; i < RESPONDER_COUNT; i++) {
-      const kind: GroundResponderAgent['kind'] = i % 3 === 0 ? 'firetruck' : 'police';
-      this.responders.push({
-        kind,
-        active: false,
-        hijacked: false,
-        x: 0,
-        y: -200,
-        z: 0,
-        yaw: 0,
-        speed: kind === 'firetruck' ? 14 : 20,
-        orbitAngle: (i / RESPONDER_COUNT) * Math.PI * 2,
-        orbitRadius: 32 + (i % 4) * 14,
-      });
-      this._color.set(kind === 'firetruck' ? '#dc2626' : '#0f172a');
-      this.respChassisInst.setColorAt(i, this._color);
-    }
-    if (this.respChassisInst.instanceColor) this.respChassisInst.instanceColor.needsUpdate = true;
+    // 9. Police cars and fire engines.
+    this.group.add(this.fleet.group);
 
     // 10. Heat Vision Dual-Core Plasma Beams (2 hands) + Cryo Freeze Beams (2 hands)
     const beamUnitGeo = new THREE.CylinderGeometry(1, 1, 1, 10, 1, true);
@@ -1623,19 +1534,6 @@ export class GodModeEffectsSystem {
     const r = this.responders[bestIdx];
     r.hijacked = true;
     r.active = false;
-    this.respChassisInst.setMatrixAt(bestIdx, this._zeroMatrix);
-    this.respCabinInst.setMatrixAt(bestIdx, this._zeroMatrix);
-    this.respCrewInst.setMatrixAt(bestIdx * 2, this._zeroMatrix);
-    this.respCrewInst.setMatrixAt(bestIdx * 2 + 1, this._zeroMatrix);
-    for (let w = 0; w < 4; w++) this.respWheelInst.setMatrixAt(bestIdx * 4 + w, this._zeroMatrix);
-    this.respLightRedInst.setMatrixAt(bestIdx, this._zeroMatrix);
-    this.respLightBlueInst.setMatrixAt(bestIdx, this._zeroMatrix);
-    this.respChassisInst.instanceMatrix.needsUpdate = true;
-    this.respCabinInst.instanceMatrix.needsUpdate = true;
-    this.respCrewInst.instanceMatrix.needsUpdate = true;
-    this.respWheelInst.instanceMatrix.needsUpdate = true;
-    this.respLightRedInst.instanceMatrix.needsUpdate = true;
-    this.respLightBlueInst.instanceMatrix.needsUpdate = true;
     const isFire = r.kind === 'firetruck';
     return {
       kind: 'responder',
@@ -1837,12 +1735,6 @@ export class GodModeEffectsSystem {
     if (suppressEarth !== this.suppressEarthTraffic) {
       this.suppressEarthTraffic = suppressEarth;
       for (const inst of [this.skyHeliInst, this.skyHeliRotorInst, this.seaBoatInst, this.seaCargoInst, this.seaWakeInst]) inst.visible = !suppressEarth;
-      this.respChassisInst.visible = !suppressEarth;
-      this.respCabinInst.visible = !suppressEarth;
-      this.respCrewInst.visible = !suppressEarth;
-      this.respWheelInst.visible = !suppressEarth;
-      this.respLightRedInst.visible = !suppressEarth;
-      this.respLightBlueInst.visible = !suppressEarth;
       if (suppressEarth) {
         this.activeResponderCount = 0;
       }
@@ -1854,163 +1746,23 @@ export class GodModeEffectsSystem {
     }
 
     // 6. Sculpted Emergency Responders (Police Cruisers & Fire Trucks — Earth only!)
-    const desiredResp =
-      !suppressEarth && ctx.chaosLevel > 0.12
-        ? Math.min(RESPONDER_COUNT, Math.ceil(ctx.chaosLevel * RESPONDER_COUNT))
-        : 0;
-    let activeResp = 0;
-    const flash = Math.floor(ctx.elapsed * 10) % 2 === 0;
-    let respDirty = false;
-
-    for (let i = 0; i < this.responders.length; i++) {
-      const r = this.responders[i];
-      if (r.hijacked) continue;
-      if (i < desiredResp) {
-        if (!r.active) {
-          r.active = true;
-          const spawnAng = r.orbitAngle + Math.random() * 0.6;
-          r.x = ctx.chaosCenterX + Math.cos(spawnAng) * 145;
-          r.z = ctx.chaosCenterZ + Math.sin(spawnAng) * 145;
-          r.y = ctx.getGroundHeightAt(r.x, r.z);
-        }
-        activeResp++;
-        respDirty = true;
-
-        const targetX = ctx.chaosCenterX + Math.cos(r.orbitAngle) * r.orbitRadius;
-        const targetZ = ctx.chaosCenterZ + Math.sin(r.orbitAngle) * r.orbitRadius;
-        const dx = targetX - r.x;
-        const dz = targetZ - r.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist > 3.5) {
-          const step = Math.min(dist, r.speed * dt);
-          r.x += (dx / dist) * step;
-          r.z += (dz / dist) * step;
-          r.yaw = Math.atan2(dx, dz);
-        } else {
-          r.yaw = Math.atan2(ctx.chaosCenterX - r.x, ctx.chaosCenterZ - r.z);
-        }
-        r.y = ctx.getGroundHeightAt(r.x, r.z);
-
-        const isFire = r.kind === 'firetruck';
-        const w = isFire ? 2.55 : 2.05;
-        const bodyH = isFire ? 1.55 : 0.78;
-        const cabH = isFire ? 0.92 : 0.64;
-        const len = isFire ? 8.2 : 4.9;
-        const wheelR = isFire ? 0.52 : 0.36;
-        const baseY = r.y + wheelR * 0.78;
-
-        const sinY = Math.sin(r.yaw);
-        const cosY = Math.cos(r.yaw);
-
-        // Sculpted chassis (Y in [0..1])
-        this._dummy.position.set(r.x, baseY, r.z);
-        this._dummy.rotation.set(0, r.yaw, 0);
-        this._dummy.scale.set(w, bodyH, len);
-        this._dummy.updateMatrix();
-        this.respChassisInst.setMatrixAt(i, this._dummy.matrix);
-
-        // Sculpted greenhouse cabin tucked into beltline
-        const cabFwd = isFire ? len * 0.24 : -len * 0.05;
-        this._dummy.position.set(
-          r.x + sinY * cabFwd,
-          baseY + bodyH * 0.94,
-          r.z + cosY * cabFwd
-        );
-        this._dummy.rotation.set(0, r.yaw, 0);
-        this._dummy.scale.set(w * 0.88, cabH, isFire ? len * 0.34 : len * 0.54);
-        this._dummy.updateMatrix();
-        this.respCabinInst.setMatrixAt(i, this._dummy.matrix);
-
-        // Visible driver & partner seated inside the translucent cabin!
-        const seatY = baseY + bodyH * 0.82;
-        const seatFwd = isFire ? len * 0.27 : len * 0.02;
-        this._dummy.position.set(
-          r.x + sinY * seatFwd - cosY * 0.42,
-          seatY,
-          r.z + cosY * seatFwd + sinY * 0.42
-        );
-        this._dummy.rotation.set(0, r.yaw, 0);
-        this._dummy.scale.setScalar(0.95);
-        this._dummy.updateMatrix();
-        this.respCrewInst.setMatrixAt(i * 2, this._dummy.matrix);
-        this._dummy.position.set(
-          r.x + sinY * seatFwd + cosY * 0.42,
-          seatY,
-          r.z + cosY * seatFwd - sinY * 0.42
-        );
-        this._dummy.updateMatrix();
-        this.respCrewInst.setMatrixAt(i * 2 + 1, this._dummy.matrix);
-
-        // 4 real rubber tires
-        const wx = w * 0.46;
-        const wz = len * 0.31;
-        const wScale = wheelR / 0.36;
-        for (let wi = 0; wi < 4; wi++) {
-          const sx = wi % 2 === 0 ? -wx : wx;
-          const sz = wi < 2 ? wz : -wz;
-          this._dummy.position.set(
-            r.x + cosY * sx + sinY * sz,
-            r.y + wheelR,
-            r.z - sinY * sx + cosY * sz
-          );
-          this._dummy.rotation.set(0, r.yaw, 0);
-          this._dummy.scale.setScalar(wScale);
-          this._dummy.updateMatrix();
-          this.respWheelInst.setMatrixAt(i * 4 + wi, this._dummy.matrix);
-        }
-
-        // Flashing red/blue roof lightbar
-        const roofY = baseY + bodyH * 0.94 + cabH * 0.96;
-        const lightFwd = isFire ? len * 0.28 : -len * 0.03;
-        const lx = r.x + sinY * lightFwd;
-        const lz = r.z + cosY * lightFwd;
-        const sideX = cosY * 0.34;
-        const sideZ = -sinY * 0.34;
-
-        this._dummy.position.set(lx - sideX, roofY, lz - sideZ);
-        this._dummy.rotation.set(0, r.yaw, 0);
-        this._dummy.scale.setScalar(flash ? 1.15 : 0.4);
-        this._dummy.updateMatrix();
-        this.respLightRedInst.setMatrixAt(i, this._dummy.matrix);
-
-        this._dummy.position.set(lx + sideX, roofY, lz + sideZ);
-        this._dummy.rotation.set(0, r.yaw, 0);
-        this._dummy.scale.setScalar(flash ? 0.4 : 1.15);
-        this._dummy.updateMatrix();
-        this.respLightBlueInst.setMatrixAt(i, this._dummy.matrix);
-      } else if (r.active) {
-        r.active = false;
-        respDirty = true;
-        this.respChassisInst.setMatrixAt(i, this._zeroMatrix);
-        this.respCabinInst.setMatrixAt(i, this._zeroMatrix);
-        this.respCrewInst.setMatrixAt(i * 2, this._zeroMatrix);
-        this.respCrewInst.setMatrixAt(i * 2 + 1, this._zeroMatrix);
-        for (let w = 0; w < 4; w++) this.respWheelInst.setMatrixAt(i * 4 + w, this._zeroMatrix);
-        this.respLightRedInst.setMatrixAt(i, this._zeroMatrix);
-        this.respLightBlueInst.setMatrixAt(i, this._zeroMatrix);
-      }
+    if (!suppressEarth) this.emergency.update(dt, ctx.playerPos.x, ctx.playerPos.z, ctx.hidden);
+    for (const r of this.responders) {
+      // City streets lie a little below the pavement level the ground query gives.
+      if (r.active) r.y = Math.max(0, ctx.getGroundHeightAt(r.x, r.z) - 0.17);
     }
-    this.activeResponderCount = activeResp;
-    if (respDirty) {
-      this.respCrewInst.instanceMatrix.needsUpdate = true;
-    }
-    if (respDirty) {
-      this.respChassisInst.instanceMatrix.needsUpdate = true;
-      this.respCabinInst.instanceMatrix.needsUpdate = true;
-      this.respWheelInst.instanceMatrix.needsUpdate = true;
-      this.respLightRedInst.instanceMatrix.needsUpdate = true;
-      this.respLightBlueInst.instanceMatrix.needsUpdate = true;
-    }
+    this.activeResponderCount = suppressEarth ? 0 : this.fleet.draw(ctx.elapsed);
+    if (suppressEarth) this.fleet.group.visible = false;
   }
 
   /** City helicopters fly from one far point to the next, clear of the towers; news crews circle trouble. */
   private flyHelicopters(dt: number, ctx: GodModeEffectsContext): void {
-    const trouble = ctx.chaosLevel > 0.15;
+    const { emergency } = this, trouble = emergency.heat > 0.45;
     for (let i = 0; i < this.skyCraft.length; i++) {
       const s = this.skyCraft[i];
       if (s.hijacked) continue;
       const wanted = s.kind === 'news-heli' ? trouble : ctx.urban;
-      const homeX = trouble && s.kind === 'news-heli' ? ctx.chaosCenterX : ctx.playerPos.x, homeZ = trouble && s.kind === 'news-heli' ? ctx.chaosCenterZ : ctx.playerPos.z;
+      const homeX = trouble && s.kind === 'news-heli' ? emergency.x : ctx.playerPos.x, homeZ = trouble && s.kind === 'news-heli' ? emergency.z : ctx.playerPos.z;
       const far = Math.hypot(s.x - ctx.playerPos.x, s.z - ctx.playerPos.z);
       if (!wanted && (!s.placed || far > 900)) {
         if (s.placed) { s.placed = false; this.hideCraft(i); }
@@ -2164,27 +1916,12 @@ export class GodModeEffectsSystem {
 
     for (const s of this.skyCraft) s.hijacked = false;
     for (const v of this.seaVessels) v.hijacked = false;
-    for (let i = 0; i < this.responders.length; i++) {
-      this.responders[i].hijacked = false;
-      this.responders[i].active = false;
-      this.respChassisInst.setMatrixAt(i, this._zeroMatrix);
-      this.respCabinInst.setMatrixAt(i, this._zeroMatrix);
-      for (let w = 0; w < 4; w++) this.respWheelInst.setMatrixAt(i * 4 + w, this._zeroMatrix);
-      this.respLightRedInst.setMatrixAt(i, this._zeroMatrix);
-      this.respLightBlueInst.setMatrixAt(i, this._zeroMatrix);
-      this.respCrewInst.setMatrixAt(i * 2, this._zeroMatrix);
-      this.respCrewInst.setMatrixAt(i * 2 + 1, this._zeroMatrix);
-    }
-    this.respChassisInst.instanceMatrix.needsUpdate = true;
-    this.respCabinInst.instanceMatrix.needsUpdate = true;
-    this.respWheelInst.instanceMatrix.needsUpdate = true;
-    this.respLightRedInst.instanceMatrix.needsUpdate = true;
-    this.respLightBlueInst.instanceMatrix.needsUpdate = true;
-    this.respCrewInst.instanceMatrix.needsUpdate = true;
+    this.emergency.reset();
     this.activeResponderCount = 0;
   }
 
   public dispose(): void {
+    this.fleet.dispose();
     for (const d of this.disposables) {
       d.dispose();
     }

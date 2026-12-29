@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { HeadsetGlow } from './headsetGlow';
 import { coreUniforms } from './renderCore';
 
 const VERTEX = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4( position.xy, 0.0, 1.0 ); }';
@@ -6,7 +7,7 @@ const VERTEX = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4( po
 /**
  * Flat-screen HDR pipeline: multisampled half-float scene, energy-preserving mip bloom, then one
  * composite that tone maps and grades. Headset frames skip it; there the same grading runs in
- * the forward pass and light sources carry their own halos.
+ * the forward pass and the glow comes from HeadsetGlow.
  */
 export class PostPipeline {
   private readonly scene = new THREE.Scene();
@@ -18,6 +19,7 @@ export class PostPipeline {
   private readonly up: THREE.ShaderMaterial;
   private readonly composite: THREE.ShaderMaterial;
   private readonly size = new THREE.Vector2();
+  readonly glow = new HeadsetGlow();
   enabled = true;
   bloom = 0.6;
 
@@ -86,7 +88,8 @@ export class PostPipeline {
 
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): void {
     if (!this.enabled || renderer.xr.isPresenting) {
-      renderer.render(scene, camera);
+      this.glow.strength = this.bloom * 0.45;
+      this.glow.render(renderer, scene, camera);
       return;
     }
     renderer.getDrawingBufferSize(this.size);
@@ -129,6 +132,7 @@ export class PostPipeline {
   }
 
   dispose(): void {
+    this.glow.dispose();
     this.hdr.dispose();
     this.mips.forEach((mip) => mip.dispose());
     this.down.dispose();

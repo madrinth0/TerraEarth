@@ -112,12 +112,19 @@ export interface GodModeWorldBridge {
   damageTerrainAt?: (x: number, z: number, radius: number, depth: number) => void;
   damagePlanetAt?: (x: number, y: number, z: number, impactRadius: number, seed?: number) => boolean;
   triggerCityPanic: (worldX: number, worldZ: number, radius: number) => void;
+  /** Whether anybody who would call it in saw this, or stood near enough to hear it. */
+  witnessed?: (x: number, z: number, heard: boolean) => boolean;
+  /** Out of the player's sight behind a building. */
+  hidden: (x: number, z: number) => boolean;
   restoreAllWorldEntities: () => void;
   pulseHaptic?: (handIdx: 0 | 1, intensity: number, durationMs: number) => void;
 }
 
 /** Weight against the same volume of water. */
 const WATER_DENSITY: Partial<Record<DynamicBody['kind'], number>> = { boat: 0.42, tree: 0.62, boulder: 2.6, asteroid: 3.2, 'building-chunk': 2.3, 'rubble-chunk': 2.3 };
+
+/** Nobody rings the police about an animal, a tree or a rock. */
+const crime = (b: DynamicBody): 'none' | 'seen' => (['animal', 'tree', 'boulder', 'asteroid', 'planet'].includes(b.kind) ? 'none' : 'seen');
 
 interface DynamicBody {
   /** Which of the broken shapes a piece of building is. */
@@ -318,9 +325,7 @@ export class GodModePhysicsSystem {
   private chaosScore = 0;
   private chaosCombo = 1;
   private chaosComboTimer = 0;
-  private chaosLevel = 0;
-  private chaosCenterX = 0;
-  private chaosCenterZ = 0;
+  private witnessed: GodModeWorldBridge['witnessed'];
   private objectsThrown = 0;
   private vehiclesWrecked = 0;
 
@@ -983,7 +988,7 @@ export class GodModePhysicsSystem {
       puffs.linger('dust', res.hitX, res.hitY - 4, res.hitZ, 6, 9);
     }
     bridge.triggerCityPanic(res.hitX, res.hitZ, 85);
-    this.addChaos(130 + totalAffected * 35, res.hitX, res.hitZ);
+    this.addChaos(130 + totalAffected * 35, res.hitX, res.hitZ, 'heard', true);
 
     for (let i = 0; i < res.chunks.length; i++) {
       const spec = res.chunks[i];
@@ -1004,13 +1009,12 @@ export class GodModePhysicsSystem {
     }
   }
 
-  private addChaos(points: number, x: number, z: number): void {
+  /** `notice`: how others learn of it. A deer killed in the woods is no police matter, whoever is near. */
+  private addChaos(points: number, x: number, z: number, notice: 'none' | 'seen' | 'heard' = 'seen', fire = false): void {
     this.chaosComboTimer = 6.5;
     this.chaosCombo = Math.min(25, this.chaosCombo + 1);
     this.chaosScore += Math.round(points * (1 + (this.chaosCombo - 1) * 0.15));
-    this.chaosLevel = Math.min(1.0, this.chaosLevel + points * 0.0012);
-    this.chaosCenterX = x;
-    this.chaosCenterZ = z;
+    if (notice !== 'none' && this.witnessed?.(x, z, notice === 'heard')) this.effects.emergency.report(x, z, points / 700, fire);
   }
 
   private recordHandVelocity(handIdx: 0 | 1 | 2, pos: THREE.Vector3, dt: number): void {
@@ -1115,7 +1119,7 @@ export class GodModePhysicsSystem {
         this.audio.playMetalCrunch(0.75);
         this.audio.playGlassShatter();
         bridge.triggerCityPanic(carved.chunk.x, carved.chunk.z, 70);
-        this.addChaos(85, carved.chunk.x, carved.chunk.z);
+        this.addChaos(85, carved.chunk.x, carved.chunk.z, 'heard');
 
         // Spawn any newly unsupported upper floors that broke loose!
         for (let ci = 0; ci < carved.collapsedChunks.length; ci++) {
@@ -1206,7 +1210,7 @@ export class GodModePhysicsSystem {
 
     b.canCarve = true;
     this.objectsThrown++;
-    this.addChaos(25, b.x, b.z);
+    this.addChaos(25, b.x, b.z, crime(b));
     if (handIdx === 0 || handIdx === 1) {
       bridge.pulseHaptic?.(handIdx, 0.72, 65);
     }
@@ -1250,7 +1254,7 @@ export class GodModePhysicsSystem {
         this.effects.spawnBloodBurst(b.x, b.y, b.z, config.goreLevel, 1.85, gy);
         this.audio.playWetSplat(1.0);
         if (handIdx === 0 || handIdx === 1) bridge.pulseHaptic?.(handIdx, 0.95, 90);
-        this.addChaos(90, b.x, b.z);
+        this.addChaos(90, b.x, b.z, crime(b));
         bridge.triggerCityPanic(b.x, b.z, 75);
         this.releaseBodySlot(slot.bodyIdx);
         slot.bodyIdx = -1;
@@ -1263,7 +1267,7 @@ export class GodModePhysicsSystem {
         this.effects.spawnWoodSplinters(b.x, b.y, b.z, 22);
         this.audio.playTreeUproot();
         if (handIdx === 0 || handIdx === 1) bridge.pulseHaptic?.(handIdx, 0.85, 75);
-        this.addChaos(55, b.x, b.z);
+        this.addChaos(55, b.x, b.z, 'none');
         this.releaseBodySlot(slot.bodyIdx);
         slot.bodyIdx = -1;
         slot.crushHoldTime = 0;
@@ -1278,7 +1282,7 @@ export class GodModePhysicsSystem {
         this.effects.spawnConcreteDebris(b.x, b.y, b.z, 22, 16);
         this.audio.playMetalCrunch(0.95);
         if (handIdx === 0 || handIdx === 1) bridge.pulseHaptic?.(handIdx, 0.9, 80);
-        this.addChaos(80, b.x, b.z);
+        this.addChaos(80, b.x, b.z, crime(b));
         this.releaseBodySlot(slot.bodyIdx);
         slot.bodyIdx = -1;
         slot.crushHoldTime = 0;
@@ -1439,7 +1443,7 @@ export class GodModePhysicsSystem {
         this.effects.spawnIceBurst(b.x, b.y, b.z, 8);
         b.color.lerp(ICE, 0.75);
         this.paintBody(i);
-        this.addChaos(40, b.x, b.z);
+        this.addChaos(40, b.x, b.z, crime(b));
       }
       b.frozen = 12;
       b.vx = b.vy = b.vz = b.vrx = b.vry = b.vrz = 0;
@@ -1639,7 +1643,7 @@ export class GodModePhysicsSystem {
       puffs.linger('smoke', x + width * 0.2, gy + 5, z - depth * 0.2, across * 0.22, 26);
       this.audio.near(x, gy, z).playCollapse(1);
       this.rumble(x, gy, z, 1, 420, bridge);
-      this.addChaos(300, x, z);
+      this.addChaos(300, x, z, 'heard', true);
       return;
     }
     const near = y - gy < 14, share = Math.min(1, volume / 1500);
@@ -1735,7 +1739,7 @@ export class GodModePhysicsSystem {
     this.rumble(x, y, z, Math.min(1, radius / 60), 260, bridge);
     if (radius > 40 && Math.hypot(x - this.viewer.x, z - this.viewer.z) < 260) this.hitch = 0.3;
     bridge.triggerCityPanic(x, z, radius * 1.6);
-    this.addChaos(220, x, z);
+    this.addChaos(220, x, z, 'heard', true);
     // Only a blast near the ground digs into it.
     if (y - gy < 8) bridge.damageTerrainAt?.(x, z, Math.max(5, radius * 0.2), Math.max(1.4, radius * 0.075));
 
@@ -1890,7 +1894,7 @@ export class GodModePhysicsSystem {
     if (b.frozen > 0 && impactSpeed > 8) {
       this.effects.spawnIceBurst(b.x, b.y, b.z, 26);
       this.audio.playGlassShatter();
-      this.addChaos(120, b.x, b.z);
+      this.addChaos(120, b.x, b.z, crime(b));
       this.releaseBodySlot(this.bodies.indexOf(b));
       return;
     }
@@ -1909,7 +1913,7 @@ export class GodModePhysicsSystem {
         );
         b.bloodied = true;
         this.audio.playWetSplat(Math.min(1, impactSpeed / 22));
-        this.addChaos(45, b.x, b.z);
+        this.addChaos(45, b.x, b.z, crime(b));
       }
       return;
     }
@@ -1917,7 +1921,7 @@ export class GodModePhysicsSystem {
     if (b.kind === 'tree' && impactSpeed > 14) {
       this.effects.spawnWoodSplinters(b.x, b.y, b.z, 18);
       this.audio.playTreeUproot();
-      this.addChaos(55, b.x, b.z);
+      this.addChaos(55, b.x, b.z, 'none');
       if (impactSpeed > 26) {
         this.releaseBodySlot(this.bodies.indexOf(b));
       }
@@ -1943,7 +1947,7 @@ export class GodModePhysicsSystem {
         this.effects.spawnExplosion(b.x, b.y, b.z, b.kind === 'aircraft' || b.kind === 'boat' ? 2.1 : 1.35, gy);
         this.audio.playExplosion(1.0);
         bridge.triggerCityPanic(b.x, b.z, 85);
-        this.addChaos(180, b.x, b.z);
+        this.addChaos(180, b.x, b.z, 'heard', true);
       }
     }
 
@@ -1953,7 +1957,7 @@ export class GodModePhysicsSystem {
       if (size > 0.8) this.effects.puffs.skirt(b.x, b.y - b.halfHeight, b.z, size * 0.5, 4 + size * 1.5, 2);
       this.audio.playConcrete(Math.min(1, size * 0.35 + impactSpeed / 80));
       this.rumble(b.x, b.y, b.z, Math.min(0.7, size * 0.2), 60, bridge);
-      this.addChaos(70, b.x, b.z);
+      this.addChaos(70, b.x, b.z, crime(b));
       // Fracture large chunks into smaller rubble pieces on violent slam!
       if (impactSpeed > 24 && Math.cbrt(b.sx * b.sy * b.sz) > 1.6) {
         const halfSx = b.sx * 0.52;
@@ -2002,7 +2006,7 @@ export class GodModePhysicsSystem {
       this.audio.playGlassShatter();
       this.audio.near(b.x, b.y, b.z).playConcrete(0.6);
       bridge.triggerCityPanic(b.x, b.z, 70);
-      this.addChaos(140, b.x, b.z);
+      this.addChaos(140, b.x, b.z, 'heard');
     }
   }
 
@@ -2101,7 +2105,7 @@ export class GodModePhysicsSystem {
         this.meteorInst.setMatrixAt(i, this._zeroMatrix);
         this.effects.spawnExplosion(m.x, m.y, m.z, Math.min(3.2, m.radius / 5), m.y - m.radius);
         this.audio.playExplosion(1.2);
-        this.addChaos(240, m.x, m.z);
+        this.addChaos(240, m.x, m.z, 'none');
         continue;
       }
 
@@ -2113,7 +2117,7 @@ export class GodModePhysicsSystem {
         this.audio.playExplosion(0.9);
         this.shove(m.x, water.waterLevel - 3, m.z, cavity * 2.2, 30);
         bridge.triggerCityPanic(m.x, m.z, cavity * 5);
-        this.addChaos(120, m.x, m.z);
+        this.addChaos(120, m.x, m.z, 'heard');
         continue;
       }
       if (meteorHitBuilding || m.y <= gy + m.radius * 0.5 || m.age > 6.5) {
@@ -2162,7 +2166,7 @@ export class GodModePhysicsSystem {
       ) {
         this.effects.spawnExplosion(b.x, b.y, b.z, Math.min(2.8, b.radius / 5), b.y - b.radius);
         this.audio.playMetalCrunch(0.9);
-        this.addChaos(160, b.x, b.z);
+        this.addChaos(160, b.x, b.z, 'none');
         this.releaseBodySlot(i);
         continue;
       }
@@ -2737,6 +2741,7 @@ export class GodModePhysicsSystem {
     bridge: GodModeWorldBridge
   ): void {
     this.viewer.copy(playerPos);
+    this.witnessed = bridge.witnessed;
     this.hitch = Math.max(0, this.hitch - rawDt);
     const scaledDt = rawDt * (isGodMode ? config.timeScale : 1.0) * (this.hitch > 0 && !bridge.inHeadset() ? 0.4 : 1);
     this.meteorCooldown = Math.max(0, this.meteorCooldown - rawDt);
@@ -2746,14 +2751,14 @@ export class GodModePhysicsSystem {
       this.chaosComboTimer -= rawDt;
       if (this.chaosComboTimer <= 0) this.chaosCombo = 1;
     }
-    this.chaosLevel = Math.max(0, this.chaosLevel - rawDt * 0.012);
 
     // Occasional distant emergency siren when responders are active
-    if (this.effects.activeResponderCount > 0) {
+    const crew = this.effects.emergency.units.find((u) => u.active && !u.parked);
+    if (crew) {
       this.sirenAccum += rawDt;
       if (this.sirenAccum > 4.2) {
         this.sirenAccum = 0;
-        this.audio.playPanicSiren();
+        this.audio.near(crew.x, crew.y, crew.z).playPanicSiren();
       }
     }
 
@@ -2810,9 +2815,7 @@ export class GodModePhysicsSystem {
       hasWater: water.hasWater,
       waves: bridge.waves,
       goreLevel: config.goreLevel,
-      chaosLevel: isGodMode ? this.chaosLevel : 0,
-      chaosCenterX: this.chaosCenterX,
-      chaosCenterZ: this.chaosCenterZ,
+      hidden: bridge.hidden,
       urban: bridge.isUrban(),
       getGroundHeightAt: bridge.getGroundHeightAt,
     });
@@ -2882,7 +2885,6 @@ export class GodModePhysicsSystem {
     this.tornadoLeft = this.swallowed = this.hitch = this.blasts.length = 0;
     this.chaosScore = 0;
     this.chaosCombo = 1;
-    this.chaosLevel = 0;
     this.objectsThrown = 0;
     this.vehiclesWrecked = 0;
     this.targetRingMesh.visible = false;
@@ -2902,7 +2904,7 @@ export class GodModePhysicsSystem {
     this.effects.spawnConcreteDebris(x, y, z, 6, 12);
     this.effects.stampScorchDecal(x, gy, z, 3.2);
     bridge.triggerCityPanic(x, z, 55);
-    this.addChaos(85, x, z);
+    this.addChaos(85, x, z, 'heard');
 
     // Blast a procedural hole into any building struck by lightning!
     if (bridge.carveBuildingAtImpact) {

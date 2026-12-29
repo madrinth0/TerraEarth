@@ -7,6 +7,7 @@ import {
   DESTINATIONS,
   findDestinationAhead,
   findNearestWorldDestination,
+  laneSide,
 } from '../data/destinations';
 import type {
   ActiveInterior,
@@ -356,6 +357,8 @@ export class TerraFlightEngine {
   private readonly _handDir1 = new THREE.Vector3();
   private readonly _handQuat = new THREE.Quaternion();
   private readonly _localGrabOrigin = new THREE.Vector3();
+  private readonly _sightFrom = new THREE.Vector3();
+  private readonly _sightDir = new THREE.Vector3();
   private readonly _wristCamPos = new THREE.Vector3();
   private readonly _wristWorldPos = new THREE.Vector3();
   private readonly _wristForward = new THREE.Vector3();
@@ -519,6 +522,9 @@ export class TerraFlightEngine {
       powerPreference: 'high-performance',
       alpha: false,
     });
+    // Additive glows would wipe out what opaque surfaces keep in the alpha channel for the headset's bloom.
+    const gl = this.renderer.getContext(), blend = gl.blendFuncSeparate.bind(gl);
+    gl.blendFuncSeparate = (src, dst, srcAlpha, dstAlpha) => blend(src, dst, srcAlpha === gl.ONE && dstAlpha === gl.ONE ? gl.ZERO : srcAlpha, dstAlpha);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     // Reading link logs back stalls the page until the driver has finished every program.
     this.renderer.debug.checkShaderErrors = import.meta.env.DEV;
@@ -676,6 +682,8 @@ export class TerraFlightEngine {
         this.buildingDestruction.wallAlongRay(origin, dir, maxRange),
       damagePlanetAt: (x: number, y: number, z: number, impactRadius: number) =>
         this.space.damageAt(x, y, z, impactRadius),
+      witnessed: (x: number, z: number, heard: boolean) => this.witnessed(x, z, heard),
+      hidden: (x: number, z: number) => this.sightBlocked(this._worldPos.x, this._worldPos.y, this._worldPos.z, x, z),
       triggerCityPanic: (worldX: number, worldZ: number, radius: number) => {
         if (this.heroCity && this.loadedHubOrigin) {
           this.heroCity.triggerPanic(
@@ -1099,6 +1107,8 @@ export class TerraFlightEngine {
     manageInstancesIn(this.heroCity.group, { maxDistance: 420, lodDistance: 32 });
     this.shadowKey.age = 1e9;
     this.heroBatcher = new StaticBatcher(this.heroCity.group);
+    this.godPhysics.effects.fleet.setCountry(dest.country);
+    this.godPhysics.effects.emergency.setCity(this.heroCity.roadSpecs, dest.worldOrigin[0], dest.worldOrigin[1], (axis, dir) => laneSide(dest.country, axis, dir));
     this.crowdBehavior.bindCity(
       this.heroCity.crowdMetadata,
       this.heroCity.crowdAgents,
@@ -1111,6 +1121,7 @@ export class TerraFlightEngine {
     this.buildingDestruction.resetAll();
     this.closeDialogue();
     this.crowdBehavior.unbindCity();
+    this.godPhysics.effects.emergency.setCity([], 0, 0, () => 1);
     this.nearNpcSnapshot = null;
     this.nearNpcInfo = null;
     this.heroBatcher?.dispose();
@@ -1947,6 +1958,30 @@ export class TerraFlightEngine {
     return this.infiniteWorld.getGroundHeightAt(worldX, worldZ);
   }
 
+  /** Whether a building stands between a point and the street at (x, z). */
+  private sightBlocked(fromX: number, fromY: number, fromZ: number, x: number, z: number): boolean {
+    const from = this._sightFrom.set(fromX, fromY, fromZ), dir = this._sightDir.set(x, this.getOutdoorGroundHeight(x, z) + 1.4, z).sub(from);
+    const far = dir.length();
+    if (far < 1) return false;
+    const wall = this.buildingDestruction.wallAlongRay(from, dir.divideScalar(far), far);
+    return wall !== null && wall < far - 2;
+  }
+
+  /** Anybody on foot within earshot, or, for quieter trouble, with a clear view of it. */
+  private witnessed(x: number, z: number, heard: boolean): boolean {
+    if (!this.heroCity || !this.loadedHubOrigin) return false;
+    const [originX, originZ] = this.loadedHubOrigin, reach = heard ? 220 : 65;
+    let looks = 0;
+    for (const p of this.heroCity.crowdAgents) {
+      if (p.away || p.hijacked || p.mode === 'in-car' || p.mode === 'inside-building') continue;
+      const px = p.x + originX, pz = p.z + originZ;
+      if (Math.abs(px - x) > reach || Math.abs(pz - z) > reach || Math.hypot(px - x, pz - z) > reach) continue;
+      if (heard || !this.sightBlocked(px, p.y + 1.6, pz, x, z)) return true;
+      if (++looks > 5) return false;
+    }
+    return false;
+  }
+
   /** Inside a loaded city that is built on level ground rather than on the landscape itself. */
   private onCityPad(worldX: number, worldZ: number): boolean {
     return Boolean(
@@ -2524,6 +2559,7 @@ export class TerraFlightEngine {
     detailBudget.scale = step.detail;
     this.reflection.interval = step.reflectionInterval;
     this.infiniteWorld.setGrassEnabled(step.grass);
+    this.post.glow.allowed = this.quality.level < 3;
     if (this.xrSession) {
       this.renderer.xr.setFoveation(THREE.MathUtils.lerp(this.vrConfig.foveationLevel, 1, step.foveation));
       const refreshRate = step.lowRefresh ? 72 : profile.refreshRate;
@@ -3554,6 +3590,9 @@ export class TerraFlightEngine {
             if (this.heroCityUpdateAccumulator >= 1 / 30) {
               const cityDt = Math.min(this.heroCityUpdateAccumulator, 0.05);
               this.heroCityUpdateAccumulator = 0;
+              const sirens = this.heroCity.sirens, [cityX, cityZ] = this.loadedHubOrigin!;
+              sirens.length = 0;
+              for (const u of this.godPhysics.effects.emergency.units) if (u.active) sirens.push({ x: u.x - cityX, z: u.z - cityZ, parked: u.parked });
               this.heroCity.update(elapsed, cityDt, this._localHeroPos, true, this.streetLife);
             }
 
@@ -3814,7 +3853,7 @@ export class TerraFlightEngine {
       this.renderer, this.scene, this.camera, wetStreets ? 0.06 : mirrorHeight,
       !isInside && this.landedPlanet === 'earth' && !this.space.active && mirrorVisible && this.shaderConfig.reflections > 0.01
     );
-    this.urbanUniforms.uUfLampHalo.value = this.renderer.xr.isPresenting ? 1 : 0;
+    this.urbanUniforms.uUfLampHalo.value = this.renderer.xr.isPresenting && !this.post.glow.active(this.renderer) ? 1 : 0;
     this.post.render(this.renderer, this.scene, this.camera);
 
     const speedKmh = this.velocity.length() * 3.6;

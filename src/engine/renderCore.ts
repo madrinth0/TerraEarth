@@ -27,7 +27,7 @@ export const coreUniforms = {
   tfFog: { value: v4(0.0004, 0.012, 0, 0.0001) },
   /** x: enabled, y: contrast, z: saturation, w: vibrance/highlight roll-off */
   tfGrade: { value: v4(1, 1.06, 1.08, 0.25) },
-  /** rgb: tint pushed into shadows */
+  /** rgb: tint pushed into shadows, w: 1 while the headset's glow reads the alpha channel */
   tfShadowTint: { value: v4(0, 0, 0, 0) },
   /** rgb: multiplier applied to highlights */
   tfHighlightTint: { value: v4(1, 1, 1, 0) },
@@ -179,7 +179,9 @@ export function installRenderCore(): void {
   // Stock three fogs after sRGB encoding. Haze is light, so it belongs before tone mapping.
   chunk.fog_fragment = '';
   chunk.tonemapping_fragment =
-    '#ifdef USE_FOG\n gl_FragColor.rgb = tfApplyFog( gl_FragColor.rgb, vTfWorld );\n#endif\n' + chunk.tonemapping_fragment;
+    '#ifdef USE_FOG\n gl_FragColor.rgb = tfApplyFog( gl_FragColor.rgb, vTfWorld );\n#endif\n' +
+    // Straight to the display: how far past white goes into alpha, for the headset's glow (headsetGlow.ts).
+    '#if defined( TONE_MAPPING ) && defined( OPAQUE )\n float tfPeak = max( gl_FragColor.r, max( gl_FragColor.g, gl_FragColor.b ) ) * toneMappingExposure;\n if ( tfShadowTint.w > 0.5 && tfPeak > 0.9 ) gl_FragColor.a = 0.7 - 0.7 * smoothstep( 0.9, 2.2, tfPeak ) * min( tfPeak, 8.0 ) / 8.0;\n#endif\n' + chunk.tonemapping_fragment;
 
   chunk.tonemapping_pars_fragment = chunk.tonemapping_pars_fragment.replace(
     /vec3 CustomToneMapping\( vec3 color \) \{ return color; \}/,
