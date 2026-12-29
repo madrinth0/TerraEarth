@@ -213,6 +213,11 @@ export default function App() {
         onTelemetry: (next) => setTelemetry(next),
         onDestinationAutoChange: (nextDest) => setDestination(nextDest),
         onInteriorChange: (interior) => setActiveInterior(interior),
+        onLoading: (done) => {
+          const boot = document.getElementById('boot');
+          boot?.style.setProperty('--done', String(done));
+          if (done >= 1) boot?.remove();
+        },
         onSyncConfigs: (sync) => {
           if (sync.gameMode) setGameMode(sync.gameMode);
           if (sync.godConfig) setGodConfig(sync.godConfig);

@@ -11,9 +11,21 @@
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <!-- Loaded as print first, so a slow font server never holds the page back. -->
+    <link media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   </head>
   <body class="bg-[#070b14] text-slate-100 antialiased overflow-hidden select-none">
+    <!-- Shown from the first byte until the world is ready; App removes it. -->
+    <div id="boot" role="status">
+      <style>
+        #boot { position: fixed; inset: 0; z-index: 9999; display: grid; place-content: center; gap: 18px; text-align: center; color: #e8eef5; background: linear-gradient(#0a1626, #24435f 58%, #d99a62 98%); font: 600 34px/1.2 system-ui, sans-serif; }
+        #boot small { display: block; margin-top: 6px; font: 400 15px/1.4 system-ui, sans-serif; color: #c3d0dd; }
+        #boot i { display: block; width: min(320px, 70vw); height: 4px; border-radius: 2px; background: #ffffff2e; overflow: hidden; }
+        #boot i::before { content: ''; display: block; height: 100%; background: #ffd9a8; transform: scaleX(var(--done, 0.04)); transform-origin: left; transition: transform 0.4s; }
+      </style>
+      <div>TerraFlight<small>Building the city</small></div>
+      <i></i>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

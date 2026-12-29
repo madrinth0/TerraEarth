@@ -120,6 +120,8 @@ export interface FlightEngineCallbacks {
   onTelemetry: (telemetry: FlightTelemetry) => void;
   onDestinationAutoChange: (dest: DestinationConfig) => void;
   onInteriorChange: (interior: ActiveInterior) => void;
+  /** How far the first load has come, 0 to 1. */
+  onLoading?: (done: number) => void;
   onSyncConfigs?: (sync: {
     gameMode?: GameMode;
     godConfig?: GodModeConfig;
@@ -406,6 +408,8 @@ export class TerraFlightEngine {
   private clock = new THREE.Timer();
   private frameId = 0;
   private disposed = false;
+  /** True until the first city is ready to be seen; the world runs but nothing is drawn. */
+  private warming = true;
   private telemetryAccum = 0;
   private fpsFrames = 0;
   private fpsAccum = 0;
@@ -534,6 +538,8 @@ export class TerraFlightEngine {
     // Neutral studio light for interiors; outdoors is lit by the actual sky.
     this.roomEnvironment = this.pmrem.fromScene(new RoomEnvironment(), 0.04);
     this.post = new PostPipeline(this.isSoftwareGl ? 0 : 4);
+    // VR draws straight to the display. Doing the same on a headset's flat page lets both share one set of programs.
+    this.post.enabled = !/OculusBrowser|Quest|Pico/i.test(navigator.userAgent);
 
     this.textures = createProceduralTextureBundle(this.renderer, this.isSoftwareGl ? 256 : 512);
 
@@ -794,19 +800,37 @@ export class TerraFlightEngine {
     drawOverWorld(this.wristPanel);
     this.controller0.add(this.wristPanel);
 
-    this.mountHeroHubAtWorldOrigin(this.destination);
     this.buildCourseRings(this.destination);
     this.resetCameraToDestination(this.destination);
 
     this.checkXrSupport();
     this.bindEvents();
+    void this.warmUp();
+  }
 
-    if (!this.isSoftwareGl) {
-      this.post.compile(this.renderer, this.scene, this.camera);
-      // Headsets draw straight to the display inside VR, which needs its own set of programs.
-      if (/OculusBrowser|Quest|Pico/i.test(navigator.userAgent)) void this.renderer.compileAsync(this.scene, this.camera).catch(() => {});
+  /**
+   * Runs the world without drawing it until the first city stands and every program it needs has linked.
+   * Linking on demand would stall the first frames for the best part of a minute on a headset.
+   */
+  private async warmUp(): Promise<void> {
+    const report = (done: number) => this.callbacks.onLoading?.(done);
+    const pause = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
+    // The sky's light is part of every lit program, so it has to exist before the first one is built.
+    this.updateSkyEnvironment(0, false);
+    for (let i = 0; !this.heroCity && !this.disposed; i++) {
+      this.tick();
+      report(0.1 + 0.6 * (1 - Math.exp(-i / 40)));
+      await pause(this.heroLoad?.compiling ? 12 : 0);
     }
-
+    if (this.disposed) return;
+    report(0.75);
+    // Only what is on show: the rest compiles when it first appears.
+    const shown = { traverse: (visit: (object: THREE.Object3D) => void) => this.scene.traverseVisible(visit), traverseVisible: () => {} } as unknown as THREE.Object3D;
+    await Promise.race([this.post.compileAsync(this.renderer, shown, this.camera, this.scene).catch(() => {}), pause(40_000)]);
+    if (this.disposed) return;
+    this.warming = false;
+    this.tick();
+    report(1);
     this.startDesktopLoop();
   }
 
@@ -1011,7 +1035,7 @@ export class TerraFlightEngine {
       this.heroLoad = { dest, stages: buildHeroCityInStages(dest.id, this.urbanUniforms, this.textures), city: null, toCompile: [], toUpload: [], compiling: 0 };
     }
     const load = this.heroLoad!;
-    const deadline = performance.now() + HERO_LOAD_SLICE_MS;
+    const deadline = performance.now() + (this.warming ? 30 : HERO_LOAD_SLICE_MS);
     while (!load.city) {
       const step = load.stages.next();
       if (step.done) {
@@ -3730,6 +3754,7 @@ export class TerraFlightEngine {
     this.updateSkyEnvironment(dt, isInside);
     this.heroBatcher?.update(dt);
     updateManagedInstances(this.camera);
+    if (this.warming) return;
     const mirrorHeight = this._waterStateCache.hasWater ? this._waterStateCache.waterLevel : 0.06;
     const mirrorVisible = this._waterStateCache.hasWater || this.urbanUniforms.uUfWetness.value > 0.3;
     const wetStreets = this.urbanUniforms.uUfWetness.value > 0.3 && this._worldPos.y < 60;
