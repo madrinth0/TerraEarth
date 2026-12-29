@@ -704,3 +704,49 @@ export function createLandmarkDoorPortal(
     seed,
   };
 }
+
+/** Still garden water on a flat disc: sky in it, ripples, and a bed that shows near the edge. */
+export function pondWater(uniforms: UrbanShaderUniforms): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: uniforms.uUfTime, tfNoise: uniforms.tfNoise, uSunDir: uniforms.uUfSunDir, uNight: uniforms.uUfNightFactor,
+      uHorizon: uniforms.uUfSkyHorizon, uZenith: uniforms.uUfSkyZenith,
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vWorldPos;
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime, uNight;
+      uniform vec3 uSunDir, uHorizon, uZenith;
+      uniform sampler2D tfNoise;
+      varying vec3 vWorldPos;
+      varying vec2 vUv;
+      void main() {
+        float shallow = smoothstep(0.62, 1.0, length(vUv - 0.5) * 2.0);
+        vec2 p = vWorldPos.xz;
+        vec4 a = texture2D(tfNoise, p * 0.045 + uTime * vec2(0.011, 0.007)), b = texture2D(tfNoise, p.yx * 0.13 - uTime * vec2(0.016, -0.012));
+        vec3 toCam = normalize(cameraPosition - vWorldPos);
+        vec3 n = normalize(vec3((a.r - 0.5) * 0.16 + (b.g - 0.5) * 0.1, 1.0, (a.g - 0.5) * 0.16 + (b.r - 0.5) * 0.1));
+        vec3 r = reflect(-toCam, n);
+        vec3 sky = mix(uHorizon, uZenith, smoothstep(0.0, 0.55, abs(r.y)));
+        float fres = 0.03 + 0.97 * pow(1.0 - max(dot(n, toCam), 0.0), 5.0);
+        vec3 bed = mix(vec3(0.018, 0.055, 0.05), vec3(0.13, 0.15, 0.09), shallow * 0.8) * (0.8 + 0.4 * a.b) * (1.0 - uNight * 0.85);
+        vec3 col = mix(bed, sky, clamp(fres, 0.0, 0.9));
+        col += vec3(1.0, 0.93, 0.8) * pow(max(dot(r, uSunDir), 0.0), 420.0) * 3.0 * (1.0 - uNight);
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+}
