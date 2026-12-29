@@ -24,6 +24,9 @@ import type {
 import { SMASH_INTO, SMASH_THROW, SPACE_VIEWS, SPACE_WORLDS } from '../data/spacePlaces';
 import { TIME_OF_DAY_PRESETS } from './atmosphere';
 
+import { ITEMS, ITEM_KINDS, type ItemKind } from './items';
+import { MAKES, VEHICLE_KINDS, type VehicleKind } from './vehicles';
+
 type VrMenuTab = 'controls' | 'cosmos' | 'shader' | 'atmosphere' | 'settings' | 'spawner' | 'quests';
 
 export interface VrMenuStateSnapshot {
@@ -49,6 +52,9 @@ export interface VrMenuCallbacks {
   onChangeGodConfig: (next: GodModeConfig) => void;
   onRebuildWorld: () => void;
   onSpawnPreset: (preset: SandboxSpawnPreset) => void;
+  /** Puts the player in a vehicle, or says why it cannot. */
+  onDrive: (kind: VehicleKind) => string | null;
+  onItem: (kind: ItemKind) => void;
   onFlyToDoor: (type: Exclude<ActiveInterior, 'none'>) => void;
   onExitInterior: () => void;
   onSelectFloor: (floor: number) => void;
@@ -114,6 +120,7 @@ export class VrInteractiveMenu {
   private texture: THREE.CanvasTexture;
   private hitDot: THREE.Mesh;
   private activeTab: VrMenuTab = 'controls';
+  private refused: string | null = null;
   private cosmosPage: 'worlds' | 'smash' = 'worlds';
   private readonly smash: [PlanetId | 'blackhole', PlanetId | 'blackhole'] = ['jupiter', 'neptune'];
   private destPage = 0;
@@ -1124,43 +1131,33 @@ export class VrInteractiveMenu {
         (val) => cb.onChangeVrConfig({ ...snap.vrConfig, xrFramebufferScale: val })
       );
     } else if (this.activeTab === 'spawner') {
-      ctx.fillStyle = '#fb923c';
-      ctx.font = '700 20px sans-serif';
-      ctx.fillText('Live Sandbox Spawner (Spawns interactive physics objects right ahead of you):', 24, contentY + 26);
-
+      const title = (text: string, y: number, color: string) => { ctx.fillStyle = color; ctx.font = '700 17px sans-serif'; ctx.fillText(text, 24, contentY + y); };
+      title('Put something in front of you, to throw about with god powers', 18, '#fb923c');
       const spawns: Array<{ id: SandboxSpawnPreset; label: string; accent: string }> = [
-        { id: 'human', label: 'Spawn Human', accent: '#10b981' },
-        { id: 'tree', label: 'Spawn Tree', accent: '#22c55e' },
-        { id: 'car', label: 'Spawn Car', accent: '#38bdf8' },
-        { id: 'helicopter', label: 'Spawn Helicopter', accent: '#0ea5e9' },
-        { id: 'meteor', label: 'Spawn Meteorite', accent: '#f59e0b' },
-        { id: 'planet', label: 'Spawn Planet', accent: '#a78bfa' },
+        { id: 'human', label: 'Human', accent: '#10b981' },
+        { id: 'tree', label: 'Tree', accent: '#22c55e' },
+        { id: 'car', label: 'Car', accent: '#38bdf8' },
+        { id: 'helicopter', label: 'Helicopter', accent: '#0ea5e9' },
+        { id: 'meteor', label: 'Meteorite', accent: '#f59e0b' },
+        { id: 'planet', label: 'Planet', accent: '#a78bfa' },
       ];
-      spawns.forEach((sp, idx) => {
-        const col = idx % 3;
-        const row = Math.floor(idx / 3);
-        this.drawButton(
-          `spawn_${sp.id}`,
-          24 + col * 330,
-          contentY + 46 + row * 68,
-          316,
-          56,
-          sp.label,
-          false,
-          sp.accent,
-          () => {
-            cb.onSpawnPreset(sp.id);
-            this.close();
-          }
-        );
-      });
+      spawns.forEach((sp, i) => this.drawButton(`spawn_${sp.id}`, 24 + i * 164, contentY + 28, 156, 42, sp.label, false, sp.accent, () => { cb.onSpawnPreset(sp.id); this.close(); }));
+
+      title(this.refused ?? 'Get in and drive: A gets out, or into any car on the street', 98, this.refused ? '#fca5a5' : '#7dd3fc');
+      VEHICLE_KINDS.forEach((kind, i) => this.drawButton(`drive_${kind}`, 24 + (i % 5) * 197, contentY + 108 + Math.floor(i / 5) * 48, 188, 42, MAKES[kind].label, false, '#38bdf8', () => {
+        this.refused = cb.onDrive(kind);
+        if (this.refused) this.markDirty(); else this.close();
+      }));
+
+      title('Hold it: grip picks up and lets go, trigger uses it', 226, '#fcd34d');
+      ITEM_KINDS.forEach((kind, i) => this.drawButton(`item_${kind}`, 24 + (i % 6) * 164, contentY + 236 + Math.floor(i / 6) * 48, 156, 42, ITEMS[kind].label, false, '#fcd34d', () => { cb.onItem(kind); this.close(); }));
 
       this.drawButton(
         'spawner_rebuild',
-        684,
-        contentY + 304,
-        316,
-        56,
+        680,
+        contentY + 332,
+        320,
+        42,
         'Reset / Rebuild City',
         false,
         '#10b981',

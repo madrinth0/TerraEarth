@@ -4,6 +4,8 @@ import type { QuestAct } from './components/QuestList';
 import { DESTINATIONS } from './data/destinations';
 import { TIME_OF_DAY_PRESETS } from './engine/atmosphere';
 import { TerraFlightEngine } from './engine/flightEngine';
+import type { ItemKind } from './engine/items';
+import type { VehicleKind } from './engine/vehicles';
 import type {
   ActiveInterior,
   AtmosphereConfig,
@@ -81,6 +83,7 @@ const INITIAL_TELEMETRY: FlightTelemetry = {
   totalFloors: 1,
   floorLabel: '',
   nearPortal: null,
+  vehicleHint: null,
   nearNpc: null,
   activeDialogue: null,
   realm: 'city',
@@ -171,6 +174,7 @@ function loadSavedPrefs(): {
 export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<TerraFlightEngine | null>(null);
+  const photoRef = useRef<() => void>(() => {});
   const initialPrefsRef = useRef(loadSavedPrefs());
   const photoTimerRef = useRef<number | null>(null);
 
@@ -216,6 +220,7 @@ export default function App() {
         onTelemetry: (next) => setTelemetry(next),
         onDestinationAutoChange: (nextDest) => setDestination(nextDest),
         onInteriorChange: (interior) => setActiveInterior(interior),
+        onPhoto: () => photoRef.current(),
         onLoading: (done) => {
           const boot = document.getElementById('boot');
           boot?.style.setProperty('--done', String(done));
@@ -341,6 +346,7 @@ export default function App() {
     setPhotoNotice(`Saved snapshot of ${destination.name}`);
     photoTimerRef.current = window.setTimeout(() => setPhotoNotice(null), 2600);
   }, [destination.id, destination.name]);
+  useEffect(() => { photoRef.current = handleCapturePhoto; }, [handleCapturePhoto]);
 
   const handleChangeGameMode = useCallback((mode: GameMode) => {
     setGameMode(mode);
@@ -384,6 +390,8 @@ export default function App() {
   const handleSmashPlanets = useCallback((a: PlanetId | 'blackhole', b: PlanetId | 'blackhole') => engineRef.current?.smashPlanets(a, b), []);
   const handleRestorePlanets = useCallback(() => engineRef.current?.restorePlanets(), []);
 
+  const handleItem = useCallback((kind: ItemKind) => engineRef.current?.giveItem(kind), []);
+  const handleDrive = useCallback((kind: VehicleKind) => engineRef.current?.driveNew(kind) ?? null, []);
   const readQuests = useCallback(() => engineRef.current?.story.list() ?? [], []);
   const handleQuest = useCallback<QuestAct>((act, id) => engineRef.current?.questAct(act, id), []);
 
@@ -488,6 +496,8 @@ export default function App() {
         onReturnEarth={handleReturnEarth}
         readQuests={readQuests}
         onQuest={handleQuest}
+        onDrive={handleDrive}
+        onItem={handleItem}
         onChangeShaderConfig={handleChangeShaderConfig}
         onChangeAtmosphereConfig={handleChangeAtmosphereConfig}
         onChangeVrConfig={handleChangeVrConfig}

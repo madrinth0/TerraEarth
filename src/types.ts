@@ -295,6 +295,8 @@ export interface FlightTelemetry {
   totalFloors: number;
   floorLabel: string;
   nearPortal: NearPortalInfo | null;
+  /** What can be driven from here, or how to drive what the player is in. */
+  vehicleHint: string | null;
   nearNpc: NearNpcInfo | null;
   activeDialogue: NpcDialogueSession | null;
   realm: CosmicRealm;

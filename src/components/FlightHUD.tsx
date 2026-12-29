@@ -1,4 +1,6 @@
 import type { QuestView } from '../engine/story/types';
+import { ITEMS, ITEM_KINDS, type ItemKind } from '../engine/items';
+import { MAKES, VEHICLE_KINDS, type VehicleKind } from '../engine/vehicles';
 import { QuestList, type QuestAct } from './QuestList';
 import { godTools } from '../data/godTools';
 import React, { useCallback, useEffect, useState } from 'react';
@@ -166,6 +168,8 @@ interface FlightHUDProps {
   onReturnEarth: () => void;
   readQuests: () => QuestView[];
   onQuest: QuestAct;
+  onDrive: (kind: VehicleKind) => string | null;
+  onItem: (kind: ItemKind) => void;
   onChangeShaderConfig: (next: ShaderEnhancementConfig) => void;
   onChangeAtmosphereConfig: (next: AtmosphereConfig) => void;
   onChangeVrConfig: (next: VrPerformanceConfig) => void;
@@ -212,6 +216,8 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
   onReturnEarth,
   readQuests,
   onQuest,
+  onDrive,
+  onItem,
   onChangeShaderConfig,
   onChangeAtmosphereConfig,
   onChangeVrConfig,
@@ -225,6 +231,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
   const [dockOpen, setDockOpen] = useState(true);
   const [helpOpen, setHelpOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<DockTab>('controls');
+  const [refused, setRefused] = useState<string | null>(null);
   const [continentFilter, setContinentFilter] = useState<ContinentFilter>('featured');
   const [citySearch, setCitySearch] = useState('');
   const [smash, setSmash] = useState<[PlanetId | 'blackhole', PlanetId | 'blackhole']>(['jupiter', 'neptune']);
@@ -560,6 +567,10 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
           </div>
         )}
 
+        {telemetry.vehicleHint && (
+          <div className="pointer-events-none rounded-lg border border-sky-400/60 bg-[#070b14]/92 px-4 py-1.5 text-xs font-medium text-sky-100 shadow-xl">{telemetry.vehicleHint}</div>
+        )}
+
         {activeInterior === 'none' && telemetry.nearNpc && !telemetry.activeDialogue && (
           <button
             type="button"
@@ -844,6 +855,26 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
               {/* TAB 1: GAME MODE SELECTOR, GOD MODE SANDBOX, SPEED, SIZE & 124 REAL CITIES */}
               {activeTab === 'controls' && (
                 <div className="flex flex-col gap-3">
+                  <div>
+                    <div className="mb-1.5 text-[11px] text-slate-400">{refused ?? 'Drive something, or walk up to any car on the street and press F.'}</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {VEHICLE_KINDS.map((kind) => (
+                        <button key={kind} type="button" onClick={() => { const why = onDrive(kind); setRefused(why); if (!why) setDockOpen(false); }}
+                          className="rounded-md border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-sky-400 hover:bg-sky-500/18">
+                          {MAKES[kind].label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="mb-1.5 mt-2.5 text-[11px] text-slate-400">Hold something. X uses it, Q throws, E puts it down.</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {ITEM_KINDS.map((kind) => (
+                        <button key={kind} type="button" onClick={() => { onItem(kind); setDockOpen(false); }}
+                          className="rounded-md border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-amber-400 hover:bg-amber-500/18">
+                          {ITEMS[kind].label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   {/* Prominent Primary Game Mode Selector Bar */}
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <button

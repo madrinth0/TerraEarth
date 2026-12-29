@@ -90,7 +90,9 @@ export interface HeroCityHandle {
   hijackNearestEntity: (
     localOrigin: THREE.Vector3,
     rayDir: THREE.Vector3 | null,
-    maxRange: number
+    maxRange: number,
+    /** Cars alone: driven off, or only looked at. */
+    cars?: 'take' | 'look'
   ) => GrabbableEntitySpec | null;
   triggerPanic: (localX: number, localZ: number, radius: number) => void;
   restoreAllHijacked: () => void;
@@ -3116,8 +3118,8 @@ export function* buildHeroCityInStages(
     setConversingNpc: (npcId, pos) => livingCity?.setConversingNpc(npcId, pos),
     setNpcMood: (npcId, mood) => livingCity?.setNpcMood(npcId, mood),
     syncPedMoodVisual: (npcId, mood) => livingCity?.syncPedMoodVisual(npcId, mood),
-    hijackNearestEntity: (localOrigin, rayDir, maxRange) =>
-      livingCity?.hijackNearestEntity(localOrigin, rayDir, maxRange) ?? null,
+    hijackNearestEntity: (localOrigin, rayDir, maxRange, cars) =>
+      livingCity?.hijackNearestEntity(localOrigin, rayDir, maxRange, cars) ?? null,
     triggerPanic: (localX, localZ, radius) => livingCity?.triggerPanic(localX, localZ, radius),
     restoreAllHijacked: () => livingCity?.restoreAllHijacked(),
     standUp: (x, z) => livingCity?.standUp(x, z) ?? false,
