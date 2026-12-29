@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { roofAdverts } from './adverts';
+import { STREET, streetSignMaterial } from './signage';
 import { detailBudget } from './qualityGovernor';
 import { BAY_WIDTH, FACADE, STOREY_HEIGHT, type FacadeLayer } from './facadeAtlas';
 
@@ -83,6 +85,9 @@ class MeshWriter {
   private oy = 0;
   private oz = 0;
   seed = 0;
+  /** Which sign comes next: neighbours count on from each other, so no name repeats down a street. */
+  signAt = 0;
+  private readonly signs = { position: [] as number[], normal: [] as number[], uv: [] as number[] };
 
   place(spec: BuildingSpec): void {
     this.cos = Math.cos(spec.rotation);
@@ -190,6 +195,17 @@ class MeshWriter {
     }
   }
 
+  /** Printed panel from a to b, cut out of the sheet of street signs (pixels, from the top left). */
+  sign(a: Pt, b: Pt, y0: number, y1: number, cell: readonly [x: number, y: number, w: number, h: number]): void {
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]), nx = -(b[1] - a[1]) / length, nz = (b[0] - a[0]) / length;
+    const u0 = cell[0] / STREET.size, u1 = (cell[0] + cell[2]) / STREET.size, v1 = 1 - cell[1] / STREET.size, v0 = 1 - (cell[1] + cell[3]) / STREET.size;
+    for (const [p, y, u, v] of [[a, y0, u0, v0], [b, y0, u1, v0], [b, y1, u1, v1], [a, y0, u0, v0], [b, y1, u1, v1], [a, y1, u0, v1]] as const) {
+      this.signs.position.push(this.ox + p[0] * this.cos + p[1] * this.sin, this.oy + y, this.oz - p[0] * this.sin + p[1] * this.cos);
+      this.signs.normal.push(nx * this.cos + nz * this.sin, 0, -nx * this.sin + nz * this.cos);
+      this.signs.uv.push(u, v);
+    }
+  }
+
   get empty(): boolean {
     return this.indexCount === 0;
   }
@@ -205,10 +221,18 @@ class MeshWriter {
     const index = this.index.slice(0, this.indexCount);
     geometry.setIndex(new THREE.BufferAttribute(n < 65536 ? new Uint16Array(index) : index, 1));
     geometry.computeBoundingSphere();
+    if (this.signs.uv.length) {
+      const signs = (geometry.userData.signs = new THREE.BufferGeometry());
+      signs.setAttribute('position', new THREE.Float32BufferAttribute(this.signs.position, 3));
+      signs.setAttribute('normal', new THREE.Float32BufferAttribute(this.signs.normal, 3));
+      signs.setAttribute('uv', new THREE.Float32BufferAttribute(this.signs.uv, 2));
+      signs.boundingSphere = geometry.boundingSphere!.clone();
+    }
     return geometry;
   }
 
   reset(): void {
+    this.signs.position.length = this.signs.normal.length = this.signs.uv.length = 0;
     this.vertexCount = 0;
     this.indexCount = 0;
   }
@@ -457,11 +481,16 @@ class Builder {
         this.w.face([[x0, y1, z + 0.05], [x1, y1, z + 0.05], [x1, y0, z + out], [x0, y0, z + out]], [[0, 0], [1, 0], [1, 0.4], [0, 0.4]], FACADE.PLAIN_RENDER, t, 0.4);
         this.w.wall([x0, z + out], [x1, z + out], y0 - 0.22, y0, FACADE.PLAIN_RENDER, 0, 1, 0, 0.1, t);
       }
-      if (this.rand() < 0.35) {
-        // Illuminated fascia letters.
-        const t = NEON[Math.floor(this.rand() * NEON.length)];
-        this.w.wall([cx - step * 0.34, z + 0.12], [cx + step * 0.34, z + 0.12], height * 0.83, height * 0.95, FACADE.TRIM, i * 7, i * 7 + 5, 0, 1, t, 1, 1, 70);
-      }
+    }
+    // One name per shop, each two or three windows wide, and no two boards hung alike.
+    const shops = Math.min(3, Math.max(1, Math.round(bays / 2.5)));
+    const cw = STREET.size / STREET.columns;
+    for (let s = 0; s < shops; s++) {
+      const cell = (this.w.signAt + s) % (STREET.columns * STREET.rows);
+      const h = height * (0.13 + this.rand() * 0.07), w = Math.min((h * cw) / STREET.rowHeight, ((b[0] - a[0]) / shops) * 0.92);
+      const cx = a[0] + ((b[0] - a[0]) / shops) * (s + 0.5), y = height * 0.9 - h / 2, out = 0.1 + this.rand() * 0.14, tall = (w * STREET.rowHeight) / cw;
+      this.w.box(cx, z + out / 2, y, w + 0.08, out, tall + 0.08, FACADE.METAL, IRON, FACADE.METAL, true);
+      this.w.sign([cx - w / 2, z + out + 0.012], [cx + w / 2, z + out + 0.012], y + 0.04, y + 0.04 + tall, [(cell % STREET.columns) * cw, Math.floor(cell / STREET.columns) * STREET.rowHeight, cw, STREET.rowHeight]);
     }
   }
 
@@ -869,10 +898,13 @@ class Builder {
     if (this.rand() < 0.65) {
       const side = this.rand() < 0.5 ? -1 : 1, signs = Math.min(floors, 2 + Math.floor(this.rand() * 4));
       for (let i = 0; i < signs; i++) {
-        const t = NEON[Math.floor(this.rand() * NEON.length)], sy = base + 0.4 + i * STOREY_HEIGHT;
-        const cx = side * (w / 2 - 0.6), sh = STOREY_HEIGHT - 0.5;
-        this.w.wall([cx + 0.11, d / 2 + 1.3], [cx + 0.11, d / 2 + 0.15], sy, sy + sh, FACADE.TRIM, i * 5, i * 5 + 1, 0, 3, t, 1, 1, 110);
-        this.w.wall([cx - 0.11, d / 2 + 0.15], [cx - 0.11, d / 2 + 1.3], sy, sy + sh, FACADE.TRIM, i * 5, i * 5 + 1, 0, 3, t, 1, 1, 110);
+        const sy = base + 0.4 + i * STOREY_HEIGHT, uw = STREET.size / STREET.uprights;
+        const cx = side * (w / 2 - 0.6), sh = STOREY_HEIGHT - 0.25;
+        const cell = [((this.w.signAt + i) % STREET.uprights) * uw, STREET.uprightTop, uw, STREET.uprightHeight] as const;
+        this.w.sign([cx + 0.11, d / 2 + 1.3], [cx + 0.11, d / 2 + 0.55], sy, sy + sh, cell);
+        this.w.sign([cx - 0.11, d / 2 + 0.55], [cx - 0.11, d / 2 + 1.3], sy, sy + sh, cell);
+        this.w.box(cx, d / 2 + 0.28, sy + sh * 0.8, 0.08, 0.56, 0.08, FACADE.METAL, IRON);
+        this.w.box(cx, d / 2 + 0.28, sy + sh * 0.2, 0.08, 0.56, 0.08, FACADE.METAL, IRON);
         this.w.wall([cx - 0.11, d / 2 + 1.3], [cx + 0.11, d / 2 + 1.3], sy, sy + sh, FACADE.METAL, 0, 0.1, 0, 1, STEEL);
       }
     }
@@ -880,10 +912,11 @@ class Builder {
     this.roofPlant(poly, y, { mast: h > 60 });
     if (h > 18 && this.rand() < 0.3) {
       // Rooftop billboard on a steel frame.
-      const bw = w * 0.85, by = y + 1.8, bh = Math.min(6, bw * 0.45), t = NEON[Math.floor(this.rand() * NEON.length)];
-      this.w.wall([-bw / 2, d / 2 - 0.4], [bw / 2, d / 2 - 0.4], by, by + bh, FACADE.TRIM, 0, Math.max(3, Math.round(bw / (bh * 0.62))), 0, 1, t, 1, 1, 130);
-      this.w.wall([bw / 2, d / 2 - 0.7], [-bw / 2, d / 2 - 0.7], by, by + bh, FACADE.METAL, 0, bw / 4, 0, bh / 4, STEEL);
-      for (const s of [-0.4, 0, 0.4]) this.w.box(bw * s, d / 2 - 0.6, y, 0.2, 0.2, 1.9, FACADE.METAL, IRON);
+      const bw = w * 0.85, by = y + 1.8, roof = STREET.uprightTop + STREET.uprightHeight, bh = Math.min(7, (bw * (STREET.size - roof)) / 512);
+      const half = (bh * 256) / (STREET.size - roof);
+      this.w.sign([-half, d / 2 - 0.4], [half, d / 2 - 0.4], by, by + bh, [(this.w.signAt % 4) * 512, roof, 512, STREET.size - roof]);
+      this.w.wall([half, d / 2 - 0.7], [-half, d / 2 - 0.7], by, by + bh, FACADE.METAL, 0, bw / 4, 0, bh / 4, STEEL);
+      for (const s of [-0.4, 0, 0.4]) this.w.box(half * 2 * s, d / 2 - 0.6, y, 0.2, 0.2, 1.9, FACADE.METAL, IRON);
     }
   }
 
@@ -945,7 +978,12 @@ const scratchWriter = new MeshWriter();
 /** Batches any set of buildings into one geometry. */
 export function buildBuildingsGeometry(specs: ReadonlyArray<BuildingSpec>, near: boolean, skip?: ReadonlySet<BuildingSpec>): THREE.BufferGeometry | null {
   scratchWriter.reset();
-  for (const spec of specs) if (!skip?.has(spec)) new Builder(scratchWriter, spec, near).build();
+  const first = specs.length ? Math.abs(Math.round(specs[0].x * 7 + specs[0].z * 13)) : 0;
+  specs.forEach((spec, i) => {
+    if (skip?.has(spec)) return;
+    scratchWriter.signAt = first + i * 3;
+    new Builder(scratchWriter, spec, near).build();
+  });
   return scratchWriter.empty ? null : scratchWriter.build();
 }
 
@@ -1026,8 +1064,26 @@ export class CityArchitecture {
     mesh.matrixAutoUpdate = false;
     mesh.userData.nonDestructibleBuilding = true; // the proxies stand in for it
     mesh.raycast = () => {};
+    this.hangSigns(mesh);
     this.group.add(mesh);
     return mesh;
+  }
+
+  /** Puts up the signs that came with the mesh's geometry in place of any it had. */
+  private hangSigns(mesh: THREE.Mesh): void {
+    const old = mesh.children[0] as THREE.Mesh | undefined;
+    if (old) {
+      old.geometry.dispose();
+      old.removeFromParent();
+    }
+    const geometry = mesh.geometry.userData.signs as THREE.BufferGeometry | undefined;
+    if (!geometry) return;
+    const signs = new THREE.Mesh(geometry, streetSignMaterial(roofAdverts));
+    signs.name = 'StreetSigns';
+    signs.matrixAutoUpdate = false;
+    signs.raycast = () => {};
+    signs.userData.nonDestructibleBuilding = true;
+    mesh.add(signs);
   }
 
   /** Streams ornamented geometry in around the viewer; at most one cell is built per call. */
@@ -1044,6 +1100,7 @@ export class CityArchitecture {
       } else if (cell.near && distance > nearDistance * 1.35) {
         this.group.remove(cell.near);
         cell.near.geometry.dispose();
+        cell.near.geometry.userData.signs?.dispose();
         cell.near = null;
       }
       if (cell.near) cell.near.visible = distance < nearDistance * 1.15;
@@ -1071,14 +1128,17 @@ export class CityArchitecture {
         if (!mesh) continue;
         mesh.geometry.dispose();
         mesh.geometry = buildBuildingsGeometry(cell.specs, near, cell.hidden) ?? new THREE.BufferGeometry();
+        this.hangSigns(mesh);
       }
     }
   }
 
   dispose(): void {
     for (const cell of this.cells) {
-      cell.far.geometry.dispose();
-      cell.near?.geometry.dispose();
+      for (const geometry of [cell.far.geometry, cell.near?.geometry]) {
+        geometry?.dispose();
+        geometry?.userData.signs?.dispose();
+      }
     }
     this.proxies.dispose();
     this.group.clear();

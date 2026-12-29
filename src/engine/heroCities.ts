@@ -65,6 +65,7 @@ import type { GrabbableEntitySpec } from './godModeEffects';
 import { buildCityDistrict, THEME_STYLES, type CityDistrict } from './cityDistrict';
 import { planCity } from './cityLayout';
 import type { BuildingSpec } from './cityArchitecture';
+import { AD_SHEET, AD_SLOTS, advertSheet } from './adverts';
 import { createUrbanRegionSample, sampleUrbanRegion } from './worldRegions';
 import type {
   BuildingFootprintMeta,
@@ -1932,80 +1933,40 @@ function createGrandCanyonTerrain(
   return g;
 }
 
-const CITY_AD_CAMPAIGNS = [
-  { brand: 'NOVA MOBILE', line: 'MAKE EVERY MOMENT BIGGER', accent: '#7c3aed', product: 'PHONE' },
-  { brand: 'ORBITAL', line: 'A NEW KIND OF EVERYDAY', accent: '#0ea5e9', product: 'WATCH' },
-  { brand: 'BURST!', line: 'CRUNCH INTO SOMETHING GOOD', accent: '#f97316', product: 'SNACK' },
-  { brand: 'NORTHSTAR', line: 'GO FURTHER. STAY OUT LONGER.', accent: '#16a34a', product: 'SHOE' },
-  { brand: 'LUMEN', line: 'LIGHT THAT CHANGES EVERYTHING', accent: '#db2777', product: 'LAMP' },
-  { brand: 'DAYBREAK', line: 'YOUR MORNING, REIMAGINED', accent: '#eab308', product: 'CUP' },
-  { brand: 'VANTA', line: 'SOUND THAT TAKES YOU THERE', accent: '#2563eb', product: 'HEADPHONES' },
-  { brand: 'FRESHFIELD', line: 'REAL FOOD. NO SHORTCUTS.', accent: '#15803d', product: 'FOOD' },
-  { brand: 'SKYLINE', line: 'FIND YOUR NEXT PLACE', accent: '#0891b2', product: 'CITY' },
-  { brand: 'PLAYSTATE', line: 'MAKE ROOM FOR PLAY', accent: '#c026d3', product: 'GAME' },
-  { brand: 'EMBER', line: 'A LITTLE WARMTH GOES A LONG WAY', accent: '#b45309', product: 'COFFEE' },
-  { brand: 'CLEARWATER', line: 'TAKE A DEEPER BREATH', accent: '#0284c7', product: 'WATER' },
-];
-
-const AD_COLUMNS = 4;
-const AD_ROWS = 3;
-
-/** One sheet holds every advert in the city, so all the screens together cost a single draw. */
-function createCityAdSheet(seed: number): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = AD_COLUMNS * 512;
-  canvas.height = AD_ROWS * 256;
-  const ctx = canvas.getContext('2d')!;
-  for (let i = 0; i < AD_COLUMNS * AD_ROWS; i++) {
-    const campaign = CITY_AD_CAMPAIGNS[(seed * 13 + i * 7) % CITY_AD_CAMPAIGNS.length];
-    ctx.save();
-    ctx.translate((i % AD_COLUMNS) * 512, Math.floor(i / AD_COLUMNS) * 256);
-    ctx.scale(2 / 3, 2 / 3);
-    ctx.beginPath(); ctx.rect(0, 0, 768, 384); ctx.clip();
-    const grad = ctx.createLinearGradient(0, 0, 768, 384);
-    grad.addColorStop(0, '#090d18'); grad.addColorStop(1, campaign.accent);
-    ctx.fillStyle = grad; ctx.fillRect(0, 0, 768, 384);
-    ctx.fillStyle = 'rgba(255,255,255,0.10)';
-    ctx.beginPath(); ctx.arc(650, 300, 190, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(690, 90, 90, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#ffffff'; ctx.font = '900 74px sans-serif'; ctx.fillText(campaign.brand, 44, 122, 650);
-    ctx.font = '600 32px sans-serif'; ctx.fillStyle = '#f8fafc'; ctx.fillText(campaign.line, 48, 180, 660);
-    ctx.fillStyle = '#ffffff'; ctx.fillRect(48, 218, 230, 6);
-    ctx.font = '800 30px sans-serif'; ctx.fillText(campaign.product, 48, 290);
-    ctx.restore();
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
-  return texture;
-}
-
 function addCityBillboards(group: THREE.Group, buildings: BuildingFootprintMeta[], seed: number, textures: THREE.Texture[]): void {
   const candidates = buildings.filter((b) => b.height > 52 && b.width > 14 && b.depth > 14).sort((a, b) => b.height - a.height);
-  const count = Math.min(AD_COLUMNS * AD_ROWS, candidates.length, Math.max(4, Math.floor(candidates.length * 0.12)));
+  const count = Math.min(AD_SLOTS.length, candidates.length, Math.max(4, Math.floor(candidates.length * 0.12)));
   if (!count) return;
   const faces: THREE.BufferGeometry[] = [];
   const frames: THREE.BufferGeometry[] = [];
   const pose = new THREE.Object3D();
   for (let i = 0; i < count; i++) {
     const building = candidates[(i * 3 + seed) % candidates.length];
-    const w = Math.min(25, Math.max(13, building.width * 0.82));
-    const h = w * 0.5;
+    const slot = AD_SLOTS[i], tall = slot.h > slot.w;
+    // Wide hoardings span the front; tall sheets are printed fabric hung down the wall without a frame.
+    const w = tall ? Math.min(14, building.width * 0.55) : Math.min(28, Math.max(12, building.width * (0.6 + ((i * 7) % 4) * 0.1)));
+    const h = (w * slot.h) / slot.w;
     const yaw = building.rotation ?? 0;
-    const out = building.depth * 0.5 + 0.8;
-    pose.position.set(building.x + Math.sin(yaw) * out, Math.max(24, building.height * 0.42), building.z + Math.cos(yaw) * out);
+    const out = building.depth * 0.5 + (tall ? 0.45 : 0.8);
+    pose.position.set(building.x + Math.sin(yaw) * out, Math.max(h / 2 + 9, building.height * (0.3 + ((i * 3) % 5) * 0.08)), building.z + Math.cos(yaw) * out);
     pose.rotation.set(0, yaw, 0);
     pose.updateMatrix();
-    const face = new THREE.PlaneGeometry(w, h);
-    face.translate(0, 0, 0.255);
-    const uv = face.attributes.uv;
+    const face = new THREE.PlaneGeometry(w, h, tall ? 6 : 1, 1);
+    const at = face.attributes.position, uv = face.attributes.uv;
     for (let v = 0; v < uv.count; v++) {
-      uv.setXY(v, ((i % AD_COLUMNS) + uv.getX(v)) / AD_COLUMNS, 1 - (Math.floor(i / AD_COLUMNS) + 1 - uv.getY(v)) / AD_ROWS);
+      at.setZ(v, tall ? 0.16 + Math.sin((at.getX(v) / w) * 9 + i) * 0.07 : 0.255);
+      uv.setXY(v, (slot.x + uv.getX(v) * slot.w) / AD_SHEET[0], 1 - (slot.y + (1 - uv.getY(v)) * slot.h) / AD_SHEET[1]);
     }
     faces.push(face.applyMatrix4(pose.matrix));
-    frames.push(new THREE.BoxGeometry(w + 0.7, h + 0.7, 0.48).applyMatrix4(pose.matrix));
+    if (tall) for (const s of [-1, 1]) frames.push(new THREE.CylinderGeometry(0.09, 0.09, w + 0.9, 8).rotateZ(Math.PI / 2).translate(0, (s * h) / 2, 0.16).applyMatrix4(pose.matrix));
+    else {
+      const rim = i % 2 ? 0.12 : 0.45;
+      frames.push(new THREE.BoxGeometry(w + rim, h + rim, 0.48).applyMatrix4(pose.matrix));
+      // Lamps on arms wash the sheet from above.
+      if (i % 3 !== 1) for (let k = -2; k <= 2; k++) frames.push(new THREE.CylinderGeometry(0.04, 0.04, 1.3, 6).rotateX(1.25).translate((k * w) / 5, h / 2 + 0.35, 0.75).applyMatrix4(pose.matrix), new THREE.BoxGeometry(0.7, 0.14, 0.22).translate((k * w) / 5, h / 2 + 0.55, 1.35).applyMatrix4(pose.matrix));
+    }
   }
-  const sheet = createCityAdSheet(seed);
+  const sheet = advertSheet(seed);
   textures.push(sheet);
   const screens = new THREE.Mesh(mergeGeometries(faces)!, new THREE.MeshBasicMaterial({ map: sheet }));
   screens.name = 'CityAdScreens';

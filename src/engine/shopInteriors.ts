@@ -1,10 +1,13 @@
 import * as THREE from 'three';
 import type { Furnisher, Hall, Occupant } from './interiorKit';
+import { furnishServed, type ServedKind } from './servedInteriors';
 
 /** Shop floors, a cinema and a furniture store, furnished from the shared interior kit. */
-export type ShopKind = 'pharmacy' | 'convenience' | 'bookstore' | 'electronics' | 'apparel' | 'hardware' | 'department-store' | 'market' | 'ikea' | 'cinema';
+export type ShopKind = 'pharmacy' | 'convenience' | 'bookstore' | 'electronics' | 'apparel' | 'hardware' | 'department-store' | 'market' | 'ikea' | 'cinema' | ServedKind;
 
-const SHOPS: readonly string[] = ['pharmacy', 'convenience', 'bookstore', 'electronics', 'apparel', 'hardware', 'department-store', 'market', 'ikea', 'cinema'];
+const REMEDIES = ['VITAMINS', 'COLD & FLU', 'SKIN CARE', 'BABY'], HARDWARE = ['FIXINGS', 'POWER TOOLS', 'PLUMBING', 'ELECTRICAL'];
+const SERVED: readonly string[] = ['coffee-chain', 'restaurant', 'fast-food', 'diner', 'library', 'museum'];
+const SHOPS: readonly string[] = ['pharmacy', 'convenience', 'bookstore', 'electronics', 'apparel', 'hardware', 'department-store', 'market', 'ikea', 'cinema', ...SERVED];
 export const isShopKind = (theme: string | null): theme is ShopKind => theme !== null && SHOPS.includes(theme);
 
 const CLOTH = ['#2e3b4e', '#b9553f', '#d8cfc0', '#52695a', '#8a93a0', '#c99a3f', '#6d3547', '#e9e6df'];
@@ -130,6 +133,7 @@ function marketStall(f: Furnisher, x: number, z: number, yaw: number, seed: numb
 
 /** Fills a shop floor and returns the people in it. The lane inside the entrance (+Z) stays clear. */
 export function furnishShop(f: Furnisher, kind: ShopKind, hall: Hall, seed: number): Occupant[] {
+  if (SERVED.includes(kind)) return furnishServed(f, kind as ServedKind, hall, seed);
   const { D, floors, centerX: cx, spanX, floorY } = hall;
   const people: Occupant[] = [], back = -D / 2, side = spanX / 2;
   const person = (x: number, y: number, z: number, yaw: number, role: Occupant['role'], seated = false, shirt?: string) => people.push({ x, y, z, yaw, role, seated, shirt });
@@ -143,8 +147,8 @@ export function furnishShop(f: Furnisher, kind: ShopKind, hall: Hall, seed: numb
     for (const s of [-1, 1]) f.box(0.66, 0.2, 0.06, s * 4.4, 2.95, 0.08, '#5cf2a6', 'glow').box(0.2, 0.66, 0.06, s * 4.4, 2.95, 0.08, '#5cf2a6', 'glow');
     for (const x of [-2.4, 2.2]) person(cx + x, 0, back + 2.4, 0, 'serve', false, '#f4f7f6');
     person(cx + 1.8, 0, back + 4.7, Math.PI, 'talk');
-    row(4, 3.2, (x, i) => f.at(x, 0, 0.7).aisle(D - 11.5, MEDICINE, i + seed, ['#2f8f7f', '#3f78a8', '#b9705a', '#6a8f4f'][i], 3, 0.8));
-    for (const s of [-1, 1]) f.at(cx + s * (side - 0.8), 0, 0.2).aisle(D - 9, MEDICINE, 6 + s, '#2f8f7f', 4, 0.75);
+    row(4, 3.2, (x, i) => f.at(x, 0, 0.7).aisle(D - 11.5, MEDICINE, i + seed, ['#2f8f7f', '#3f78a8', '#b9705a', '#6a8f4f'][i], 3, 0.8, REMEDIES));
+    for (const s of [-1, 1]) f.at(cx + s * (side - 0.8), 0, 0.2).aisle(D - 9, MEDICINE, 6 + s, '#2f8f7f', 4, 0.75, REMEDIES);
     for (let i = 0; i < 4; i++) f.at(cx - 9 + i * 0.62, 0, D / 2 - 1.2, Math.PI).chair('#7cc3b5', '#aeb8c0');
     person(cx - 9 + 0.62, 0, D / 2 - 1.2, Math.PI, 'read', true);
     f.at(cx + 6, 0, D / 2 - 3.8).till('#2f8f7f', MEDICINE, seed);
@@ -189,7 +193,7 @@ export function furnishShop(f: Furnisher, kind: ShopKind, hall: Hall, seed: numb
       }
       if ((i + r * 2 + seed) % 5 === 0) person(x + 0.5, 0, z + 1.15, Math.PI, r % 2 ? 'read' : 'type');
     });
-    for (const s of [-1, 1]) f.at(cx + s * (side - 1), 0, -1).aisle(D - 12, ['#e9edf0', '#2b3138', '#3f78a8', '#d9dcdf', '#c8643a'], seed + s, '#263b50', 4, 2.2);
+    for (const s of [-1, 1]) f.at(cx + s * (side - 1), 0, -1).aisle(D - 12, ['#e9edf0', '#2b3138', '#3f78a8', '#d9dcdf', '#c8643a'], seed + s, '#263b50', 4, 2.2, ['ELECTRICAL']);
     f.at(cx + 13, 0, D / 2 - 4).reception(6, '#263b50', '#e6ebee');
     for (const x of [11.4, 14.4]) person(cx + x, 0, D / 2 - 5, 0, 'type', false, '#2f6fb0');
   } else if (kind === 'apparel') {
@@ -202,13 +206,13 @@ export function furnishShop(f: Furnisher, kind: ShopKind, hall: Hall, seed: numb
     person(cx + side - 2.15, 0, D / 2 - 5.4, -Math.PI / 2, 'serve', false, '#6d3547');
     if (floors > 1) for (const s of [-1, 1]) for (let i = 0; i < 5; i++) roomSet(f, cx + (i - 2) * 7.6, floorY[1], s * (D / 2 - 5.5), s > 0 ? Math.PI : 0, (i + (s > 0 ? 2 : 0)) % 5, seed + i + s * 2 + 4);
     if (floors > 2) {
-      row(10, 3.8, (x, i) => f.at(x, floorY[2], -1).aisle(D - 14, i % 2 ? SNACKS : TOOLS, i + seed, ['#b93228', '#2c5b8c', '#c27a1e'][i % 3], 4, 1.5));
+      row(10, 3.8, (x, i) => f.at(x, floorY[2], -1).aisle(D - 14, i % 2 ? SNACKS : TOOLS, i + seed, ['#b93228', '#2c5b8c', '#c27a1e'][i % 3], 4, 1.5, i % 2 ? undefined : HARDWARE));
       person(cx - 1.9, floorY[2], 4, Math.PI / 2, 'read');
     }
     if (floors > 1) person(cx, floorY[1], 0, 0, 'talk');
   } else if (kind === 'hardware') {
     const racks = Math.floor((spanX - 14) / 6.4), run = D - 20;
-    row(racks, 6.4, (x, i) => (i % 2 ? f.at(x, 0, back + 5 + run / 2).aisle(run, TOOLS, i + seed, '#e0762c', 5, 1.4) : palletRack(f, x, 0, back + 5 + run / 2, run, 5.6, seed + i)));
+    row(racks, 6.4, (x, i) => (i % 2 ? f.at(x, 0, back + 5 + run / 2).aisle(run, TOOLS, i + seed, '#e0762c', 5, 1.4, HARDWARE) : palletRack(f, x, 0, back + 5 + run / 2, run, 5.6, seed + i)));
     // Paint wall: tins in runs of one shade.
     f.at(cx, 0, back + 0.5).box(22, 0.7, 0.12, 0, 4, 0, '#e0762c').sign('PAINT & TOOLS', 4.4, 0.66, 0, 4, 0.08);
     for (let r = 0; r < 5; r++) {

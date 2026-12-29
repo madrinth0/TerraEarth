@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { INDOOR_NAMES, INDOOR_ROWS, indoorSigns } from './venueSigns';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -9,31 +10,6 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 type Finish = 'matte' | 'fabric' | 'polished' | 'metal' | 'glass' | 'glow' | 'sign';
 const FINISHES: readonly Finish[] = ['matte', 'fabric', 'polished', 'metal', 'glass', 'glow', 'sign'];
-
-const SIGNS = ['AURORA', 'NORTH & CO', 'BLOOM', 'PIXEL', 'SOLE STUDIO', 'KINFOLK BOOKS', 'LUMEN', 'TIDE', 'MAISON 9', 'VOLT', 'GREENHOUSE', 'ORBIT', 'RECEPTION', 'CHECK-IN', 'FRESH PRODUCE', 'CASHIER',
-  'PHARMACY', 'PRESCRIPTIONS', 'BESTSELLERS', 'FITTING ROOMS', 'PAINT & TOOLS', 'TIMBER YARD', 'LIVING ROOM', 'BEDROOM', 'KITCHEN', 'DINING', 'HOME OFFICE', 'RESTAURANT', 'HOT DRINKS', 'POPCORN', 'FRESH MARKET', 'NEW IN'];
-const SIGN_INKS = ['#f8fafc', '#fde68a', '#fecdd3', '#a5f3fc', '#fed7aa', '#d9f99d', '#e9d5ff', '#bae6fd'];
-
-function signAtlas(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 2048;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#10151c';
-  ctx.fillRect(0, 0, 1024, 2048);
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  SIGNS.forEach((name, i) => {
-    let size = 78;
-    do ctx.font = `600 ${size--}px "Helvetica Neue", Arial, sans-serif`; while (ctx.measureText(name).width > 440);
-    ctx.fillStyle = SIGN_INKS[i % SIGN_INKS.length];
-    ctx.fillText(name, 256 + (i % 2) * 512, 64 + Math.floor(i / 2) * 128);
-  });
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
-  return texture;
-}
 
 export class Furnisher {
   private readonly buckets = new Map<Finish, THREE.BufferGeometry[]>();
@@ -81,8 +57,9 @@ export class Furnisher {
   }
 
   sign(name: string, w: number, h: number, x: number, y: number, z: number): this {
-    const i = Math.max(0, SIGNS.indexOf(name)), g = new THREE.PlaneGeometry(w, h).toNonIndexed(), uv = g.attributes.uv;
-    for (let k = 0; k < uv.count; k++) uv.setXY(k, (i % 2 + uv.getX(k)) / 2, 1 - (Math.floor(i / 2) + 1 - uv.getY(k)) / 16);
+    const size = Math.min(h, w / 4), i = INDOOR_NAMES.indexOf(name), g = new THREE.PlaneGeometry(size * 4, size).toNonIndexed(), uv = g.attributes.uv;
+    if (i < 0) throw new Error(`No sign for ${name}`);
+    for (let k = 0; k < uv.count; k++) uv.setXY(k, (i % 2 + uv.getX(k)) / 2, 1 - (Math.floor(i / 2) + 1 - uv.getY(k)) / INDOOR_ROWS);
     return this.add(g.translate(x, y, z), '#ffffff', 'sign');
   }
 
@@ -95,9 +72,9 @@ export class Furnisher {
       let material: THREE.Material;
       if (kind === 'glow') material = new THREE.MeshBasicMaterial({ vertexColors: true });
       else if (kind === 'sign') {
-        const map = signAtlas();
+        const map = indoorSigns();
         textures.push(map);
-        material = new THREE.MeshBasicMaterial({ map });
+        material = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false });
       } else if (kind === 'glass') material = new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, opacity: 0.24, roughness: 0.06, metalness: 0.1, depthWrite: false, side: THREE.DoubleSide });
       else material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: { matte: 0.8, fabric: 0.96, polished: 0.28, metal: 0.32 }[kind], metalness: kind === 'metal' ? 0.45 : 0 });
       const mesh = new THREE.Mesh(geometry, material);
@@ -274,9 +251,9 @@ export class Furnisher {
   }
 
   /** Double-sided shelving along Z, stocked by hand-sized packets. `size` scales the goods. */
-  aisle(run: number, packs: readonly string[], seed: number, header: string, levels = 4, size = 1): this {
+  aisle(run: number, packs: readonly string[], seed: number, header: string, levels = 4, size = 1, names: readonly string[] = ['CEREAL', 'BAKING', 'SNACKS', 'DRINKS', 'PASTA & RICE', 'HOUSEHOLD']): this {
     const top = levels * 0.45 + 0.1;
-    this.box(0.06, top, run, 0, top / 2, 0, '#cfd5da').box(1.1, 0.16, run, 0, 0.08, 0, '#7d868e').box(1, 0.34, 0.06, 0, top + 0.3, run / 2 + 0.05, header);
+    this.box(0.06, top, run, 0, top / 2, 0, '#cfd5da').box(1.1, 0.16, run, 0, 0.08, 0, '#7d868e').box(1.2, 0.34, 0.06, 0, top + 0.3, run / 2 + 0.05, header).sign(names[Math.abs(seed) % names.length], 1.1, 0.275, 0, top + 0.3, run / 2 + 0.085);
     for (const s of [-1, 1]) for (let row = 0; row < levels; row++) {
       const y = 0.2 + row * 0.45;
       this.box(0.46, 0.03, run, s * 0.27, y, 0, '#dfe4e8', 'metal').box(0.012, 0.05, run, s * 0.505, y, 0, '#f2c84b');
@@ -370,11 +347,13 @@ export interface Hall {
   floorY: readonly number[];
 }
 
+/** Plaster coffers, a lay-in tile grid, or bare joists with a duct and spotlights. */
+export type Ceiling = 'coffer' | 'tile' | 'loft';
 export interface HallStyle { wall: string; trim: string; column: string; light: string; metal: string }
 
 /** Columns, cornices, coffered ceilings with lamps, skirtings, floor borders and well balustrades. */
-export function dressHall(f: Furnisher, hall: Hall, style: HallStyle, options: { roofLight?: boolean; columns?: boolean }): void {
-  const { roofLight = false, columns = true } = options;
+export function dressHall(f: Furnisher, hall: Hall, style: HallStyle, options: { roofLight?: boolean; columns?: boolean; ceiling?: Ceiling }): void {
+  const { roofLight = false, columns = true, ceiling: made = 'coffer' } = options;
   const { W, D, floorHeight, floors, centerX, spanX, wellX, wellZ } = hall;
   const top = floorHeight * floors;
   const open = wellX > 0 && floors > 1;
@@ -392,7 +371,26 @@ export function dressHall(f: Furnisher, hall: Hall, style: HallStyle, options: {
     const cells = Math.max(3, Math.round(spanX / 5)), rows = Math.max(3, Math.round(D / 5)), cw = spanX / cells, cd = D / rows;
     const inWell = (x: number, z: number) => open && !last && Math.abs(x - centerX) < wellX / 2 + 0.1 && Math.abs(z) < wellZ / 2 + 0.1;
     const skylit = (x: number, z: number) => roofLight && last && Math.abs(x - centerX) < wellX / 2 + 0.1 && Math.abs(z) < wellZ / 2 + 0.1;
-    for (let i = 0; i < cells; i++) for (let k = 0; k < rows; k++) {
+    if (made === 'loft') {
+      for (let i = 0, n = Math.round(D / 1.6); i < n; i++) f.at(centerX, ceiling, -D / 2 + ((i + 0.5) / n) * D).box(spanX, 0.26, 0.12, 0, -0.13, 0, style.column);
+      const duct = centerX - spanX * 0.3;
+      f.at(duct, ceiling - 0.62, 0).add(new THREE.CylinderGeometry(0.24, 0.24, D - 0.8, 16, 1, true).rotateX(Math.PI / 2), '#c3c9cd', 'metal');
+      for (let i = 0, n = Math.round(D / 2.4); i < n; i++) f.at(duct, ceiling - 0.62, -D / 2 + 1 + (i / n) * (D - 1)).add(new THREE.TorusGeometry(0.25, 0.018, 6, 18), '#9ba3a8', 'metal').box(0.02, 0.4, 0.02, 0, 0.42, 0, '#4a4f54', 'metal').box(0.3, 0.05, 0.2, 0.1, -0.235, 0.7, '#8b9398', 'metal');
+      for (let i = 0; i < cells; i++) {
+        f.at(centerX - spanX / 2 + (i + 0.5) * cw, ceiling - 0.32, 0).box(0.04, 0.03, D - 1.6, 0, 0, 0, '#25282b', 'metal');
+        for (let k = 0; k < rows; k++) f.at(centerX - spanX / 2 + (i + 0.5) * cw, ceiling - 0.42, -D / 2 + (k + 0.5) * cd).add(new THREE.CylinderGeometry(0.045, 0.07, 0.17, 12).rotateX(k % 2 ? 0.45 : -0.45), '#25282b', 'metal').add(new THREE.CircleGeometry(0.06, 12).rotateX(Math.PI / 2 + (k % 2 ? 0.45 : -0.45)).translate(0, -0.08, k % 2 ? -0.038 : 0.038), style.light, 'glow');
+      }
+    } else if (made === 'tile') {
+      const tx = Math.round(spanX / 1.2), tz = Math.round(D / 1.2);
+      f.at(centerX, ceiling - 0.05, 0).box(spanX, 0.02, D, 0, 0, 0, '#eceeed');
+      for (let i = 1; i < tx; i++) f.box(0.03, 0.012, D, -spanX / 2 + (i / tx) * spanX, -0.012, 0, '#c9cdcf');
+      for (let k = 1; k < tz; k++) f.box(spanX, 0.012, 0.03, 0, -0.012, -D / 2 + (k / tz) * D, '#c9cdcf');
+      for (let i = 1; i < tx - 1; i++) for (let k = 1; k < tz - 1; k++) {
+        const x = -spanX / 2 + ((i + 0.5) / tx) * spanX, z = -D / 2 + ((k + 0.5) / tz) * D;
+        if (i % 3 === 1 && k % 3 === 1) f.box(1.08, 0.012, 1.08, x, -0.014, z, style.light, 'glow');
+        else if ((i * 5 + k * 3) % 23 === 0) for (let v = 0; v < 4; v++) f.box(0.9 - v * 0.2, 0.012, 0.9 - v * 0.2, x, -0.014 - v * 0.004, z, v % 2 ? '#8e9598' : '#dfe3e4');
+      }
+    } else for (let i = 0; i < cells; i++) for (let k = 0; k < rows; k++) {
       const x = centerX - spanX / 2 + (i + 0.5) * cw, z = -D / 2 + (k + 0.5) * cd;
       if (inWell(x, z) || skylit(x, z)) continue;
       f.at(x, ceiling, z);
@@ -480,7 +478,7 @@ export function furnishVenue(f: Furnisher, venue: PublicVenue, hall: Hall, seed:
     f.at(cx, hall.floorHeight - 0.2, 2).chandelier(1.7, Math.max(1, hall.floorHeight - 5.2));
     corners(0, 1.6, 2.4);
   } else if (venue === 'hospital') {
-    f.at(cx, 0, back + 3.4).reception(7, '#e8eef0', '#4d9aa8').sign('RECEPTION', 2.6, 0.65, 0, 2.9, -2.8);
+    f.at(cx, 0, back + 3.4).reception(7, '#e8eef0', '#4d9aa8').sign('PATIENT RECEPTION', 2.6, 0.65, 0, 2.9, -2.8);
     person(cx - 1.4, 0, back + 2.5, 0, 'talk', false, '#2f8f98');
     person(cx + 1.6, 0, back + 2.5, 0, 'type', false, '#2f8f98');
     for (let row = 0; row < 3; row++) for (const s of [-1, 1]) for (let i = 0; i < 4; i++) f.at(cx + s * (1.1 + i * 0.62), 0, -1 + row * 2, Math.PI).chair('#4d9aa8', '#aeb8c0');
@@ -601,7 +599,7 @@ export function furnishVenue(f: Furnisher, venue: PublicVenue, hall: Hall, seed:
     }
     for (const s of [-1, 1]) for (let i = 0; i < 3; i++) f.at(cx + s * 6, 0, 1 + i * 5.2).plant(2.6, seed + i + s);
     const shops = Math.floor((D - 12) / 6);
-    for (const s of [-1, 1]) for (let i = 0; i < shops; i++) f.at(cx + s * (side - 2), 0, back + 10 + i * 6, (-s * Math.PI) / 2).shopfront(5.6, 4.4, SIGNS[(i + (s > 0 ? 4 : 0) + seed) % 12], ['#25445c', '#6e2f3a', '#2f5d4a', '#8a5a2b'][(i + seed) % 4], seed + i);
+    for (const s of [-1, 1]) for (let i = 0; i < shops; i++) f.at(cx + s * (side - 2), 0, back + 10 + i * 6, (-s * Math.PI) / 2).shopfront(5.6, 4.4, INDOOR_NAMES[(i + (s > 0 ? 4 : 0) + seed) % 12], ['#25445c', '#6e2f3a', '#2f5d4a', '#8a5a2b'][(i + seed) % 4], seed + i);
     // Roof trusses.
     for (let z = back + 4; z < D / 2 - 2; z += 6) {
       const h = hall.floorHeight;
@@ -622,7 +620,7 @@ export function furnishVenue(f: Furnisher, venue: PublicVenue, hall: Hall, seed:
       f.at(cx + Math.cos(a) * 6, 0, Math.sin(a) * 6).plant(3.6, seed + i);
     }
     person(cx + Math.cos(Math.PI / 4) * 4.3, 0, Math.sin(Math.PI / 4) * 4.3, Math.PI / 4, 'read', true);
-    const names = SIGNS.slice(0, 12), hues = ['#25445c', '#6e2f3a', '#2f5d4a', '#4b3a66', '#8a5a2b', '#30363c'];
+    const names = INDOOR_NAMES.slice(0, 12), hues = ['#25445c', '#6e2f3a', '#2f5d4a', '#4b3a66', '#8a5a2b', '#30363c'];
     let n = seed % 12;
     for (let fl = 0; fl < floors; fl++) {
       const y = floorY[fl], unit = 5.2, h = Math.min(hall.floorHeight - 0.35, 3.9), across = Math.floor((spanX - 5) / unit), along = Math.floor((D - 9) / unit);

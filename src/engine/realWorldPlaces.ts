@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { venueSign } from './venueSigns';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { InteriorArchetype } from '../types';
 import { createLandmarkDoorPortal } from './architecture';
@@ -58,7 +59,6 @@ export type RealWorldVenueKind =
 
 type CommunityVenueProfile = {
   title: string;
-  subtitle: string;
   interior: InteriorArchetype;
   wall: string;
   accent: string;
@@ -69,30 +69,30 @@ type CommunityVenueProfile = {
 };
 
 const COMMUNITY_VENUE_PROFILES: Partial<Record<RealWorldVenueKind, CommunityVenueProfile>> = {
-  bakery: { title: 'CORNER BAKERY', subtitle: 'FRESH BREAD • PASTRIES', interior: 'cafe', wall: '#d8b58b', accent: '#a64b32', glass: '#f7d9a7', height: 7, width: 15, depth: 11 },
-  bookshop: { title: 'THE READING ROOM', subtitle: 'BOOKS • MAPS • PRINT', interior: 'library', wall: '#8b6b50', accent: '#c49a62', glass: '#d8c4a1', height: 8, width: 16, depth: 12 },
-  florist: { title: 'PETAL & STEM', subtitle: 'FLOWERS • PLANTS • GIFTS', interior: 'shop', wall: '#d6c9c2', accent: '#b85c86', glass: '#e9c9d8', height: 7, width: 14, depth: 11 },
-  'hardware-store': { title: 'HARDWARE & TOOL CO.', subtitle: 'TOOLS • TIMBER • SUPPLIES', interior: 'shop', wall: '#9aa3a8', accent: '#e09b35', glass: '#c7d6dc', height: 8, width: 20, depth: 14 },
-  library: { title: 'PUBLIC LIBRARY', subtitle: 'READ • LEARN • DISCOVER', interior: 'library', wall: '#c7c3b8', accent: '#3d6b78', glass: '#a9d0d6', height: 12, width: 22, depth: 16 },
-  museum: { title: 'CITY MUSEUM', subtitle: 'HISTORY • ART • SCIENCE', interior: 'museum', wall: '#c9c1b2', accent: '#a77a45', glass: '#d6e0df', height: 13, width: 24, depth: 17 },
-  hotel: { title: 'GRAND HOTEL', subtitle: 'LOBBY • ROOMS • ROOFTOP', interior: 'hotel', wall: '#b9b0a5', accent: '#b58a4b', glass: '#9fc3d4', height: 22, width: 20, depth: 15 },
-  university: { title: 'CITY UNIVERSITY', subtitle: 'CAMPUS • STUDENT CENTRE', interior: 'school', wall: '#b7b1a4', accent: '#526c83', glass: '#a9c9d8', height: 15, width: 26, depth: 18 },
-  'fire-station': { title: 'FIRE & RESCUE', subtitle: 'EMERGENCY RESPONSE • 24H', interior: 'office', wall: '#b9b8b2', accent: '#c83232', glass: '#b9d8e7', height: 9, width: 22, depth: 15 },
-  'police-station': { title: 'POLICE STATION', subtitle: 'COMMUNITY SAFETY • 24H', interior: 'office', wall: '#aab6c2', accent: '#315b88', glass: '#b5d3e1', height: 10, width: 20, depth: 15 },
-  aquarium: { title: 'OCEAN DISCOVERY', subtitle: 'AQUARIUM • MARINE LIFE', interior: 'museum', wall: '#245b70', accent: '#35b8c7', glass: '#65c6df', height: 12, width: 24, depth: 17 },
-  'toy-store': { title: 'PLAYHOUSE TOYS', subtitle: 'GAMES • MODELS • TOYS', interior: 'shop', wall: '#e4c9a8', accent: '#e16c54', glass: '#f6d8b4', height: 8, width: 16, depth: 12 },
-  'electronics-store': { title: 'ELECTRONICS LAB', subtitle: 'COMPUTERS • AUDIO • TECH', interior: 'tech-store', wall: '#727d8d', accent: '#42a6c8', glass: '#9bcbdc', height: 9, width: 18, depth: 13 },
-  'post-office': { title: 'POST OFFICE', subtitle: 'MAIL • PARCELS • COLLECTION', interior: 'office', wall: '#d4c9b6', accent: '#c34b3d', glass: '#c2d5dd', height: 8, width: 17, depth: 12 },
-  pharmacy: { title: 'COMMUNITY PHARMACY', subtitle: 'HEALTH • CARE • WELLBEING', interior: 'shop', wall: '#e1e5df', accent: '#398d79', glass: '#b9ddd5', height: 7, width: 15, depth: 11 },
-  'pet-store': { title: 'PAWS & WHISKERS', subtitle: 'PETS • FOOD • SUPPLIES', interior: 'shop', wall: '#d7c4a6', accent: '#7c9b63', glass: '#c9dfc2', height: 7, width: 15, depth: 11 },
-  'garden-centre': { title: 'GREENHOUSE GARDEN', subtitle: 'PLANTS • GARDEN • OUTDOORS', interior: 'shop', wall: '#8d9e80', accent: '#477c50', glass: '#b7d8b4', height: 8, width: 21, depth: 15 },
-  restaurant: { title: 'THE CORNER TABLE', subtitle: 'RESTAURANT • OPEN DAILY', interior: 'cafe', wall: '#8d6551', accent: '#d6a45e', glass: '#e7c7a1', height: 8, width: 18, depth: 13 },
-  'sports-centre': { title: 'COMMUNITY SPORTS', subtitle: 'COURTS • FITNESS • EVENTS', interior: 'office', wall: '#788694', accent: '#e18a42', glass: '#a9c6d5', height: 12, width: 24, depth: 18 },
-  'art-gallery': { title: 'CONTEMPORARY GALLERY', subtitle: 'ART • DESIGN • EXHIBITIONS', interior: 'museum', wall: '#d0cbc1', accent: '#8b6da8', glass: '#c4d4d8', height: 10, width: 20, depth: 15 },
-  'community-centre': { title: 'COMMUNITY HOUSE', subtitle: 'MEET • CREATE • CONNECT', interior: 'library', wall: '#c7bba6', accent: '#4d897c', glass: '#b5d7cf', height: 9, width: 20, depth: 15 },
-  'train-station': { title: 'CENTRAL RAIL STATION', subtitle: 'LOCAL • REGIONAL • EXPRESS', interior: 'airport', wall: '#8997a3', accent: '#d0a64b', glass: '#a9d1df', height: 13, width: 27, depth: 18 },
-  observatory: { title: 'CITY OBSERVATORY', subtitle: 'PLANETARIUM • NIGHT SKY', interior: 'observatory', wall: '#555d75', accent: '#8c83d8', glass: '#9eb8d8', height: 15, width: 19, depth: 16 },
-  theatre: { title: 'GRAND THEATRE', subtitle: 'LIVE SHOWS • PERFORMANCES', interior: 'cinema', wall: '#6b4355', accent: '#d7a45e', glass: '#d9b6b1', height: 13, width: 22, depth: 16 },
+  bakery: { title: 'CORNER BAKERY', interior: 'cafe', wall: '#d8b58b', accent: '#a64b32', glass: '#f7d9a7', height: 7, width: 15, depth: 11 },
+  bookshop: { title: 'THE READING ROOM', interior: 'library', wall: '#8b6b50', accent: '#c49a62', glass: '#d8c4a1', height: 8, width: 16, depth: 12 },
+  florist: { title: 'PETAL & STEM', interior: 'shop', wall: '#d6c9c2', accent: '#b85c86', glass: '#e9c9d8', height: 7, width: 14, depth: 11 },
+  'hardware-store': { title: 'HARDWARE & TOOL CO.', interior: 'shop', wall: '#9aa3a8', accent: '#e09b35', glass: '#c7d6dc', height: 8, width: 20, depth: 14 },
+  library: { title: 'PUBLIC LIBRARY', interior: 'library', wall: '#c7c3b8', accent: '#3d6b78', glass: '#a9d0d6', height: 12, width: 22, depth: 16 },
+  museum: { title: 'CITY MUSEUM', interior: 'museum', wall: '#c9c1b2', accent: '#a77a45', glass: '#d6e0df', height: 13, width: 24, depth: 17 },
+  hotel: { title: 'GRAND HOTEL', interior: 'hotel', wall: '#b9b0a5', accent: '#b58a4b', glass: '#9fc3d4', height: 22, width: 20, depth: 15 },
+  university: { title: 'CITY UNIVERSITY', interior: 'school', wall: '#b7b1a4', accent: '#526c83', glass: '#a9c9d8', height: 15, width: 26, depth: 18 },
+  'fire-station': { title: 'FIRE & RESCUE', interior: 'office', wall: '#b9b8b2', accent: '#c83232', glass: '#b9d8e7', height: 9, width: 22, depth: 15 },
+  'police-station': { title: 'POLICE STATION', interior: 'office', wall: '#aab6c2', accent: '#315b88', glass: '#b5d3e1', height: 10, width: 20, depth: 15 },
+  aquarium: { title: 'OCEAN DISCOVERY', interior: 'museum', wall: '#245b70', accent: '#35b8c7', glass: '#65c6df', height: 12, width: 24, depth: 17 },
+  'toy-store': { title: 'PLAYHOUSE TOYS', interior: 'shop', wall: '#e4c9a8', accent: '#e16c54', glass: '#f6d8b4', height: 8, width: 16, depth: 12 },
+  'electronics-store': { title: 'ELECTRONICS LAB', interior: 'tech-store', wall: '#727d8d', accent: '#42a6c8', glass: '#9bcbdc', height: 9, width: 18, depth: 13 },
+  'post-office': { title: 'POST OFFICE', interior: 'office', wall: '#d4c9b6', accent: '#c34b3d', glass: '#c2d5dd', height: 8, width: 17, depth: 12 },
+  pharmacy: { title: 'COMMUNITY PHARMACY', interior: 'shop', wall: '#e1e5df', accent: '#398d79', glass: '#b9ddd5', height: 7, width: 15, depth: 11 },
+  'pet-store': { title: 'PAWS & WHISKERS', interior: 'shop', wall: '#d7c4a6', accent: '#7c9b63', glass: '#c9dfc2', height: 7, width: 15, depth: 11 },
+  'garden-centre': { title: 'GREENHOUSE GARDEN', interior: 'shop', wall: '#8d9e80', accent: '#477c50', glass: '#b7d8b4', height: 8, width: 21, depth: 15 },
+  restaurant: { title: 'THE CORNER TABLE', interior: 'cafe', wall: '#8d6551', accent: '#d6a45e', glass: '#e7c7a1', height: 8, width: 18, depth: 13 },
+  'sports-centre': { title: 'COMMUNITY SPORTS', interior: 'office', wall: '#788694', accent: '#e18a42', glass: '#a9c6d5', height: 12, width: 24, depth: 18 },
+  'art-gallery': { title: 'CONTEMPORARY GALLERY', interior: 'museum', wall: '#d0cbc1', accent: '#8b6da8', glass: '#c4d4d8', height: 10, width: 20, depth: 15 },
+  'community-centre': { title: 'COMMUNITY HOUSE', interior: 'library', wall: '#c7bba6', accent: '#4d897c', glass: '#b5d7cf', height: 9, width: 20, depth: 15 },
+  'train-station': { title: 'CENTRAL RAIL STATION', interior: 'airport', wall: '#8997a3', accent: '#d0a64b', glass: '#a9d1df', height: 13, width: 27, depth: 18 },
+  observatory: { title: 'CITY OBSERVATORY', interior: 'observatory', wall: '#555d75', accent: '#8c83d8', glass: '#9eb8d8', height: 15, width: 19, depth: 16 },
+  theatre: { title: 'GRAND THEATRE', interior: 'cinema', wall: '#6b4355', accent: '#d7a45e', glass: '#d9b6b1', height: 13, width: 22, depth: 16 },
 };
 
 export interface RealWorldVenuePlacement {
@@ -115,123 +115,6 @@ export interface RealWorldPlaceOutput {
   obstacles: ObstacleRect[];
   /** `plaza` marks open ground around a shop that the city may plant. */
   clearCenter: { x: number; z: number; r: number; plaza?: boolean };
-}
-
-const signTextureCache = new Map<string, THREE.CanvasTexture>();
-
-function getVenueSignTexture(
-  cacheKey: string,
-  opts: {
-    bg: string;
-    fg: string;
-    title: string;
-    subtitle?: string;
-    accentBar?: string;
-    accentColor?: string;
-    badge?: 'circle-green' | 'parking-p' | 'red-cross' | 'ikea-oval';
-  }
-): THREE.CanvasTexture {
-  const cached = signTextureCache.get(cacheKey);
-  if (cached) return cached;
-
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 160;
-  const ctx = canvas.getContext('2d')!;
-
-  ctx.fillStyle = opts.bg;
-  ctx.fillRect(0, 0, 512, 160);
-
-  if (opts.accentBar) {
-    ctx.fillStyle = opts.accentBar;
-    ctx.fillRect(0, 134, 512, 26);
-  }
-
-  if (opts.badge === 'ikea-oval') {
-    ctx.fillStyle = '#ffda1a';
-    ctx.beginPath();
-    ctx.ellipse(256, 80, 212, 58, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#0051ba';
-    ctx.font = '900 92px Impact, Arial Black, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('IKEA', 256, 84);
-  } else if (opts.badge === 'circle-green') {
-    ctx.fillStyle = '#00704a';
-    ctx.beginPath();
-    ctx.arc(84, 80, 52, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 6;
-    ctx.beginPath();
-    ctx.arc(84, 80, 42, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 44px Georgia, serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('★', 84, 82);
-
-    ctx.textAlign = 'left';
-    ctx.fillStyle = opts.fg;
-    ctx.font = '900 44px Arial Black, sans-serif';
-    ctx.fillText(opts.title, 152, 66, 340);
-    if (opts.subtitle) {
-      ctx.fillStyle = '#a7f3d0';
-      ctx.font = '700 22px Arial, sans-serif';
-      ctx.fillText(opts.subtitle, 154, 114, 338);
-    }
-  } else if (opts.badge === 'parking-p') {
-    ctx.fillStyle = '#1d4ed8';
-    ctx.fillRect(0, 0, 512, 160);
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 8;
-    ctx.strokeRect(10, 10, 492, 140);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 104px Arial Black, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('P', 88, 84);
-    ctx.textAlign = 'left';
-    ctx.font = '900 42px Arial Black, sans-serif';
-    ctx.fillText('PARKING', 156, 62, 330);
-    ctx.font = '700 22px Arial, sans-serif';
-    ctx.fillStyle = '#bfdbfe';
-    ctx.fillText('MULTI-LEVEL GARAGE • OPEN', 156, 110, 330);
-  } else if (opts.badge === 'red-cross') {
-    ctx.fillStyle = '#dc2626';
-    ctx.fillRect(58, 36, 26, 88);
-    ctx.fillRect(27, 67, 88, 26);
-    ctx.fillStyle = opts.fg;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.font = '900 42px Arial Black, sans-serif';
-    ctx.fillText(opts.title, 138, 64, 352);
-    if (opts.subtitle) {
-      ctx.fillStyle = '#dc2626';
-      ctx.font = '800 22px Arial, sans-serif';
-      ctx.fillText(opts.subtitle, 138, 110, 352);
-    }
-  } else {
-    ctx.fillStyle = opts.fg;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = '900 58px Arial Black, Impact, sans-serif';
-    ctx.fillText(opts.title, 256, opts.subtitle ? 64 : 80, 470);
-    if (opts.subtitle) {
-      ctx.fillStyle = opts.accentColor ?? '#e2e8f0';
-      ctx.font = '800 25px Arial, sans-serif';
-      ctx.fillText(opts.subtitle, 256, 118, 470);
-    }
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  tex.needsUpdate = true;
-  signTextureCache.set(cacheKey, tex);
-  return tex;
 }
 
 /** Transforms a local point (lx, lz) inside a venue group placed at (px, pz, rotY) into city-local world XZ */
@@ -659,7 +542,7 @@ export function createRealWorldVenue(
     root.add(atrium, canopy);
 
     // Iconic IKEA oval signage on front & roof pylon
-    const signTex = getVenueSignTexture('ikea', { bg: '#0051ba', fg: '#ffda1a', title: 'IKEA', badge: 'ikea-oval' });
+    const signTex = venueSign('ikea');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -717,14 +600,7 @@ export function createRealWorldVenue(
     trolleyRoof.position.set(11.5, 2.4, 6.2);
     root.add(trolleyRoof);
 
-    const signTex = getVenueSignTexture('tesco', {
-      bg: '#ffffff',
-      fg: '#ee1c2e',
-      title: 'TESCO',
-      subtitle: 'EXTRA SUPERSTORE',
-      accentBar: '#00539f',
-      accentColor: '#00539f',
-    });
+    const signTex = venueSign('tesco');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -776,14 +652,7 @@ export function createRealWorldVenue(
       root.add(bayDoor);
     }
 
-    const signTex = getVenueSignTexture('costco', {
-      bg: '#f8fafc',
-      fg: '#e31837',
-      title: 'COSTCO',
-      subtitle: 'WHOLESALE',
-      accentBar: '#005daa',
-      accentColor: '#005daa',
-    });
+    const signTex = venueSign('costco');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -835,13 +704,7 @@ export function createRealWorldVenue(
       root.add(pole, table, umb);
     }
 
-    const signTex = getVenueSignTexture('starbucks', {
-      bg: '#1c1917',
-      fg: '#ffffff',
-      title: 'STARBUCKS',
-      subtitle: 'COFFEE • ESPRESSO • BAKERY',
-      badge: 'circle-green',
-    });
+    const signTex = venueSign('starbucks');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -940,14 +803,7 @@ export function createRealWorldVenue(
     waterRippleRing.position.set(0, 0.77, 8.2);
     root.add(basinBase, basinRim, poolWater, pedestal, upperBowl, upperWater, waterJet, waterRippleRing);
 
-    const signTex = getVenueSignTexture('mall', {
-      bg: '#0f172a',
-      fg: '#fbbf24',
-      title: 'GRAND MALL',
-      subtitle: 'SHOPPING CENTRE • FOOD COURT • RETAIL',
-      accentBar: '#d97706',
-      accentColor: '#f8fafc',
-    });
+    const signTex = venueSign('mall');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -982,14 +838,7 @@ export function createRealWorldVenue(
     neonStrip.position.set(0, 9.4, -5);
     root.add(hall, glassCurtain, neonStrip);
 
-    const signTex = getVenueSignTexture('gym', {
-      bg: '#0f172a',
-      fg: '#fb923c',
-      title: '24/7 FITNESS',
-      subtitle: 'ATHLETIC GYM • WEIGHTS • CARDIO',
-      accentBar: '#f97316',
-      accentColor: '#e2e8f0',
-    });
+    const signTex = venueSign('gym');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1081,12 +930,7 @@ export function createRealWorldVenue(
     root.add(stairTower, stairRoof);
 
     // Glowing blue "P PARKING" sign above the wide open vehicle portal
-    const signTex = getVenueSignTexture('parking-garage', {
-      bg: '#1d4ed8',
-      fg: '#ffffff',
-      title: 'PARKING',
-      badge: 'parking-p',
-    });
+    const signTex = venueSign('parking-garage');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1172,13 +1016,7 @@ export function createRealWorldVenue(
       }
     }
 
-    const signTex = getVenueSignTexture('petrol', {
-      bg: '#dc2626',
-      fg: '#facc15',
-      title: 'METRO FUEL',
-      subtitle: '24H PETROL • EV CHARGE • MART',
-      accentColor: '#ffffff',
-    });
+    const signTex = venueSign('petrol');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1214,7 +1052,7 @@ export function createRealWorldVenue(
     const marquee = new THREE.Mesh(new THREE.BoxGeometry(16, 2.8, 3.8), goldMat);
     marquee.position.set(0, 5.4, 5.2);
     // Lit letter board inside the gold frame, edged with bulbs.
-    const boardTex = getVenueSignTexture('cinema-marquee', { bg: '#f7efd8', fg: '#20180f', title: 'TONIGHT 7:15 9:40', subtitle: 'NEW FILMS EVERY FRIDAY', accentBar: '#b91c1c', accentColor: '#7f1d1d' });
+    const boardTex = venueSign('cinema-marquee');
     const letterBoard = new THREE.Mesh(new THREE.BoxGeometry(14.6, 1.9, 0.12), new THREE.MeshStandardMaterial({ map: boardTex, emissiveMap: boardTex, emissive: '#ffffff', emissiveIntensity: 0.35 }));
     letterBoard.position.set(0, 5.4, 7.12);
     const bulbs = Array.from({ length: 48 }, (_, i) => new THREE.SphereGeometry(0.1, 7, 5).translate(-7.6 + (i % 24) * 0.661, i < 24 ? 4.2 : 6.6, 7.14));
@@ -1225,14 +1063,7 @@ export function createRealWorldVenue(
     foyer.position.set(0, 2.0, 4.1);
     root.add(theater, marquee, foyer);
 
-    const signTex = getVenueSignTexture('cinema', {
-      bg: '#1e1b4b',
-      fg: '#fde047',
-      title: 'IMAX CINEMA',
-      subtitle: 'NOW SHOWING • MULTIPLEX',
-      accentBar: '#dc2626',
-      accentColor: '#ffffff',
-    });
+    const signTex = venueSign('cinema');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1270,13 +1101,7 @@ export function createRealWorldVenue(
     lobby.position.set(0, 2.2, 3.15);
     root.add(mainBlock, portico, lobby);
 
-    const signTex = getVenueSignTexture('hospital', {
-      bg: '#ffffff',
-      fg: '#0f172a',
-      title: 'CITY HOSPITAL',
-      subtitle: 'EMERGENCY • TRAUMA CENTER 24H',
-      badge: 'red-cross',
-    });
+    const signTex = venueSign('hospital');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1325,14 +1150,7 @@ export function createRealWorldVenue(
       root.add(arch);
     }
 
-    const signTex = getVenueSignTexture('mcdonalds', {
-      bg: '#da291c',
-      fg: '#ffc72c',
-      title: "McDONALD'S",
-      subtitle: 'DRIVE-THRU • McCAFÉ • 24H',
-      accentBar: '#ffc72c',
-      accentColor: '#ffffff',
-    });
+    const signTex = venueSign('mcdonalds');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1408,14 +1226,7 @@ export function createRealWorldVenue(
       }
     }
 
-    const signTex = getVenueSignTexture('apple-store', {
-      bg: '#0f172a',
-      fg: '#f8fafc',
-      title: 'APPLE STORE',
-      subtitle: 'FLAGSHIP PAVILION • GENIUS BAR',
-      accentBar: '#38bdf8',
-      accentColor: '#bae6fd',
-    });
+    const signTex = venueSign('apple-store');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1450,14 +1261,7 @@ export function createRealWorldVenue(
     sparkBar.position.set(0, 9.6, -6.5);
     root.add(supercenter, blueCenterFront, sparkBar);
 
-    const signTex = getVenueSignTexture('walmart', {
-      bg: '#0071ce',
-      fg: '#ffffff',
-      title: 'WALMART ★',
-      subtitle: 'SUPERCENTER • GROCERY • PHARMACY',
-      accentBar: '#ffc220',
-      accentColor: '#fde047',
-    });
+    const signTex = venueSign('walmart');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1496,14 +1300,7 @@ export function createRealWorldVenue(
       root.add(bollard);
     }
 
-    const signTex = getVenueSignTexture('target', {
-      bg: '#cc0000',
-      fg: '#ffffff',
-      title: '◎ TARGET',
-      subtitle: 'EXPECT MORE • PAY LESS',
-      accentBar: '#ffffff',
-      accentColor: '#fecaca',
-    });
+    const signTex = venueSign('target');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1543,14 +1340,7 @@ export function createRealWorldVenue(
     glass.position.set(0, 1.6, 2.1);
     root.add(store, s1, s2, s3, glass);
 
-    const signTex = getVenueSignTexture('7-eleven', {
-      bg: '#008061',
-      fg: '#ffffff',
-      title: '7-ELEVEN',
-      subtitle: '24 HOURS • COFFEE • KONBINI',
-      accentBar: '#f58220',
-      accentColor: '#fde047',
-    });
+    const signTex = venueSign('7-eleven');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1584,14 +1374,7 @@ export function createRealWorldVenue(
     redCubeLogo.position.set(-6.4, 11.2, 3.4);
     root.add(flagship, glassCurtain, redCubeLogo);
 
-    const signTex = getVenueSignTexture('uniqlo', {
-      bg: '#e60012',
-      fg: '#ffffff',
-      title: 'UNIQLO • ZARA',
-      subtitle: 'GLOBAL FASHION FLAGSHIP',
-      accentBar: '#1e293b',
-      accentColor: '#f8fafc',
-    });
+    const signTex = venueSign('uniqlo');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1673,14 +1456,7 @@ export function createRealWorldVenue(
     festivalArch.position.set(0, 4.4, 2.5);
     root.add(festivalArch);
 
-    const signTex = getVenueSignTexture('food-truck-meetup', {
-      bg: '#1c1917',
-      fg: '#fbbf24',
-      title: 'FOOD TRUCK MEETUP',
-      subtitle: 'STREET TACOS • RAMEN • CRAFT COFFEE',
-      accentBar: '#f97316',
-      accentColor: '#fde68a',
-    });
+    const signTex = venueSign('food-truck-meetup');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1735,14 +1511,7 @@ export function createRealWorldVenue(
       }
     }
 
-    const signTex = getVenueSignTexture('farmers-market', {
-      bg: '#14532d',
-      fg: '#fef08a',
-      title: 'FARMERS MARKET',
-      subtitle: 'ORGANIC PRODUCE • BAKERY • MEETUP',
-      accentBar: '#22c55e',
-      accentColor: '#dcfce7',
-    });
+    const signTex = venueSign('farmers-market');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1812,14 +1581,7 @@ export function createRealWorldVenue(
     grindRail.position.set(-7.0, 0.32, -1.0);
     root.add(grindRail);
 
-    const signTex = getVenueSignTexture('skatepark-meetup', {
-      bg: '#0f172a',
-      fg: '#38bdf8',
-      title: 'SKATE & STREETBALL',
-      subtitle: 'COMMUNITY SPORTS PARK & MEETUP',
-      accentBar: '#f97316',
-      accentColor: '#fdba74',
-    });
+    const signTex = venueSign('skatepark-meetup');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1878,14 +1640,7 @@ export function createRealWorldVenue(
       root.add(bench);
     }
 
-    const signTex = getVenueSignTexture('street-concert', {
-      bg: '#2e1065',
-      fg: '#f0abfc',
-      title: 'LIVE CONCERT PLAZA',
-      subtitle: 'OUTDOOR AMPHITHEATRE • MUSIC MEETUP',
-      accentBar: '#c084fc',
-      accentColor: '#ffffff',
-    });
+    const signTex = venueSign('street-concert');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -1927,14 +1682,7 @@ export function createRealWorldVenue(
     totem.position.set(1.5, 3.1, 3.8);
     root.add(canopyArch, metroWalls, busShelter, totem);
 
-    const signTex = getVenueSignTexture('transit-hub', {
-      bg: '#0c4a6e',
-      fg: '#38bdf8',
-      title: 'METRO & BUS HUB',
-      subtitle: 'CENTRAL TRANSIT STATION • EXPRESS LINES',
-      accentBar: '#0284c7',
-      accentColor: '#e0f2fe',
-    });
+    const signTex = venueSign('transit-hub');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -2042,14 +1790,7 @@ export function createRealWorldVenue(
       root.add(bollard);
     }
 
-    const signTex = getVenueSignTexture(placement.kind, {
-      bg: profile.accent,
-      fg: '#ffffff',
-      title: profile.title,
-      subtitle: profile.subtitle,
-      accentBar: profile.wall,
-      accentColor: '#ffffff',
-    });
+    const signTex = venueSign(placement.kind);
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,
@@ -2084,13 +1825,7 @@ export function createRealWorldVenue(
     frontGlass.position.set(0, 1.8, 1.65);
     root.add(body, roofBand, frontGlass);
 
-    const signTex = getVenueSignTexture('diner', {
-      bg: '#b911c1',
-      fg: '#fef08a',
-      title: 'STAR DINER',
-      subtitle: 'BURGERS • SHAKES • DRIVE-THRU',
-      accentColor: '#ffffff',
-    });
+    const signTex = venueSign('diner');
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
       emissiveMap: signTex,

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { venueSign } from './venueSigns';
 import { createLandmarkDoorPortal } from './architecture';
 import type { StreetPortal } from './interiors';
 import type { ObstacleRect } from './livingCity';
@@ -20,31 +21,6 @@ export interface ThemeParkInstance {
   obstacles: ObstacleRect[];
   update: (elapsed: number, dt: number) => void;
   dispose: () => void;
-}
-
-function makeParkSignTex(title: string, subtitle: string, bg: string, fg: string, accent: string): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 160;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, 512, 160);
-  ctx.strokeStyle = accent;
-  ctx.lineWidth = 10;
-  ctx.strokeRect(8, 8, 496, 144);
-  ctx.fillStyle = fg;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = '900 54px Georgia, serif';
-  ctx.fillText(title, 256, 62, 460);
-  ctx.fillStyle = accent;
-  ctx.font = '800 24px Arial, sans-serif';
-  ctx.fillText(subtitle, 256, 114, 460);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  tex.needsUpdate = true;
-  return tex;
 }
 
 function toWorldXZ(cx: number, cz: number, rotY: number, lx: number, lz: number): [number, number] {
@@ -235,15 +211,7 @@ export function createThemePark(opts: ThemeParkBuildOptions): ThemeParkInstance 
   const archBeam = new THREE.Mesh(track(new THREE.BoxGeometry(24, 3.8, 1.8)), royalBlueRoofMat);
   archBeam.position.set(0, 10.6, 0);
   archGroup.add(archBeam);
-  const signTex = track(
-    makeParkSignTex(
-      opts.isDisneyland ? 'DISNEYLAND' : 'STARLIGHT PARK',
-      opts.isDisneyland ? 'MAGIC KINGDOM RESORT • EST. 1955' : 'FERRIS WHEEL • HYPER COASTER • CAROUSEL',
-      '#1e3a8a',
-      '#fef08a',
-      '#facc15'
-    )
-  );
+  const signTex = venueSign(opts.isDisneyland ? 'disneyland' : 'theme-park');
   const signMat = track(
     new THREE.MeshStandardMaterial({
       map: signTex,
