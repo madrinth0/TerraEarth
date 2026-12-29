@@ -38,6 +38,7 @@ import { FlightAudioEngine } from './audio';
 import { bakeFacadeAtlas, type FacadeAtlas } from './facadeAtlas';
 import { createWorldRaycaster, manageInstancesIn, updateManagedInstances } from './instanceLod';
 import { PlanarReflection, REFLECTION_LAYER } from './planarReflection';
+import { riverDepth } from './worldRegions';
 import { PostPipeline } from './postPipeline';
 import { applyWorldQualityPass } from './qualityOverhaul';
 import { installRenderCore } from './renderCore';
@@ -550,7 +551,7 @@ export class TerraFlightEngine {
     this.urbanUniforms.tfFacadeDetail.value = this.facadeAtlas.detail;
     this.reflection = new PlanarReflection(this.urbanUniforms, profileSettings.reflectionWidth);
 
-    this.atmosphere = createAtmosphereSystem(this.scene, this.isSoftwareGl, this.urbanUniforms);
+    this.atmosphere = createAtmosphereSystem(this.scene, this.isSoftwareGl, this.urbanUniforms, (x, z) => this.getBedHeight(x, z));
     // City shadows are static, so the map is redrawn only when the viewer or sun moves enough.
     // That buys a high-resolution map for close to nothing per frame.
     if (!this.isSoftwareGl) {
@@ -599,7 +600,8 @@ export class TerraFlightEngine {
     this.scene.add(this.buildingDestruction.group);
 
     this.godBridge = {
-      getGroundHeightAt: (x: number, z: number) => this.getOutdoorGroundHeight(x, z),
+      getGroundHeightAt: (x: number, z: number) => this.getBedHeight(x, z),
+      waves: this.atmosphere.waves,
       isUrban: () => this.urbanHere,
       getWaterState: () => this._waterStateCache,
       getBuildingBounds: () => {
@@ -1922,6 +1924,13 @@ export class TerraFlightEngine {
     return this.loadedHubOrigin && Math.hypot(worldX - this.loadedHubOrigin[0], worldZ - this.loadedHubOrigin[1]) < 1220
       ? ground
       : Math.max(0.25, ground);
+  }
+
+  /** The solid ground, under water too; `getOutdoorGroundHeight` keeps walkers on top of it. */
+  private getBedHeight(worldX: number, worldZ: number): number {
+    if (this.space.active || this.landedPlanet !== 'earth') return this.getOutdoorGroundHeight(worldX, worldZ);
+    if (this.onCityPad(worldX, worldZ)) return riverDepth(this.loadedHubId as DestinationId, worldX, worldZ) > 0.98 ? -9 : 0.25;
+    return this.infiniteWorld.getGroundHeightAt(worldX, worldZ);
   }
 
   /** Inside a loaded city that is built on level ground rather than on the landscape itself. */

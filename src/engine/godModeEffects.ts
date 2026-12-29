@@ -1,3 +1,4 @@
+import type { WaterSurface } from './waterSurface';
 import { moverUniforms } from './moverGround';
 import * as THREE from 'three';
 import { aircraftMaterial, buildHelicopter, buildRotor, rotorBlurMaterial } from './aircraft';
@@ -68,6 +69,7 @@ export interface GodModeEffectsContext {
   playerPos: THREE.Vector3;
   waterLevel: number;
   hasWater: boolean;
+  waves: WaterSurface;
   goreLevel: GoreLevel;
   chaosLevel: number; // 0..1 triggers emergency responders
   chaosCenterX: number;
@@ -217,7 +219,7 @@ const FIRE_MAX = 110;
 const FLASH_MAX = 24;
 const SPARK_MAX = 260;
 const SMOKE_MAX = 140;
-const SPLASH_MAX = 96;
+const SPLASH_MAX = 160;
 const BLOOD_PARTICLE_MAX = 320;
 const BLOOD_DECAL_MAX = 384;
 const SCORCH_DECAL_MAX = 160;
@@ -1364,26 +1366,28 @@ export class GodModeEffectsSystem {
     }
   }
 
-  public spawnWaterSplash(x: number, waterY: number, z: number, scale = 1.0): void {
-    const count = Math.min(14, Math.round(8 * scale));
+  /** Spray flung off the lip of a cavity `size` metres in radius. */
+  public spawnWaterSplash(x: number, waterY: number, z: number, size = 1.0): void {
+    const count = Math.min(44, Math.round(8 + size * 3));
+    // Free flight to about one and a half cavity radii, at this pool's gravity.
+    const up = Math.sqrt(2 * 12 * size * 1.5);
     for (let i = 0; i < count; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const spd = (2 + Math.random() * 7) * scale;
+      const a = Math.random() * Math.PI * 2, share = 0.45 + Math.random() * 0.65, bead = size * (0.05 + Math.random() * 0.12) + 0.12;
       this.splashCursor = this.spawnFromPool(
         this.splashPool,
         this.splashCursor,
-        x + (Math.random() - 0.5) * 1.2 * scale,
+        x + Math.cos(a) * size * 0.8,
         waterY + 0.2,
-        z + (Math.random() - 0.5) * 1.2 * scale,
-        Math.cos(a) * spd,
-        (5 + Math.random() * 9) * scale,
-        Math.sin(a) * spd,
-        0.65 * scale,
-        0.85 * scale,
-        0.65 * scale,
-        0.9 + Math.random() * 0.55,
-        20,
-        0.97,
+        z + Math.sin(a) * size * 0.8,
+        Math.cos(a) * up * 0.45 * share,
+        up * share,
+        Math.sin(a) * up * 0.45 * share,
+        bead,
+        bead * 1.5,
+        bead,
+        Math.min(6, (2 * up * share) / 12 + 0.3),
+        12,
+        0.996,
         0
       );
     }
@@ -1930,6 +1934,11 @@ export class GodModeEffectsSystem {
     };
   }
 
+  /** What falling scraps drop into, while there is water about; only so many rings a frame. */
+  private sea: WaterSurface | null = null;
+  private seaLevel = 0;
+  private dropsLeft = 0;
+
   private stepDebrisPool(
     pool: DebrisParticle[],
     inst: THREE.InstancedMesh,
@@ -1970,6 +1979,12 @@ export class GodModeEffectsSystem {
 
       if (!isSpace && p.gravity > 0) {
         const gy = getGroundHeightAt(p.x, p.z);
+        if (this.sea && p.y < this.seaLevel && gy < this.seaLevel - 0.4) {
+          if (this.dropsLeft-- > 0) this.sea.disturb(p.x, p.z, Math.max(0.6, p.sx * 1.6), Math.min(0.6, p.sx * Math.abs(p.vy) * 0.05));
+          p.active = false;
+          inst.setMatrixAt(i, this._zeroMatrix);
+          continue;
+        }
         if (p.y < gy + 0.14) {
           p.y = gy + 0.14;
           if (p.splatOnGround && goreLevel !== 'off') {
@@ -2031,6 +2046,9 @@ export class GodModeEffectsSystem {
     const dt = Math.min(ctx.dt, 0.05);
     this.frameCounter++;
     this.bloodClock.value += dt;
+    this.sea = ctx.hasWater ? ctx.waves : null;
+    this.seaLevel = ctx.waterLevel;
+    this.dropsLeft = 6;
     const gScale = ctx.gravityScale ?? 1.0;
     const bouncy = Boolean(ctx.bouncyPhysics);
     const isSpace = Boolean(ctx.isSpace);
@@ -2340,7 +2358,7 @@ export class GodModeEffectsSystem {
       v.yaw += v.turn * (cargo ? 0.035 : 0.22) * dt;
       v.x += Math.sin(v.yaw) * v.speed * dt; v.z += Math.cos(v.yaw) * v.speed * dt;
       const swell = cargo ? 0.15 : 1;
-      v.y = ctx.waterLevel + Math.sin(ctx.elapsed * 1.1 + i) * 0.12 * swell;
+      v.y = ctx.waterLevel + Math.sin(ctx.elapsed * 1.1 + i) * 0.12 * swell + ctx.waves.heightAt(v.x, v.z) * 0.8;
       this._dummy.position.set(v.x, v.y, v.z);
       this._dummy.rotation.set(Math.sin(ctx.elapsed * 1.3 + i) * 0.03 * swell, v.yaw, Math.sin(ctx.elapsed * 0.9 + i * 2) * 0.045 * swell - v.turn * 0.05 * swell, 'YXZ');
       this._dummy.scale.setScalar(1);

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { AtmosphereConfig, TimeOfDayPreset, WeatherPreset } from '../types';
 import { REFLECTION_LAYER } from './planarReflection';
+import { WaterSurface, waveUniforms } from './waterSurface';
 import { applyGradeLook, coreUniforms, setCoreColor, type GradeLook } from './renderCore';
 import {
   CLOUD_FRAGMENT_SHADER,
@@ -56,6 +57,7 @@ export interface AtmosphereSystem {
   hemiLight: THREE.HemisphereLight;
   rimLight: THREE.DirectionalLight;
   waterMesh: THREE.Mesh;
+  waves: WaterSurface;
   cloudGroup: THREE.InstancedMesh;
   updateConfig: (config: AtmosphereConfig, urbanUniforms: UrbanShaderUniforms) => void;
   setLook: (look: GradeLook) => void;
@@ -86,7 +88,8 @@ export interface AtmosphereSystem {
 export function createAtmosphereSystem(
   scene: THREE.Scene,
   isSoftwareGl: boolean,
-  urban: UrbanShaderUniforms
+  urban: UrbanShaderUniforms,
+  waterBedAt: (x: number, z: number) => number
 ): AtmosphereSystem {
   const group = new THREE.Group();
   group.name = 'AtmosphereSystem';
@@ -178,6 +181,8 @@ export function createAtmosphereSystem(
     tfReflMatrix: urban.tfReflMatrix,
     tfReflPlane: urban.tfReflPlane,
     ...coreUniforms,
+    ...waveUniforms,
+    uPatch: { value: 0 },
   };
   const waterGeo = new THREE.PlaneGeometry(12000, 12000, 64, 64);
   waterGeo.rotateX(-Math.PI / 2);
@@ -192,6 +197,8 @@ export function createAtmosphereSystem(
   waterMesh.position.y = -2.0;
   waterMesh.renderOrder = 1;
   group.add(waterMesh);
+  const waves = new WaterSurface(waterMat, waterBedAt);
+  group.add(waves.group);
 
   // Fly-through cumulus: each cloud is a cluster of soft puffs with a flat, shaded base.
   const PUFFS = 7;
@@ -677,6 +684,8 @@ export function createAtmosphereSystem(
     waterMesh.visible = currentWaterEnabled && hasWater && smoothSpace < 0.88 && !planetOverride;
     skyMesh.visible = smoothSpace < 0.72;
     waterMesh.position.set(cameraPos.x, waterLevel, cameraPos.z);
+    waves.group.visible = waterMesh.visible;
+    waves.setLevel(waterLevel);
     waterUniforms.uTime.value = elapsed;
 
     const cloudFactor = effectiveWeather === 'clear' ? 0.25 : effectiveWeather === 'partly-cloudy' ? 0.7 : 1.0;
@@ -732,6 +741,7 @@ export function createAtmosphereSystem(
     veilMat.dispose();
     waterGeo.dispose();
     waterMat.dispose();
+    waves.dispose();
     cloudGeo.dispose();
     cloudMat.dispose();
     weatherParticles.dispose();
@@ -747,6 +757,7 @@ export function createAtmosphereSystem(
     hemiLight,
     rimLight,
     waterMesh,
+    waves,
     cloudGroup,
     updateConfig,
     setLook: (next) => {

@@ -14,6 +14,7 @@ import { buildBusBody, buildCarBody, buildCarCabin, buildLorryBody, buildWheel }
 import { applyFoliageShader, createBroadCrown } from './foliage';
 import type { UrbanShaderUniforms } from './urbanShader';
 import { type ObstacleRect } from './livingCity';
+import type { WaterSurface } from './waterSurface';
 import { BROAD_LOBES, createTreeTrunk, perturbGeometryWatertight, safeMergeGeometries } from './organicGeometry';
 import type { BuildingFootprintMeta } from './proceduralCrowdBehavior';
 import type { ProceduralTextureBundle } from './proceduralTextures';
@@ -53,6 +54,7 @@ export interface GodModeWorldBridge {
   getGroundHeightAt: (x: number, z: number) => number;
   isUrban: () => boolean;
   getWaterState: () => { hasWater: boolean; waterLevel: number };
+  waves: WaterSurface;
   getBuildingBounds: () => {
     originX: number;
     originZ: number;
@@ -89,6 +91,9 @@ export interface GodModeWorldBridge {
   restoreAllWorldEntities: () => void;
   pulseHaptic?: (handIdx: 0 | 1, intensity: number, durationMs: number) => void;
 }
+
+/** Weight against the same volume of water. */
+const WATER_DENSITY: Partial<Record<DynamicBody['kind'], number>> = { boat: 0.42, tree: 0.62, boulder: 2.6, asteroid: 3.2, 'building-chunk': 2.3, 'rubble-chunk': 2.3 };
 
 interface DynamicBody {
   /** Still bleeding: leaves trails until it comes to rest. */
@@ -127,6 +132,8 @@ interface DynamicBody {
   crumpled: boolean;
   exploded: boolean;
   inWater: boolean;
+  /** Seconds spent afloat: hulls fill and go down. */
+  soaked: number;
   crushAmount: number;
   carveProbeTimer: number;
   /** Only thrown things and whole vehicles break walls; rubble that did would eat the building it fell from. */
@@ -583,6 +590,7 @@ export class GodModePhysicsSystem {
         crumpled: false,
         exploded: false,
         inWater: false,
+        soaked: 0,
         crushAmount: 0,
         carveProbeTimer: 0,
         canCarve: true,
@@ -890,6 +898,7 @@ export class GodModePhysicsSystem {
     b.crushAmount = 0;
     b.carveProbeTimer = 0;
     b.canCarve = spec.kind !== 'building-chunk';
+    b.soaked = 0;
     b.frozen = b.heat = 0;
     b.supported = b.drawnAsleep = false;
     b.last.set([b.x, b.y, b.z, b.rx, b.ry, b.rz]);
@@ -1323,7 +1332,7 @@ export class GodModePhysicsSystem {
       if (inHand) bridge.pulseHaptic?.(handIdx, 0.3, 40);
     } else if (power === 'tornado' && holding) {
       if (this.tornadoLeft <= 0) {
-        this.tornadoPos.set(tx, bridge.getGroundHeightAt(tx, tz), tz);
+        this.tornadoPos.set(tx, this.surfaceAt(tx, tz, bridge), tz);
         this.audio.playTornadoRoar();
       }
       this.tornadoAim.set(tx, ty, tz);
@@ -1334,7 +1343,7 @@ export class GodModePhysicsSystem {
         this.blackHoleActive = power === 'black-hole';
         const reach = Math.min(75, aim.distanceTo(origin) * 0.7);
         this.gravityWellPos.copy(origin).addScaledVector(rayDir, reach);
-        this.gravityWellPos.y = Math.max(this.gravityWellPos.y, bridge.getGroundHeightAt(this.gravityWellPos.x, this.gravityWellPos.z) + 14);
+        this.gravityWellPos.y = Math.max(this.gravityWellPos.y, this.surfaceAt(this.gravityWellPos.x, this.gravityWellPos.z, bridge) + 14);
       }
     } else if (power === 'shockwave' && justPressed && this.shockwaveCooldown <= 0) {
       this.detonateShockwave(tx, ty + 0.5, tz, 72, 46, config, bridge);
@@ -1357,14 +1366,14 @@ export class GodModePhysicsSystem {
       let near = 0;
       for (let i = 1; i <= 40; i++) {
         const far = reach * (i / 40) ** 2;
-        if (origin.y + dir.y * far > bridge.getGroundHeightAt(origin.x + dir.x * far, origin.z + dir.z * far)) {
+        if (origin.y + dir.y * far > this.surfaceAt(origin.x + dir.x * far, origin.z + dir.z * far, bridge)) {
           near = far;
           continue;
         }
         let low = near, high = far;
         for (let k = 0; k < 8; k++) {
           const mid = (low + high) / 2;
-          if (origin.y + dir.y * mid > bridge.getGroundHeightAt(origin.x + dir.x * mid, origin.z + dir.z * mid)) low = mid;
+          if (origin.y + dir.y * mid > this.surfaceAt(origin.x + dir.x * mid, origin.z + dir.z * mid, bridge)) low = mid;
           else high = mid;
         }
         hit = high;
@@ -1436,7 +1445,12 @@ export class GodModePhysicsSystem {
       at.x += dx * step;
       at.z += dz * step;
     }
-    at.y = bridge.getGroundHeightAt(at.x, at.z);
+    at.y = this.surfaceAt(at.x, at.z, bridge);
+    if (at.y > bridge.getGroundHeightAt(at.x, at.z) && Math.random() < dt * 9) {
+      const a = Math.random() * Math.PI * 2;
+      bridge.waves.disturb(at.x + Math.cos(a) * 6, at.z + Math.sin(a) * 6, 3, 0.5);
+      this.effects.spawnWaterSplash(at.x + Math.cos(a) * 6, at.y, at.z + Math.sin(a) * 6, 1.6);
+    }
     if (Math.floor(before * 4) !== Math.floor(this.tornadoLeft * 4)) {
       this._tmpVec2.set(at.x, at.y + 2, at.z);
       const spec = bridge.hijackNearestWorldEntity(this._tmpVec2, null, 34);
@@ -1461,6 +1475,69 @@ export class GodModePhysicsSystem {
         b.vz *= 38 / speed;
       }
     }
+  }
+
+  /** The first thing under the sky: ground, or the water over it. */
+  private surfaceAt(x: number, z: number, bridge: GodModeWorldBridge): number {
+    const water = bridge.getWaterState(), ground = bridge.getGroundHeightAt(x, z);
+    return water.hasWater ? Math.max(ground, water.waterLevel) : ground;
+  }
+
+  /** Archimedes and drag for a body over water: light things ride the waves, heavy ones go down. */
+  private stepInWater(b: DynamicBody, dt: number, level: number, bridge: GodModeWorldBridge): void {
+    const { waves } = bridge;
+    const surface = level + waves.heightAt(b.x, b.z), half = Math.max(0.12, b.halfHeight);
+    const sunk = THREE.MathUtils.clamp((surface - b.y + half) / (2 * half), 0, 1);
+    if (sunk <= 0) {
+      if (b.y - half > surface + 0.4) b.inWater = false;
+      return;
+    }
+    const hollow = b.kind === 'car' || b.kind === 'aircraft' || b.kind === 'responder' || b.kind === 'train';
+    if (hollow) b.soaked += dt * sunk;
+    const density = hollow ? THREE.MathUtils.lerp(0.62, 1.9, Math.min(1, b.soaked / 24)) : b.organic ? 0.96 : (WATER_DENSITY[b.kind] ?? 2.2);
+    const speed = Math.hypot(b.vx, b.vy, b.vz);
+    if (!b.inWater) {
+      b.inWater = true;
+      const flat = Math.hypot(b.vx, b.vz);
+      // Thrown low and fast, a stone skips.
+      if (density > 1 && b.radius < 2.5 && flat > 14 && -b.vy < flat * 0.32) {
+        b.vy = Math.max(2.5, -b.vy * 0.62);
+        b.vx *= 0.78;
+        b.vz *= 0.78;
+        b.y = surface + half;
+        this.hitWater(b.x, b.z, b.radius * 0.6, speed * 0.4, 1, bridge);
+        return;
+      }
+      if (b.vy < -2.5) this.hitWater(b.x, b.z, Math.min(b.radius, (b.sx + b.sz) / 3), speed, density, bridge);
+    }
+    b.vy += (21.5 * sunk * dt) / density;
+    if (density < 1 && waves.active) {
+      // Afloat, things slide down the faces of passing waves.
+      b.vx -= (waves.heightAt(b.x + 1, b.z) - waves.heightAt(b.x - 1, b.z)) * 10.75 * sunk * dt;
+      b.vz -= (waves.heightAt(b.x, b.z + 1) - waves.heightAt(b.x, b.z - 1)) * 10.75 * sunk * dt;
+    }
+    // Quadratic drag, solved implicitly so that a fast entry cannot overshoot.
+    const kept = 1 / (1 + ((speed * sunk) / (density * 4 * half) + 0.9 * sunk) * dt);
+    b.vx *= kept;
+    b.vy *= kept;
+    b.vz *= kept;
+    const spin = Math.exp(-2.4 * sunk * dt);
+    b.vrx *= spin;
+    b.vry *= spin;
+    b.vrz *= spin;
+    if (density < 1 && !b.organic) {
+      const upright = 1 - Math.exp(-dt * 1.4 * sunk), full = Math.PI * 2;
+      b.rx += (Math.round(b.rx / full) * full - b.rx) * upright;
+      b.rz += (Math.round(b.rz / full) * full - b.rz) * upright;
+    }
+  }
+
+  /** Opens the surface where something strikes it, with spray and sound to match. */
+  private hitWater(x: number, z: number, radius: number, speed: number, density: number, bridge: GodModeWorldBridge): number {
+    const cavity = bridge.waves.strike(x, z, radius, speed, density);
+    if (cavity > 0.7) this.effects.spawnWaterSplash(x, bridge.getWaterState().waterLevel, z, cavity);
+    if (cavity > 1.1) this.audio.playSplash(cavity);
+    return cavity;
   }
 
   public releaseGravityWell(config: GodModeConfig, bridge: GodModeWorldBridge): void {
@@ -1515,6 +1592,15 @@ export class GodModePhysicsSystem {
     bridge: GodModeWorldBridge
   ): void {
     const gy = bridge.getGroundHeightAt(x, z);
+    const water = bridge.getWaterState();
+    if (water.hasWater && gy < water.waterLevel - 0.4 && y < water.waterLevel + 4) {
+      // Water takes the blow: a cavity, a column and rings instead of dust and a crater.
+      this.hitWater(x, z, radius * 0.07, impulse * 1.6, 2, bridge);
+      this.audio.playExplosion(0.8);
+      this.shove(x, water.waterLevel - 2, z, radius, impulse * 0.7);
+      bridge.triggerCityPanic(x, z, radius * 1.6);
+      return;
+    }
     this.effects.spawnExplosion(x, y, z, Math.min(3.2, radius / 26), gy);
     this.effects.spawnShockwave(x, Math.max(y, gy + 0.2), z, radius, '#38bdf8');
     this.effects.spawnGlassShatter(x, y + 6, z, 18);
@@ -1564,7 +1650,11 @@ export class GodModePhysicsSystem {
       }
     }
 
-    // Blast all active physics bodies outward
+    this.shove(x, y, z, radius, impulse);
+  }
+
+  /** Throws every loose body away from a blast. */
+  private shove(x: number, y: number, z: number, radius: number, impulse: number): void {
     const rSq = radius * radius;
     for (let i = 0; i < BODY_POOL_MAX; i++) {
       const b = this.bodies[i];
@@ -1866,6 +1956,16 @@ export class GodModePhysicsSystem {
       }
 
       const gy = bridge.getGroundHeightAt(m.x, m.z);
+      if (!meteorHitBuilding && water.hasWater && m.y <= water.waterLevel && gy < water.waterLevel - 0.4) {
+        m.active = false;
+        this.meteorInst.setMatrixAt(i, this._zeroMatrix);
+        const cavity = this.hitWater(m.x, m.z, m.radius, Math.hypot(m.vx, m.vy, m.vz), 3, bridge);
+        this.audio.playExplosion(0.9);
+        this.shove(m.x, water.waterLevel - 3, m.z, cavity * 2.2, 30);
+        bridge.triggerCityPanic(m.x, m.z, cavity * 5);
+        this.addChaos(120, m.x, m.z);
+        continue;
+      }
       if (meteorHitBuilding || m.y <= gy + m.radius * 0.5 || m.age > 6.5) {
         m.active = false;
         this.meteorInst.setMatrixAt(i, this._zeroMatrix);
@@ -1920,20 +2020,15 @@ export class GodModePhysicsSystem {
       b.ry += b.vry * dt;
       b.rz += b.vrz * dt;
 
-      // Water buoyancy & splash
-      if (water.hasWater && b.y < water.waterLevel + b.radius * 0.3) {
-        if (!b.inWater && Math.abs(b.vy) > 4) {
-          b.inWater = true;
-          this.effects.spawnWaterSplash(b.x, water.waterLevel, b.z, Math.min(2.4, b.radius * 0.6));
-        }
-        const sub = Math.min(1.5, water.waterLevel - b.y + b.radius * 0.3);
-        b.vy += sub * (b.kind === 'boat' || b.kind === 'tree' ? 28 : b.organic ? 22 : 8) * dt;
-        b.vx *= 0.94;
-        b.vy *= 0.9;
-        b.vz *= 0.94;
-      } else {
-        b.inWater = false;
-      }
+      const bed = bridge.getGroundHeightAt(b.x, b.z);
+      if (water.hasWater && b.y < water.waterLevel + 1 && bed > b.y + 1.5 && bridge.getGroundHeightAt(b.last[0], b.last[2]) < water.waterLevel) {
+        // A quay or steep bank is a wall to whatever is down in the water beside it.
+        b.x = b.last[0];
+        b.z = b.last[2];
+        b.vx *= -0.35;
+        b.vz *= -0.35;
+      } else if (water.hasWater && bed < water.waterLevel - 0.4) this.stepInWater(b, dt, water.waterLevel, bridge);
+      else b.inWater = false;
 
       // Terrain floor collision (uses exact halfHeight for animals/cars/chunks!)
       if (BOXES.has(b.kind)) {
@@ -2551,12 +2646,14 @@ export class GodModePhysicsSystem {
 
     // Update pooled debris, gore particles, decals, sky/sea traffic & emergency responders
     const water = bridge.getWaterState();
+    bridge.waves.update(scaledDt, water.hasWater);
     this.effects.update({
       dt: scaledDt,
       elapsed,
       playerPos,
       waterLevel: water.waterLevel,
       hasWater: water.hasWater,
+      waves: bridge.waves,
       goreLevel: config.goreLevel,
       chaosLevel: isGodMode ? this.chaosLevel : 0,
       chaosCenterX: this.chaosCenterX,

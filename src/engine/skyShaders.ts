@@ -102,10 +102,13 @@ void main() {
 `;
 
 export const WATER_VERTEX_SHADER = /* glsl */ `
-uniform float uTime, uWaveScale;
+uniform float uTime, uWaveScale, uPatch;
+uniform sampler2D tfWave;
+uniform vec4 tfWaveWindow;
 varying vec3 vWorldPos;
 void main() {
   vec4 wp = modelMatrix * vec4( position, 1.0 );
+  if ( uPatch > 0.5 ) wp.y += texture2D( tfWave, ( wp.xz - tfWaveWindow.xy ) / tfWaveWindow.z + 0.5 ).r;
   float near = smoothstep( 900.0, 200.0, distance( wp.xz, cameraPosition.xz ) );
   wp.y += ( sin( wp.x * 0.045 + uTime * 0.85 ) * 0.22 + cos( wp.z * 0.038 - uTime * 0.7 ) * 0.18 ) * uWaveScale * near;
   vWorldPos = wp.xyz;
@@ -122,11 +125,19 @@ uniform sampler2D tfNoise;
 uniform sampler2D tfReflMap;
 uniform mat4 tfReflMatrix;
 uniform vec2 tfReflPlane;
+uniform sampler2D tfWave;
+uniform vec4 tfWaveWindow;
+uniform float uPatch;
+uniform vec4 tfRings[ 8 ];
 varying vec3 vWorldPos;
 ${CORE_FOG_GLSL}
 vec2 slope( vec2 p, vec2 drift, float scale ) { return texture2D( tfNoise, p * scale + drift * uTime ).rg - 0.5; }
 
 void main() {
+  vec2 waveUv = ( vWorldPos.xz - tfWaveWindow.xy ) / tfWaveWindow.z + 0.5;
+  vec2 fromMiddle = abs( waveUv - 0.5 );
+  // The simulated patch lies in a hole in the open water.
+  if ( uPatch < 0.5 && tfWaveWindow.w > 0.5 && max( fromMiddle.x, fromMiddle.y ) < 0.49 ) discard;
   vec3 ray = vWorldPos - cameraPosition;
   float dist = length( ray );
   vec3 V = -ray / max( dist, 0.001 );
@@ -137,6 +148,25 @@ void main() {
     + slope( xz, vec2( 0.021, -0.017 ), 0.083 ) * 0.22 * fine
     + slope( xz.yx, vec2( 0.05, 0.043 ), 0.31 ) * ( 0.12 + 0.35 * uRainIntensity ) * fine;
   g *= uWaveScale;
+  float froth = 0.0;
+  if ( uPatch > 0.5 ) {
+    float px = 1.0 / 192.0;
+    vec2 here = texture2D( tfWave, waveUv ).rg;
+    g -= vec2( texture2D( tfWave, waveUv + vec2( px, 0.0 ) ).r - texture2D( tfWave, waveUv - vec2( px, 0.0 ) ).r,
+      texture2D( tfWave, waveUv + vec2( 0.0, px ) ).r - texture2D( tfWave, waveUv - vec2( 0.0, px ) ).r ) * 192.0 / ( 2.0 * tfWaveWindow.z );
+    froth = here.g;
+    // Deep-water ripples: crests run at the phase speed and fade out at the front of a packet going half as fast.
+    for ( int i = 0; i < 8; i ++ ) {
+      vec4 ring = tfRings[ i ];
+      if ( ring.w <= 0.0 ) continue;
+      vec2 out2 = xz - ring.xy;
+      float r = length( out2 ), k = 6.2832 / ring.w, w = sqrt( 9.8 * k );
+      float wide = ring.w * ( 1.3 + 0.5 * ring.z ), off = ( r - 0.5 * w / k * ring.z - ring.w * 0.5 ) / wide;
+      if ( abs( off ) > 2.5 ) continue;
+      float steep = 0.55 * exp( -off * off - ring.z / ( 1.2 + ring.w ) ) / sqrt( 1.0 + r / ring.w * 0.35 );
+      g -= out2 / max( r, 0.05 ) * steep * cos( k * r - w * ring.z ) * smoothstep( 260.0, 40.0, dist );
+    }
+  }
   vec3 N = normalize( vec3( g.x, 1.0, g.y ) );
   float NoV = max( dot( N, V ), 0.02 );
   float fresnel = 0.02 + 0.98 * pow( 1.0 - NoV, 5.0 );
@@ -160,7 +190,12 @@ void main() {
   col += uSunColor * pow( max( dot( N, H ), 0.0 ), gloss ) * ( gloss + 8.0 ) * 0.0125 * day * step( 0.0, uSunDir.y );
   // Two scales at different angles, so the specks never line up into a grid.
   float foam = smoothstep( 0.36, 0.62, texture2D( tfNoise, xz * 0.05 + uTime * 0.01 ).a * texture2D( tfNoise, mat2( 0.8, 0.6, -0.6, 0.8 ) * xz * 0.0137 - uTime * 0.004 ).a ) * smoothstep( 1.1, 2.1, uWaveScale ) * mid;
-  col = mix( col, vec3( 0.65, 0.70, 0.72 ) * ( 0.06 + 0.94 * day ), foam * 0.7 );
+  if ( froth > 0.01 ) {
+    // Lace that opens into holes as it dies.
+    float lace = texture2D( tfNoise, xz * 0.11 + g * 0.05 ).r * 0.6 + texture2D( tfNoise, xz * 0.43 ).g * 0.4;
+    foam = max( foam, smoothstep( 0.72 - froth * 0.7, 1.04 - froth * 0.6, lace ) * min( 1.0, froth * 3.0 ) * 1.4 );
+  }
+  col = mix( col, vec3( 0.65, 0.70, 0.72 ) * ( 0.06 + 0.94 * day ), min( foam * 0.7, 1.0 ) );
 
   gl_FragColor = vec4( tfApplyFog( col, vWorldPos ), mix( 0.90, 1.0, smoothstep( 15.0, 90.0, dist ) ) );
   #include <tonemapping_fragment>

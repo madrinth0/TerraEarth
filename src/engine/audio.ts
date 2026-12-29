@@ -369,6 +369,14 @@ export class FlightAudioEngine {
     this.playNoiseBurst('highpass', 3200, 1400, 0.22, 0.24, 1.4);
   }
 
+  /** A deep whump for the cavity, then the hiss of falling water; `size` in metres. */
+  public playSplash(size: number): void {
+    if (!this.canTriggerSfx(0.08)) return;
+    const big = Math.min(1, size / 14);
+    this.playNoiseBurst('lowpass', 900 - big * 520, 120 - big * 70, 0.35 + big * 0.9, 0.2 + big * 0.4, 0.8);
+    this.playNoiseBurst('highpass', 2400 - big * 900, 700, 0.6 + big * 2.2, 0.08 + big * 0.14, 0.6);
+  }
+
   public playWetSplat(intensity = 0.8): void {
     if (!this.canTriggerSfx(0.05)) return;
     const v = Math.min(1, Math.max(0.3, intensity));
