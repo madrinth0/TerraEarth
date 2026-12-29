@@ -328,7 +328,8 @@ export function planCity(input: CityPlanInput): CityPlan {
             const item: StreetItem = { x, z, yaw: dir, scale: 1 };
             if (kind === 1) plan.lamps.push(item);
             else if (leafy) plan.trees.push({ ...item, yaw: rand() * 6.28, scale: 0.62 + rand() * 0.32 });
-            else if (rand() < 0.5) plan.furniture.push(item);
+            // Benches turn their backs to the traffic.
+            else if (rand() < 0.5) plan.furniture.push({ ...item, yaw: dir + Math.PI });
           }
         }
       }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { craterTile } from './craterTile';
 import { DESTINATIONS } from '../data/destinations';
 
 /**
@@ -13,7 +14,7 @@ const SHOWN_AT = 60_000;
 /** Bodies never shrink below this angular radius, so a far planet is still a bright dot. */
 const MIN_ANGLE = 0.0011;
 
-export type BodyLook = 'rock' | 'gas' | 'ice' | 'desert' | 'earth' | 'sulphur' | 'garden';
+export type BodyLook = 'rock' | 'gas' | 'ice' | 'desert' | 'earth' | 'sulphur' | 'garden' | 'plasma';
 
 export interface BodyStyle {
   look: BodyLook;
@@ -73,6 +74,8 @@ void main() {
     float ray = craters( s * 5.0 + 40.0, 0.12 );
     c = mix( c, uAccent, clamp( ray * 0.6 + ( height - 0.52 ) * 0.9, 0.0, 0.6 ) );
     c *= 0.82 + height * 0.36;
+  } else if ( uLook == 7 ) {
+    height = 0.5 + ( mid - 0.5 ) * 0.9 + ( fine - 0.5 ) * 0.7 + ( big - 0.5 ) * 0.5;
   } else if ( uLook == 1 ) {
     float warp = fbm( vec3( s.x * 3.0, s.y * 9.0, s.z * 3.0 ) ) - 0.5;
     float eddy = fbm( vec3( s.x * 7.0, s.y * 26.0, s.z * 7.0 ) + warp * 3.0 ) - 0.5;
@@ -162,8 +165,15 @@ const LAKES: number[][] = [[48, 45, 53, 46, 53, 38, 50, 37.5], [-92, 47, -85, 47
 const DRY = [[10, 23, 27, 8], [46, 24, 9, 8], [62, 38, 12, 7], [98, 41, 15, 5], [71, 27, 5, 5], [130, -25, 14, 6], [-110, 34, 9, 7], [20, -24, 7, 6], [-69, -42, 4, 9], [-70, -22, 3, 7]];
 const CITIES = [[-74, 40.7], [-88, 42], [-118, 34], [-122, 38], [-95, 30], [-80, 26], [-99, 19], [-47, -23], [-43, -23], [-58, -34.6], [-74, 4.6], [0, 51.5], [2, 49], [7, 51], [13, 52], [-4, 40], [12, 42], [24, 38], [37, 56], [29, 41], [31, 30], [3, 6.5], [28, -26], [37, -1], [55, 25], [45, 24], [73, 19], [77, 28.6], [88, 22.5], [100, 14], [104, 1.3], [107, -6], [121, 14.6], [114, 22.3], [121, 31], [116, 40], [127, 37.5], [135, 34.7], [139.7, 35.7], [151, -34], [145, -38]];
 
+let maskCanvas: HTMLCanvasElement | null = null;
 function earthMask(): THREE.CanvasTexture {
-  const w = 2048, h = 1024;
+  const texture = new THREE.CanvasTexture((maskCanvas ??= drawEarthMask()));
+  texture.wrapS = THREE.RepeatWrapping;
+  return texture;
+}
+
+function drawEarthMask(): HTMLCanvasElement {
+  const w = 1024, h = 512;
   const layer = (paint: (ctx: CanvasRenderingContext2D) => void, blur: number): ImageData => {
     const canvas = document.createElement('canvas');
     canvas.width = w; canvas.height = h;
@@ -171,9 +181,14 @@ function earthMask(): THREE.CanvasTexture {
     ctx.scale(w / 360, h / 180);
     ctx.translate(180, 90);
     ctx.scale(1, -1);
-    ctx.filter = `blur(${blur}px)`;
     paint(ctx);
-    return ctx.getImageData(0, 0, w, h);
+    // One blur over the whole layer: a filter on the brush runs again for every shape, which froze the game for seconds.
+    const soft = document.createElement('canvas');
+    soft.width = w; soft.height = h;
+    const out = soft.getContext('2d', { willReadFrequently: true })!;
+    out.filter = `blur(${blur}px)`;
+    out.drawImage(canvas, 0, 0);
+    return out.getImageData(0, 0, w, h);
   };
   const outline = (ctx: CanvasRenderingContext2D, points: number[]) => {
     ctx.beginPath();
@@ -185,10 +200,10 @@ function earthMask(): THREE.CanvasTexture {
     LAND.forEach((points) => outline(ctx, points));
     ctx.fillStyle = '#000';
     LAKES.forEach((points) => outline(ctx, points));
-  }, 5);
+  }, 2.5);
   const oval = (ctx: CanvasRenderingContext2D, x: number, y: number, rx: number, ry: number) => { ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, 7); ctx.fill(); };
-  const dry = layer((ctx) => { ctx.fillStyle = '#fff'; DRY.forEach(([x, y, rx, ry]) => oval(ctx, x, y, rx, ry)); }, 16);
-  const city = layer((ctx) => { ctx.fillStyle = '#fff'; CITIES.forEach(([x, y]) => oval(ctx, x, y, 2.6, 2.2)); }, 9);
+  const dry = layer((ctx) => { ctx.fillStyle = '#fff'; DRY.forEach(([x, y, rx, ry]) => oval(ctx, x, y, rx, ry)); }, 8);
+  const city = layer((ctx) => { ctx.fillStyle = '#fff'; CITIES.forEach(([x, y]) => oval(ctx, x, y, 2.6, 2.2)); }, 4.5);
   for (let i = 0; i < land.data.length; i += 4) {
     land.data[i] = (land.data[i] * land.data[i + 3]) / 255;
     land.data[i + 1] = dry.data[i + 3];
@@ -198,12 +213,10 @@ function earthMask(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = w; canvas.height = h;
   canvas.getContext('2d')!.putImageData(land, 0, 0);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.wrapS = THREE.RepeatWrapping;
-  return texture;
+  return canvas;
 }
 
-const LOOKS: BodyLook[] = ['rock', 'gas', 'ice', 'desert', 'earth', 'sulphur', 'garden'];
+const LOOKS: BodyLook[] = ['rock', 'gas', 'ice', 'desert', 'earth', 'sulphur', 'garden', 'plasma'];
 
 /** Paints planet surfaces once on the GPU, so no body costs CPU time or noise at run time. */
 export class SurfaceBaker {
@@ -227,18 +240,23 @@ export class SurfaceBaker {
     this.scene.add(this.quad);
   }
 
-  /** Renders one full-target pass of any material and keeps the result as a texture. */
-  paint(material: THREE.ShaderMaterial, width: number, height: number): THREE.WebGLRenderTarget {
-    const target = new THREE.WebGLRenderTarget(width, height, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, anisotropy: 4 });
+  /** Renders a pass of any material and keeps the result as a texture. A costly one goes strip by strip: give the target back with the next share. */
+  paint(material: THREE.ShaderMaterial, width: number, height: number, into?: THREE.WebGLRenderTarget, strip = 0, strips = 1): THREE.WebGLRenderTarget {
+    const target = into ?? new THREE.WebGLRenderTarget(width, height, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, anisotropy: 4 });
     const { renderer } = this, before = renderer.getRenderTarget(), xr = renderer.xr.enabled, own = this.quad.material;
     renderer.xr.enabled = false;
     this.quad.material = material;
+    target.scissorTest = strips > 1;
+    target.scissor.set(0, Math.floor((height * strip) / strips), width, Math.ceil(height / strips));
+    const clears = renderer.autoClear;
+    renderer.autoClear = false;
     renderer.setRenderTarget(target);
     renderer.render(this.scene, this.camera);
     renderer.setRenderTarget(before);
+    renderer.autoClear = clears;
     renderer.xr.enabled = xr;
     this.quad.material = own;
-    this.targets.push(target);
+    if (!into) this.targets.push(target);
     return target;
   }
 
@@ -286,6 +304,38 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * w;
 }`;
 
+/** The globe itself can be pulled out of shape, dented and melted; all directions are in its own frame. */
+const GLOBE_VERTEX = /* glsl */ `
+varying vec2 vUv; varying vec3 vN, vWorld, vLocal;
+uniform vec4 uTide, uHit, uBlow;
+uniform float uCool;
+${NOISE_GLSL}
+vec3 shape( vec3 n ) {
+  float c = dot( n, uTide.xyz ), s = uTide.w;
+  vec3 p = n * ( 1.0 - 0.4 * s ) + uTide.xyz * ( c * s * 1.25 + max( s, 0.0 ) * 0.7 * pow( max( c, 0.0 ), 6.0 ) );
+  float a = acos( clamp( dot( n, uHit.xyz ), -1.0, 1.0 ) );
+  float w = ( a - uBlow.x ) * 7.0;
+  // The bowl of the impact, the wave running away from it, and the churned melt behind the wave.
+  float swell = -uHit.w * exp( -a * a * 3.2 ) + uBlow.z * exp( -w * w ) * 0.09;
+  float churn = uBlow.y * smoothstep( uBlow.x + 0.1, uBlow.x - 0.5, a );
+  return p * ( 1.0 + swell + churn * ( 1.0 - uCool * 0.85 ) * ( ( vnoise( n * 3.1 + uBlow.w ) - 0.5 ) * 0.14 + ( vnoise( n * 8.0 - uBlow.w ) - 0.5 ) * 0.05 ) );
+}
+void main() {
+  vUv = uv; vLocal = position; vec3 p = position, n = normal;
+  if ( abs( uTide.w ) + uHit.w + uBlow.y > 0.0005 ) {
+    vec3 t = normalize( cross( position, abs( position.y ) < 0.9 ? vec3( 0.0, 1.0, 0.0 ) : vec3( 1.0, 0.0, 0.0 ) ) ), b = cross( position, t );
+    p = shape( position );
+    n = normalize( cross( shape( normalize( position + t * 0.03 ) ) - p, shape( normalize( position + b * 0.03 ) ) - p ) );
+    if ( dot( n, position ) < 0.0 ) n = -n;
+  }
+  vN = mat3( modelMatrix ) * n;
+  vec4 w = modelMatrix * vec4( p, 1.0 ); vWorld = w.xyz;
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`;
+
+/** Colour of glowing rock from dull red through orange to white. */
+export const FIRE_GLSL = 'vec3 fire( float t ) { t = max( t, 0.0 ); return vec3( pow( t, 1.6 ) * 3.0, pow( t, 2.9 ) * 1.5, pow( t, 5.0 ) * 0.75 ); }';
+
 const SURFACE_FRAGMENT = /* glsl */ `
 varying vec2 vUv; varying vec3 vN, vWorld, vLocal;
 uniform sampler2D uMap, uAux, uRingMap;
@@ -293,16 +343,42 @@ uniform vec3 uSun, uRingAxis;
 uniform vec4 uScars[ ${MAX_SCARS} ];
 uniform float uNear, uTime, uBump, uFade;
 uniform vec2 uRing;
+uniform vec4 uTide, uHit, uBlow;
+uniform float uCool, uPitted;
+uniform mat4 modelMatrix;
+uniform sampler2D uPits;
+${NOISE_GLSL}
+${FIRE_GLSL}
+float relief( vec2 uv, float wide ) {
+  float h = texture2D( uMap, uv ).a;
+  if ( uNear > 0.0 ) h += ( ( texture2D( uMap, uv * 11.0 ).a - 0.5 ) * 0.084 + ( texture2D( uMap, uv * 67.0 + 0.31 ).a - 0.5 ) * 0.072 * smoothstep( 0.004, 0.001, wide ) ) * uNear;
+  return h;
+}
 void main() {
   vec3 view = normalize( cameraPosition - vWorld );
   vec4 map = texture2D( uMap, vUv );
   vec3 color = map.rgb * map.rgb;
   float height = map.a;
   // Close in, the map repeats on itself at smaller sizes instead of turning to mush.
+  vec3 pitted = vec3( 0.0 );
   if ( uNear > 0.0 ) {
     float d1 = texture2D( uMap, vUv * vec2( 11.0, 11.0 ) ).a, d2 = texture2D( uMap, vUv * vec2( 67.0, 67.0 ) + 0.31 ).a;
     float detail = ( d1 - 0.5 ) * 0.7 + ( d2 - 0.5 ) * 0.6;
     color *= 1.0 + detail * uNear; height += detail * 0.12 * uNear;
+    if ( uPitted > 0.0 ) {
+      // Craters below the size of the map, laid on from three sides so that nothing stretches at the
+      // poles. Thinned out here and there, which hides that they repeat.
+      vec3 q = normalize( vLocal ), side = pow( abs( q ), vec3( 6.0 ) ); side /= side.x + side.y + side.z;
+      float some = smoothstep( 0.3, 0.6, vnoise( q * 5.0 + 3.0 ) );
+      for ( int i = 0; i < 2; i++ ) {
+        float size = i == 0 ? 3.1 : 17.0, k = ( i == 0 ? some : 1.0 - some * 0.6 ) * uNear * uPitted;
+        vec4 a = texture2D( uPits, q.yz * size ), b = texture2D( uPits, q.zx * size + 0.3 ), c = texture2D( uPits, q.xy * size + 0.6 );
+        vec2 sa = a.xy * 2.0 - 1.0, sb = b.xy * 2.0 - 1.0, sc = c.xy * 2.0 - 1.0;
+        pitted += ( vec3( 0.0, sa ) * side.x + vec3( sb.y, 0.0, sb.x ) * side.y + vec3( sc, 0.0 ) * side.z ) * k;
+        vec4 mean = a * side.x + b * side.y + c * side.z;
+        color *= 1.0 + ( ( mean.z - 0.6 ) * 0.6 + mean.w * 0.16 ) * k;
+      }
+    }
   }
   vec3 local = normalize( vLocal );
   for ( int i = 0; i < ${MAX_SCARS}; i++ ) if ( uScars[ i ].w > 0.0 ) {
@@ -311,12 +387,13 @@ void main() {
     color += vec3( 0.25, 0.2, 0.16 ) * exp( -pow( ( r - 1.05 ) * 6.0, 2.0 ) );
   }
   vec3 n = normalize( vN );
-  // Bump from screen-space slopes of the baked height.
-  vec3 px = dFdx( vWorld ), py = dFdy( vWorld );
-  vec3 r1 = cross( py, n ), r2 = cross( n, px );
-  float det = dot( px, r1 ), span = max( length( px ), length( py ) );
-  vec3 grad = sign( det ) * ( dFdx( height ) * r1 + dFdy( height ) * r2 );
-  vec3 bumped = normalize( abs( det ) * n - grad * uBump * span * 14.0 );
+  // Slopes taken from the map itself: differences between screen pixels come in blocks of four and show.
+  float step_ = clamp( fwidth( vUv.y ) * 1.5, 0.0006, 0.02 );
+  vec3 east = normalize( vec3( local.z, 1e-5, -local.x ) ), north = cross( local, east );
+  float here = relief( vUv, step_ );
+  vec2 slope = vec2( ( relief( vUv + vec2( step_ * 0.5, 0.0 ), step_ ) - here ) / max( 0.12, length( local.xz ) ), relief( vUv + vec2( 0.0, step_ ), step_ ) - here ) / ( step_ * 3.1416 );
+  vec3 bumped = normalize( n - normalize( mat3( modelMatrix ) * ( east * slope.x + north * slope.y ) + n * 1e-4 ) * min( length( slope ) * uBump * 0.085, 1.4 ) );
+  if ( uPitted * uNear > 0.0 ) bumped = normalize( bumped - normalize( mat3( modelMatrix )[ 0 ] ) * pitted.x - normalize( mat3( modelMatrix )[ 1 ] ) * pitted.y - normalize( mat3( modelMatrix )[ 2 ] ) * pitted.z );
   float day = dot( n, uSun ), lit = clamp( dot( bumped, uSun ), 0.0, 1.0 ) * smoothstep( -0.06, 0.12, day );
   #ifdef CLOUDS
     vec4 aux = texture2D( uAux, vUv );
@@ -339,9 +416,27 @@ void main() {
       float at = ( length( n + uSun * t ) - uRing.x ) / ( uRing.y - uRing.x );
       if ( t > 0.0 && at > 0.0 && at < 1.0 ) lit *= 1.0 - texture2D( uRingMap, vec2( at, 0.5 ) ).a * 0.8;
     }
-    color *= lit * 2.6;
+    // Snow and pale cloud keep their colour instead of burning out.
+    color *= lit * 2.1 / ( 1.0 + 0.9 * max( color.r, max( color.g, color.b ) ) );
   #endif
-  gl_FragColor = vec4( color + map.rgb * map.rgb * 0.004, 1.0 );
+  color += map.rgb * map.rgb * 0.004;
+  if ( uBlow.y + max( uTide.w, 0.0 ) > 0.01 ) {
+    float a = acos( clamp( dot( local, uHit.xyz ), -1.0, 1.0 ) ), melt = uBlow.y * smoothstep( uBlow.x + 0.05, uBlow.x - 0.35, a );
+    vec3 q = local * 5.0 + uBlow.w * 0.6;
+    float flow = vnoise( q + vnoise( q * 1.7 ) * 1.3 ), fine = vnoise( q * 4.3 + flow * 2.0 );
+    // Cracks open where the pull is strongest, long before anything touches.
+    float seam = 1.0 - abs( 2.0 * vnoise( local * 7.0 + flow ) - 1.0 ), vein = 1.0 - abs( 2.0 * vnoise( local * 19.0 + fine ) - 1.0 );
+    float near = max( dot( local, uTide.xyz ), 0.0 ), strain = max( uTide.w, 0.0 ) * 2.6 * near * near;
+    float cracks = pow( seam, 14.0 ) + pow( vein, 18.0 ) * 0.6;
+    float crust = smoothstep( uCool - 0.25, uCool + 0.2, flow * 0.75 + fine * 0.35 );
+    float heat = mix( 0.12 + cracks * 0.75, 0.3 + flow * 0.55 + fine * 0.3, crust ) * ( 1.0 - uCool * 0.35 );
+    vec3 slag = vec3( 0.05, 0.035, 0.03 ) * ( 0.4 + fine ) * ( 0.05 + clamp( dot( n, uSun ), 0.0, 1.0 ) * 2.0 );
+    color = mix( color, slag + fire( heat ), melt );
+    color += fire( cracks * strain ) * ( 1.0 - melt );
+    float w = ( a - uBlow.x ) * 14.0;
+    color += vec3( 3.0, 2.2, 1.5 ) * exp( -w * w ) * uBlow.z;
+  }
+  gl_FragColor = vec4( color, 1.0 );
   ${OUTPUT}
   gl_FragColor.a = uFade;
 }`;
@@ -384,6 +479,7 @@ varying vec3 vWorld, vLocal;
 uniform vec3 uEye, uSun, uAxis;
 uniform vec2 uRing;
 uniform sampler2D uRingMap;
+uniform float uVeil;
 void main() {
   float r = length( vLocal ), at = ( r - uRing.x ) / ( uRing.y - uRing.x );
   if ( at < 0.0 || at > 1.0 ) discard;
@@ -399,29 +495,47 @@ void main() {
   float sides = dot( uSun, uAxis ) * dot( uEye, uAxis ) > 0.0 ? 1.0 : 0.45;
   gl_FragColor = vec4( ring.rgb * 1.9 * sides * ( 0.03 + shadow ), 1.0 );
   ${OUTPUT}
-  gl_FragColor.a = ring.a;
+  gl_FragColor.a = ring.a * uVeil;
 }`;
 
 const STAR_FRAGMENT = /* glsl */ `
 varying vec2 vUv; varying vec3 vN, vWorld;
-uniform sampler2D uMap; uniform vec3 uTint; uniform float uTime;
+uniform sampler2D uMap; uniform vec3 uTint; uniform float uTime, uClose;
+// Repeats the middle of the map back and forth: its poles are smeared and do not join.
+float tap( vec2 p ) { return texture2D( uMap, vec2( p.x, 0.22 + 0.56 * abs( fract( p.y * 0.5 ) * 2.0 - 1.0 ) ) ).a; }
 void main() {
   float mu = max( dot( normalize( vN ), normalize( cameraPosition - vWorld ) ), 0.0 );
-  float a = texture2D( uMap, vUv * vec2( 6.0, 4.0 ) + uTime * 0.0006 ).a, b = texture2D( uMap, vUv * vec2( 19.0, 12.0 ) - uTime * 0.0011 ).a;
-  float grain = 0.72 + ( a - 0.5 ) * 1.1 + ( b - 0.5 ) * 1.2;
-  vec3 c = mix( uTint * uTint, vec3( 1.0, 0.95, 0.84 ), clamp( mu * 0.75 + grain * 0.25, 0.0, 1.0 ) );
-  gl_FragColor = vec4( c * ( 0.35 + 0.65 * mu ) * grain * 5.0, 1.0 );
+  // Two layers sliding against each other, bent by a third, boil without ever repeating.
+  vec2 bend = vec2( tap( vUv * vec2( 3.0, 5.0 ) + uTime * 0.0004 ), tap( vUv * vec2( 3.0, 5.0 ) + uTime * 0.0004 + 0.5 ) ) - 0.5;
+  float broad = tap( vUv * vec2( 6.0, 11.0 ) + bend * 0.09 + uTime * 0.0006 );
+  float cells = tap( vUv * vec2( 28.0, 50.0 ) + bend * vec2( 0.25, 0.45 ) - uTime * 0.0021 );
+  float fine = tap( vUv.yx * vec2( 30.0, 216.0 ) - bend * 0.5 + uTime * 0.004 );
+  float grain = 0.72 + ( broad - 0.5 ) * 1.1 + ( cells - 0.5 ) * 1.2;
+  vec3 far = mix( uTint * uTint, vec3( 1.0, 0.95, 0.84 ), clamp( mu * 0.75 + grain * 0.25, 0.0, 1.0 ) ) * ( 0.35 + 0.65 * mu ) * grain * 5.0;
+  // Close by, the eye adapts: a dimmer picture that shows the granules, the bright network and the spots.
+  float heat = 0.42 + ( cells - 0.5 ) * 0.62 + ( fine - 0.5 ) * 0.4 + ( broad - 0.5 ) * 0.5;
+  float zone = abs( vUv.y - 0.5 );
+  float spot = smoothstep( 0.66, 0.8, tap( vUv * vec2( 5.0, 9.0 ) + 0.37 + bend * 0.03 ) ) * smoothstep( 0.04, 0.09, zone ) * smoothstep( 0.28, 0.2, zone );
+  float arc = 1.0 - smoothstep( 0.0, 0.045, abs( broad - 0.62 ) );
+  heat = clamp( heat + arc * 0.3, 0.0, 1.15 ) * ( 1.0 - spot * 0.9 );
+  vec3 close = mix( vec3( 0.2, 0.018, 0.002 ), vec3( 1.05, 0.26, 0.03 ), smoothstep( 0.0, 0.5, heat ) );
+  close = mix( close, vec3( 2.1, 1.25, 0.42 ), smoothstep( 0.45, 1.1, heat ) );
+  close = close * ( 0.55 + 0.45 * mu ) + vec3( 1.3, 0.34, 0.05 ) * pow( 1.0 - mu, 5.0 );
+  gl_FragColor = vec4( mix( far, close, uClose ), 1.0 );
   ${OUTPUT}
 }`;
 
 const GLOW_FRAGMENT = /* glsl */ `
-varying vec2 vUv; uniform vec3 uTint; uniform float uCore;
+varying vec2 vUv; uniform vec3 uTint; uniform float uCore, uClose;
 void main() {
   vec2 p = vUv * 2.0 - 1.0; float r = length( p );
   float halo = pow( max( 1.0 - r, 0.0 ), 2.0 ) * uCore / max( r, uCore ) * 1.5;
   float a = atan( p.y, p.x );
-  halo *= 0.86 + 0.14 * sin( a * 7.0 + 1.0 ) * sin( a * 13.0 );
-  gl_FragColor = vec4( mix( uTint, vec3( 1.0 ), exp( -r * 9.0 ) ) * halo, 1.0 );
+  // Uneven streamers, longer in some directions than in others, rather than a regular star.
+  float rays = sin( a * 3.0 + 0.7 ) * 0.5 + sin( a * 7.0 + 2.1 ) * 0.3 + sin( a * 17.0 + sin( a * 5.0 ) * 2.0 ) * 0.2;
+  halo *= 0.9 + 0.22 * rays * smoothstep( uCore, uCore * 4.0, r );
+  vec3 c = mix( mix( uTint, vec3( 1.0, 0.86, 0.68 ), 0.6 ), vec3( 1.0 ), exp( -r * 9.0 ) );
+  gl_FragColor = vec4( mix( c, vec3( 1.0, 0.5, 0.2 ), uClose * 0.6 ) * halo * mix( 1.0, 0.16, uClose ), 1.0 );
   ${OUTPUT}
 }`;
 
@@ -454,6 +568,9 @@ const _spin = new THREE.Quaternion();
 const _up = new THREE.Vector3(0, 1, 0);
 const _side = new THREE.Vector3();
 
+/** Where to show one of two bodies so that both shrink alike about the eye. */
+export const sharedReach = (distance: number, pair: number) => (SHOWN_AT * distance) / Math.max(pair, 1);
+
 /** Places an object by its true position: far things are pulled in and shrunk in proportion. */
 export function placeFar(object: THREE.Object3D, position: THREE.Vector3, eye: THREE.Vector3, size: number, shownAt = SHOWN_AT): number {
   _toBody.subVectors(position, eye);
@@ -463,9 +580,24 @@ export function placeFar(object: THREE.Object3D, position: THREE.Vector3, eye: T
   return distance;
 }
 
+/** What a passing or colliding body does to a globe. Directions are in the world. */
+export interface Strain {
+  toward: THREE.Vector3; stretch: number;
+  hit: THREE.Vector3; dent: number;
+  /** Angle the shock front has reached, how molten the ground behind it is, and strength of the front itself. */
+  front: number; melt: number; shock: number;
+  churn: number; cool: number;
+  /** Air and rings left, 1 to 0. */
+  veil: number;
+  /** Distance of the pair: both bodies must shrink by the same factor to meet properly. */
+  pair: number;
+}
+export const newStrain = (): Strain => ({ toward: new THREE.Vector3(0, 1, 0), stretch: 0, hit: new THREE.Vector3(0, 1, 0), dent: 0, front: 0, melt: 0, shock: 0, churn: 0, cool: 0, veil: 1, pair: 0 });
+
 export interface SpaceBody {
   readonly name: string;
-  readonly radius: number;
+  /** Changes when the body is fed or broken up. */
+  radius: number;
   /** True centre in world metres. */
   readonly position: THREE.Vector3;
   readonly mesh: THREE.Group;
@@ -475,6 +607,10 @@ export interface SpaceBody {
   distance: number;
   /** How far the body has faded in over whatever was drawn before it. */
   fade: number;
+  /** Set while the body is being pulled apart or hit, and for as long as it shows the marks. */
+  strain: Strain | null;
+  /** Swallowed or blown to pieces. */
+  gone: boolean;
   update(elapsed: number, eye: THREE.Vector3, sun: THREE.Vector3, camera: THREE.Quaternion, order: number): void;
   scar(point: THREE.Vector3, size: number): void;
   dispose(): void;
@@ -493,27 +629,28 @@ function flatColor(hex: string, height = 128): THREE.DataTexture {
 export function createStar(baker: SurfaceBaker, name: string, radius: number, tint: string): SpaceBody {
   const plain = flatColor('#ffffff'), uMap: { value: THREE.Texture } = { value: plain };
   let map: THREE.WebGLRenderTarget | null = null;
-  const uTint = { value: new THREE.Color(tint) }, uTime = { value: 0 };
-  const face = new THREE.ShaderMaterial({ ...PAINTED, uniforms: { uMap, uTint, uTime }, vertexShader: WORLD_VERTEX, fragmentShader: STAR_FRAGMENT });
-  const halo = new THREE.ShaderMaterial({ ...PAINTED, blending: THREE.AdditiveBlending, uniforms: { uTint, uCore: { value: 1 / 9 } }, vertexShader: WORLD_VERTEX, fragmentShader: GLOW_FRAGMENT });
+  const uTint = { value: new THREE.Color(tint) }, uTime = { value: 0 }, uClose = { value: 0 };
+  const face = new THREE.ShaderMaterial({ ...PAINTED, uniforms: { uMap, uTint, uTime, uClose }, vertexShader: WORLD_VERTEX, fragmentShader: STAR_FRAGMENT });
+  const halo = new THREE.ShaderMaterial({ ...PAINTED, blending: THREE.AdditiveBlending, uniforms: { uTint, uClose, uCore: { value: 1 / 9 } }, vertexShader: WORLD_VERTEX, fragmentShader: GLOW_FRAGMENT });
   const mesh = new THREE.Group(), ball = new THREE.Mesh(BALL, face), glow = new THREE.Mesh(CARD, halo);
   mesh.add(ball, glow);
   mesh.traverse((o) => { o.frustumCulled = false; });
   return {
-    name, radius, position: new THREE.Vector3(), mesh, star: true, spin: new THREE.Quaternion(), distance: 0, fade: 1,
+    name, radius, position: new THREE.Vector3(), mesh, star: true, spin: new THREE.Quaternion(), distance: 0, fade: 1, strain: null, gone: false,
     update(elapsed, eye, _sun, camera, order) {
       const { distance } = this;
       if (!map && baker.budget > 0 && distance < radius * PAINT_WITHIN) {
         baker.budget--;
-        map = baker.surface({ look: 'rock', colors: ['#000', '#fff', '#fff'], seed: 5 }, 0, 512);
+        map = baker.surface({ look: 'plasma', colors: ['#000', '#fff', '#fff'], seed: 5 }, 0, 512);
         uMap.value = map.texture;
       }
       placeFar(mesh, this.position, eye, radius * Math.max(1, (distance * MIN_ANGLE) / radius));
       uTime.value = elapsed % 5000;
+      uClose.value = 1 - THREE.MathUtils.smoothstep(distance / radius, 3, 11);
       glow.quaternion.copy(camera);
       // Far off, a star is mostly glare.
       glow.scale.setScalar(9 * Math.max(1, (distance * 0.012) / Math.max(radius, distance * MIN_ANGLE)));
-      glow.renderOrder = order; ball.renderOrder = order + 1;
+      glow.renderOrder = order; ball.renderOrder = order + 0.04;
     },
     scar() {},
     dispose() { face.dispose(); halo.dispose(); plain.dispose(); if (map) baker.release(map); },
@@ -527,6 +664,7 @@ export function createWorld(baker: SurfaceBaker, name: string, radius: number, s
   let map: THREE.WebGLRenderTarget | null = null, aux: THREE.WebGLRenderTarget | null = null;
   const uSun = { value: new THREE.Vector3(1, 0, 0) }, uEye = { value: new THREE.Vector3() }, uTime = { value: 0 }, uNear = { value: 0 }, uAxis = { value: new THREE.Vector3(0, 1, 0) }, uFade = { value: 1 };
   const rings = style.rings ? ringTexture(style.rings[2], style.seed) : null;
+  const uTide = { value: new THREE.Vector4(0, 1, 0, 0) }, uHit = { value: new THREE.Vector4(0, 1, 0, 0) }, uBlow = { value: new THREE.Vector4() }, uCool = { value: 0 }, uVeil = { value: 1 };
   const uRing = { value: new THREE.Vector2(style.rings?.[0] ?? 0, style.rings?.[1] ?? 0) }, uRingMap = { value: rings };
   const scars = Array.from({ length: MAX_SCARS }, () => new THREE.Vector4());
   let scarred = 0;
@@ -536,7 +674,8 @@ export function createWorld(baker: SurfaceBaker, name: string, radius: number, s
   const ball = new THREE.Mesh(BALL, material({
     defines: cloudy ? { CLOUDS: '' } : {},
     blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-    uniforms: { uMap, uAux, uSun, uTime, uNear, uBump: { value: style.look === 'gas' ? 0 : 1 }, uScars: { value: scars }, uRing, uRingMap, uRingAxis: uAxis, uFade },
+    vertexShader: GLOBE_VERTEX,
+    uniforms: { uPits: { value: craterTile() }, uPitted: { value: { rock: 1, ice: 0.35, desert: 0.4 }[style.look as string] ?? 0 }, uTide, uHit, uBlow, uCool, uMap, uAux, uSun, uTime, uNear, uBump: { value: style.look === 'gas' ? 0 : 1 }, uScars: { value: scars }, uRing, uRingMap, uRingAxis: uAxis, uFade },
     fragmentShader: SURFACE_FRAGMENT,
   }));
   if (style.lumpy) ball.scale.set(1.3, 0.86, 0.98);
@@ -545,20 +684,20 @@ export function createWorld(baker: SurfaceBaker, name: string, radius: number, s
   let air: THREE.Mesh | null = null, ring: THREE.Mesh | null = null;
   if (style.air) {
     const [tint, height, density] = style.air;
-    air = new THREE.Mesh(SHELL, material({ ...blend, side: THREE.BackSide, uniforms: { uEye, uSun, uTint: { value: new THREE.Color(tint) }, uHeight: { value: height }, uDensity: { value: density }, uFade }, fragmentShader: AIR_FRAGMENT }));
+    air = new THREE.Mesh(SHELL, material({ ...blend, side: THREE.BackSide, uniforms: { uEye, uSun, uTint: { value: new THREE.Color(tint) }, uHeight: { value: height }, uDensity: { value: density }, uFade: uVeil }, fragmentShader: AIR_FRAGMENT }));
     air.scale.setScalar((1 + height) * 1.004);
     mesh.add(air);
   }
   if (style.rings) {
-    ring = new THREE.Mesh(new THREE.RingGeometry(style.rings[0], style.rings[1] * 1.002, 160, 1).rotateX(-Math.PI / 2), material({ blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, side: THREE.DoubleSide, uniforms: { uEye, uSun, uAxis, uRing, uRingMap }, fragmentShader: RING_FRAGMENT }));
+    ring = new THREE.Mesh(new THREE.RingGeometry(style.rings[0], style.rings[1] * 1.002, 160, 1).rotateX(-Math.PI / 2), material({ blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, side: THREE.DoubleSide, uniforms: { uEye, uSun, uAxis, uRing, uRingMap, uVeil }, fragmentShader: RING_FRAGMENT }));
     mesh.add(ring);
   }
   mesh.traverse((o) => { o.frustumCulled = false; });
   const spin = new THREE.Quaternion();
   return {
-    name, radius, position: new THREE.Vector3(), mesh, star: false, spin, distance: 0, fade: 1,
+    name, radius, position: new THREE.Vector3(), mesh, star: false, spin, distance: 0, fade: 1, strain: null, gone: false,
     update(elapsed, eye, sun, _camera, order) {
-      const { distance } = this;
+      const { distance, radius, strain } = this;
       ball.geometry = distance > radius * 26 ? BALL_FAR : BALL;
       if (!map && baker.budget > 0 && distance < radius * PAINT_WITHIN) {
         baker.budget--;
@@ -567,21 +706,34 @@ export function createWorld(baker: SurfaceBaker, name: string, radius: number, s
         uMap.value = map.texture;
         uAux.value = aux?.texture ?? null;
       }
-      placeFar(mesh, this.position, eye, radius * Math.max(1, (distance * MIN_ANGLE) / radius));
+      placeFar(mesh, this.position, eye, radius * Math.max(1, (distance * MIN_ANGLE) / radius), strain ? sharedReach(distance, strain.pair) : SHOWN_AT);
       mesh.quaternion.copy(spin);
+      const face = ball.material as THREE.ShaderMaterial;
+      // Bodies in contact cut into one another, which painting them in order cannot show.
+      face.depthTest = face.depthWrite = strain !== null;
+      if (strain) {
+        _spin.copy(spin).invert();
+        _side.copy(strain.toward).applyQuaternion(_spin);
+        uTide.value.set(_side.x, _side.y, _side.z, strain.stretch);
+        _side.copy(strain.hit).applyQuaternion(_spin);
+        uHit.value.set(_side.x, _side.y, _side.z, strain.dent);
+        uBlow.value.set(strain.front, strain.melt, strain.shock, strain.churn);
+        uCool.value = strain.cool;
+      } else { uTide.value.w = uHit.value.w = 0; uBlow.value.set(0, 0, 0, 0); }
       uSun.value.subVectors(sun, this.position).normalize();
       uEye.value.subVectors(eye, this.position).divideScalar(radius);
       uAxis.value.copy(_up).applyQuaternion(spin);
       uTime.value = elapsed % 12_000;
       uFade.value = this.fade;
+      uVeil.value = this.fade * (strain?.veil ?? 1);
       uNear.value = 1 - THREE.MathUtils.smoothstep(distance / radius, 1.15, 2.2);
       ball.renderOrder = order;
-      if (air) { air.renderOrder = order + 1; air.visible = radius / distance > 0.004; }
-      if (ring) ring.renderOrder = order + 2;
+      if (air) { air.renderOrder = order + 0.03; air.visible = radius / distance > 0.004 && uVeil.value > 0.01; }
+      if (ring) { ring.renderOrder = order + 0.06; ring.visible = uVeil.value > 0.01; }
     },
     scar(point, size) {
       _side.subVectors(point, this.position).normalize().applyQuaternion(_spin.copy(spin).invert());
-      scars[scarred++ % MAX_SCARS].set(_side.x, _side.y, _side.z, THREE.MathUtils.clamp(size / radius, 0.012, 0.12));
+      scars[scarred++ % MAX_SCARS].set(_side.x, _side.y, _side.z, THREE.MathUtils.clamp(size / this.radius, 0.012, 0.12));
     },
     dispose() {
       materials.forEach((m) => m.dispose());

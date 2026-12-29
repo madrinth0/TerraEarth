@@ -17,7 +17,7 @@ export interface UrbanShaderUniforms {
   uUfMicroDetail: { value: number };
   uUfWindowGlow: { value: number };
   uUfNightFactor: { value: number };
-  /** 1 while presenting in a headset, where glow sprites stand in for the bloom pass. */
+  /** 1 in a headset without HeadsetGlow, where sprites stand in for it. */
   uUfLampHalo: { value: number };
   uUfSunDir: { value: THREE.Vector3 };
   uUfSkyHorizon: { value: THREE.Color };
@@ -268,8 +268,9 @@ function injectFacade(shader: THREE.WebGLProgramParametersWithUniforms, uniforms
       `#include <project_vertex>
       ${WORLD_VARYINGS_VERTEX}
       ${perVertex
-        ? 'vFacade = aFacade; vTfTint = vec4( aTint.rgb * aTint.rgb, aTint.a ); vFacadeUv = uv;'
+        ? 'vFacade = aFacade; vTfTint = vec4( aTint.rgb * aTint.rgb, aTint.a ); vFacadeUv = uv; if ( abs( normal.y ) < 0.5 ) vFacadeUv.y -= tfCrushed / 3.6;'
         : `vFacade = TF_FACADE; vFacadeUv = uv;
+        if ( abs( normal.y ) < 0.5 ) vFacadeUv.y -= tfCrushed / 3.6;
         #ifdef USE_INSTANCING
           // Unit archetypes: derive whole bays and storeys from the instance scale.
           vec3 tfScale = sqrt( tfS2 );
@@ -451,7 +452,18 @@ float tfGreen( vec3 c ) { return smoothstep( 0.02, 0.16, ( c.g - max( c.r, c.b )
 #else
 float tfGreen( vec3 c ) { return 1.0; }
 #endif
-vec3 tfGroundMix;`;
+vec3 tfGroundMix;
+uniform mat3 mapTransform;
+/** Beds of a red-rock wall by height, in linear colour. */
+vec3 tfBeds( float y ) {
+  vec3 c = mix( vec3( 0.085, 0.062, 0.055 ), vec3( 0.21, 0.155, 0.09 ), smoothstep( 36.0, 42.0, y ) );
+  c = mix( c, vec3( 0.36, 0.125, 0.065 ), smoothstep( 50.0, 55.0, y ) );
+  c = mix( c, vec3( 0.29, 0.098, 0.056 ), smoothstep( 93.0, 98.0, y ) );
+  c = mix( c, vec3( 0.46, 0.21, 0.115 ), smoothstep( 109.0, 111.0, y ) * smoothstep( 126.0, 123.0, y ) );
+  c = mix( c, vec3( 0.23, 0.066, 0.038 ), smoothstep( 136.0, 142.0, y ) );
+  c = mix( c, vec3( 0.58, 0.44, 0.29 ), smoothstep( 166.0, 171.0, y ) );
+  return mix( c, vec3( 0.40, 0.31, 0.21 ), smoothstep( 192.0, 198.0, y ) );
+}`;
 
 /**
  * Terrain, roads, paving and general props: weathering, wetness, puddles with planar
@@ -513,10 +525,15 @@ export function applyWeatherSurfaceShader(
           tfGroundMix = vec3( tfGrown * ( 1.0 - tfSteep ), tfSteep, ( 1.0 - tfGrown ) * ( 1.0 - tfSteep ) );
           float tfFar = smoothstep( 25.0, 160.0, tfDist );
           mat2 tfTurn = mat2( 0.79, 0.61, -0.61, 0.79 ) * 0.137;
+          // On a wall the texture is laid against the wall, not dropped from above.
           vec2 tfRockUv = vMapUv * 0.42;
+          vec2 tfWallUv = ( abs( tfN.x ) > abs( tfN.z ) ? vec2( -sign( tfN.x ) * vTfPos.y, vTfPos.z ) : vec2( vTfPos.x, -sign( tfN.z ) * vTfPos.y ) ) * mapTransform[ 0 ][ 0 ] * 0.01;
+          float tfUpright = step( tfN.y, 0.76 );
+          vec2 tfRockDx = dFdx( vTfPos.xz ) * mapTransform[ 0 ][ 0 ] * 0.01 * ( 1.0 + tfUpright ), tfRockDy = dFdy( vTfPos.xz ) * mapTransform[ 0 ][ 0 ] * 0.01 * ( 1.0 + tfUpright );
+          tfRockUv = mix( tfRockUv, tfWallUv, tfUpright );
           // Every texture is divided by its own average, so the painted ground colour stays in charge.
           vec3 tfLayer = tfGroundMix.x * mix( sampledDiffuseColor.rgb, texture2D( map, tfTurn * vMapUv + 0.37 ).rgb, 0.25 + 0.5 * tfFar ) / textureLod( map, vMapUv, 9.0 ).rgb;
-          tfLayer += tfGroundMix.y * mix( texture2D( tfRock, tfRockUv ).rgb, texture2D( tfRock, tfTurn * tfRockUv + 0.37 ).rgb, 0.3 + 0.5 * tfFar ) / textureLod( tfRock, tfRockUv, 9.0 ).rgb;
+          tfLayer += tfGroundMix.y * mix( textureGrad( tfRock, tfRockUv, tfRockDx, tfRockDy ).rgb, textureGrad( tfRock, tfTurn * tfRockUv + 0.37, tfTurn * tfRockDx, tfTurn * tfRockDy ).rgb, 0.3 + 0.5 * tfFar ) / textureLod( tfRock, tfRockUv, 9.0 ).rgb;
           #ifdef TF_SOIL
             tfLayer += tfGroundMix.z * mix( texture2D( tfSoil, vMapUv ).rgb, texture2D( tfSoil, tfTurn * vMapUv + 0.37 ).rgb, 0.3 + 0.5 * tfFar ) / textureLod( tfSoil, vMapUv, 9.0 ).rgb;
           #endif
@@ -527,10 +544,23 @@ export function applyWeatherSurfaceShader(
           diffuseColor.rgb = diffuse * mix( sampledDiffuseColor.rgb, tfAlt, 0.35 + 0.45 * tfMid.g );
         #endif
         diffuseColor.rgb *= 0.84 + 0.20 * tfLow.r + 0.12 * tfMid.r;
+        float tfBare = 0.0;
+        vec3 tfBedTone = vec3( 0.0 );
         #ifdef TF_TERRAIN
           float tfCliff = 1.0 - smoothstep( 0.55, 0.82, tfN.y );
           float tfStrata = texture2D( tfNoise, vec2( tfLow.b * 0.4, vTfPos.y * 0.021 ) ).b;
-          diffuseColor.rgb = mix( diffuseColor.rgb, mix( vec3( 0.21, 0.19, 0.16 ), vec3( 0.42, 0.37, 0.30 ), tfStrata ), tfCliff * 0.7 );
+          #ifdef TF_GROUND
+            tfBare = smoothstep( 0.28, 0.42, ( vColor.r - vColor.g ) / max( vColor.r, 0.02 ) ) * smoothstep( 0.965, 0.80, tfN.y );
+            if ( tfBare > 0.0 ) {
+              float bed = vTfPos.y + ( tfLow.r - 0.5 ) * 9.0 + ( tfMid.g - 0.5 ) * 0.7;
+              float fine = texture2D( tfNoise, vec2( 0.17, bed * 0.031 ) ).r * 0.5 + texture2D( tfNoise, vec2( 0.63, bed * 0.117 ) ).g * 0.5;
+              fine = smoothstep( 0.28, 0.72, fine );
+              // Seams of shadow under the harder beds, and dark streaks where rain runs down.
+              float streak = texture2D( tfNoise, vec2( ( vTfPos.x + vTfPos.z ) * 0.0113, vTfPos.y * 0.0007 ) ).b;
+              tfBedTone = tfBeds( bed ) * ( 0.58 + 0.72 * fine ) * mix( 1.0, 0.8 + 0.34 * streak, tfCliff ) * diffuseColor.rgb / ( diffuse * 0.29 );
+            }
+          #endif
+          diffuseColor.rgb = mix( diffuseColor.rgb, mix( vec3( 0.21, 0.19, 0.16 ), vec3( 0.42, 0.37, 0.30 ), tfStrata ), tfCliff * 0.7 * ( 1.0 - tfBare ) );
         #endif
         float tfWet = uUfWetness * mix( 0.35, 1.0, tfFlat ) * smoothstep( 420.0, 200.0, tfDist );
         float tfPool = 0.0;
@@ -565,11 +595,12 @@ export function applyWeatherSurfaceShader(
           diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.88, 0.92, 0.97 ), tfSnow * 0.92 );
         #endif`
       )
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = mix( diffuseColor.rgb, tfBedTone, tfBare );')
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
         #if defined( TF_GROUND ) && defined( TF_SURFACE )
-          tfSurface = tfSurface * tfGroundMix.x + texture2D( tfRockRelief, tfRockUv ) * tfGroundMix.y;
+          tfSurface = tfSurface * tfGroundMix.x + textureGrad( tfRockRelief, tfRockUv, tfRockDx, tfRockDy ) * tfGroundMix.y;
           #ifdef TF_SOIL
             tfSurface += texture2D( tfSoilRelief, vMapUv ) * tfGroundMix.z;
           #endif

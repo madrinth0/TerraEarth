@@ -27,8 +27,10 @@ export const coreUniforms = {
   tfFog: { value: v4(0.0004, 0.012, 0, 0.0001) },
   /** x: enabled, y: contrast, z: saturation, w: vibrance/highlight roll-off */
   tfGrade: { value: v4(1, 1.06, 1.08, 0.25) },
-  /** rgb: tint pushed into shadows */
+  /** rgb: tint pushed into shadows, w: 1 while the headset's glow reads the alpha channel */
   tfShadowTint: { value: v4(0, 0, 0, 0) },
+  /** Where two worlds grind together (incursion.ts). x: height of the plane, y: how ragged, z: how hot, w: 1 while it matters */
+  tfCrush: { value: v4(0, 0, 0, 0) },
   /** rgb: multiplier applied to highlights */
   tfHighlightTint: { value: v4(1, 1, 1, 0) },
 };
@@ -96,6 +98,25 @@ if ( cameraPosition.y > 240.0 && mvPosition.z < -1000.0 ) {
   mvPosition.xyz -= mat3( viewMatrix )[ 1 ] * ( tfFar * tfFar * 0.0000048 * smoothstep( 240.0, 2800.0, cameraPosition.y ) );
 }
 #endif
+`;
+
+/** Presses whatever stands past the plane down to it; a mirrored object hangs from the other side. */
+const CRUSH_GLSL = /* glsl */ `
+float tfCrushed = 0.0;
+if ( tfCrush.w > 0.5 ) {
+  vec3 tfRel = transpose( mat3( viewMatrix ) ) * mvPosition.xyz;
+  vec3 tfAt = tfRel + cameraPosition;
+  float tfSide = modelMatrix[ 1 ][ 1 ] < 0.0 ? -1.0 : 1.0;
+  float tfRag = fract( sin( dot( floor( tfAt.xz * 0.23 ), vec2( 12.9898, 78.233 ) ) ) * 43758.5453 );
+  float tfOver = ( tfAt.y - tfCrush.x ) * tfSide + tfRag * tfCrush.y;
+  // What the viewer holds or wears is left alone.
+  if ( tfOver > 0.0 && dot( tfRel, tfRel ) > 36.0 ) {
+    tfCrushed = tfOver;
+    tfRel.y -= tfOver * tfSide;
+    tfRel.xz += ( vec2( tfRag, fract( tfRag * 7.31 ) ) - 0.5 ) * min( tfOver, 5.0 );
+    mvPosition.xyz = mat3( viewMatrix ) * tfRel;
+  }
+}
 `;
 
 /** Append to raw ShaderMaterials authored in display space so they share the output transform. */
@@ -172,6 +193,7 @@ export function installRenderCore(): void {
   installed = true;
   const chunk = THREE.ShaderChunk as unknown as Record<string, string>;
 
+  chunk.common = `${chunk.common}\n#ifndef TF_CRUSH_PARS\n#define TF_CRUSH_PARS\nuniform vec4 tfCrush;\n#endif`;
   chunk.fog_pars_vertex = '#ifdef USE_FOG\n varying vec3 vTfWorld;\n#endif';
   chunk.fog_vertex =
     '#ifdef USE_FOG\n vTfWorld = cameraPosition + transpose( mat3( viewMatrix ) ) * mvPosition.xyz;\n#endif';
@@ -179,7 +201,11 @@ export function installRenderCore(): void {
   // Stock three fogs after sRGB encoding. Haze is light, so it belongs before tone mapping.
   chunk.fog_fragment = '';
   chunk.tonemapping_fragment =
-    '#ifdef USE_FOG\n gl_FragColor.rgb = tfApplyFog( gl_FragColor.rgb, vTfWorld );\n#endif\n' + chunk.tonemapping_fragment;
+    // Broken walls are sooty near the plane and still glow along it.
+    '#if defined( USE_FOG ) && defined( STANDARD )\n if ( tfCrush.w > 0.5 ) {\n  float tfGap = abs( vTfWorld.y - tfCrush.x + tfCrush.y * 0.5 ) - tfCrush.y * 0.4;\n  vec3 q = vTfWorld * 0.9 + 1.7 * sin( vTfWorld.zxy * 0.37 );\n  float ember = ( sin( q.x + 1.9 * sin( q.y * 1.3 ) ) * sin( q.y + 1.3 * sin( q.z * 1.7 ) ) * sin( q.z + 1.6 * sin( q.x * 0.9 ) ) ) * 0.5 + 0.5;\n  ember *= smoothstep( 2.5, 8.0, vTfWorld.y );\n  gl_FragColor.rgb *= mix( 0.3, 1.0, max( smoothstep( 0.0, 38.0, tfGap ), smoothstep( 4.0, 0.0, vTfWorld.y ) ) );\n  gl_FragColor.rgb += vec3( 4.0, 0.85, 0.1 ) * tfCrush.z * exp( -max( tfGap, 0.0 ) / 3.5 ) * smoothstep( 0.6, 0.9, ember );\n }\n#endif\n' +
+    '#ifdef USE_FOG\n gl_FragColor.rgb = tfApplyFog( gl_FragColor.rgb, vTfWorld );\n#endif\n' +
+    // Straight to the display: how far past white goes into alpha, for the headset's glow (headsetGlow.ts).
+    '#if defined( TONE_MAPPING ) && defined( OPAQUE )\n float tfPeak = max( gl_FragColor.r, max( gl_FragColor.g, gl_FragColor.b ) ) * toneMappingExposure;\n if ( tfShadowTint.w > 0.5 && tfPeak > 0.9 ) gl_FragColor.a = 0.7 - 0.7 * smoothstep( 0.9, 2.2, tfPeak ) * min( tfPeak, 8.0 ) / 8.0;\n#endif\n' + chunk.tonemapping_fragment;
 
   chunk.tonemapping_pars_fragment = chunk.tonemapping_pars_fragment.replace(
     /vec3 CustomToneMapping\( vec3 color \) \{ return color; \}/,
@@ -198,7 +224,7 @@ export function installRenderCore(): void {
   );
   chunk.project_vertex = chunk.project_vertex.replace(
     'gl_Position = projectionMatrix * mvPosition;',
-    `${CURVATURE_GLSL}\ngl_Position = projectionMatrix * mvPosition;`
+    `${CURVATURE_GLSL}\n${CRUSH_GLSL}\ngl_Position = projectionMatrix * mvPosition;`
   );
 
   // Surface maps carry slope, height and roughness together; see surfaceTextures.ts.

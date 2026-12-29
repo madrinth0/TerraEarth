@@ -169,9 +169,11 @@ void main() {
   }
   vec3 N = normalize( vec3( g.x, 1.0, g.y ) );
   float NoV = max( dot( N, V ), 0.02 );
-  float fresnel = 0.02 + 0.98 * pow( 1.0 - NoV, 5.0 );
+  // Waves turn towards a low eye, so choppy water never becomes a perfect mirror of the horizon:
+  // with a mirror's fresnel a river seen along its surface vanished into the haze.
+  float fresnel = 0.02 + 0.46 * pow( 1.0 - NoV, 4.0 );
   vec3 R = reflect( -V, N );
-  R.y = abs( R.y );
+  R.y = abs( R.y ) + 0.16 * ( 1.0 - NoV );
 
   vec3 sky = mix( uHorizonColor, uZenithColor, pow( clamp( R.y, 0.0, 1.0 ), 0.45 ) );
   if ( tfReflPlane.y > 0.01 && abs( vWorldPos.y - tfReflPlane.x ) < 3.0 ) {

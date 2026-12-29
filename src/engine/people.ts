@@ -163,6 +163,18 @@ export interface PersonLook {
   build: number;
 }
 
+/** Tilt, size and tint of whatever is in the right hand. */
+const CARRIED = {
+  phone: { tilt: 0.5, at: [-0.012, -0.345, 0.045], size: [0.072, 0.145, 0.009], tint: '#15171b' },
+  cup: { tilt: 1.45, at: [-0.012, -0.345, 0.045], size: [0.07, 0.105, 0.07], tint: '#ffffff' },
+  bag: { tilt: 0, at: [0, -0.56, 0.02], size: [0.1, 0.32, 0.27], tint: '#c8b48e' },
+  parcel: { tilt: 1.2, at: [-0.2, -0.33, 0.16], size: [0.42, 0.3, 0.3], tint: '#a57a4c' },
+  broom: { tilt: 0.95, at: [-0.05, -0.62, 0.3], size: [0.035, 1.5, 0.035], tint: '#8a6a42' },
+} as const;
+const CARRIED_TINT = Object.fromEntries(Object.entries(CARRIED).map(([k, v]) => [k, new THREE.Color(v.tint)])) as Record<CarriedThing, THREE.Color>;
+const CARRIED_KEYS = Object.keys(CARRIED);
+export type CarriedThing = keyof typeof CARRIED;
+
 export interface PersonPose {
   x: number; y: number; z: number; yaw: number; scale: number;
   /** Gait phase in radians, and stride amplitude in radians (0 stands still). */
@@ -175,7 +187,61 @@ export interface PersonPose {
   armL: number; armR: number;
   /** Outward swing of each arm. */
   spreadL: number; spreadR: number;
-  holds?: 'phone' | 'cup';
+  /** 0 standing, 1 seated on something `seat` metres high. */
+  sit?: number;
+  seat?: number;
+  holds?: CarriedThing;
+}
+
+const businessCoats = ['#1e293b', '#334155', '#1e3a5f', '#3f3f46', '#475569', '#27272a', '#2c3e50', '#4a3525', '#1f2937', '#263746', '#5a5148', '#303b52', '#6a5948', '#38433f', '#222b38', '#4a4d58', '#5c4140', '#293d48', '#77736b', '#26302f', '#3d3448', '#51463e', '#182b44', '#665a50'];
+const leisureJackets = ['#2f4d86', '#9c2f2c', '#1f5a55', '#a8702f', '#d9dce0', '#57467e', '#8a2a3d', '#3a6d8f', '#3f6b4a', '#b0603a', '#444a80', '#a3a3a3', '#64748b', '#c08457', '#365c4b', '#8b5e83', '#d4a373', '#496a81', '#a64b3c', '#6b705c', '#e9c46a', '#5b6478', '#a3b18a', '#bc6c25', '#606c80', '#8d6e63', '#c0a8a0', '#466b74', '#b56576', '#778da9', '#6c584c', '#588157', '#e07a5f', '#3d405b', '#81b29a'];
+const beachColors = ['#f43f5e', '#06b6d4', '#facc15', '#fb923c', '#38bdf8', '#a855f7', '#2dd4bf', '#fda4af', '#fdba74', '#93c5fd', '#bef264', '#c4b5fd', '#f9a8d4', '#67e8f9'];
+const trouserColors = ['#1e293b', '#27272a', '#334155', '#1d3557', '#3b2f2f', '#475569', '#57534e', '#1e3a8a', '#6b6258', '#3f4c5c', '#8b8178', '#293241', '#4a4e69', '#5c677d', '#7f6a55', '#36454f'];
+const shoeColors = ['#d9d9d6', '#15171c', '#4a2c1a', '#1c1c20', '#26303f', '#6b4a2f', '#3a3f47', '#2a2a2d'];
+const hatColors = ['#1e293b', '#78350f', '#d6c3a5', '#dc2626', '#1d4ed8', '#3f3f46', '#b45309', '#0f766e'];
+const backpackColors = ['#263746', '#7c3f32', '#315b4c', '#39465c', '#5c4a3a', '#343b46'];
+const skinColors = ['#e9c5ab', '#dfb395', '#cf9c7a', '#b07f5e', '#87593f', '#684431', '#4d3226'];
+const hairColors = [
+  '#1c1411', // espresso
+  '#3b2316', // dark chestnut
+  '#5c3820', // warm walnut
+  '#c69244', // honey blonde
+  '#e6d2a8', // platinum blonde
+  '#9a3b20', // copper auburn
+  '#c24d28', // ginger red
+  '#121318', // jet black
+  '#a8b0ba', // silver grey
+  '#d98a82', // rose gold
+  '#1e3a6e', // midnight blue
+  '#581c3c', // burgundy plum
+  '#a87338', // caramel balayage
+  '#bfa36f', // sandy blonde
+  '#471f1a', // dark mahogany
+  '#6e5a4b', // ash brown
+];
+
+/** Clothes, hair and build for one person. */
+export function citizenLook(rand: () => number, dressed: 'business' | 'leisure' | 'beach'): PersonLook {
+  const pick = (list: string[]) => new THREE.Color(list[Math.floor(rand() * list.length)]);
+  const jacket = pick(dressed === 'beach' ? beachColors : dressed === 'business' ? businessCoats : leisureJackets);
+  // Hair greys with age; dyed colours are rare.
+  const longHair = rand() < 0.46;
+  const hair = rand() < 0.14 ? new THREE.Color('#a8a9ab') : pick(rand() < 0.94 ? hairColors.slice(0, 8) : hairColors.slice(8));
+  const roll = rand();
+  return {
+    jacket,
+    sleeves: dressed !== 'business' && rand() < 0.25 ? jacket.clone().offsetHSL(0, -0.1, 0.12) : jacket,
+    trousers: pick(trouserColors),
+    shoes: pick(shoeColors),
+    skin: pick(skinColors),
+    hair,
+    accent: pick(rand() < 0.5 ? hatColors : backpackColors),
+    lower: longHair && roll < 0.3 ? 'skirt' : dressed === 'business' && roll < 0.62 ? 'coat' : 'none',
+    longHair,
+    cap: !longHair && dressed === 'leisure' && rand() < 0.22,
+    backpack: dressed !== 'beach' && rand() < 0.17,
+    build: (longHair ? 0.9 : 0.98) + rand() * 0.14,
+  };
 }
 
 const PAIRED: ReadonlySet<PersonPart> = new Set(['thigh', 'shin', 'shoe', 'upperArm', 'forearm', 'hand']);
@@ -184,7 +250,6 @@ const PARTS: readonly PersonPart[] = [
   'torso', 'head', 'face', 'hairShort', 'hairLong', 'cap', 'thigh', 'shin', 'shoe', 'upperArm', 'forearm', 'hand', 'skirt', 'backpack', 'prop',
 ];
 const WHITE = new THREE.Color('#ffffff');
-const DARK = new THREE.Color('#15171b');
 
 /** Draws a crowd of jointed people, one instanced mesh per body part. */
 export class PeopleRenderer {
@@ -249,7 +314,8 @@ export class PeopleRenderer {
     const { stride } = pose;
     // The hips drop as the legs scissor apart and sway over the standing foot.
     const spread = Math.abs(Math.sin(pose.gait)) * stride;
-    const drop = (1 - Math.cos(spread)) * 0.86;
+    const sit = pose.sit ?? 0;
+    const drop = (1 - Math.cos(spread)) * 0.86 + sit * Math.max(0, BODY.hip - ((pose.seat ?? 0.46) + 0.08) / pose.scale);
     this.at.set(pose.x, pose.y, pose.z);
     body.compose(this.at, this.quaternion.setFromEuler(this.euler.set(0, pose.yaw, 0)), this.size.setScalar(pose.scale));
 
@@ -270,9 +336,9 @@ export class PeopleRenderer {
       const swing = Math.sin(phase) * stride;
       // Knees flex as the foot passes under the body and straighten to plant the heel.
       const knee = stride > 0 ? 0.08 + Math.max(0, Math.cos(phase)) * stride * 2.1 : 0.03;
-      this.attach(joint, body, sign * BODY.hipHalf, BODY.hip - drop, 0, -swing - knee * 0.25, 0, sign * 0.012);
+      this.attach(joint, body, sign * BODY.hipHalf, BODY.hip - drop, 0, (-swing - knee * 0.25) * (1 - sit) - sit * 1.5, 0, sign * 0.012);
       this.put('thigh', index, joint, legs);
-      this.attach(part, joint, 0, -BODY.thigh, 0, knee, 0, 0);
+      this.attach(part, joint, 0, -BODY.thigh, 0, knee * (1 - sit) + sit * 1.48, 0, 0);
       this.put('shin', index, part, legs);
       this.put('shoe', index, part, look.shoes);
 
@@ -285,11 +351,12 @@ export class PeopleRenderer {
       this.put('upperArm', index, joint, look.sleeves);
       this.attach(part, joint, 0, -BODY.upperArm, 0, -elbow, 0, raised > 0 && !overhead ? sign * -0.32 : 0);
       this.put('forearm', index, part, look.sleeves);
-      this.put('hand', index, part, look.skin);
+      if (near) this.put('hand', index, part, look.skin);
       if (near && side === 1 && pose.holds) {
-          const phone = pose.holds === 'phone';
-          this.attach(joint, part, -0.012, -0.345, 0.045, phone ? 0.5 : 1.45, 0, 0, phone ? 0.072 : 0.07, phone ? 0.145 : 0.105, phone ? 0.009 : 0.07);
-          this.put('prop', index, joint, phone ? DARK : WHITE);
+          const { tilt, at, size } = CARRIED[pose.holds];
+          this.attach(joint, part, at[0], at[1], at[2], tilt, 0, 0, size[0], size[1], size[2]);
+          // Numbered by what it is as well as by whom, so a phone does not keep the colour of a cup.
+          this.put('prop', index * 8 + CARRIED_KEYS.indexOf(pose.holds), joint, CARRIED_TINT[pose.holds]);
       }
     }
   }

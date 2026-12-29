@@ -1,3 +1,6 @@
+import type { QuestView } from '../engine/story/types';
+import { QuestList, type QuestAct } from './QuestList';
+import { godTools } from '../data/godTools';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -33,13 +36,19 @@ import {
   Trophy,
   Volume2,
   VolumeX,
+  Snowflake,
   Waves,
+  Wind,
   X,
   Zap,
+  Bomb,
+  Mountain,
+  Rocket,
 } from 'lucide-react';
 import { DESTINATIONS } from '../data/destinations';
 import { TIME_OF_DAY_PRESETS } from '../engine/atmosphere';
-import { SPACE_VIEWS, SPACE_WORLDS } from '../data/spacePlaces';
+import { SMASH_INTO, SMASH_THROW, SPACE_VIEWS, SPACE_WORLDS } from '../data/spacePlaces';
+import { formatAltitude, formatSpeed } from '../engine/units';
 import type {
   ActiveInterior,
   AtmosphereConfig,
@@ -60,6 +69,11 @@ import type {
   WorldContinent,
 } from '../types';
 
+const TOOL_ICON: Record<GodPowerMode, React.ComponentType<{ className?: string }>> = {
+  'grab-throw': Hand, meteor: Flame, lightning: Zap, 'gravity-well': Orbit, shockwave: Waves, 'black-hole': Orbit, tornado: Wind, 'laser-beam': Sun, 'freeze-ray': Snowflake, nuke: Bomb, earthquake: Mountain, tsunami: Waves, invasion: Rocket, incursion: Globe,
+  'relic-star': Orbit, 'relic-glass': Snowflake, 'relic-seam': Waves, 'relic-coal': Flame, 'relic-knot': Hand, 'relic-breath': Sun, 'relic-quiet': Wind,
+};
+
 const GRAPHICS_SLIDERS = [
   { key: 'parallaxDepth', label: 'Window depth' },
   { key: 'facadeRelief', label: 'Surface relief' },
@@ -70,7 +84,7 @@ const GRAPHICS_SLIDERS = [
   { key: 'bloom', label: 'Bloom (screen)' },
 ] as const;
 
-type DockTab = 'controls' | 'cosmos' | 'shader' | 'atmosphere';
+type DockTab = 'controls' | 'quests' | 'cosmos' | 'shader' | 'atmosphere';
 type ContinentFilter = 'featured' | 'favorites' | 'all' | WorldContinent;
 
 const CARDINAL_TICKS: Array<{ deg: number; label: string }> = [
@@ -147,7 +161,11 @@ interface FlightHUDProps {
   onSelectFloor: (floor: number) => void;
   onJumpCosmicRealm: (realm: CosmicRealm) => void;
   onLandPlanet: (planet: Exclude<PlanetId, 'earth'>) => void;
+  onSmashPlanets: (a: PlanetId | 'blackhole', b: PlanetId | 'blackhole') => void;
+  onRestorePlanets: () => void;
   onReturnEarth: () => void;
+  readQuests: () => QuestView[];
+  onQuest: QuestAct;
   onChangeShaderConfig: (next: ShaderEnhancementConfig) => void;
   onChangeAtmosphereConfig: (next: AtmosphereConfig) => void;
   onChangeVrConfig: (next: VrPerformanceConfig) => void;
@@ -157,14 +175,6 @@ interface FlightHUDProps {
   onTalkToNearestNpc: () => void;
   onSelectDialogueChoice: (choiceId: string) => void;
   onCloseDialogue: () => void;
-}
-
-function formatAltitude(m: number): string {
-  if (m >= 1e12) return `${(m / 1e12).toFixed(1)} billion km`;
-  if (m >= 1e9) return `${(m / 1e9).toFixed(1)} million km`;
-  if (m >= 8500) return `${Math.round(m / 1000).toLocaleString('en-US')} km`;
-  if (m >= 1800) return `${(m / 1000).toFixed(1)} km · Orbit`;
-  return `${m} m`;
 }
 
 export const FlightHUD: React.FC<FlightHUDProps> = ({
@@ -197,7 +207,11 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
   onSelectFloor,
   onJumpCosmicRealm,
   onLandPlanet,
+  onSmashPlanets,
+  onRestorePlanets,
   onReturnEarth,
+  readQuests,
+  onQuest,
   onChangeShaderConfig,
   onChangeAtmosphereConfig,
   onChangeVrConfig,
@@ -213,6 +227,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
   const [activeTab, setActiveTab] = useState<DockTab>('controls');
   const [continentFilter, setContinentFilter] = useState<ContinentFilter>('featured');
   const [citySearch, setCitySearch] = useState('');
+  const [smash, setSmash] = useState<[PlanetId | 'blackhole', PlanetId | 'blackhole']>(['jupiter', 'neptune']);
 
   const favoriteSet = React.useMemo(() => new Set(favoriteIds), [favoriteIds]);
   const parsedCoords = React.useMemo(() => parseCoordinateSearch(citySearch), [citySearch]);
@@ -315,7 +330,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
             <span>
               {activeInterior !== 'none' || vrConfig.movementMode === 'walk'
                 ? `Walk (${vrConfig.playerScale.toFixed(1)}x)`
-                : `${telemetry.speedKmh} km/h · Size ${vrConfig.playerScale.toFixed(1)}x`}
+                : `${formatSpeed(telemetry.speedKmh)} · Size ${vrConfig.playerScale.toFixed(1)}x`}
             </span>
             {activeInterior === 'none' && telemetry.realm === 'city' && telemetry.landedPlanet === 'earth' && (
               <>
@@ -768,6 +783,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                 {(
                   [
                     { id: 'controls', label: 'Move, Size & World', icon: Globe },
+                    { id: 'quests', label: 'Quests', icon: Compass },
                     { id: 'cosmos', label: 'Space & Planets', icon: Orbit },
                     { id: 'shader', label: 'Graphics', icon: Sparkles },
                     { id: 'atmosphere', label: 'Sky & Quest 3 VR', icon: Sun },
@@ -886,21 +902,13 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                     <div className="flex flex-col gap-2.5 rounded-lg border border-red-500/35 bg-[#160a0d]/90 p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {(
-                            [
-                              { id: 'grab-throw', label: '1 · Grab & Throw', icon: Hand },
-                              { id: 'meteor', label: '2 · Meteor Strike', icon: Flame },
-                              { id: 'lightning', label: '3 · Lightning', icon: Zap },
-                              { id: 'gravity-well', label: '4 · Gravity Well', icon: Orbit },
-                              { id: 'shockwave', label: '5 · Shockwave Slam', icon: Waves },
-                              { id: 'black-hole', label: '6 · Black Hole', icon: Orbit },
-                            ] as Array<{ id: GodPowerMode; label: string; icon: React.ComponentType<{ className?: string }> }>
-                          ).map((pow) => {
-                            const Icon = pow.icon;
+                          {godTools().map((pow, i) => {
+                            const Icon = TOOL_ICON[pow.id];
                             const active = godConfig.power === pow.id;
                             return (
                               <button
                                 key={pow.id}
+                                title={pow.about}
                                 type="button"
                                 onClick={() => onChangeGodConfig({ ...godConfig, power: pow.id })}
                                 className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
@@ -910,7 +918,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                                 }`}
                               >
                                 <Icon className="h-3.5 w-3.5" />
-                                <span>{pow.label}</span>
+                                <span>{i < 6 ? `${i + 1} · ${pow.label}` : pow.label}</span>
                               </button>
                             );
                           })}
@@ -1309,6 +1317,8 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                 </div>
               )}
 
+              {activeTab === 'quests' && <QuestList read={readQuests} onAct={onQuest} />}
+
               {/* TAB 2: SPACE & PLANETS */}
               {activeTab === 'cosmos' && (
                 <div className="flex flex-col gap-3">
@@ -1352,6 +1362,30 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                           {p.land ? `${p.label} · land` : p.label}
                         </button>
                       ))}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+                      <span className="text-slate-400">Smash</span>
+                      {([SMASH_THROW, SMASH_INTO] as const).map((worlds, side) => (
+                        <React.Fragment key={side}>
+                          {side === 1 && <span className="text-slate-400">into</span>}
+                          <select
+                            aria-label={side === 0 ? 'Planet to throw' : 'What it hits'}
+                            value={smash[side]}
+                            onChange={(e) => setSmash(side === 0 ? [e.target.value as PlanetId, smash[1]] : [smash[0], e.target.value as PlanetId])}
+                            className="rounded-lg border border-white/15 bg-slate-900 px-2 py-1 text-slate-100"
+                          >
+                            {worlds.map((w) => <option key={w.id} value={w.id}>{w.label}</option>)}
+                          </select>
+                        </React.Fragment>
+                      ))}
+                      <button type="button" disabled={smash[0] === smash[1]} onClick={() => onSmashPlanets(...smash)} className="rounded-lg border border-rose-400 bg-rose-500 px-2.5 py-1 font-medium text-white disabled:opacity-40">
+                        Collide
+                      </button>
+                      <button type="button" onClick={onRestorePlanets} className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 font-medium text-slate-200 hover:border-white/30">
+                        Put planets back
+                      </button>
+                      <span className="text-[11px] text-slate-400">or drag one onto another with the Grab tool</span>
                     </div>
 
                   </div>

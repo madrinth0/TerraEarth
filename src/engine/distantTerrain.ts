@@ -3,7 +3,7 @@ import * as THREE from 'three';
 /** Chunks from the viewer to the far edge of the ring. */
 const REACH = 9;
 const SPAN = REACH * 2 + 1;
-const QUADS = 4;
+const QUADS = 8;
 const SIDE = QUADS + 1;
 const VERTS = SIDE * SIDE;
 const INDICES = QUADS * QUADS * 6;

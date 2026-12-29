@@ -22,6 +22,12 @@ const REPEAT: Record<SurfaceName, [number, number]> = {
   roadLanes: [1, 28], planks: [2, 2], slabs: [6, 6], cracked: [16, 16],
 };
 
+/** How many metres one tile of a surface covers on something built. Ground cover and road markings are laid by hand. */
+export const TILE_METRES: Partial<Record<string, number>> = {
+  brick: 1.8, concrete: 3, alleyCobble: 1.4, metal: 2.4, sandstone: 2.8, woodFloor: 2.2, tileFloor: 1.2, mountainRock: 4,
+  stuccoWall: 2.6, corrugatedMetal: 1.3, planks: 1.3, slabs: 2.4, asphalt: 3,
+};
+
 const FRAGMENT = /* glsl */ `
 precision highp float;
 precision highp int;

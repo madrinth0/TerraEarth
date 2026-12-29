@@ -1,3 +1,5 @@
+import type { QuestView } from './story/types';
+import { godTools } from '../data/godTools';
 import * as THREE from 'three';
 import { DESTINATIONS } from '../data/destinations';
 import type {
@@ -10,7 +12,6 @@ import type {
   GameMode,
   GodModeConfig,
   GodModeStats,
-  GodPowerMode,
   GoreLevel,
   PerformanceProfile,
   PlanetId,
@@ -20,10 +21,10 @@ import type {
   VrPerformanceConfig,
   WeatherPreset,
 } from '../types';
-import { SPACE_VIEWS, SPACE_WORLDS } from '../data/spacePlaces';
+import { SMASH_INTO, SMASH_THROW, SPACE_VIEWS, SPACE_WORLDS } from '../data/spacePlaces';
 import { TIME_OF_DAY_PRESETS } from './atmosphere';
 
-type VrMenuTab = 'controls' | 'cosmos' | 'shader' | 'atmosphere' | 'settings' | 'spawner';
+type VrMenuTab = 'controls' | 'cosmos' | 'shader' | 'atmosphere' | 'settings' | 'spawner' | 'quests';
 
 export interface VrMenuStateSnapshot {
   destination: DestinationConfig;
@@ -39,6 +40,7 @@ export interface VrMenuStateSnapshot {
   godConfig: GodModeConfig;
   godStats: GodModeStats;
   biomeName: string;
+  quests: () => QuestView[];
 }
 
 export interface VrMenuCallbacks {
@@ -52,7 +54,10 @@ export interface VrMenuCallbacks {
   onSelectFloor: (floor: number) => void;
   onJumpCosmicRealm: (realm: CosmicRealm) => void;
   onLandPlanet: (planet: Exclude<PlanetId, 'earth'>) => void;
+  onSmashPlanets: (a: PlanetId | 'blackhole', b: PlanetId | 'blackhole') => void;
+  onRestorePlanets: () => void;
   onReturnEarth: () => void;
+  onQuest: (act: 'start' | 'drop' | 'choose', id: string) => void;
   onChangeShaderConfig: (next: ShaderEnhancementConfig) => void;
   onChangeAtmosphereConfig: (next: AtmosphereConfig) => void;
   onChangeVrConfig: (next: VrPerformanceConfig) => void;
@@ -109,6 +114,8 @@ export class VrInteractiveMenu {
   private texture: THREE.CanvasTexture;
   private hitDot: THREE.Mesh;
   private activeTab: VrMenuTab = 'controls';
+  private cosmosPage: 'worlds' | 'smash' = 'worlds';
+  private readonly smash: [PlanetId | 'blackhole', PlanetId | 'blackhole'] = ['jupiter', 'neptune'];
   private destPage = 0;
   private regions: HitRegion[] = [];
   private hoveredId: string | null = null;
@@ -350,14 +357,15 @@ export class VrInteractiveMenu {
       { id: 'shader', label: '4. Graphics', accent: '#f59e0b' },
       { id: 'atmosphere', label: '5. Sky', accent: '#f59e0b' },
       { id: 'settings', label: '6. Settings', accent: '#38bdf8' },
+      { id: 'quests', label: '7. Quests', accent: '#f59e0b' },
     ];
     tabs.forEach((t, idx) => {
-      const tx = 18 + idx * 166;
+      const tx = 18 + idx * 142;
       this.drawButton(
         `tab_${t.id}`,
         tx,
         88,
-        158,
+        134,
         46,
         t.label,
         this.activeTab === t.id,
@@ -369,6 +377,8 @@ export class VrInteractiveMenu {
     });
 
     const contentY = 148;
+
+    if (this.activeTab === 'quests') this.drawQuests(snap.quests(), contentY);
 
     if (this.activeTab === 'controls') {
       const isGodMode = snap.gameMode === 'god-mode';
@@ -400,43 +410,33 @@ export class VrInteractiveMenu {
       );
 
       if (isGodMode) {
-        // Dedicated God Mode Controls Panel (8 Iconic Powers in a clean 4x2 grid)
+        // Dedicated God Mode Controls Panel 
         const gy = contentY + 54;
         ctx.fillStyle = '#f87171';
         ctx.font = '700 15px sans-serif';
         ctx.fillText('GOD POWERS (Trigger fires · Grips grab/throw · Thumbstick Y reels):', 24, gy + 12);
 
-        const powers: Array<{ id: GodPowerMode; label: string }> = [
-          { id: 'grab-throw', label: '1. Grab & Throw' },
-          { id: 'meteor', label: '2. Meteor Strike' },
-          { id: 'lightning', label: '3. Lightning' },
-          { id: 'gravity-well', label: '4. Gravity Well' },
-          { id: 'shockwave', label: '5. Shockwave' },
-          { id: 'tornado', label: '6. EF5 Tornado' },
-          { id: 'laser-beam', label: '7. Heat Laser' },
-          { id: 'freeze-ray', label: '8. Freeze Ray' },
-        ];
-        powers.forEach((p, idx) => {
-          const col = idx % 4;
-          const row = Math.floor(idx / 4);
+        const tools = godTools(), columns = 7, pitch = 984 / columns, rows = Math.ceil(tools.length / columns);
+        tools.forEach((tool, i) =>
           this.drawButton(
-            `god_pow_${p.id}`,
-            24 + col * 246,
-            gy + 20 + row * 40,
-            234,
+            `god_pow_${tool.id}`,
+            24 + (i % columns) * pitch,
+            gy + 20 + Math.floor(i / columns) * 40,
+            pitch - 12,
             34,
-            p.label,
-            snap.godConfig.power === p.id,
-            p.id === 'freeze-ray' ? '#38bdf8' : p.id === 'tornado' ? '#a855f7' : '#ef4444',
-            () => cb.onChangeGodConfig({ ...snap.godConfig, power: p.id })
-          );
-        });
+            tool.label,
+            snap.godConfig.power === tool.id,
+            tool.color,
+            () => cb.onChangeGodConfig({ ...snap.godConfig, power: tool.id })
+          )
+        );
 
+        const below = gy + (rows - 2) * 40;
         // Row 2: Slow-Mo Time Scale + Throw Force + Movement Speed
         this.drawSlider(
           'god_timescale',
           24,
-          gy + 104,
+          below + 104,
           314,
           48,
           'Time Scale (Slow-Mo)',
@@ -450,7 +450,7 @@ export class VrInteractiveMenu {
         this.drawSlider(
           'god_throw',
           352,
-          gy + 104,
+          below + 104,
           314,
           48,
           'Throw Force',
@@ -464,7 +464,7 @@ export class VrInteractiveMenu {
         this.drawSlider(
           'slider_speed_god',
           680,
-          gy + 104,
+          below + 104,
           320,
           48,
           'Flight Speed',
@@ -486,7 +486,7 @@ export class VrInteractiveMenu {
           this.drawButton(
             `god_gore_${g.id}`,
             24 + idx * 144,
-            gy + 158,
+            below + 158,
             136,
             40,
             g.label,
@@ -498,7 +498,7 @@ export class VrInteractiveMenu {
         this.drawButton(
           'mode_fly',
           464,
-          gy + 158,
+          below + 158,
           112,
           40,
           'Fly',
@@ -509,7 +509,7 @@ export class VrInteractiveMenu {
         this.drawButton(
           'mode_walk',
           584,
-          gy + 158,
+          below + 158,
           112,
           40,
           'Walk',
@@ -520,7 +520,7 @@ export class VrInteractiveMenu {
         this.drawButton(
           'god_rebuild',
           712,
-          gy + 158,
+          below + 158,
           288,
           40,
           'Reset / Rebuild City',
@@ -543,12 +543,12 @@ export class VrInteractiveMenu {
         ctx.fillText(
           `Teleport Sandbox City (${this.destPage * pageSize + 1}–${this.destPage * pageSize + pageItems.length}/${DESTINATIONS.length}):`,
           24,
-          gy + 224
+          below + 224
         );
-        this.drawButton('dest_prev', 782, gy + 202, 102, 32, '< Prev', false, '#38bdf8', () => {
+        this.drawButton('dest_prev', 782, below + 202, 102, 32, '< Prev', false, '#38bdf8', () => {
           this.destPage = (this.destPage - 1 + totalPages) % totalPages;
         });
-        this.drawButton('dest_next', 896, gy + 202, 104, 32, 'Next >', false, '#38bdf8', () => {
+        this.drawButton('dest_next', 896, below + 202, 104, 32, 'Next >', false, '#38bdf8', () => {
           this.destPage = (this.destPage + 1) % totalPages;
         });
 
@@ -556,7 +556,7 @@ export class VrInteractiveMenu {
           const colIdx = idx % 4;
           const rowIdx = Math.floor(idx / 4);
           const bx = 24 + colIdx * 246;
-          const by = gy + 242 + rowIdx * 52;
+          const by = below + 242 + rowIdx * 52;
           const selected = snap.destination.id === d.id && snap.landedPlanet === 'earth';
           this.drawButton(`dest_${d.id}`, bx, by, 234, 42, d.name, selected, '#f59e0b', () => {
             cb.onSelectDestination(d);
@@ -738,26 +738,38 @@ export class VrInteractiveMenu {
         ctx.font = '600 24px sans-serif';
         ctx.fillText(text, 24, y);
       };
-      const grid = (key: string, idx: number, top: number, label: string, active: boolean, accent: string, go: () => void) =>
+      const grid = (key: string, idx: number, top: number, label: string, active: boolean, accent: string, go: () => void, leave = true) =>
         this.drawButton(key, 24 + (idx % 5) * 196, top + Math.floor(idx / 5) * 64, 186, 54, label, active, accent, () => {
           go();
-          this.close();
+          if (leave) this.close();
         });
-      heading('Views', contentY + 22);
-      SPACE_VIEWS.forEach((view, i) =>
-        grid(`realm_${view.id}`, i, contentY + 38, view.label, snap.realm === view.id && snap.landedPlanet === 'earth', '#f59e0b', () => cb.onJumpCosmicRealm(view.id))
+      (['worlds', 'smash'] as const).forEach((page, i) =>
+        this.drawButton(`cosmos_${page}`, 700 + i * 152, contentY - 14, 144, 42, page === 'worlds' ? 'Travel' : 'Smash planets', this.cosmosPage === page, '#f43f5e', () => { this.cosmosPage = page; })
       );
-      heading('Land on', contentY + 196);
-      SPACE_WORLDS.filter((world) => world.land).forEach((world, i) =>
-        grid(`planet_${world.id}`, i, contentY + 212, world.label, snap.landedPlanet === world.id, '#10b981', () => cb.onLandPlanet(world.id))
-      );
-      heading('Fly to', contentY + 370);
-      SPACE_WORLDS.filter((world) => !world.land).forEach((world, i) =>
-        this.drawButton(`planet_${world.id}`, 24 + i * 163, contentY + 386, 154, 54, world.label, false, '#38bdf8', () => {
-          cb.onLandPlanet(world.id);
-          this.close();
-        })
-      );
+      if (this.cosmosPage === 'smash') {
+        heading('Throw', contentY + 22);
+        SMASH_THROW.forEach((w, i) => grid(`throw_${w.id}`, i, contentY + 38, w.label, this.smash[0] === w.id, '#f59e0b', () => { this.smash[0] = w.id; }, false));
+        heading('Into', contentY + 196);
+        SMASH_INTO.forEach((w, i) => grid(`into_${w.id}`, i, contentY + 212, w.label, this.smash[1] === w.id, '#38bdf8', () => { this.smash[1] = w.id; }, false));
+        if (this.smash[0] !== this.smash[1]) this.drawButton('smash_go', 24, contentY + 418, 480, 60, 'Smash them together', true, '#f43f5e', () => { cb.onSmashPlanets(...this.smash); this.close(); });
+        this.drawButton('smash_undo', 520, contentY + 418, 480, 60, 'Put every planet back', false, '#10b981', () => cb.onRestorePlanets());
+      } else {
+        heading('Views', contentY + 22);
+        SPACE_VIEWS.forEach((view, i) =>
+          grid(`realm_${view.id}`, i, contentY + 38, view.label, snap.realm === view.id && snap.landedPlanet === 'earth', '#f59e0b', () => cb.onJumpCosmicRealm(view.id))
+        );
+        heading('Land on', contentY + 196);
+        SPACE_WORLDS.filter((world) => world.land).forEach((world, i) =>
+          grid(`planet_${world.id}`, i, contentY + 212, world.label, snap.landedPlanet === world.id, '#10b981', () => cb.onLandPlanet(world.id))
+        );
+        heading('Fly to', contentY + 370);
+        SPACE_WORLDS.filter((world) => !world.land).forEach((world, i) =>
+          this.drawButton(`planet_${world.id}`, 24 + i * 163, contentY + 386, 154, 54, world.label, false, '#38bdf8', () => {
+            cb.onLandPlanet(world.id);
+            this.close();
+          })
+        );
+      }
     } else if (this.activeTab === 'shader') {
       (['cinematic', 'natural', 'vivid', 'off'] as const).forEach((look, idx) => {
         const active = snap.shaderConfig.look === look;
@@ -1184,6 +1196,48 @@ export class VrInteractiveMenu {
     }
 
     this.texture.needsUpdate = true;
+  }
+
+  private questPage = 0;
+  private drawQuests(all: QuestView[], top: number): void {
+    const { ctx } = this, { onQuest } = this._callbacks, active = all.find((q) => q.state === 'active'), rest = all.filter((q) => q !== active);
+    const say = (text: string, x: number, y: number, width: number, lines: number, color: string, font: string) => {
+      ctx.fillStyle = color;
+      ctx.font = font;
+      const words = text.split(' ');
+      let line = '';
+      for (let n = 1; words.length; ) {
+        const next = line ? `${line} ${words[0]}` : words[0], fits = ctx.measureText(next).width <= width || !line;
+        if (fits) { line = next; words.shift(); }
+        if (fits && words.length) continue;
+        const cut = n === lines && words.length > 0;
+        ctx.fillText(cut ? `${line}…` : line, x, y);
+        if (cut) return;
+        y += 22; n++; line = '';
+      }
+    };
+    let y = top;
+    if (active) {
+      ctx.fillStyle = '#2a1f0a';
+      ctx.fillRect(18, y, 988, 148);
+      say(`${active.title}${active.progress ? `  ·  ${active.progress[0]} of ${active.progress[1]}` : ''}`, 34, y + 30, 760, 1, '#fde68a', '700 21px sans-serif');
+      say(active.objective ?? active.summary, 34, y + 58, 760, 2, '#f8fafc', '500 18px sans-serif');
+      this.drawButton('quest_drop', 836, y + 14, 154, 44, 'Set aside', false, '#ef4444', () => onQuest('drop', active.id));
+      active.choices?.slice(0, 3).forEach((c, i) => this.drawButton(`quest_pick_${c.id}`, 34 + i * 320, y + 96, 308, 42, c.label, false, '#f59e0b', () => onQuest('choose', c.id)));
+      y += 160;
+    }
+    const fit = active ? 2 : 4, pages = Math.max(1, Math.ceil(rest.length / fit));
+    this.questPage %= pages;
+    for (const q of rest.slice(this.questPage * fit, (this.questPage + 1) * fit)) {
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(18, y, 988, 78);
+      say(q.title, 34, y + 26, 760, 1, q.state === 'locked' ? '#64748b' : '#f8fafc', '700 19px sans-serif');
+      say(q.summary, 34, y + 49, 780, 2, q.state === 'locked' ? '#475569' : '#cbd5e1', '400 16px sans-serif');
+      if (q.state === 'open') this.drawButton(`quest_${q.id}`, 846, y + 16, 144, 46, 'Start', true, '#f59e0b', () => onQuest('start', q.id));
+      else say(q.state === 'done' ? 'Done' : 'Not yet', 880, y + 46, 120, 1, q.state === 'done' ? '#6ee7b7' : '#64748b', '600 18px sans-serif');
+      y += 84;
+    }
+    if (pages > 1) this.drawButton('quest_page', 402, 536, 220, 44, `More (${this.questPage + 1} of ${pages})`, false, '#38bdf8', () => { this.questPage++; });
   }
 
   private drawButton(
