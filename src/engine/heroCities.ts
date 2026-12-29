@@ -1,6 +1,5 @@
 import { venuesForCity, type StreetLife } from './placement';
 import * as THREE from 'three';
-import { deepen } from './surfaceTextures';
 import { buildSphinx, buildTowerBridgeSteel, buildTowerBridgeTower, limestone } from './landmarkForms';
 import { buildFuji, landformMaterial } from './rockForms';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -15,7 +14,7 @@ import {
   createStrutBetween,
   evaluateBridgeElevation,
 } from './architecture';
-import { getGizaDesertHeightAt, getGrandCanyonHeightAt, getGreatWallHeightAt, HERO_CITY_CORE_RADIUS, INFINITE_WORLD_CHUNK_SIZE, sampleInfiniteGroundHeight, sampleSeamlessTerrainColor } from './infiniteWorld';
+import { getGizaDesertHeightAt, getGrandCanyonHeightAt, getGreatWallHeightAt, HERO_CITY_CORE_RADIUS, INFINITE_WORLD_CHUNK_SIZE, sampleInfiniteGroundHeight, sampleSeamlessTerrainColor, sharedTerrain } from './infiniteWorld';
 import { cityRiver, isCityTerrainChunkOwned } from './worldRegions';
 import type { StreetPortal } from './interiors';
 import {
@@ -131,7 +130,7 @@ function createCityOwnedTerrainGeometry(
   worldOrigin: [number, number],
   spread: number,
   riverChannel?: { axis: 'x' | 'z'; center: number; halfWidth: number }
-): THREE.BufferGeometry {
+): { town: THREE.BufferGeometry; country: THREE.BufferGeometry } {
   const size = INFINITE_WORLD_CHUNK_SIZE;
   const half = size * 0.5;
   const segmentsPerChunk = 14;
@@ -166,6 +165,12 @@ function createCityOwnedTerrainGeometry(
   const uvs: number[] = [];
   const colors: number[] = [];
   const indices: number[] = [];
+  const countryIndices: number[] = [];
+  const countryUvs: number[] = [];
+  const countryColors: number[] = [];
+  /** Where paving ends and meadow begins. */
+  const edge = spread - 15;
+  const cell = size / segmentsPerChunk;
   const tint = new THREE.Color();
   const paving = [0.51, 0.5, 0.46];
 
@@ -178,22 +183,33 @@ function createCityOwnedTerrainGeometry(
       let localX = worldX - worldOrigin[0];
       let localZ = worldZ - worldOrigin[1];
       // Rows beside the river slide onto its wall, so the ground meets the quay in a clean line.
+      let onQuay = false;
       if (riverChannel) {
         const across = (riverChannel.axis === 'z' ? localX : localZ) - riverChannel.center;
         if (Math.abs(Math.abs(across) - riverChannel.halfWidth) <= size / segmentsPerChunk / 2) {
-          const edge = riverChannel.center + Math.sign(across) * riverChannel.halfWidth;
-          if (riverChannel.axis === 'z') localX = edge;
-          else localZ = edge;
+          const wall = riverChannel.center + Math.sign(across) * riverChannel.halfWidth;
+          if (riverChannel.axis === 'z') localX = wall;
+          else localZ = wall;
+          onQuay = true;
         }
+      }
+      // Points near the town's edge slide on to it, which makes it a circle rather than a staircase.
+      const radius = Math.hypot(localX, localZ);
+      if (!onQuay && Math.abs(radius - edge) < cell * 0.52) {
+        localX *= edge / radius;
+        localZ *= edge / radius;
       }
       const inTown = Math.hypot(localX, localZ) < 1120;
       const height = inTown ? 0 : sampleCityOwnedGroundHeight(worldOrigin, localX, localZ);
       positions.push(localX, height, localZ);
       uvs.push((localX + worldOrigin[0]) / 24, (localZ + worldOrigin[1]) / 24);
       // Paving gives way to the countryside's own colours before the plate ends.
-      const country = THREE.MathUtils.smoothstep(Math.hypot(localX, localZ), spread - 60, spread + 120);
-      if (country > 0) sampleSeamlessTerrainColor(localX + worldOrigin[0], localZ + worldOrigin[1], height, 0, tint);
-      colors.push(...[tint.r, tint.g, tint.b].map((c, i) => THREE.MathUtils.lerp(paving[i], c, country)));
+      const country = THREE.MathUtils.smoothstep(Math.hypot(localX, localZ), spread - 130, edge);
+      if (radius > spread - 170) sampleSeamlessTerrainColor(localX + worldOrigin[0], localZ + worldOrigin[1], height, 0, tint);
+      countryUvs.push((localX + worldOrigin[0]) / 42, (localZ + worldOrigin[1]) / 42);
+      countryColors.push(tint.r, tint.g, tint.b);
+      // Concrete is lighter than grass, so its share of the colour is held back to match.
+      colors.push(...[tint.r, tint.g, tint.b].map((c, i) => THREE.MathUtils.lerp(paving[i], c * 0.6, country)));
     }
   }
 
@@ -214,20 +230,27 @@ function createCityOwnedTerrainGeometry(
       const b = a + 1;
       const c = a + segmentsX + 1;
       const d = c + 1;
-      indices.push(a, c, b, b, c, d);
+      for (const triangle of [[a, c, b], [b, c, d]]) {
+        let x3 = 0, z3 = 0;
+        for (const v of triangle) { x3 += positions[v * 3]; z3 += positions[v * 3 + 2]; }
+        (Math.hypot(x3 / 3, z3 / 3) < edge ? indices : countryIndices).push(...triangle);
+      }
     }
   }
 
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  geometry.computeBoundingBox();
-  geometry.computeBoundingSphere();
-  geometry.name = 'UnifiedCityTerrainTiles';
-  return geometry;
+  const build = (index: number[], uv: number[], color: number[]) => {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(color, 3));
+    geometry.setIndex(index);
+    geometry.computeVertexNormals();
+    geometry.computeBoundingBox();
+    geometry.computeBoundingSphere();
+    geometry.name = 'UnifiedCityTerrainTiles';
+    return geometry;
+  };
+  return { town: build(indices, uvs, colors), country: build(countryIndices, countryUvs, countryColors) };
 }
 
 function mulberry32(seed: number): () => number {
@@ -320,62 +343,56 @@ function addGrassPark(
   }
 ): void {
   const rand = mulberry32(opts.seed);
-  const grassTex = textures.grass.clone();
-  grassTex.needsUpdate = true;
-  grassTex.repeat.set(
-    Math.max(4, Math.round(opts.width / 1.6)),
-    Math.max(4, Math.round(opts.depth / 1.6))
-  );
+  // A paved walk around the edge.
+  const walkMat = new THREE.MeshStandardMaterial({ map: textures.slabs, normalMap: textures.slabsNormal, color: '#a9a69f', roughness: 0.9 });
+  for (const [x, z, w, d] of [
+    [0, -opts.depth / 2 - 1.4, opts.width + 5.6, 2.8], [0, opts.depth / 2 + 1.4, opts.width + 5.6, 2.8],
+    [-opts.width / 2 - 1.4, 0, 2.8, opts.depth], [opts.width / 2 + 1.4, 0, 2.8, opts.depth],
+  ]) {
+    const walk = new THREE.Mesh(new THREE.BoxGeometry(w, 0.2, d), walkMat);
+    walk.position.set(opts.x + x, 0, opts.z + z);
+    parent.add(walk);
+  }
 
-  // Layer 1: Flush stone perimeter walkway top at y = 0.02m (+0.02m step above base slab)
-  const border = new THREE.Mesh(
-    new THREE.BoxGeometry(opts.width + 6, 0.04, opts.depth + 6),
-    new THREE.MeshStandardMaterial({
-      map: textures.concrete, normalMap: textures.concreteNormal,
-      color: '#9ca3af',
-      roughness: 0.88,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    })
-  );
-  border.position.set(opts.x, 0.0, opts.z);
-  parent.add(border);
-
-  // Layer 2: Park grass lawn top at y = 0.04m (+0.02m step above stone border)
-  const lawn = new THREE.Mesh(
-    new THREE.BoxGeometry(opts.width, 0.08, opts.depth),
-    deepen(new THREE.MeshStandardMaterial({
-      map: grassTex, normalMap: getProceduralNormalMap(grassTex),
-      roughness: 0.92,
-      metalness: 0.02,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    }), 0.07)
-  );
-  lawn.position.set(opts.x, 0.0, opts.z);
+  // The same turf as the open country, a little uneven in colour, with paths that wander across it.
+  const lawnGeo = new THREE.PlaneGeometry(opts.width, opts.depth, 24, 24).rotateX(-Math.PI / 2).translate(opts.x, 0.06, opts.z);
+  const lawnAt = lawnGeo.attributes.position, lawnColors: number[] = [], turf = new THREE.Color(), dry = new THREE.Color('#8f9a56');
+  for (let i = 0; i < lawnAt.count; i++) {
+    const x = lawnAt.getX(i), z = lawnAt.getZ(i);
+    turf.set('#5d8f45').lerp(dry, 0.2 + 0.2 * Math.sin(x * 0.053 + opts.seed) * Math.cos(z * 0.041) + rand() * 0.08).toArray(lawnColors, i * 3);
+    lawnGeo.attributes.uv.setXY(i, x / 42, z / 42);
+  }
+  lawnGeo.setAttribute('color', new THREE.Float32BufferAttribute(lawnColors, 3));
+  const lawn = new THREE.Mesh(lawnGeo, sharedTerrain.material!);
+  lawn.name = 'CityLawn';
+  lawn.userData.sharedMaterial = true;
   lawn.receiveShadow = true;
   parent.add(lawn);
 
-  // Layer 6: Packed dirt jogging & walking footpath top at y = 0.12m (strict +0.02m steps, zero Z-fighting!)
-  const dirtPathTex = textures.dirt.clone();
-  dirtPathTex.needsUpdate = true;
-  dirtPathTex.repeat.set(2, Math.max(6, Math.round(opts.depth / 18)));
-  const dirtPathMat = new THREE.MeshStandardMaterial({
-    map: dirtPathTex,
-    roughness: 0.94,
-    polygonOffset: true,
-    polygonOffsetFactor: -4,
-    polygonOffsetUnits: -4,
-  });
+  const wander = Math.min(9, Math.min(opts.width, opts.depth) * 0.06);
   const pathX = opts.x - opts.width * 0.12;
   const pathZ = opts.z + opts.depth * 0.12;
-  const pathNS = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.04, opts.depth - 14), dirtPathMat);
-  pathNS.position.set(pathX, 0.10, opts.z);
-  const pathEW = new THREE.Mesh(new THREE.BoxGeometry(opts.width - 14, 0.04, 4.8), dirtPathMat);
-  pathEW.position.set(opts.x, 0.12, pathZ);
-  parent.add(pathNS, pathEW);
+  const pathXAt = (z: number) => pathX + Math.sin((z - opts.z) * 0.045 + opts.seed) * wander;
+  const pathZAt = (x: number) => pathZ + Math.sin((x - opts.x) * 0.038 + opts.seed * 1.7) * wander;
+  const pathMat = applyWeatherSurfaceShader(new THREE.MeshStandardMaterial({
+    map: textures.dirt, normalMap: textures.dirtNormal, normalScale: new THREE.Vector2(0.5, 0.5), color: '#cbbfa8', roughness: 0.95,
+    polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+  }), uniforms, { puddleBias: 0.2 });
+  for (const [length, middle, half, across] of [[opts.depth - 4, opts.z, 1.9, pathXAt], [opts.width - 4, opts.x, 1.6, pathZAt]] as const) {
+    const northSouth = across === pathXAt, rows = Math.ceil(length / 5), geometry = new THREE.PlaneGeometry(1, 1, 1, rows);
+    const at = geometry.attributes.position, uv = geometry.attributes.uv;
+    for (let i = 0; i < at.count; i++) {
+      const along = middle + (Math.floor(i / 2) / rows - 0.5) * length, side = (i % 2 ? 1 : -1) * (half + Math.sin(along * 0.31) * 0.2);
+      const x = northSouth ? across(along) + side : along, z = northSouth ? along : across(along) - side;
+      at.setXYZ(i, x, northSouth ? 0.09 : 0.1, z);
+      uv.setXY(i, side / 45, along / 45);
+    }
+    if (northSouth) geometry.index!.array.reverse();
+    geometry.computeVertexNormals();
+    const path = new THREE.Mesh(geometry, pathMat);
+    path.receiveShadow = true;
+    parent.add(path);
+  }
 
   const pondX = opts.x + opts.width * 0.15;
   const pondZ = opts.z - opts.depth * 0.12;
@@ -393,19 +410,33 @@ function addGrassPark(
     const rimCurbGeo = new THREE.TorusGeometry(pondR + 0.65, 0.72, 8, 36);
     rimCurbGeo.rotateX(Math.PI / 2);
     rimCurbGeo.scale(1, 0.42, 1);
+    // No pond is a circle.
+    const shore = (geometry: THREE.BufferGeometry) => {
+      const at = geometry.attributes.position;
+      for (let i = 0; i < at.count; i++) {
+        const angle = Math.atan2(at.getZ(i), at.getX(i)), k = 0.86 + 0.1 * Math.sin(angle * 2 + opts.seed) + 0.055 * Math.sin(angle * 3 - opts.seed * 2);
+        at.setX(i, at.getX(i) * k);
+        at.setZ(i, at.getZ(i) * k);
+      }
+      geometry.computeVertexNormals();
+    };
+    shore(rimCurbGeo);
     const pondRim = new THREE.Mesh(
       rimCurbGeo,
-      new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#9c968d', roughness: 0.9 })
+      new THREE.MeshStandardMaterial({ map: textures.mountainRock, normalMap: textures.mountainRockNormal, color: '#a8a499', roughness: 0.9 })
     );
     pondRim.position.set(pondX, 0.24, pondZ);
 
     // Realistic rippled pond water shader (eliminates fake 3-dot plastic clearcoat blobs from screenshot 194807!)
     const pondGeo = new THREE.CircleGeometry(pondR + 0.2, 36);
     pondGeo.rotateX(-Math.PI / 2);
+    shore(pondGeo);
     const pondMat = new THREE.ShaderMaterial({
       uniforms: {
         uCenter: { value: new THREE.Vector2(pondX, pondZ) },
         uRadius: { value: pondR },
+        uTime: uniforms.uUfTime, tfNoise: uniforms.tfNoise, uSunDir: uniforms.uUfSunDir, uNight: uniforms.uUfNightFactor,
+        uHorizon: uniforms.uUfSkyHorizon, uZenith: uniforms.uUfSkyZenith,
       },
       vertexShader: /* glsl */ `
         varying vec3 vWorldPos;
@@ -419,23 +450,26 @@ function addGrassPark(
       `,
       fragmentShader: /* glsl */ `
         uniform vec2 uCenter;
-        uniform float uRadius;
+        uniform float uRadius, uTime, uNight;
+        uniform vec3 uSunDir, uHorizon, uZenith;
+        uniform sampler2D tfNoise;
         varying vec3 vWorldPos;
         varying vec2 vUv;
         void main() {
-          vec2 d = vWorldPos.xz - uCenter;
-          float rNorm = clamp(length(d) / max(uRadius, 1.0), 0.0, 1.0);
-          float rip1 = sin(vWorldPos.x * 1.15 + vWorldPos.z * 0.85) * 0.5 + 0.5;
-          float rip2 = cos(vWorldPos.x * 0.65 - vWorldPos.z * 1.45) * 0.5 + 0.5;
-          float rip = rip1 * 0.55 + rip2 * 0.45;
-          vec3 deepPond = vec3(0.08, 0.24, 0.29);
-          vec3 shorePond = vec3(0.16, 0.36, 0.34);
-          vec3 skyTint = vec3(0.46, 0.66, 0.80);
+          float shallow = smoothstep(0.62, 1.0, length(vWorldPos.xz - uCenter) / max(uRadius, 1.0));
+          vec2 p = vWorldPos.xz;
+          vec4 a = texture2D(tfNoise, p * 0.045 + uTime * vec2(0.011, 0.007)), b = texture2D(tfNoise, p.yx * 0.13 - uTime * vec2(0.016, -0.012));
           vec3 toCam = normalize(cameraPosition - vWorldPos);
-          float fres = pow(1.0 - max(toCam.y, 0.0), 3.2);
-          vec3 col = mix(deepPond, shorePond, smoothstep(0.55, 1.0, rNorm));
-          col = mix(col, skyTint, clamp(0.14 + fres * 0.52 + rip * 0.08, 0.0, 0.72));
+          vec3 n = normalize(vec3((a.r - 0.5) * 0.16 + (b.g - 0.5) * 0.1, 1.0, (a.g - 0.5) * 0.16 + (b.r - 0.5) * 0.1));
+          vec3 r = reflect(-toCam, n);
+          vec3 sky = mix(uHorizon, uZenith, smoothstep(0.0, 0.55, abs(r.y)));
+          float fres = 0.03 + 0.97 * pow(1.0 - max(dot(n, toCam), 0.0), 5.0);
+          vec3 bed = mix(vec3(0.018, 0.055, 0.05), vec3(0.13, 0.15, 0.09), shallow * 0.8) * (0.8 + 0.4 * a.b) * (1.0 - uNight * 0.85);
+          vec3 col = mix(bed, sky, clamp(fres, 0.0, 0.9));
+          col += vec3(1.0, 0.93, 0.8) * pow(max(dot(r, uSunDir), 0.0), 420.0) * 3.0 * (1.0 - uNight);
           gl_FragColor = vec4(col, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
         }
       `,
       polygonOffset: true,
@@ -471,7 +505,7 @@ function addGrassPark(
   const treeTrunkMeshes = [
     new THREE.InstancedMesh(orgTrees.trunk, new THREE.MeshStandardMaterial({
       map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.34, 0.34),
-      color: '#7a5946', roughness: 0.94,
+      color: '#a39a90', roughness: 0.94,
     }), opts.treeCount),
     new THREE.InstancedMesh(orgTrees.palmTrunk, new THREE.MeshStandardMaterial({
       map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.34, 0.34),
@@ -483,10 +517,8 @@ function addGrassPark(
         { geo: orgTrees.palmFronds, color: '#4d8a3a', weight: 1 },
       ]
     : [
-        { geo: orgTrees.broadCanopy, color: '#3d7c3b', weight: 0.43 },
-        { geo: orgTrees.pineCanopy, color: '#285d38', weight: 0.25 },
-        { geo: orgTrees.acaciaCanopy, color: '#6d9142', weight: 0.16 },
-        { geo: orgTrees.weepingWillowCanopy, color: '#4d8550', weight: 0.16 },
+        { geo: orgTrees.broadCanopy, color: '#3d7c3b', weight: 0.88 },
+        { geo: orgTrees.weepingWillowCanopy, color: '#4d8550', weight: 0.12 },
       ];
   const canopyMeshes = canopySpecs.map((spec) => new THREE.InstancedMesh(
     spec.geo,
@@ -506,7 +538,7 @@ function addGrassPark(
     const tx = opts.x + (rand() - 0.5) * (opts.width - 18);
     const tz = opts.z + (rand() - 0.5) * (opts.depth - 18);
     if (opts.hasPond && Math.hypot(tx - pondX, tz - pondZ) < pondR + 6.0) continue;
-    if (Math.abs(tx - pathX) < 5.6 || Math.abs(tz - pathZ) < 5.2) continue;
+    if (Math.abs(tx - pathXAt(tz)) < 4.4 || Math.abs(tz - pathZAt(tx)) < 4.2) continue;
 
     const s = 0.78 + rand() * 0.52;
     dummy.position.set(tx, 0.16, tz);
@@ -550,7 +582,7 @@ function addGrassPark(
     if (inst.count > 0) parent.add(inst);
   }
 
-  // Botanical Park Undergrowth: Lush Fern/Shrub Clusters, Wildflower Beds & Shaded Woodland Mushroom/Fungi Colonies
+  // Botanical Park Undergrowth: Lush Fern/Shrub Clusters, Wildflower Beds
   const shrubCount = Math.max(18, Math.round(opts.treeCount * 0.45));
   const shrubs = new THREE.InstancedMesh(
     orgTrees.fernShrubCluster,
@@ -562,23 +594,15 @@ function addGrassPark(
     createWildflowerMaterial(),
     shrubCount
   );
-  const fungiCount = Math.max(12, Math.round(opts.treeCount * 0.25));
-  const fungi = new THREE.InstancedMesh(
-    orgTrees.fungiMushroomCluster,
-    new THREE.MeshStandardMaterial({ map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#ffffff', roughness: 0.78 }),
-    fungiCount
-  );
   const bloomColors = ['#f3efe4', '#e8c33a', '#8d6bc4', '#d9486a', '#5b83d6', '#e07a2f'];
-  const fungiColors = ['#d93829', '#e59e24', '#9c623c', '#a855f7', '#e07a5f'];
 
   let sPlaced = 0;
   let flPlaced = 0;
-  let fnPlaced = 0;
   for (let i = 0; i < shrubCount * 3; i++) {
     const bx = opts.x + (rand() - 0.5) * (opts.width - 14);
     const bz = opts.z + (rand() - 0.5) * (opts.depth - 14);
     if (opts.hasPond && Math.hypot(bx - pondX, bz - pondZ) < pondR + 4.2) continue;
-    if (Math.abs(bx - pathX) < 4.5 || Math.abs(bz - pathZ) < 4.2) continue;
+    if (Math.abs(bx - pathXAt(bz)) < 3.2 || Math.abs(bz - pathZAt(bx)) < 3) continue;
 
     if (sPlaced < shrubCount) {
       const ss = 0.65 + rand() * 0.65;
@@ -600,18 +624,8 @@ function addGrassPark(
       col.set(bloomColors[flPlaced % bloomColors.length]).offsetHSL((rand() - 0.5) * 0.04, 0, (rand() - 0.5) * 0.1);
       flowers.setColorAt(flPlaced, col);
       flPlaced++;
-    } else if (fnPlaced < fungiCount) {
-      const ms = 0.65 + rand() * 0.75;
-      dummy.position.set(bx, 0.08, bz);
-      dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-      dummy.scale.setScalar(ms);
-      dummy.updateMatrix();
-      fungi.setMatrixAt(fnPlaced, dummy.matrix);
-      col.set(fungiColors[fnPlaced % fungiColors.length]).offsetHSL((rand() - 0.5) * 0.04, 0, (rand() - 0.5) * 0.1);
-      fungi.setColorAt(fnPlaced, col);
-      fnPlaced++;
     }
-    if (sPlaced >= shrubCount && flPlaced >= shrubCount && fnPlaced >= fungiCount) break;
+    if (sPlaced >= shrubCount && flPlaced >= shrubCount) break;
   }
   if (sPlaced > 0) {
     shrubs.count = sPlaced;
@@ -626,13 +640,6 @@ function addGrassPark(
     if (flowers.instanceColor) flowers.instanceColor.needsUpdate = true;
     flowers.computeBoundingSphere();
     parent.add(flowers);
-  }
-  if (fnPlaced > 0) {
-    fungi.count = fnPlaced;
-    fungi.instanceMatrix.needsUpdate = true;
-    if (fungi.instanceColor) fungi.instanceColor.needsUpdate = true;
-    fungi.computeBoundingSphere();
-    parent.add(fungi);
   }
 }
 
@@ -1668,11 +1675,13 @@ function* populateExpandedUrbanDistrict(
   landMat.polygonOffsetFactor = 1;
   landMat.polygonOffsetUnits = 1;
   if (activeUrbanWorldOrigin) {
-    const groundGeometry = createCityOwnedTerrainGeometry(activeUrbanWorldOrigin, Math.min(config.spreadRadius, 1080), config.riverChannel);
-    const groundMesh = new THREE.Mesh(groundGeometry, landMat);
-    groundMesh.name = 'UnifiedCityTerrainTiles';
-    groundMesh.receiveShadow = true;
-    parent.add(groundMesh);
+    const { town, country } = createCityOwnedTerrainGeometry(activeUrbanWorldOrigin, Math.min(config.spreadRadius, 1080), config.riverChannel);
+    for (const groundMesh of [new THREE.Mesh(town, landMat), new THREE.Mesh(country, sharedTerrain.material ?? landMat)]) {
+      groundMesh.name = 'UnifiedCityTerrainTiles';
+      groundMesh.receiveShadow = true;
+      groundMesh.userData.sharedMaterial = groundMesh.material !== landMat;
+      parent.add(groundMesh);
+    }
   }
   yield;
 
@@ -1960,7 +1969,7 @@ export function* buildHeroCityInStages(
     // Structurally Engineered Brooklyn Bridge: main deck x=245..535, smooth 76m ramps x=169..245 & 535..611!
     const bridge = createEngineeredSuspensionBridge({
       spanLength: 290,
-      towerHeight: 112,
+      towerHeight: 92,
       deckHeight: 24,
       rampLength: 76,
       towerColor: '#c4b8a8',
@@ -3116,6 +3125,7 @@ export function* buildHeroCityInStages(
       const mesh = obj as THREE.Mesh;
       if (mesh.isMesh) {
         mesh.geometry?.dispose();
+        if (mesh.userData.sharedMaterial) return;
         if (Array.isArray(mesh.material)) {
           mesh.material.forEach((m) => m.dispose());
         } else {

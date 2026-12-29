@@ -35,6 +35,8 @@ import type { GrabbableEntityKind, GrabbableEntitySpec } from './godModeEffects'
 import { createWorldDetailKit } from './worldDetail';
 import { clearTerrainDamage, createTerrainCrater, getTerrainDamageOffset, type TerrainCrater } from './terrainDamage';
 import { DistantTerrain } from './distantTerrain';
+import { OutskirtsCrowd, type Walker } from './outskirtsCrowd';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CITY_TEMPLATE_RADIUS, cityPad, createUrbanRegionSample, isCityTerrainChunkOwned, riverDepth, sampleUrbanRegion } from './worldRegions';
 
 export type InfiniteBiomeKind =
@@ -86,7 +88,9 @@ export interface InfiniteWorldHandle {
     activeHubId: DestinationId | null,
     activeHubOrigin: [number, number] | null,
     activeHubRoads?: RoadLaneSpec[],
-    viewerY?: number
+    viewerY?: number,
+    dt?: number,
+    activeHubBuildings?: readonly Footprint[]
   ) => { biomeName: string; biomeKind: InfiniteBiomeKind; groundHeight: number };
   updateTraffic: (
     elapsed: number,
@@ -116,6 +120,9 @@ export const INFINITE_WORLD_CHUNK_SIZE = 320;
 const CHUNK_SIZE = INFINITE_WORLD_CHUNK_SIZE;
 const STREAM_RADIUS = 2; // 5x5 chunks around camera (~1,600m span, ~2x fewer draw calls than 7x7)
 const EVICT_RADIUS = 3;
+/** The ground everything outside the cities is drawn with; cities borrow it for their own surroundings. */
+export const sharedTerrain: { material: THREE.Material | null } = { material: null };
+
 export const HERO_CITY_CORE_RADIUS = CITY_TEMPLATE_RADIUS;
 
 function hash2(ix: number, iz: number): number {
@@ -694,6 +701,56 @@ function sampleHighwayDeck(worldX: number, worldZ: number): number {
   return (authority >= 1 ? height : THREE.MathUtils.lerp(sampleNaturalGroundHeight(worldX, worldZ), height, authority)) + 0.32;
 }
 
+/** Half the width of a road where it passes a point: even corridors are highways, every other one a motorway. */
+function roadHalfWidth(corridorIdx: number, x: number, z: number): number {
+  const density = sampleUrbanRegion(x, z, roadRegionScratch).roadDensity;
+  if (corridorIdx % 2 !== 0) return THREE.MathUtils.lerp(4.2, 5.5, density);
+  return corridorIdx % 4 === 0 ? THREE.MathUtils.lerp(6.6, 8.2, density) : THREE.MathUtils.lerp(4.1, 5.8, density);
+}
+
+/** Where the two corridors through a chunk meet. */
+const crossings = new Map<string, { x: number; z: number }>();
+function corridorCrossing(cx: number, cz: number): { x: number; z: number } {
+  const key = `${cx},${cz}`;
+  let at = crossings.get(key);
+  if (!at) {
+    if (crossings.size > 4000) crossings.clear();
+    at = { x: cx * CHUNK_SIZE, z: cz * CHUNK_SIZE };
+    for (let i = 0; i < 12; i++) {
+      at.x = cx * CHUNK_SIZE + getGlobalCorridorOffset(at.z, cx);
+      at.z = cz * CHUNK_SIZE + getGlobalCorridorOffset(at.x, cz);
+    }
+    crossings.set(key, at);
+  }
+  return at;
+}
+
+const isBuiltUp = (cx: number, cz: number): boolean => {
+  const biome = sampleInfiniteBiome(cx * CHUNK_SIZE, cz * CHUNK_SIZE);
+  return biome === 'suburbs' || biome === 'megacity';
+};
+
+/**
+ * Local streets run from one crossing to the next, or not at all, so none stops in a field or a river.
+ * `low` is the chunk at the lower end.
+ */
+const streetLinks = new Map<string, boolean>();
+function streetLinkExists(axis: 'x' | 'z', corridorIdx: number, low: number): boolean {
+  if (corridorIdx % 2 === 0) return true;
+  const key = `${axis}${corridorIdx},${low}`;
+  let exists = streetLinks.get(key);
+  if (exists === undefined) {
+    if (streetLinks.size > 4000) streetLinks.clear();
+    exists = axis === 'z' ? isBuiltUp(corridorIdx, low) && isBuiltUp(corridorIdx, low + 1) : isBuiltUp(low, corridorIdx) && isBuiltUp(low + 1, corridorIdx);
+    for (let t = 0; exists && t <= 1; t += 1 / 16) {
+      const along = (low + t) * CHUNK_SIZE, across = corridorIdx * CHUNK_SIZE + getGlobalCorridorOffset(along, corridorIdx);
+      exists = (axis === 'z' ? sampleNaturalGroundHeight(across, along) : sampleNaturalGroundHeight(along, across)) > 0.4;
+    }
+    streetLinks.set(key, exists);
+  }
+  return exists;
+}
+
 /** Highways end at the open sea and at the rim of the canyon, and nowhere else. */
 function highwayExistsAt(worldX: number, worldZ: number, axis: 'x' | 'z'): boolean {
   if (!highwayLandAt(worldX, worldZ)) return false;
@@ -900,13 +957,17 @@ interface ChunkGrabbableItem {
   mass: number;
   organic: boolean;
   subKind?: string;
-  primaryMesh: THREE.InstancedMesh;
+  /** Walkers have none; the crowd simply leaves a taken one out. */
+  primaryMesh?: THREE.InstancedMesh;
   secondaryMesh?: THREE.InstancedMesh;
   instanceIdx: number;
   hijacked: boolean;
   savedPrimary?: THREE.Matrix4;
   savedSecondary?: THREE.Matrix4;
 }
+
+interface Footprint { x: number; z: number; width: number; depth: number }
+interface ParkedCar { x: number; y: number; z: number; rotY: number; color: string }
 
 const INTERIOR_LABELS: Record<InteriorArchetype, string> = {
   shop: 'Corner Market',
@@ -949,6 +1010,7 @@ interface StreamedChunk {
   batcher: StaticBatcher | null;
   portals: ProceduralChunkPortal[];
   grabbables: ChunkGrabbableItem[];
+  walkers: Walker[];
 }
 
 /**
@@ -1112,7 +1174,7 @@ export function createInfiniteWorld(
         map: textures.slabs,
         normalMap: textures.slabsNormal,
         normalScale: new THREE.Vector2(0.18, 0.18),
-        color: '#8e96a0',
+        color: '#a9a69f',
         roughness: 0.88,
         polygonOffset: true,
         polygonOffsetFactor: -2,
@@ -1133,7 +1195,7 @@ export function createInfiniteWorld(
       metalness: 0.68,
     }),
     hay: new THREE.MeshStandardMaterial({ map: textures.hay, color: '#c9c4b4', roughness: 0.94 }),
-    trunk: new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.42, 0.42), color: '#b08d72', roughness: 0.96 }),
+    trunk: new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: textures.barkNormal, normalScale: new THREE.Vector2(0.42, 0.42), color: '#b5a999', roughness: 0.96 }),
     foliage: applyFoliageShader(new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#4c8e45', roughness: 0.94 }), uniforms),
     jungleFoliage: applyFoliageShader(new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#2b7d40', roughness: 0.94 }), uniforms),
     acaciaFoliage: applyFoliageShader(new THREE.MeshStandardMaterial({ map: textures.foliage, normalMap: textures.foliageNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#829c46', roughness: 0.95 }), uniforms),
@@ -1154,6 +1216,8 @@ export function createInfiniteWorld(
       side: THREE.DoubleSide,
     }),
   };
+
+  sharedTerrain.material = sharedMats.seamlessTerrain;
 
   const unitBox = new THREE.BoxGeometry(1, 1, 1);
   unitBox.translate(0, 0.5, 0);
@@ -1194,6 +1258,7 @@ export function createInfiniteWorld(
     }),
     { puddleBias: 0.25 }
   );
+  const pierMat = makeSurface(new THREE.MeshStandardMaterial({ map: textures.concrete, normalMap: textures.concreteNormal, normalScale: new THREE.Vector2(0.4, 0.4), color: '#c2bdb2', roughness: 0.9 }), { puddleBias: 0.2 });
   const guardrailMat = new THREE.MeshStandardMaterial({
     map: textures.metal,
     normalMap: textures.metalNormal,
@@ -1221,13 +1286,12 @@ export function createInfiniteWorld(
     wx0: number,
     wz0: number,
     corridorIdx: number,
-    width: number,
     isMountainPath: boolean,
     startAlong = -CHUNK_SIZE * 0.5,
     endAlong = CHUNK_SIZE * 0.5,
     isUrban = false
   ) => {
-    const segs = 28;
+    const segs = Math.max(4, Math.round((endAlong - startAlong) / 11.4));
     const deckPos: number[] = [];
     const deckNorm: number[] = [];
     const deckUv: number[] = [];
@@ -1238,10 +1302,8 @@ export function createInfiniteWorld(
     const skirtUv: number[] = [];
     const skirtIdx: number[] = [];
 
-    const halfW = width * 0.5;
-    const skirtW = isUrban ? halfW + 0.72 : halfW + 2.4;
     const postPositions: Array<{ x: number; y: number; z: number }> = [];
-    const pierPositions: Array<{ x: number; yTop: number; z: number; ground: number; yaw: number }> = [];
+    const pierPositions: Array<{ x: number; yTop: number; z: number; ground: number; yaw: number; width: number }> = [];
     let validRunVerts = 0;
     const railPos: number[] = [];
     let railRun: number[] | null = null;
@@ -1260,6 +1322,8 @@ export function createInfiniteWorld(
         continue;
       }
 
+      const halfW = roadHalfWidth(corridorIdx, cxWorld, czWorld);
+      const skirtW = isUrban ? halfW + 0.72 : halfW + 2.4;
       const nextWorldAlong = worldAlong + 4.5;
       const latNext = getGlobalCorridorOffset(nextWorldAlong, corridorIdx);
       const nxW = axis === 'z' ? wx0 + latNext : nextWorldAlong;
@@ -1345,7 +1409,7 @@ export function createInfiniteWorld(
         railRun = [...left, ...right];
       } else railRun = null;
       if (isBridgeSpan && s % 3 === 0) {
-        pierPositions.push({ x: cxWorld, yTop: (yL + yR) * 0.5, z: czWorld, ground: hCenterRaw, yaw: Math.atan2(tx, tz) });
+        pierPositions.push({ x: cxWorld, yTop: (yL + yR) * 0.5, z: czWorld, ground: hCenterRaw, yaw: Math.atan2(tx, tz), width: halfW * 2 });
       }
     }
 
@@ -1397,20 +1461,79 @@ export function createInfiniteWorld(
     }
 
     if (pierPositions.length > 0) {
-      const piers = new THREE.InstancedMesh(unitBox, embankmentMat, pierPositions.length);
-      pierPositions.forEach((pp, idx) => {
-        // The unit box stands on its base: from the bed up to the underside of the deck.
-        const pierH = pp.yTop - 1.3 - (pp.ground - 2);
-        dummy.position.set(pp.x, pp.ground - 2, pp.z);
-        dummy.rotation.set(0, pp.yaw, 0);
-        dummy.scale.set(width * 0.55, pierH, 1.5);
-        dummy.updateMatrix();
-        piers.setMatrixAt(idx, dummy.matrix);
+      const parts = pierPositions.map((pp) => {
+        // From the bed up to the underside of the deck.
+        const height = pp.yTop - 1.3 - (pp.ground - 2), wide = pp.width * 0.55;
+        const box = new THREE.BoxGeometry(wide, height, 1.5), uv = box.attributes.uv, at = box.attributes.position, facing = box.attributes.normal;
+        for (let i = 0; i < uv.count; i++) uv.setXY(i, (Math.abs(facing.getX(i)) > 0.5 ? at.getZ(i) : at.getX(i)) / 18, at.getY(i) / 18);
+        return box.applyMatrix4(new THREE.Matrix4().makeRotationY(pp.yaw).setPosition(pp.x, pp.ground - 2 + height / 2, pp.z));
       });
-      piers.instanceMatrix.needsUpdate = true;
-      piers.computeBoundingSphere();
+      const pierGeo = mergeGeometries(parts)!;
+      for (const part of parts) part.dispose();
+      disposableGeos.push(pierGeo);
+      const piers = new THREE.Mesh(pierGeo, pierMat);
       cg.add(piers);
     }
+  };
+
+  const KERB = 0.14;
+  /** A point beside a road, `lateral` metres from its middle, with the way the road runs there. */
+  const besideRoad = (axis: 'x' | 'z', corridorIdx: number, along: number, lateral: number) => {
+    const middle = corridorIdx * CHUNK_SIZE + getGlobalCorridorOffset(along, corridorIdx);
+    const slope = (getGlobalCorridorOffset(along + 3, corridorIdx) - getGlobalCorridorOffset(along - 3, corridorIdx)) / 6;
+    const run = Math.hypot(1, slope), across = middle + lateral / run, forward = along - (lateral * slope) / run;
+    return axis === 'z'
+      ? { x: across, z: forward, yaw: Math.atan2(slope, 1), midX: middle, midZ: along }
+      : { x: forward, z: across, yaw: Math.atan2(1, slope), midX: along, midZ: middle };
+  };
+  const pavementHeight = (axis: 'x' | 'z', corridorIdx: number, x: number, z: number, midX: number, midZ: number): number => {
+    const deck = Math.max(sampleRoadDeckHeight(midX, midZ, corridorIdx % 2 !== 0), 1.4) + (axis === 'z' ? 0.03 : 0);
+    return Math.max(deck + KERB - (corridorIdx % 2 !== 0 ? 0.05 : 0), sampleInfiniteGroundHeight(x, z) + 0.1);
+  };
+
+  /** Kerb and paving along both sides of a stretch of road, `width` metres deep. */
+  const buildPavement = (
+    cg: THREE.Group, disposableGeos: THREE.BufferGeometry[], axis: 'x' | 'z', corridorIdx: number, from: number, to: number, width: number
+  ) => {
+    if (to - from < 6) return;
+    const pos: number[] = [], uv: number[] = [], index: number[] = [];
+    const rows = Math.ceil((to - from) / 8);
+    for (const side of [-1, 1]) {
+      let joined = false;
+      for (let r = 0; r <= rows; r++) {
+        const along = THREE.MathUtils.lerp(from, to, r / rows);
+        const mid = besideRoad(axis, corridorIdx, along, 0);
+        const half = roadHalfWidth(corridorIdx, mid.x, mid.z);
+        const inner = besideRoad(axis, corridorIdx, along, side * half), outer = besideRoad(axis, corridorIdx, along, side * (half + width));
+        const yIn = pavementHeight(axis, corridorIdx, inner.x, inner.z, mid.x, mid.z), yOut = pavementHeight(axis, corridorIdx, outer.x, outer.z, mid.x, mid.z);
+        // Nobody paves a bridge approach or a bank.
+        if (sampleInfiniteGroundHeight(mid.x, mid.z) < 0.6 || yIn - sampleInfiniteGroundHeight(outer.x, outer.z) > 1.4 || yOut - yIn > 1.2) { joined = false; continue; }
+        const v = along / 14.4;
+        for (const [p, y, u] of [[inner, yIn - 0.4, 0], [inner, yIn, 0.03], [inner, yIn, 0.03], [outer, yOut, 0.03 + width / 14.4], [outer, yOut, 0], [outer, yOut - 1, 0.07]] as const) {
+          pos.push(p.x, y, p.z);
+          uv.push(u, v);
+        }
+        if (joined) {
+          const b = pos.length / 3 - 6, a = b - 6;
+          for (const k of [0, 2, 4]) {
+            if ((side > 0) === (axis === 'z')) index.push(a + k, b + k, a + k + 1, a + k + 1, b + k, b + k + 1);
+            else index.push(a + k, a + k + 1, b + k, a + k + 1, b + k + 1, b + k);
+          }
+        }
+        joined = true;
+      }
+    }
+    if (!index.length) return;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geometry.setIndex(index);
+    geometry.computeVertexNormals();
+    disposableGeos.push(geometry);
+    const mesh = new THREE.Mesh(geometry, sharedMats.sidewalk);
+    mesh.name = 'Pavement';
+    mesh.receiveShadow = true;
+    cg.add(mesh);
   };
 
   const chunks = new Map<string, StreamedChunk>();
@@ -1462,135 +1585,248 @@ export function createInfiniteWorld(
   cityRoadConnectorGroup.name = 'PrebuiltToProceduralRoadConnectors';
   group.add(cityRoadConnectorGroup);
   let roadConnectorHubKey = '';
+  let fringe: CityArchitecture | null = null;
+  const fringeGeometries: THREE.BufferGeometry[] = [];
+  /** Ground taken by those roads and gardens, in 4 m squares: nothing grows there. */
+  const fringeTaken = new Set<number>();
+  const fringeCell = (x: number, z: number) => Math.floor(x / 4) * 65536 + Math.floor(z / 4);
+  const takeGround = (x: number, z: number, radius: number) => {
+    for (let ox = -radius; ox <= radius; ox += 4) for (let oz = -radius; oz <= radius; oz += 4) if (Math.hypot(ox, oz) <= radius + 1) fringeTaken.add(fringeCell(x + ox, z + oz));
+  };
 
-  const rebuildCityRoadConnectors = (origin: [number, number] | null, roads: RoadLaneSpec[]): void => {
-    for (const child of [...cityRoadConnectorGroup.children]) {
-      cityRoadConnectorGroup.remove(child);
-      const mesh = child as THREE.Mesh;
-      if (mesh.geometry) mesh.geometry.dispose();
-    }
-    if (!origin || roads.length === 0) return;
+  const clearFringe = (): void => {
+    fringe?.dispose();
+    fringe = null;
+    cityRoadConnectorGroup.traverse((object) => {
+      if ((object as THREE.InstancedMesh).isInstancedMesh) (object as THREE.InstancedMesh).dispose();
+    });
+    cityRoadConnectorGroup.clear();
+    fringeTaken.clear();
+    for (const geometry of fringeGeometries.splice(0)) geometry.dispose();
+  };
 
-    const seenEndpoints = new Set<string>();
-    for (const road of roads) {
-      const endpoints: Array<{ x: number; z: number; outX: number; outZ: number }> = road.axis === 'x'
-        ? [
-            { x: road.min, z: road.center, outX: -1, outZ: 0 },
-            { x: road.max, z: road.center, outX: 1, outZ: 0 },
-          ]
-        : [
-            { x: road.center, z: road.min, outX: 0, outZ: -1 },
-            { x: road.center, z: road.max, outX: 0, outZ: 1 },
-          ];
-
-      for (const endpoint of endpoints) {
-        const startX = origin[0] + endpoint.x;
-        const startZ = origin[1] + endpoint.z;
-        const startRegion = sampleUrbanRegion(startX, startZ, urbanRegionScratch);
-        // Only join outward-facing district roads. The shared density field replaces
-        // the old fixed-radius endpoint gate and remains consistent with chunk zoning.
-        if (startRegion.roadDensity < 0.42 || startRegion.coreDensity > 0.96) continue;
-        const endpointKey = `${Math.round(startX / 5)},${Math.round(startZ / 5)}`;
-        if (seenEndpoints.has(endpointKey)) continue;
-        seenEndpoints.add(endpointKey);
-
-        let target: { x: number; z: number; axis: 'x' | 'z'; corridorIdx: number } | null = null;
-        let bestDistanceSq = Number.POSITIVE_INFINITY;
-        const baseX = Math.round(startX / (CHUNK_SIZE * 2)) * 2;
-        const baseZ = Math.round(startZ / (CHUNK_SIZE * 2)) * 2;
-        for (let offset = -4; offset <= 4; offset += 2) {
-          const xCorridor = baseX + offset;
-          const xRoad = xCorridor * CHUNK_SIZE + getGlobalCorridorOffset(startZ, xCorridor);
-          const xRegion = sampleUrbanRegion(xRoad, startZ, urbanRegionScratch);
-          if (xRegion.roadDensity >= 0.42 || xRegion.roadDensity < 0.035) {
-            // This corridor is still inside the city or has already left its regional fringe.
-          } else {
-            const dx = xRoad - startX;
-            const dz = 0;
-            const d2 = dx * dx + dz * dz;
-            if (d2 < bestDistanceSq) {
-              bestDistanceSq = d2;
-              target = { x: xRoad, z: startZ, axis: 'z', corridorIdx: xCorridor };
-            }
-          }
-
-          const zCorridor = baseZ + offset;
-          const zRoad = zCorridor * CHUNK_SIZE + getGlobalCorridorOffset(startX, zCorridor);
-          const zRegion = sampleUrbanRegion(startX, zRoad, urbanRegionScratch);
-          if (zRegion.roadDensity >= 0.42 || zRegion.roadDensity < 0.035) {
-            // Keep the connector target within the continuous urban-to-rural road belt.
-          } else {
-            const dx = 0;
-            const dz = zRoad - startZ;
-            const d2 = dx * dx + dz * dz;
-            if (d2 < bestDistanceSq) {
-              bestDistanceSq = d2;
-              target = { x: startX, z: zRoad, axis: 'x', corridorIdx: zCorridor };
-            }
-          }
-        }
-        if (!target || bestDistanceSq < 65 * 65 || bestDistanceSq > 1050 * 1050) continue;
-        if (sampleInfiniteBiome(target.x, target.z) === 'ocean' || sampleInfiniteGroundHeight(target.x, target.z) < -1.25) continue;
-
-        const start = new THREE.Vector3(startX, sampleInfiniteGroundHeight(startX, startZ) + 0.34, startZ);
-        const end = new THREE.Vector3(
-          target.x,
-          sampleRoadDeckHeight(target.x, target.z),
-          target.z
-        );
-        const dx = end.x - start.x;
-        const dz = end.z - start.z;
-        const distance = Math.hypot(dx, dz);
-        const outLength = Math.min(190, distance * 0.38);
-        const control1 = start.clone().add(new THREE.Vector3(endpoint.outX * outLength, 0, endpoint.outZ * outLength));
-        const targetDirection = target.axis === 'x'
-          ? new THREE.Vector3(Math.sign(dx) || 1, 0, 0)
-          : new THREE.Vector3(0, 0, Math.sign(dz) || 1);
-        const control2 = end.clone().addScaledVector(targetDirection, -Math.min(150, distance * 0.3));
-        const curve = new THREE.CubicBezierCurve3(start, control1, control2, end);
-        const points = curve.getPoints(Math.max(18, Math.ceil(distance / 18)));
-        const positions: number[] = [];
-        const uvs: number[] = [];
-        const indices: number[] = [];
-        const rows = points.map((point, i) => {
-          const tangent = curve.getTangent(i / (points.length - 1)).normalize();
-          // Urban connectors gradually narrow into rural roads instead of
-          // keeping an oversized city-street width all the way to the highway.
-          const half = THREE.MathUtils.lerp(5.8, 9.2, sampleUrbanRegion(point.x, point.z, urbanRegionScratch).roadDensity) / 2;
-          const perpX = -tangent.z, perpZ = tangent.x;
-          let ground = -Infinity;
-          for (const side of [-1.3, 0, 1.3]) ground = Math.max(ground, sampleInfiniteGroundHeight(point.x + perpX * half * side, point.z + perpZ * half * side));
-          return { x: point.x, z: point.z, perpX, perpZ, half, ground };
-        });
-        rows.forEach((row, i) => {
-          // Averaged along its length, but never buried.
-          let mean = 0, count = 0;
-          for (let k = Math.max(0, i - 3); k <= Math.min(rows.length - 1, i + 3); k++, count++) mean += rows[k].ground;
-          const y = Math.max(mean / count, row.ground) + 0.3;
-          const v = i * distance / Math.max(1, points.length - 1) / 18;
-          for (const [side, drop, u] of [[1.35, 1.8, 2], [1, 0, 0], [-1, 0, 1], [-1.35, 1.8, 2]]) {
-            positions.push(row.x + row.perpX * row.half * side, y - drop, row.z + row.perpZ * row.half * side);
-            uvs.push(u, v);
-          }
-          if (i > 0) {
-            for (let k = 0; k < 3; k++) {
-              const a = (i - 1) * 4 + k, c = i * 4 + k;
-              indices.push(a, c, a + 1, a + 1, c, c + 1);
-            }
-          }
-        });
-        const geometry = new THREE.BufferGeometry();
-        geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-        geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-        geometry.setIndex(indices);
-        geometry.computeVertexNormals();
-        geometry.computeBoundingSphere();
-        const connector = new THREE.Mesh(geometry, sharedMats.asphalt);
-        connector.name = 'CityToGlobalRoadConnector';
-        connector.receiveShadow = true;
-        cityRoadConnectorGroup.add(connector);
+  /** Drive and garden path from a house front down to the pavement; now and then a car on the drive. */
+  const layHouseFront = (
+    slabs: THREE.Matrix4[], cars: ParkedCar[], rand: () => number,
+    x: number, z: number, rotation: number, width: number, depth: number, length: number
+  ): void => {
+    const frontX = Math.sin(rotation), frontZ = Math.cos(rotation);
+    for (const [offset, wide] of [[width / 2 - 1.7, 2.9], [-width / 6, 1.1]]) {
+      const nearX = x + (frontX * depth) / 2 + frontZ * offset, nearZ = z + (frontZ * depth) / 2 - frontX * offset;
+      const farX = nearX + frontX * length, farZ = nearZ + frontZ * length;
+      const y0 = sampleInfiniteGroundHeight(nearX, nearZ) + 0.05, y1 = sampleInfiniteGroundHeight(farX, farZ) + 0.12;
+      const midX = (nearX + farX) / 2, midZ = (nearZ + farZ) / 2, midY = (y0 + y1) / 2;
+      dummy.position.set(midX, midY - 0.3, midZ);
+      dummy.rotation.set(Math.atan2(y0 - y1, length), rotation, 0, 'YXZ');
+      dummy.scale.set(wide, 0.36, length + 0.6);
+      dummy.updateMatrix();
+      slabs.push(dummy.matrix.clone());
+      if (wide > 2 && rand() < 0.45) {
+        cars.push({ x: midX, y: midY + 0.07, z: midZ, rotY: rotation + (rand() < 0.5 ? Math.PI : 0), color: wildPalette[Math.floor(rand() * wildPalette.length)] });
       }
     }
+    dummy.rotation.order = 'XYZ';
+  };
+  const slabMesh = (slabs: THREE.Matrix4[]): THREE.InstancedMesh => {
+    const mesh = new THREE.InstancedMesh(unitBox, sharedMats.sidewalk, slabs.length);
+    slabs.forEach((matrix, i) => mesh.setMatrixAt(i, matrix));
+    mesh.computeBoundingSphere();
+    return mesh;
+  };
+
+  /**
+   * Every road the countryside brings up to a city's edge is led on to the nearest street end,
+   * with houses along the way, so town and suburb are one place and no road stops in a field.
+   */
+  const rebuildCityRoadConnectors = (origin: [number, number] | null, roads: RoadLaneSpec[], buildings: readonly Footprint[]): void => {
+    clearFringe();
+    if (!origin || roads.length === 0) return;
+    const owned = (cx: number, cz: number) => isCityTerrainChunkOwned(cx, cz, origin[0], origin[1], CHUNK_SIZE, HERO_CITY_CORE_RADIUS);
+
+    const ends: Array<{ x: number; z: number; outX: number; outZ: number; used: number }> = [];
+    for (const { axis, center, min, max } of roads) {
+      for (const [at, out] of [[min, -1], [max, 1]]) {
+        const x = axis === 'x' ? at : center, z = axis === 'x' ? center : at;
+        if (Math.hypot(x, z) > 520) ends.push({ x: x + origin[0], z: z + origin[1], outX: axis === 'x' ? out : 0, outZ: axis === 'x' ? 0 : out, used: 0 });
+      }
+    }
+
+    // Only the outermost streets: one with another beyond it would lead through somebody's house.
+    const front = ends.filter((end) => !ends.some((other) => {
+      const along = (other.x - end.x) * end.outX + (other.z - end.z) * end.outZ;
+      return along > 12 && Math.abs((other.x - end.x) * end.outZ) + Math.abs((other.z - end.z) * end.outX) < 85;
+    }));
+
+    // Where a road meets the edge of the city's own ground: the point, and the way on into the city.
+    const loose: Array<{ x: number; z: number; inX: number; inZ: number; half: number }> = [];
+    const reach = Math.ceil(HERO_CITY_CORE_RADIUS / CHUNK_SIZE) + 1;
+    const baseX = Math.round(origin[0] / CHUNK_SIZE), baseZ = Math.round(origin[1] / CHUNK_SIZE);
+    for (let cx = baseX - reach; cx <= baseX + reach; cx++) {
+      for (let cz = baseZ - reach; cz <= baseZ + reach; cz++) {
+        if (!owned(cx, cz)) continue;
+        for (const [axis, way] of [['x', -1], ['x', 1], ['z', -1], ['z', 1]] as const) {
+          const nx = axis === 'x' ? cx + way : cx, nz = axis === 'z' ? cz + way : cz;
+          if (owned(nx, nz)) continue;
+          const corridor = axis === 'x' ? cz : cx, cell = axis === 'x' ? cx : cz;
+          if (!streetLinkExists(axis, corridor, way > 0 ? cell : cell - 1)) continue;
+          const at = besideRoad(axis, corridor, (cell + way / 2) * CHUNK_SIZE, 0);
+          if (!highwayExistsAt(at.x, at.z, axis) || sampleInfiniteGroundHeight(at.x, at.z) < 0.4) continue;
+          loose.push({ x: at.x, z: at.z, inX: -way * Math.sin(at.yaw), inZ: -way * Math.cos(at.yaw), half: roadHalfWidth(corridor, at.x, at.z) });
+        }
+      }
+    }
+
+    const rows: Array<Array<{ x: number; z: number; perpX: number; perpZ: number; half: number; y: number }>> = [];
+    for (const from of loose) {
+      const cost = (end: (typeof ends)[number]) => {
+        const dx = from.x - end.x, dz = from.z - end.z, distance = Math.hypot(dx, dz) || 1;
+        // Street ends facing this way first, and those nobody has taken yet.
+        return distance * (1.6 - 0.6 * ((dx * end.outX + dz * end.outZ) / distance)) + end.used * 140;
+      };
+      const choices = front.map((end) => ({ end, cost: cost(end) })).filter((c) => c.cost < 1150).sort((a, b) => a.cost - b.cost).slice(0, 12);
+      for (const { end } of choices) {
+        const distance = Math.hypot(from.x - end.x, from.z - end.z), bend = distance * 0.4;
+        const curve = new THREE.CubicBezierCurve3(
+          new THREE.Vector3(end.x, 0, end.z), new THREE.Vector3(end.x + end.outX * bend, 0, end.z + end.outZ * bend),
+          new THREE.Vector3(from.x + from.inX * bend, 0, from.z + from.inZ * bend), new THREE.Vector3(from.x, 0, from.z)
+        );
+        const count = Math.max(6, Math.ceil(distance / 12));
+        const path = curve.getPoints(count).map((point, i) => {
+          const tangent = curve.getTangent(i / count).setY(0).normalize(), perpX = -tangent.z, perpZ = tangent.x;
+          const half = THREE.MathUtils.lerp(5, from.half, i / count);
+          let y = -Infinity;
+          for (const side of [-1.5, 0, 1.5]) y = Math.max(y, sampleInfiniteGroundHeight(point.x + perpX * half * side, point.z + perpZ * half * side));
+          return { x: point.x, z: point.z, perpX, perpZ, half, y };
+        });
+        if (path.some((p) => sampleInfiniteGroundHeight(p.x, p.z) < 0 && Math.hypot(p.x - origin[0], p.z - origin[1]) > 1120)) continue;
+        if (path.some((p) => buildings.some((b) => Math.abs(b.x + origin[0] - p.x) < b.width / 2 + p.half + 2 && Math.abs(b.z + origin[1] - p.z) < b.depth / 2 + p.half + 2))) continue;
+        // Averaged along its length, but never buried.
+        const raw = path.map((p) => p.y);
+        path.forEach((p, i) => {
+          let mean = 0, n = 0;
+          for (let k = Math.max(0, i - 3); k <= Math.min(count, i + 3); k++, n++) mean += raw[k];
+          p.y = Math.max(mean / n, raw[i]) + 0.22;
+        });
+        path[count].y = sampleRoadDeckHeight(from.x, from.z);
+        end.used++;
+        rows.push(path);
+        for (let i = 0; i < path.length - 1; i++) for (const t of [0, 0.34, 0.67]) takeGround(THREE.MathUtils.lerp(path[i].x, path[i + 1].x, t), THREE.MathUtils.lerp(path[i].z, path[i + 1].z, t), 9);
+        break;
+      }
+    }
+    if (!rows.length) return;
+
+    // Cross-sections: [out from the middle as a share of the half width, metres beyond it, height, texture u].
+    const strip = (section: Array<[number, number, number, number]>, material: THREE.Material, scaleV: number) => {
+      const positions: number[] = [], uvs: number[] = [], indices: number[] = [];
+      rows.forEach((path) => {
+        let v = 0;
+        path.forEach((row, i) => {
+          if (i) v += Math.hypot(row.x - path[i - 1].x, row.z - path[i - 1].z) * scaleV;
+          for (const [share, beyond, up, u] of section) {
+            const out = share * row.half + beyond;
+            positions.push(row.x + row.perpX * out, row.y + up, row.z + row.perpZ * out);
+            uvs.push(u, v);
+          }
+          if (i === 0) return;
+          const c = positions.length / 3 - section.length, a = c - section.length;
+          for (let k = 0; k + 1 < section.length; k += 2) indices.push(a + k, a + k + 1, c + k, a + k + 1, c + k + 1, c + k);
+        });
+      });
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geometry.setIndex(indices);
+      geometry.computeVertexNormals();
+      fringeGeometries.push(geometry);
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.name = 'CityToGlobalRoadConnector';
+      mesh.receiveShadow = true;
+      cityRoadConnectorGroup.add(mesh);
+    };
+    strip([[-1, 0, 0, 0], [1, 0, 0, 1]], wildHighwayMat, 1 / 24);
+    const paved: Array<[number, number, number, number]> = [
+      [1, 0, -0.4, 0], [1, 0, KERB, 0.03], [1, 0, KERB, 0.03], [1, 2.6, KERB, 0.21], [1, 2.6, KERB, 0], [1, 2.6, -1.4, 0.1],
+    ];
+    strip([...paved.map(([s, b, y, u]) => [-s, -b, y, u] as [number, number, number, number]).reverse(), ...paved], sharedMats.sidewalk, 1 / 14.4);
+
+    // Houses along the new roads.
+    let seed = Math.abs(Math.round(origin[0] * 7 + origin[1] * 13)) % 2147483646 + 1;
+    const rand = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+    const specs: BuildingSpec[] = [], slabs: THREE.Matrix4[] = [], cars: ParkedCar[] = [], trees: THREE.Matrix4[] = [];
+    const clear = (x: number, z: number, radius: number) =>
+      Math.hypot(x - origin[0], z - origin[1]) > 1125 + radius &&
+      !specs.some((s) => Math.hypot(s.x - x, s.z - z) < radius + Math.max(s.width, s.depth) * 0.62) &&
+      !rows.some((path) => path.some((p) => Math.hypot(p.x - x, p.z - z) < radius + p.half + 4.5));
+    const width0 = 11, depth0 = 9;
+    for (const path of rows) {
+      let since = 20;
+      for (let i = 1; i < path.length - 1; i++) {
+        since += Math.hypot(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z);
+        if (since < 22) continue;
+        since = 0;
+        const p = path[i];
+        for (const side of [-1, 1]) {
+          const width = width0 + rand() * 3, depth = depth0 + rand() * 2.5, setback = p.half + 11 + depth / 2;
+          const x = p.x + p.perpX * side * setback, z = p.z + p.perpZ * side * setback;
+          const rotation = Math.atan2(-p.perpX * side, -p.perpZ * side);
+          if (rand() < 0.12 || !clear(x, z, 6)) continue;
+          let low = Infinity, high = -Infinity;
+          for (const [ox, oz] of [[0, 0], [7, 7], [-7, 7], [7, -7], [-7, -7]]) {
+            const y = sampleInfiniteGroundHeight(x + ox, z + oz);
+            low = Math.min(low, y);
+            high = Math.max(high, y);
+          }
+          if (low < 0.4 || high - low > 3 || owned(Math.round(x / CHUNK_SIZE), Math.round(z / CHUNK_SIZE)) === false) continue;
+          specs.push({
+            x, y: high - 0.05, z, rotation, width, depth, height: 5.5 + rand() * 3.2, style: 'house', seed: Math.floor(rand() * 1e6),
+            tint: tintForStyle('house', rand, NEUTRAL_FACADES), foundation: high - low + 0.6,
+          });
+          layHouseFront(slabs, cars, rand, x, z, rotation, width, depth, 8.2);
+          takeGround(x, z, 7);
+          const tx = x + p.perpX * side * (8 + rand() * 9) + p.perpZ * (rand() - 0.5) * 16, tz = z + p.perpZ * side * (8 + rand() * 9) - p.perpX * (rand() - 0.5) * 16;
+          if (clear(tx, tz, 3)) {
+            dummy.position.set(tx, sampleInfiniteGroundHeight(tx, tz) - 0.2, tz);
+            dummy.rotation.set(0, rand() * 6.28, 0);
+            dummy.scale.setScalar(0.7 + rand() * 0.5);
+            dummy.updateMatrix();
+            trees.push(dummy.matrix.clone());
+          }
+        }
+      }
+    }
+    // Copses in the open ground that is left, out to where the streamed country takes over.
+    for (let i = 0; i < 260; i++) {
+      const angle = rand() * Math.PI * 2, radius = 1150 + rand() * 420;
+      const x = origin[0] + Math.cos(angle) * radius, z = origin[1] + Math.sin(angle) * radius;
+      if (!owned(Math.round(x / CHUNK_SIZE), Math.round(z / CHUNK_SIZE)) || !GRASS[sampleInfiniteBiome(x, z)]) continue;
+      for (let k = Math.floor(rand() * 4); k >= 0; k--) {
+        const tx = x + (rand() - 0.5) * 22, tz = z + (rand() - 0.5) * 22, y = sampleInfiniteGroundHeight(tx, tz);
+        if (y < 0.8 || !clear(tx, tz, 4) || !owned(Math.round(tx / CHUNK_SIZE), Math.round(tz / CHUNK_SIZE))) continue;
+        dummy.position.set(tx, y - 0.2, tz);
+        dummy.rotation.set(0, rand() * 6.28, 0);
+        dummy.scale.setScalar(0.65 + rand() * 0.75);
+        dummy.updateMatrix();
+        trees.push(dummy.matrix.clone());
+      }
+    }
+    if (specs.length) {
+      const ox = origin[0], oz = origin[1];
+      for (const spec of specs) { spec.x -= ox; spec.z -= oz; }
+      fringe = new CityArchitecture(specs, sharedMats.cityFacade, CHUNK_SIZE);
+      fringe.group.position.set(ox, 0, oz);
+      cityRoadConnectorGroup.add(fringe.group, slabMesh(slabs));
+    }
+    if (cars.length) cityRoadConnectorGroup.add(parkedCars(cars));
+    if (trees.length) {
+      for (const [geometry, material] of [[organicTrees.trunk, sharedMats.trunk], [organicTrees.broadCanopy, sharedMats.foliage]] as const) {
+        const mesh = new THREE.InstancedMesh(geometry, material, trees.length);
+        trees.forEach((matrix, i) => mesh.setMatrixAt(i, matrix));
+        mesh.computeBoundingSphere();
+        cityRoadConnectorGroup.add(mesh);
+      }
+    }
+    manageInstancesIn(cityRoadConnectorGroup, { maxDistance: 620, lodDistance: 48 });
   };
   const dummy = new THREE.Object3D();
   const col = new THREE.Color();
@@ -1960,17 +2196,56 @@ export function createInfiniteWorld(
   const lampBulbGeo = new THREE.SphereGeometry(0.32, 12, 8);
   lampBulbGeo.scale(1.4, 0.55, 0.85);
   lampBulbGeo.translate(0.42, 6.25, 0);
-  const pedBodyGeo = new THREE.CapsuleGeometry(0.24, 0.88, 6, 12);
-  pedBodyGeo.translate(0, 0.68, 0);
-  const pedHeadGeo = new THREE.SphereGeometry(0.19, 14, 10);
-  pedHeadGeo.translate(0, 1.52, 0);
+  // A whole car in metres, standing on its tyres, so a parked one is a single instance.
+  const parkedCarGeo = (() => {
+    const shade = (geometry: THREE.BufferGeometry, tint: string) => {
+      const c = new THREE.Color(tint), colors = new Float32Array(geometry.attributes.position.count * 3);
+      for (let i = 0; i < colors.length; i += 3) c.toArray(colors, i);
+      return geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    };
+    const style = cabinStyle('sedan', 0), W = 1.86, H = 1.1, L = 4.45;
+    const parts = [
+      wChassisGeo.clone().scale(W, H, L).translate(0, 0.17, 0),
+      wCabinGeo.clone().scale(W * 0.88, H * style.height, L * style.length).translate(0, 0.17 + H * 0.72, L * style.shift),
+      shade(wLampGeo.clone().scale(W, 1, 1).translate(0, 0.68, L / 2 + 0.03), '#d9dde0'),
+      shade(wLampGeo.clone().scale(W, 1, 1).translate(0, 0.72, -L / 2 - 0.03), '#6d1512'),
+    ];
+    for (const x of [-1, 1]) for (const z of [-1, 1]) parts.push(wWheelGeo.clone().translate(x * W * 0.41, 0.36, z * L * 0.31));
+    const plain = parts.map((part) => {
+      const flat = part.index ? part.toNonIndexed() : part;
+      for (const name of Object.keys(flat.attributes)) if (!['position', 'normal', 'color'].includes(name)) flat.deleteAttribute(name);
+      return flat;
+    });
+    const merged = mergeGeometries(plain)!;
+    for (const geometry of [...parts, ...plain]) geometry.dispose();
+    return merged;
+  })();
+  const parkedCars = (cars: ParkedCar[]): THREE.InstancedMesh => {
+    const mesh = new THREE.InstancedMesh(parkedCarGeo, wChassisMat, cars.length);
+    cars.forEach((car, i) => {
+      dummy.position.set(car.x, car.y, car.z);
+      dummy.rotation.set(0, car.rotY, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      mesh.setColorAt(i, col.set(car.color));
+    });
+    mesh.computeBoundingSphere();
+    return mesh;
+  };
+  const crowd = new OutskirtsCrowd((walker) => {
+    const at = besideRoad(walker.axis, walker.corridor, walker.along, walker.lateral);
+    walker.x = at.x;
+    walker.z = at.z;
+    walker.y = pavementHeight(walker.axis, walker.corridor, at.x, at.z, at.midX, at.midZ);
+    walker.yaw = at.yaw + (walker.dir < 0 ? Math.PI : 0);
+  });
+  group.add(crowd.group);
 
   const lampPoleMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.52, metalness: 0.68 });
   const lampGlowMat = new THREE.MeshBasicMaterial({ color: '#fef08a' });
   const hydrantMat = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.48, metalness: 0.22 });
   const benchMat = new THREE.MeshStandardMaterial({ map: textures.planks, normalMap: textures.planksNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#8d6442', roughness: 0.86 });
-  const pedBodyMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.84 });
-  const pedHeadMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.82 });
 
   /** Yields between sections so streaming can be spread over several frames. */
   function* buildChunkSteps(cx: number, cz: number, detailScale: number): Generator<void, StreamedChunk> {
@@ -2001,6 +2276,7 @@ export function createInfiniteWorld(
     const disposableGeos: THREE.BufferGeometry[] = [];
     const portals: ProceduralChunkPortal[] = [];
     const grabbables: ChunkGrabbableItem[] = [];
+    const walkers: Walker[] = [];
     const chunkSeedBase = Math.abs((cx * 73856093) ^ (cz * 19349663)) % 100000;
 
     if (
@@ -2734,7 +3010,6 @@ export function createInfiniteWorld(
     } else {
       // 'suburbs' or 'megacity' — Continuous stitched terrain mesh + crisp streets + enterable houses/offices!
       const isMega = biome === 'megacity' && chunkRegion.highRiseDensity > 0.32;
-      const localStreetWidth = THREE.MathUtils.lerp(7.2, 10.6, chunkRegion.roadDensity);
       const { mesh: terrainMesh, geo: terrainGeo } = buildHeightfieldMesh(wx0, wz0, 26, biome, detailScale);
       disposableGeos.push(terrainGeo);
       cg.add(terrainMesh);
@@ -2752,15 +3027,43 @@ export function createInfiniteWorld(
 
       const centerY = sampleInfiniteGroundHeight(wx0, wz0);
 
-      // Continuous connecting suburban avenues across EVERY dry urban chunk edge — ZERO abrupt cul-de-sac dead-ends!
-      const isGlobalZ = Math.abs(cx) % 2 === 0;
-      const isGlobalX = Math.abs(cz) % 2 === 0;
-      if (!isGlobalZ && centerY > -0.6) {
-        buildTerrainRoadRibbon(cg, disposableGeos, 'z', wx0, wz0, cx, localStreetWidth, false, -CHUNK_SIZE * 0.5, CHUNK_SIZE * 0.5, true);
-      }
-      if (!isGlobalX && centerY > -0.6) {
-        buildTerrainRoadRibbon(cg, disposableGeos, 'x', wx0, wz0, cz, localStreetWidth, false, -CHUNK_SIZE * 0.5, CHUNK_SIZE * 0.5, true);
-      }
+      // Each axis runs from one end to the other, stops at the crossing, or is missing.
+      const crossing = corridorCrossing(cx, cz);
+      const halfChunk = CHUNK_SIZE / 2;
+      const streets = (['z', 'x'] as const).map((axis) => {
+        const corridor = axis === 'z' ? cx : cz, other = axis === 'z' ? cz : cx;
+        const origin = other * CHUNK_SIZE, middle = axis === 'z' ? crossing.z : crossing.x;
+        const before = streetLinkExists(axis, corridor, other - 1), after = streetLinkExists(axis, corridor, other);
+        const half = roadHalfWidth(corridor, crossing.x, crossing.z), otherHalf = roadHalfWidth(other, crossing.x, crossing.z);
+        const pavement = isMega ? 4.4 : 2.6;
+        return {
+          axis, corridor, origin, middle, half, pavement, exists: before || after,
+          from: before ? origin - halfChunk : middle - otherHalf,
+          to: after ? origin + halfChunk : middle + otherHalf,
+          /** Clear of the crossing by this much. */
+          gap: otherHalf + pavement + 1.5,
+        };
+      });
+      streets.forEach((street, i) => {
+        if (!street.exists) return;
+        const { axis, corridor, origin, middle, from, to } = street, cross = streets[1 - i];
+        if (corridor % 2 !== 0) buildTerrainRoadRibbon(cg, disposableGeos, axis, wx0, wz0, corridor, false, from - origin, to - origin, true);
+        const reach = cross.exists ? cross.half : 0;
+        buildPavement(cg, disposableGeos, axis, corridor, from, Math.max(from, middle - reach), street.pavement);
+        buildPavement(cg, disposableGeos, axis, corridor, Math.min(to, middle + reach), to, street.pavement);
+        // A street with nothing to join ends in a turning circle.
+        if (!cross.exists && (from > origin - halfChunk || to < origin + halfChunk)) {
+          const circle = new THREE.CircleGeometry(11, 28).rotateX(-Math.PI / 2);
+          const at = circle.attributes.position;
+          for (let v = 0; v < at.count; v++) {
+            const x = at.getX(v) + crossing.x, z = at.getZ(v) + crossing.z;
+            at.setXYZ(v, x, Math.max(sampleRoadDeckHeight(crossing.x, crossing.z, true), sampleInfiniteGroundHeight(x, z) + 0.12) + 0.05, z);
+          }
+          circle.computeVertexNormals();
+          disposableGeos.push(circle);
+          cg.add(new THREE.Mesh(circle, sharedMats.intersectionCap));
+        }
+      });
 
       // Deterministic recognizable roadside Real-World Venues & Social Meetups in infinite suburbs & megacities!
       let venueClear: { x: number; z: number; r: number } | null = null;
@@ -2838,12 +3141,12 @@ export function createInfiniteWorld(
       const candidateLots: Array<{ along: number; row: number; side: number; axis: 'x' | 'z' }> = [];
       const lot = isMega ? 34 : 25;
       const rows = isMega ? 3 : 2;
-      const halfChunk = CHUNK_SIZE / 2;
       for (let row = 0; row < rows; row++) {
-        for (const axis of ['z', 'x'] as const) {
+        for (const { axis, exists, origin, from, to } of streets) {
+          if (!exists) continue;
           for (const side of [-1, 1]) {
             for (let along = -halfChunk + lot / 2; along < halfChunk; along += lot) {
-              if (Math.abs(along) > 24) candidateLots.push({ along, row, side, axis });
+              if (Math.abs(along) > 24 && origin + along > from && origin + along < to) candidateLots.push({ along, row, side, axis });
             }
           }
         }
@@ -2867,6 +3170,11 @@ export function createInfiniteWorld(
       const suburbArchetypes: InteriorArchetype[] = ['house', 'apartment', 'cafe', 'shop', 'library'];
       const acceptedFootprints: Array<{ x: number; z: number; halfW: number; halfD: number }> = [];
       const quadrantDoors = new Set<string>();
+      // Paved forecourts around blocks, drives and paths in front of houses.
+      const paving = new THREE.Object3D();
+      const slabs: THREE.Matrix4[] = [];
+      const parkedList: ParkedCar[] = [];
+      const paint = () => wildPalette[Math.floor(rand() * wildPalette.length)];
 
       for (const { along, row, side, axis } of candidateLots) {
         const keep = rand() < occupancy;
@@ -2879,7 +3187,8 @@ export function createInfiniteWorld(
         const height = isMega ? THREE.MathUtils.lerp(low + 6, tall, hubTransitionWeight) : low;
         if (!keep) continue;
 
-        const setback = localStreetWidth / 2 + (isHouse ? 11 : 6.5) + row * (isMega ? 42 : 34) + depth / 2;
+        const roadHalf = streets[axis === 'z' ? 0 : 1].half;
+        const setback = roadHalf + (isHouse ? 11 : 6.5) + row * (isMega ? 42 : 34) + depth / 2;
         const corridor = axis === 'z' ? cx : cz;
         const worldAlong = (axis === 'z' ? wz0 : wx0) + along;
         const roadLateral = getGlobalCorridorOffset(worldAlong, corridor);
@@ -2893,7 +3202,7 @@ export function createInfiniteWorld(
         const halfD = (axis === 'z' ? width : depth) / 2 + 1;
 
         if (venueClear && Math.hypot(gx - venueClear.x, gz - venueClear.z) < venueClear.r) continue;
-        const roadClearance = localStreetWidth / 2 + 3.5 + Math.min(halfW, halfD);
+        const roadClearance = roadHalf + 3.5 + Math.min(halfW, halfD);
         if (isNearAnyRoadInChunk(gx, gz, cx, cz, true, roadClearance)) continue;
         if (acceptedFootprints.some((f) => Math.abs(gx - f.x) < halfW + f.halfW + 1.5 && Math.abs(gz - f.z) < halfD + f.halfD + 1.5)) continue;
 
@@ -2920,6 +3229,17 @@ export function createInfiniteWorld(
           foundation: baseY - minCornerY + 0.6,
         });
 
+        if (!isHouse) {
+          const spread = isMega ? 7 : 4;
+          paving.position.set(gx, minCornerY - 1.2, gz);
+          paving.rotation.set(0, rotY, 0);
+          paving.scale.set(width + spread, maxCornerY + 0.02 - minCornerY + 1.2, depth + spread);
+          paving.updateMatrix();
+          slabs.push(paving.matrix.clone());
+        } else if (row === 0) {
+          layHouseFront(slabs, parkedList, rand, gx, gz, rotY, width, depth, setback - depth / 2 - roadHalf - streets[0].pavement);
+        }
+
         // One enterable building per quadrant, on the street front.
         const quadrant = `${gx > wx0},${gz > wz0}`;
         const own = row === 0 && !quadrantDoors.has(quadrant) ? streetEntrance(specs[specs.length - 1]) : null;
@@ -2939,6 +3259,9 @@ export function createInfiniteWorld(
         }
       }
       yield;
+      if (slabs.length > 0) {
+        cg.add(slabMesh(slabs));
+      }
       if (specs.length > 0) {
         architecture = new CityArchitecture(specs, sharedMats.cityFacade, CHUNK_SIZE);
         architecture.group.position.set(wx0 - halfChunk, 0, wz0 - halfChunk);
@@ -2950,112 +3273,56 @@ export function createInfiniteWorld(
       // NYC-Level Street Infrastructure along chunk avenues: Streetlamps, Parked Cars, Benches, Hydrants & Sidewalk Crowds!
       if (centerY > 1.2) {
         const lampList: Array<{ x: number; y: number; z: number; rotY: number }> = [];
-        const parkedList: Array<{ x: number; y: number; z: number; rotY: number; color: string }> = [];
         const benchList: Array<{ x: number; y: number; z: number; rotY: number }> = [];
         const hydrantList: Array<{ x: number; y: number; z: number }> = [];
-        const pedList: Array<{ x: number; y: number; z: number; rotY: number; shirt: string; skin: string }> = [];
 
-        const pedShirts = ['#2563eb', '#dc2626', '#16a34a', '#f59e0b', '#7c3aed', '#0ea5e9', '#e2e8f0', '#334155', '#ec4899'];
-        const pedSkins = ['#f5d0b5', '#e4b38c', '#c68d63', '#8d5524', '#f1c29b'];
-
-        for (let step = -120; step <= 120; step += 40) {
-          if (Math.abs(step) < 28) continue; // keep intersections strictly clear
+        for (const { axis, corridor, exists, from, to, middle, gap, pavement } of streets) {
+          if (!exists) continue;
+          const parkable = corridor % 2 !== 0 || corridor % 4 === 0;
+          const inVenue = (x: number, z: number) => venueClear !== null && Math.hypot(x - venueClear.x, z - venueClear.z) < venueClear.r;
           for (const side of [-1, 1]) {
-            // Along Z corridor
-            const rz = wz0 + step;
-            const roadCenterX = wx0 + getGlobalCorridorOffset(rz, cx);
-            const roadNextX = wx0 + getGlobalCorridorOffset(rz + 6, cx);
-            const zRoadYaw = Math.atan2(roadNextX - roadCenterX, 6);
-            const zDeckY = sampleRoadDeckHeight(roadCenterX, rz, !isGlobalZ) + 0.06;
-            const lx = roadCenterX + side * 7.8;
-            const ly = Math.max(sampleInfiniteGroundHeight(lx, rz), zDeckY - 0.1);
-            if (ly > 1.4 && (!venueClear || Math.hypot(lx - venueClear.x, rz - venueClear.z) > venueClear.r)) {
-              lampList.push({ x: lx, y: ly + 0.06, z: rz, rotY: side === 1 ? Math.PI : 0 });
-              if (Math.abs(step) % 80 === 40 && side === 1) {
-                hydrantList.push({ x: lx + 0.7, y: ly + 0.08, z: rz + 3.5 });
-              } else if (Math.abs(step) % 80 === 0 && side === -1) {
-                benchList.push({ x: lx - 1.6, y: ly + 0.08, z: rz + 4.5, rotY: Math.PI * 0.5 });
-              }
-              // Curbside parked cars seated cleanly ON the outer road shoulder parallel to the road tangent!
-              if (rand() < (0.18 + chunkRegion.populationDensity * 0.4)) {
-                const pz = rz + 12;
-                const pCenterX = wx0 + getGlobalCorridorOffset(pz, cx);
-                const pNextX = wx0 + getGlobalCorridorOffset(pz + 5, cx);
-                const pYaw = Math.atan2(pNextX - pCenterX, 5);
-                const px = pCenterX + side * 4.1;
-                const pDeckY = sampleRoadDeckHeight(pCenterX, pz, !isGlobalZ) + 0.06;
-                const py = Math.max(sampleInfiniteGroundHeight(px, pz) + 0.25, pDeckY + 0.28);
-                if (py > 1.4) {
-                  parkedList.push({
-                    x: px,
-                    y: py,
-                    z: pz,
-                    rotY: side === 1 ? pYaw : pYaw + Math.PI,
-                    color: wildPalette[Math.floor(rand() * wildPalette.length)],
-                  });
-                }
-              }
-              // Sidewalk pedestrians strolling cleanly outside the curb
-              const pCountHere = Math.max(1, Math.round((isMega ? 2 : 1) * (0.55 + chunkRegion.populationDensity * 0.45)));
-              for (let k = 0; k < pCountHere; k++) {
-                const ppx = lx + side * (1.6 + rand() * 1.4);
-                const ppz = rz + (rand() - 0.5) * 18;
-                const ppy = Math.max(sampleInfiniteGroundHeight(ppx, ppz), zDeckY - 0.12);
-                if (ppy > 1.4) {
-                  pedList.push({
-                    x: ppx,
-                    y: ppy + 0.05,
-                    z: ppz,
-                    rotY: zRoadYaw + (rand() - 0.5) * 0.8,
-                    shirt: pedShirts[Math.floor(rand() * pedShirts.length)],
-                    skin: pedSkins[Math.floor(rand() * pedSkins.length)],
-                  });
-                }
+            const spot = (along: number, beyondKerb: number) => {
+              const mid = besideRoad(axis, corridor, along, 0);
+              const at = besideRoad(axis, corridor, along, side * (roadHalfWidth(corridor, mid.x, mid.z) + beyondKerb));
+              const ground = sampleInfiniteGroundHeight(mid.x, mid.z);
+              const deck = sampleRoadDeckHeight(mid.x, mid.z, corridor % 2 !== 0);
+              return ground < 0.6 || deck - ground > 1.2 || inVenue(at.x, at.z)
+                ? null
+                : { ...at, y: beyondKerb > 0 ? pavementHeight(axis, corridor, at.x, at.z, at.midX, at.midZ) : Math.max(deck, 1.4) + 0.02 };
+            };
+            // Lamp arms reach out over the road.
+            const overRoad = (yaw: number) => yaw + (side > 0 === (axis === 'z') ? Math.PI : 0);
+            for (let along = from + 20; along < to; along += 40) {
+              if (Math.abs(along - middle) < gap) continue;
+              const lamp = spot(along + (side > 0 ? 14 : 0), 0.55);
+              if (lamp && Math.abs(along + (side > 0 ? 14 : 0) - middle) > gap) lampList.push({ x: lamp.x, y: lamp.y, z: lamp.z, rotY: overRoad(lamp.yaw) });
+              const extra = spot(along + 7, 0.6);
+              if (extra && Math.abs(along + 7 - middle) > gap) {
+                if (hash2(Math.round(along), corridor * 7 + side) > 0.72) hydrantList.push({ x: extra.x, y: extra.y, z: extra.z });
+                else if (isMega && hash2(Math.round(along), corridor * 5 + side) > 0.6) benchList.push({ x: extra.x, y: extra.y, z: extra.z, rotY: overRoad(extra.yaw) - Math.PI / 2 });
               }
             }
-
-            // Along X corridor
-            const rx = wx0 + step;
-            const roadCenterZ = wz0 + getGlobalCorridorOffset(rx, cz);
-            const roadNextZ = wz0 + getGlobalCorridorOffset(rx + 6, cz);
-            const xRoadYaw = Math.atan2(6, roadNextZ - roadCenterZ);
-            const xDeckY = sampleRoadDeckHeight(rx, roadCenterZ, !isGlobalX);
-            const lz = roadCenterZ + side * 7.8;
-            const lzy = Math.max(sampleInfiniteGroundHeight(rx, lz), xDeckY - 0.1);
-            if (lzy > 1.4 && (!venueClear || Math.hypot(rx - venueClear.x, lz - venueClear.z) > venueClear.r)) {
-              lampList.push({ x: rx, y: lzy + 0.06, z: lz, rotY: side === 1 ? -Math.PI * 0.5 : Math.PI * 0.5 });
-              if (rand() < (0.16 + chunkRegion.populationDensity * 0.36)) {
-                const px = rx + 12;
-                const pCenterZ = wz0 + getGlobalCorridorOffset(px, cz);
-                const pNextZ = wz0 + getGlobalCorridorOffset(px + 5, cz);
-                const pYaw = Math.atan2(5, pNextZ - pCenterZ);
-                const pz = pCenterZ + side * 4.1;
-                const pDeckY = sampleRoadDeckHeight(px, pCenterZ, !isGlobalX);
-                const py = Math.max(sampleInfiniteGroundHeight(px, pz) + 0.25, pDeckY + 0.28);
-                if (py > 1.4) {
-                  parkedList.push({
-                    x: px,
-                    y: py,
-                    z: pz,
-                    rotY: side === 1 ? pYaw : pYaw + Math.PI,
-                    color: wildPalette[Math.floor(rand() * wildPalette.length)],
-                  });
-                }
+            if (parkable) {
+              const fill = isMega ? 0.42 : 0.1 + chunkRegion.populationDensity * 0.2;
+              for (let along = from + 8; along < to - 6; along += 6.4) {
+                if (Math.abs(along - middle) < gap + 6 || rand() > fill) continue;
+                const at = spot(along, -1.08);
+                if (at) parkedList.push({ x: at.x, y: at.y, z: at.z, rotY: at.yaw + (side > 0 === (axis === 'z') ? 0 : Math.PI), color: paint() });
               }
-              if (isMega && rand() < 0.72) {
-                const ppx = rx + (rand() - 0.5) * 16;
-                const ppz = lz + side * (1.6 + rand() * 1.3);
-                const ppy = Math.max(sampleInfiniteGroundHeight(ppx, ppz), xDeckY - 0.12);
-                if (ppy > 1.4) {
-                  pedList.push({
-                    x: ppx,
-                    y: ppy + 0.05,
-                    z: ppz,
-                    rotY: xRoadYaw + (rand() - 0.5) * 0.8,
-                    shirt: pedShirts[Math.floor(rand() * pedShirts.length)],
-                    skin: pedSkins[Math.floor(rand() * pedSkins.length)],
-                  });
-                }
+            }
+            const strollers = Math.round((isMega ? 7 : 2) * (0.5 + chunkRegion.populationDensity));
+            for (const [lo, hi] of [[from, middle - gap], [middle + gap, to]]) {
+              if (hi - lo < 20) continue;
+              for (let k = 0; k < strollers; k++) {
+                const along = THREE.MathUtils.lerp(lo + 2, hi - 2, rand());
+                const at = spot(along, 1.4);
+                if (!at) continue;
+                const walker = crowd.create(rand, {
+                  axis, corridor, along, lo: lo + 1, hi: hi - 1,
+                  lateral: side * (roadHalfWidth(corridor, at.midX, at.midZ) + 1.1 + rand() * (pavement - 1.6)),
+                });
+                walkers.push(walker);
+                grabbables.push(walker);
               }
             }
           }
@@ -3101,23 +3368,8 @@ export function createInfiniteWorld(
         }
 
         if (parkedList.length > 0) {
-          const pkChassis = new THREE.InstancedMesh(wChassisGeo, wChassisMat, parkedList.length);
-          const pkCabin = new THREE.InstancedMesh(wCabinGeo, wCabinMat, parkedList.length);
+          const pkCars = parkedCars(parkedList);
           parkedList.forEach((pk, idx) => {
-            dummy.position.set(pk.x, pk.y, pk.z);
-            dummy.rotation.set(0, pk.rotY, 0);
-            dummy.scale.set(1.9, 1.12, 4.4);
-            dummy.updateMatrix();
-            pkChassis.setMatrixAt(idx, dummy.matrix);
-            col.set(pk.color);
-            pkChassis.setColorAt(idx, col);
-            pkCabin.setColorAt(idx, col);
-
-            dummy.position.set(pk.x, pk.y + 0.8, pk.z);
-            dummy.scale.set(1.62, 0.72, 2.35);
-            dummy.updateMatrix();
-            pkCabin.setMatrixAt(idx, dummy.matrix);
-
             grabbables.push({
               kind: 'car',
               label: 'Parked Car',
@@ -3134,18 +3386,12 @@ export function createInfiniteWorld(
               mass: 3.0,
               organic: false,
               subKind: 'sedan',
-              primaryMesh: pkChassis,
-              secondaryMesh: pkCabin,
+              primaryMesh: pkCars,
               instanceIdx: idx,
               hijacked: false,
             });
           });
-          pkChassis.instanceMatrix.needsUpdate = true;
-          pkCabin.instanceMatrix.needsUpdate = true;
-          if (pkChassis.instanceColor) pkChassis.instanceColor.needsUpdate = true;
-          pkChassis.computeBoundingSphere();
-          pkCabin.computeBoundingSphere();
-          cg.add(pkChassis, pkCabin);
+          cg.add(pkCars);
         }
 
         if (benchList.length > 0) {
@@ -3214,51 +3460,6 @@ export function createInfiniteWorld(
           hyInst.instanceMatrix.needsUpdate = true;
           hyInst.computeBoundingSphere();
           cg.add(hyInst);
-        }
-
-        if (pedList.length > 0) {
-          const pBodies = new THREE.InstancedMesh(pedBodyGeo, pedBodyMat, pedList.length);
-          const pHeads = new THREE.InstancedMesh(pedHeadGeo, pedHeadMat, pedList.length);
-          pedList.forEach((pd, idx) => {
-            const sc = 0.95 + (idx % 3) * 0.06;
-            dummy.position.set(pd.x, pd.y, pd.z);
-            dummy.rotation.set(0, pd.rotY, 0);
-            dummy.scale.setScalar(sc);
-            dummy.updateMatrix();
-            pBodies.setMatrixAt(idx, dummy.matrix);
-            pHeads.setMatrixAt(idx, dummy.matrix);
-            col.set(pd.shirt);
-            pBodies.setColorAt(idx, col);
-            col.set(pd.skin);
-            pHeads.setColorAt(idx, col);
-            grabbables.push({
-              kind: 'pedestrian',
-              label: 'City Pedestrian',
-              x: pd.x,
-              y: pd.y + 0.95,
-              z: pd.z,
-              yaw: pd.rotY,
-              scaleX: sc,
-              scaleY: sc,
-              scaleZ: sc,
-              colorHex: pd.shirt,
-              accentHex: pd.skin,
-              radius: 0.9,
-              mass: 0.75,
-              organic: true,
-              primaryMesh: pBodies,
-              secondaryMesh: pHeads,
-              instanceIdx: idx,
-              hijacked: false,
-            });
-          });
-          pBodies.instanceMatrix.needsUpdate = true;
-          pHeads.instanceMatrix.needsUpdate = true;
-          if (pBodies.instanceColor) pBodies.instanceColor.needsUpdate = true;
-          if (pHeads.instanceColor) pHeads.instanceColor.needsUpdate = true;
-          pBodies.computeBoundingSphere();
-          pHeads.computeBoundingSphere();
-          cg.add(pBodies, pHeads);
         }
       }
 
@@ -3358,18 +3559,8 @@ export function createInfiniteWorld(
     // city streets, so the network naturally narrows as it leaves built-up regions.
     if (biome !== 'ocean') {
       const isMtn = biome === 'mountains' || biome === 'canyon' || biome === 'fjord';
-      const isMotorwayZ = Math.abs(cx) % 4 === 0;
-      const isMotorwayX = Math.abs(cz) % 4 === 0;
-      const arterialWidth = THREE.MathUtils.lerp(8.2, 11.6, chunkRegion.roadDensity);
-      const motorwayWidth = THREE.MathUtils.lerp(13.2, 16.4, chunkRegion.roadDensity);
-      if (Math.abs(cx) % 2 === 0) {
-        const roadW = isMtn ? 8.4 : isMotorwayZ ? motorwayWidth : arterialWidth;
-        buildTerrainRoadRibbon(cg, disposableGeos, 'z', wx0, wz0, cx, roadW, isMtn);
-      }
-      if (Math.abs(cz) % 2 === 0) {
-        const roadW = isMtn ? 8.4 : isMotorwayX ? motorwayWidth : arterialWidth;
-        buildTerrainRoadRibbon(cg, disposableGeos, 'x', wx0, wz0, cz, roadW, isMtn);
-      }
+      if (cx % 2 === 0) buildTerrainRoadRibbon(cg, disposableGeos, 'z', wx0, wz0, cx, isMtn);
+      if (cz % 2 === 0) buildTerrainRoadRibbon(cg, disposableGeos, 'x', wx0, wz0, cz, isMtn);
     }
 
     // Streamed chunks use shared materials already configured at startup;
@@ -3382,7 +3573,7 @@ export function createInfiniteWorld(
       cg.add(architecture.group);
     }
     manageInstancesIn(cg, { maxDistance: 620, lodDistance: 48 });
-    return { key, cx, cz, biome, detailScale, group: cg, disposableGeos, architecture, batcher, portals, grabbables };
+    return { key, cx, cz, biome, detailScale, group: cg, disposableGeos, architecture, batcher, portals, grabbables, walkers };
   }
 
   function disposeChunk(ch: StreamedChunk): void {
@@ -3444,6 +3635,7 @@ export function createInfiniteWorld(
   let grassHub: { x: number; z: number; radius: number } | null = null;
   const grass = new GrassField(uniforms, (x, z, color) => {
     if (grassHub && Math.hypot(x - grassHub.x, z - grassHub.z) < grassHub.radius) return null;
+    if (fringeTaken.size && fringeTaken.has(fringeCell(x, z))) return null;
     if (getTerrainDamageOffset(x, z) !== 0) return null;
     const biome = sampleInfiniteBiome(x, z);
     const spec = GRASS[biome];
@@ -3452,7 +3644,7 @@ export function createInfiniteWorld(
     if (y < 0.5) return null;
     const cx = Math.round(x / CHUNK_SIZE);
     const cz = Math.round(z / CHUNK_SIZE);
-    if (isNearAnyRoadInChunk(x, z, cx, cz, biome === 'suburbs', 9)) return null;
+    if (isNearAnyRoadInChunk(x, z, cx, cz, biome === 'suburbs', 11.5)) return null;
     const slope = Math.hypot(sampleInfiniteGroundHeight(x + 1, z) - y, sampleInfiniteGroundHeight(x, z + 1) - y);
     if (slope > 0.75) return null;
     sampleSeamlessTerrainColor(x, z, y, slope, color);
@@ -3462,6 +3654,8 @@ export function createInfiniteWorld(
   });
   group.add(grass.mesh);
   let grassGround = 0;
+  /** Share of the usual number of people who are out, by the hour. */
+  let outdoors = 1;
 
   const update = (
     worldX: number,
@@ -3469,7 +3663,9 @@ export function createInfiniteWorld(
     activeHubId: DestinationId | null,
     activeHubOrigin: [number, number] | null,
     activeHubRoads: RoadLaneSpec[] = [],
-    viewerY = 0
+    viewerY = 0,
+    dt = 1 / 72,
+    activeHubBuildings: readonly Footprint[] = []
   ) => {
     const isNaturalTerrainHub =
       activeHubId === 'grand-canyon' ||
@@ -3488,7 +3684,7 @@ export function createInfiniteWorld(
     regionBeacons.count = beacons;
     regionBeacons.instanceMatrix.needsUpdate = true;
 
-    grassHub = activeHubOrigin ? { x: activeHubOrigin[0], z: activeHubOrigin[1], radius: isNaturalTerrainHub ? 1100 : HERO_CITY_CORE_RADIUS } : null;
+    grassHub = activeHubOrigin ? { x: activeHubOrigin[0], z: activeHubOrigin[1], radius: isNaturalTerrainHub ? 1100 : 1085 } : null;
     if (viewerY < 400) grassGround = sampleInfiniteGroundHeight(worldX, worldZ);
     grass.update(worldX, worldZ, viewerY - grassGround);
 
@@ -3497,7 +3693,7 @@ export function createInfiniteWorld(
     const hubKey =
       activeHubId && activeHubOrigin ? `${activeHubId}:${activeHubOrigin[0]},${activeHubOrigin[1]}` : 'none';
     if (hubKey !== roadConnectorHubKey) {
-      rebuildCityRoadConnectors(activeHubOrigin, isNaturalTerrainHub ? [] : activeHubRoads);
+      rebuildCityRoadConnectors(activeHubOrigin, isNaturalTerrainHub ? [] : activeHubRoads, activeHubBuildings);
       roadConnectorHubKey = hubKey;
     }
 
@@ -3588,6 +3784,12 @@ export function createInfiniteWorld(
     } while (performance.now() < deadline);
 
     for (const chunk of chunks.values()) chunk.batcher?.update(1 / 72);
+    crowd.begin(worldX, worldZ, outdoors, Math.min(dt, 0.05));
+    for (const chunk of chunks.values()) {
+      if (Math.abs(chunk.cx * CHUNK_SIZE - worldX) < 300 && Math.abs(chunk.cz * CHUNK_SIZE - worldZ) < 300) crowd.walk(chunk.walkers, Math.min(dt, 0.05));
+    }
+    crowd.end();
+    if (fringe) fringe.update(localViewer.set(worldX, viewerY, worldZ).sub(fringe.group.position));
     let urban = 0;
     for (const chunk of chunks.values()) if (chunk.architecture) urban++;
     let turn = urban ? architectureCursor++ % urban : -1;
@@ -3633,6 +3835,7 @@ export function createInfiniteWorld(
       }
     };
     wildShadows.begin();
+    outdoors = volume;
     for (let i = 0; i < WILD_CAR_COUNT; i++) {
       const c = wildCars[i];
       const roadLine = c.corridorIdx * CHUNK_SIZE;
@@ -3679,8 +3882,9 @@ export function createInfiniteWorld(
         trafficRegion.coreDensity > 0.96;
 
       const offRoad = !highwayExistsAt(wx, wz, c.axis);
+      const unbuilt = !chunks.has(`${Math.round(wx / CHUNK_SIZE)},${Math.round(wz / CHUNK_SIZE)}`);
       const garaged = (i * 0.618034) % 1 >= volume;
-      c.shown = !(c.hijacked || inHeroFlatCore || offRoad || garaged);
+      c.shown = !(c.hijacked || inHeroFlatCore || offRoad || unbuilt || garaged);
       if (!c.shown) {
         // Hide hijacked, off-road/ocean or inside hero core and gently turn around if hitting shoreline!
         if (offRoad && !c.hijacked && !inHeroFlatCore) {
@@ -3843,11 +4047,7 @@ export function createInfiniteWorld(
       disposeChunk(ch);
     }
     chunks.clear();
-    cityRoadConnectorGroup.traverse((object) => {
-      const mesh = object as THREE.Mesh;
-      if (mesh.geometry) mesh.geometry.dispose();
-    });
-    cityRoadConnectorGroup.clear();
+    clearFringe();
     organicTrees.dispose();
     boulderGeo.dispose();
     icebergGeo.dispose();
@@ -3858,6 +4058,7 @@ export function createInfiniteWorld(
     mountainRoadMat.dispose();
     wildHighwayMat.dispose();
     embankmentMat.dispose();
+    pierMat.dispose();
     guardrailMat.dispose();
     beachSandMat.dispose();
     beachUmbMat.dispose();
@@ -3877,14 +4078,12 @@ export function createInfiniteWorld(
     hydrantGeo.dispose();
     lampPoleGeo.dispose();
     lampBulbGeo.dispose();
-    pedBodyGeo.dispose();
-    pedHeadGeo.dispose();
+    parkedCarGeo.dispose();
+    crowd.dispose();
     lampPoleMat.dispose();
     lampGlowMat.dispose();
     hydrantMat.dispose();
     benchMat.dispose();
-    pedBodyMat.dispose();
-    pedHeadMat.dispose();
     Object.values(sharedMats).forEach((m) => m.dispose());
     grass.dispose();
     regionBeacons.geometry.dispose();
@@ -3975,10 +4174,12 @@ export function createInfiniteWorld(
 
     if (bestItem) {
       bestItem.hijacked = true;
-      bestItem.savedPrimary = new THREE.Matrix4();
-      bestItem.primaryMesh.getMatrixAt(bestItem.instanceIdx, bestItem.savedPrimary);
-      bestItem.primaryMesh.setMatrixAt(bestItem.instanceIdx, _zeroMat);
-      bestItem.primaryMesh.instanceMatrix.needsUpdate = true;
+      if (bestItem.primaryMesh) {
+        bestItem.savedPrimary = new THREE.Matrix4();
+        bestItem.primaryMesh.getMatrixAt(bestItem.instanceIdx, bestItem.savedPrimary);
+        bestItem.primaryMesh.setMatrixAt(bestItem.instanceIdx, _zeroMat);
+        bestItem.primaryMesh.instanceMatrix.needsUpdate = true;
+      }
 
       if (bestItem.secondaryMesh) {
         bestItem.savedSecondary = new THREE.Matrix4();
@@ -4017,7 +4218,7 @@ export function createInfiniteWorld(
         const g = ch.grabbables[i];
         if (!g.hijacked) continue;
         g.hijacked = false;
-        if (g.savedPrimary) {
+        if (g.primaryMesh && g.savedPrimary) {
           g.primaryMesh.setMatrixAt(g.instanceIdx, g.savedPrimary);
           g.primaryMesh.instanceMatrix.needsUpdate = true;
           g.savedPrimary = undefined;

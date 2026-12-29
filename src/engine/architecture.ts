@@ -138,6 +138,29 @@ export function evaluateBridgeElevation(
  * - Full vertical suspender hanger cables (InstancedMesh) carrying deck gravity load up to main cables
  * - Smooth drivable approach ramps touching down flush at ground y = 0.08 with strictly under-deck piers
  */
+/** A masonry tower with two pointed arches for the carriageways, as on the Brooklyn Bridge. */
+function gothicTower(height: number, deckY: number): THREE.BufferGeometry {
+  const half = 14.2, foot = -14, spring = deckY + (height - deckY) * 0.52, crown = deckY + (height - deckY) * 0.8;
+  const outline = new THREE.Shape([
+    [-half, foot], [half, foot], [half, deckY - 5], [half - 0.9, deckY - 3.5], [half - 0.9, height - 5], [half + 0.4, height - 3.6], [half + 0.4, height],
+    [-half - 0.4, height], [-half - 0.4, height - 3.6], [-half + 0.9, height - 5], [-half + 0.9, deckY - 3.5], [-half, deckY - 5],
+  ].map(([x, y]) => new THREE.Vector2(x, y)));
+  for (const side of [-1, 1]) {
+    const inner = side * 1.1, outer = side * 9.6, middle = (inner + outer) / 2;
+    const arch = new THREE.Path().moveTo(inner, deckY - 1.6).lineTo(inner, spring);
+    arch.quadraticCurveTo(inner, crown - 5, middle, crown);
+    arch.quadraticCurveTo(outer, crown - 5, outer, spring);
+    arch.lineTo(outer, deckY - 1.6);
+    arch.closePath();
+    outline.holes.push(arch);
+  }
+  const geometry = new THREE.ExtrudeGeometry(outline, { depth: 8.4, bevelEnabled: true, bevelThickness: 0.45, bevelSize: 0.4, bevelOffset: -0.4, bevelSegments: 1, curveSegments: 8 });
+  geometry.translate(0, 0, -4.2);
+  const uv = geometry.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 5.2 / 14, uv.getY(i) / 5.2 / 14);
+  return geometry;
+}
+
 export function createEngineeredSuspensionBridge(opts: {
   spanLength: number;
   towerHeight: number;
@@ -172,11 +195,12 @@ export function createEngineeredSuspensionBridge(opts: {
   deckTex.repeat.set(1, Math.max(8, Math.round(opts.spanLength / 24)));
   const deckMat = new THREE.MeshStandardMaterial({
     map: deckTex,
-    color: opts.deckColor,
-    roughness: 0.75,
+    color: '#c8ccd0',
+    roughness: 0.86,
   });
-  const cableMat = makeBrushedMetal(opts.textures, opts.cableColor, 0.32, 0.8);
-  const trussMat = makeBrushedMetal(opts.textures, opts.isStone ? '#64748b' : opts.towerColor, 0.42, 0.68);
+  const stoneMat = new THREE.MeshStandardMaterial({ map: opts.textures.sandstone, normalMap: opts.textures.sandstoneNormal, normalScale: new THREE.Vector2(0.5, 0.5), color: '#adc3f2', roughness: 0.92 });
+  const cableMat = makeBrushedMetal(opts.textures, opts.isStone ? '#8f8d86' : opts.cableColor, 0.6, opts.isStone ? 0.15 : 0.4);
+  const trussMat = makeBrushedMetal(opts.textures, opts.isStone ? '#8c8579' : opts.towerColor, 0.6, 0.2);
 
   const halfSpan = opts.spanLength * 0.5;
   const towerOffset = opts.spanLength * 0.24;
@@ -213,6 +237,15 @@ export function createEngineeredSuspensionBridge(opts: {
     const footing = new THREE.Mesh(new THREE.BoxGeometry(25, 6, 13), concreteMat);
     footing.position.set(0, 8, zPos);
     g.add(footing);
+
+    if (opts.isStone) {
+      const tower = new THREE.Mesh(gothicTower(opts.towerHeight + 1.5, opts.deckHeight), stoneMat);
+      tower.position.z = zPos;
+      tower.castShadow = true;
+      g.add(tower);
+      addBridgeBeacon(g, 0, opts.towerHeight + 5, zPos);
+      continue;
+    }
 
     for (const xLeg of [-10.4, 10.4]) {
       const lowerLeg = new THREE.Mesh(new THREE.BoxGeometry(4.8, opts.towerHeight * 0.55, 6.8), towerMat);
@@ -253,8 +286,8 @@ export function createEngineeredSuspensionBridge(opts: {
   rampTex.repeat.set(1, Math.max(4, Math.round(rampLen / 18)));
   const rampMat = new THREE.MeshStandardMaterial({
     map: rampTex,
-    color: opts.deckColor,
-    roughness: 0.76,
+    color: '#c8ccd0',
+    roughness: 0.86,
   });
 
   const groundJoinY = 0.08;
@@ -307,8 +340,21 @@ export function createEngineeredSuspensionBridge(opts: {
       g.add(rBarrier);
     }
 
+    if (opts.isStone) {
+      // The approach is solid masonry, like the warehouse vaults under the real one.
+      const drop = rampThick / Math.cos(slopeAngle) + 0.05, foot = halfSpan + rampLen * (1 - (drop + 0.2) / deckTopY);
+      const flank = new THREE.Shape([[halfSpan - 11, -2], [foot, -2], [foot, 0], [halfSpan, deckTopY - drop], [halfSpan - 11, deckTopY - drop - 0.4]].map(([x, y]) => new THREE.Vector2(x, y)));
+      const vaults = new THREE.ExtrudeGeometry(flank, { depth: 15.8, bevelEnabled: false });
+      vaults.rotateY(-Math.PI / 2 * endDir).translate(endDir * 7.9, 0, 0);
+      const uv = vaults.attributes.uv;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 2.8 / 14, uv.getY(i) / 2.8 / 14);
+      const approach = new THREE.Mesh(vaults, stoneMat);
+      approach.receiveShadow = true;
+      g.add(approach);
+    }
+
     // Strictly under-ramp twin concrete columns + cap beam (top capped well BELOW ramp underside!)
-    for (const rFrac of [0.22, 0.48, 0.72]) {
+    for (const rFrac of opts.isStone ? [] : [0.22, 0.48, 0.72]) {
       const rz = endDir * (halfSpan + rampLen * rFrac);
       const surfY = THREE.MathUtils.lerp(deckTopY, groundJoinY, rFrac);
       const underTopY = surfY - rampThick / Math.cos(slopeAngle) - 0.65;
@@ -537,17 +583,21 @@ export function addWaterfrontSeawalls(
 ): void {
   const wallMat = new THREE.MeshStandardMaterial({
     map: textures.sandstone, normalMap: getProceduralNormalMap(textures.sandstone), normalScale: new THREE.Vector2(0.24, 0.24),
-    color: '#8e9399',
+    color: '#8c9fc8',
     roughness: 0.86,
     metalness: 0.08,
   });
   const copingMat = new THREE.MeshStandardMaterial({
-    color: '#cbd5e1',
-    roughness: 0.72,
-    metalness: 0.15,
+    map: textures.concrete, normalMap: textures.concreteNormal, normalScale: new THREE.Vector2(0.4, 0.4),
+    color: '#c4bfb4',
+    roughness: 0.86,
   });
 
   const length = 2270;
+  // A railing along the promenade: posts every 3 m, two rails.
+  const railMat = new THREE.MeshStandardMaterial({ color: '#23282b', roughness: 0.5, metalness: 0.5 });
+  const posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.07, 1.05, 0.07), railMat, Math.floor(length / 3) * 2);
+  const at = new THREE.Matrix4();
   for (const side of [-1, 1]) {
     const pos = channel.center + side * channel.halfWidth;
     const wall = new THREE.Mesh(
@@ -571,7 +621,20 @@ export function addWaterfrontSeawalls(
     }
     wall.receiveShadow = true;
     parent.add(wall, coping);
+    for (const y of [1.28, 1.72]) {
+      const rail = new THREE.Mesh(channel.axis === 'z' ? new THREE.BoxGeometry(0.06, 0.06, length) : new THREE.BoxGeometry(length, 0.06, 0.06), railMat);
+      rail.position.set(channel.axis === 'z' ? pos : 0, y, channel.axis === 'z' ? 0 : pos);
+      parent.add(rail);
+    }
+    const perSide = posts.count / 2;
+    for (let i = 0; i < perSide; i++) {
+      const along = (i + 0.5) * 3 - length / 2;
+      posts.setMatrixAt((side > 0 ? perSide : 0) + i, channel.axis === 'z' ? at.makeTranslation(pos, 1.25, along) : at.makeTranslation(along, 1.25, pos));
+    }
   }
+  posts.name = 'QuayRailing';
+  posts.computeBoundingSphere();
+  parent.add(posts);
 }
 
 const PORTAL_BUILDING: Partial<Record<InteriorArchetype, [style: ArchStyle, width: number, depth: number, height: number, tint: string]>> = {

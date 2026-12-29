@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { buildBusBody, buildCarBody, buildCarCabin, buildLorryBody, buildWheel, cabinStyle } from './carBody';
 import { getDestinationById, laneSide } from '../data/destinations';
 import { createHeadlightBeams, GroundShadows, isMoverNight } from './moverGround';
-import { PeopleRenderer, type PersonPose } from './people';
+import { citizenLook, PeopleRenderer, type PersonPose } from './people';
 import { getCitySchedule } from './worldSystems';
 import { streetLifeAt, type StreetLife } from './placement';
 
@@ -858,33 +858,6 @@ export function createLivingCity(
   const moodInst = new THREE.InstancedMesh(moodGeo, moodMat, Math.max(1, pedN));
   moodInst.frustumCulled = false;
 
-  const businessCoats = ['#1e293b', '#334155', '#1e3a5f', '#3f3f46', '#475569', '#27272a', '#2c3e50', '#4a3525', '#1f2937', '#263746', '#5a5148', '#303b52', '#6a5948', '#38433f', '#222b38', '#4a4d58', '#5c4140', '#293d48', '#77736b', '#26302f', '#3d3448', '#51463e', '#182b44', '#665a50'];
-  const leisureJackets = ['#2f4d86', '#9c2f2c', '#1f5a55', '#a8702f', '#d9dce0', '#57467e', '#8a2a3d', '#3a6d8f', '#3f6b4a', '#b0603a', '#444a80', '#a3a3a3', '#64748b', '#c08457', '#365c4b', '#8b5e83', '#d4a373', '#496a81', '#a64b3c', '#6b705c', '#e9c46a', '#5b6478', '#a3b18a', '#bc6c25', '#606c80', '#8d6e63', '#c0a8a0', '#466b74', '#b56576', '#778da9', '#6c584c', '#588157', '#e07a5f', '#3d405b', '#81b29a'];
-  const beachColors = ['#f43f5e', '#06b6d4', '#facc15', '#fb923c', '#38bdf8', '#a855f7', '#2dd4bf', '#fda4af', '#fdba74', '#93c5fd', '#bef264', '#c4b5fd', '#f9a8d4', '#67e8f9'];
-  const trouserColors = ['#1e293b', '#27272a', '#334155', '#1d3557', '#3b2f2f', '#475569', '#57534e', '#1e3a8a', '#6b6258', '#3f4c5c', '#8b8178', '#293241', '#4a4e69', '#5c677d', '#7f6a55', '#36454f'];
-  const shoeColors = ['#d9d9d6', '#15171c', '#4a2c1a', '#1c1c20', '#26303f', '#6b4a2f', '#3a3f47', '#2a2a2d'];
-  const hatColors = ['#1e293b', '#78350f', '#d6c3a5', '#dc2626', '#1d4ed8', '#3f3f46', '#b45309', '#0f766e'];
-  const backpackColors = ['#263746', '#7c3f32', '#315b4c', '#39465c', '#5c4a3a', '#343b46'];
-  const skinColors = ['#e9c5ab', '#dfb395', '#cf9c7a', '#b07f5e', '#87593f', '#684431', '#4d3226'];
-  const hairColors = [
-    '#1c1411', // espresso
-    '#3b2316', // dark chestnut
-    '#5c3820', // warm walnut
-    '#c69244', // honey blonde
-    '#e6d2a8', // platinum blonde
-    '#9a3b20', // copper auburn
-    '#c24d28', // ginger red
-    '#121318', // jet black
-    '#a8b0ba', // silver grey
-    '#d98a82', // rose gold
-    '#1e3a6e', // midnight blue
-    '#581c3c', // burgundy plum
-    '#a87338', // caramel balayage
-    '#bfa36f', // sandy blonde
-    '#471f1a', // dark mahogany
-    '#6e5a4b', // ash brown
-  ];
-
   const setPedMoodColor = (idx: number, m: PedMood) => {
     if (m === 'angry') tmpCol.set('#ef4444');
     else if (m === 'nervous') tmpCol.set('#facc15');
@@ -896,28 +869,9 @@ export function createLivingCity(
 
   for (let i = 0; i < pedN; i++) {
     const p = pedestrians[i];
-    const coatList = p.isBeachgoer ? beachColors : p.archetype === 'business' ? businessCoats : leisureJackets;
-    const pick = (list: string[]) => new THREE.Color(list[Math.floor(rand() * list.length)]);
-    const jacket = pick(coatList);
-    p.shirtHex = '#' + jacket.getHexString();
-    // Hair greys with age; dyed colours are rare.
-    const longHair = rand() < 0.46;
-    const hair = rand() < 0.14 ? new THREE.Color('#a8a9ab') : pick(rand() < 0.94 ? hairColors.slice(0, 8) : hairColors.slice(8));
-    const roll = rand();
-    people.dress(i, {
-      jacket,
-      sleeves: p.archetype === 'leisure' && i % 4 === 0 ? jacket.clone().offsetHSL(0, -0.1, 0.12) : jacket,
-      trousers: pick(trouserColors),
-      shoes: pick(shoeColors),
-      skin: pick(skinColors),
-      hair,
-      accent: pick(rand() < 0.5 ? hatColors : backpackColors),
-      lower: longHair && roll < 0.3 ? 'skirt' : p.archetype === 'business' && roll < 0.62 ? 'coat' : 'none',
-      longHair,
-      cap: !longHair && p.archetype === 'leisure' && rand() < 0.22,
-      backpack: !p.isBeachgoer && rand() < 0.17,
-      build: (longHair ? 0.9 : 0.98) + rand() * 0.14,
-    });
+    const look = citizenLook(rand, p.isBeachgoer ? 'beach' : p.archetype === 'business' ? 'business' : 'leisure');
+    p.shirtHex = '#' + look.jacket.getHexString();
+    people.dress(i, look);
     setPedMoodColor(i, p.mood);
   }
   if (moodInst.instanceColor) moodInst.instanceColor.needsUpdate = true;

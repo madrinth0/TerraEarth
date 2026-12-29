@@ -3604,7 +3604,9 @@ export class TerraFlightEngine {
             this.loadedHubId,
             this.loadedHubOrigin,
             this.heroCity?.roadSpecs,
-            this._worldPos.y
+            this._worldPos.y,
+            simDt,
+            this.heroCity?.crowdMetadata.buildings
           );
           setMoverLight(this.atmosphere.keyLightDir, this.urbanUniforms.uUfWetness.value * 1.4, this.urbanUniforms.uUfNightFactor.value);
           this.streetLife = streetLifeAt(this.atmosphereConfig.preset, this.urbanUniforms.uUfWetness.value);
