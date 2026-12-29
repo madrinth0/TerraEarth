@@ -590,11 +590,14 @@ export function createGroundedPortalBuilding(
   y: number,
   z: number,
   uniforms: UrbanShaderUniforms,
-  seed = 101
+  seed = 101,
+  /** For places where a tower would be out of keeping: two or three storeys in the local manner. */
+  local?: ArchStyle
 ): StreetPortal {
   const mesh = new THREE.Group();
   mesh.position.set(x, y, z);
-  const [style, width, depth, height, tint] = PORTAL_BUILDING[id] ?? PORTAL_BUILDING.shop!;
+  const usual = PORTAL_BUILDING[id] ?? PORTAL_BUILDING.shop!;
+  const [style, width, depth, height, tint]: typeof usual = local ? [local, usual[1], usual[2], local === 'adobe' ? 7.5 : 14, '#d8bd92'] : usual;
   const spec: BuildingSpec = { x: 0, y: 0, z: -1.5 - depth / 2, rotation: 0, width, depth, height, style, seed, shop: id === 'shop' || id === 'cafe', foundation: 1.8, tint: new THREE.Color(tint).offsetHSL(((seed * 0.37) % 1 - 0.5) * 0.06, 0, ((seed * 0.61) % 1 - 0.5) * 0.12) };
   const door = streetEntrance(spec);
   spec.x = door ? -door.x : 0;

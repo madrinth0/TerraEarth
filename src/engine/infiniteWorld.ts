@@ -10,7 +10,7 @@ import { StaticBatcher } from './staticBatcher';
 import { applyFoliageShader, createBroadCrown } from './foliage';
 import { CityArchitecture, type ArchStyle, type BuildingSpec, streetEntrance } from './cityArchitecture';
 import { tintForStyle } from './cityLayout';
-import { manageInstancesIn } from './instanceLod';
+import { manageInstances, manageInstancesIn } from './instanceLod';
 import {
   buildDualLampGeo,
   type RoadLaneSpec,
@@ -1683,6 +1683,7 @@ export function createInfiniteWorld(
   const wildShadows = new GroundShadows(WILD_CAR_COUNT);
   const wildBeams = createHeadlightBeams(WILD_CAR_COUNT);
   group.add(wChassisInst, wCabinInst, wHeadInst, wTailInst, wWheelInst, wildShadows.mesh, wildBeams);
+  for (const mesh of [wChassisInst, wCabinInst, wHeadInst, wTailInst, wWheelInst]) manageInstances(mesh, { maxDistance: 620, lodDistance: 48 });
 
   const distantTerrain = new DistantTerrain({
     chunkSize: CHUNK_SIZE,

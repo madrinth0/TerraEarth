@@ -211,7 +211,7 @@ function addSurfaceParkingLot(
     parent.add(mesh);
   };
   const surface = (color: string, roughness: number) =>
-    applyWeatherSurfaceShader(new THREE.MeshStandardMaterial({ map: textures.concrete, normalMap: textures.concreteNormal, color, roughness }), uniforms, { puddleBias: 0.3, terrain: false });
+    applyWeatherSurfaceShader(new THREE.MeshStandardMaterial({ map: textures.concrete, normalMap: textures.concreteNormal, color, roughness, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }), uniforms, { puddleBias: 0.3, terrain: false });
 
   const tarmac = [slab(width, 0.08, depth, 0, 0.03, middle)];
   if (hasRoad) tarmac.push(slab(7, 0.08, ROAD_FRONTAGE - 4, 0, 0.03, far + (ROAD_FRONTAGE - 4) / 2));
@@ -242,7 +242,7 @@ function addSurfaceParkingLot(
     const z = depth > 17 ? middle : far - 4;
     paint.push(slab(1.7, 0.012, 0.14, side * x, 0.074, z), new THREE.CylinderGeometry(0.42, 0.42, 0.012, 3).rotateY((side * Math.PI) / 2).translate(side * (x + 1.1), 0.074, z));
   }
-  finish(paint, new THREE.MeshStandardMaterial({ color: '#e9ebea', roughness: 0.85 }));
+  finish(paint, new THREE.MeshStandardMaterial({ color: '#e9ebea', roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 }));
 
   const posts: THREE.BufferGeometry[] = [];
   for (const side of [-1, 1]) {
@@ -277,8 +277,9 @@ function liftDarkWalls(root: THREE.Group): void {
     mesh.geometry.boundingBox!.getSize(size);
     if (size.y < 2.4 || size.x < 5 || size.z < 3) return;
     material.color.getHSL(hsl);
-    // Painted walls weather: no cladding stays as pure as the logo it carries, and none reads as a hole.
-    material.color.setHSL(hsl.h, Math.min(hsl.s, hsl.l < 0.36 ? 0.3 : 0.5), hsl.l < 0.36 ? 0.36 + hsl.l * 0.4 : Math.min(hsl.l, 0.82));
+    // Painted walls weather: no cladding stays as pure as the logo it carries, and no grey one reads as a hole.
+    const painted = hsl.s > 0.5;
+    material.color.setHSL(hsl.h, Math.min(hsl.s, painted ? 0.62 : 0.24), painted ? Math.max(hsl.l, 0.27) : hsl.l < 0.36 ? 0.36 + hsl.l * 0.4 : hsl.l);
     material.metalness = Math.min(material.metalness, 0.1);
   });
 }

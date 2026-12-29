@@ -127,6 +127,7 @@ function sampleCityOwnedGroundHeight(
 
 function createCityOwnedTerrainGeometry(
   worldOrigin: [number, number],
+  spread: number,
   riverChannel?: { axis: 'x' | 'z'; center: number; halfWidth: number }
 ): THREE.BufferGeometry {
   const size = INFINITE_WORLD_CHUNK_SIZE;
@@ -188,7 +189,7 @@ function createCityOwnedTerrainGeometry(
       positions.push(localX, height, localZ);
       uvs.push((localX + worldOrigin[0]) / 24, (localZ + worldOrigin[1]) / 24);
       // Paving gives way to the countryside's own colours before the plate ends.
-      const country = THREE.MathUtils.smoothstep(Math.hypot(localX, localZ), 960, 1180);
+      const country = THREE.MathUtils.smoothstep(Math.hypot(localX, localZ), spread - 60, spread + 120);
       if (country > 0) sampleSeamlessTerrainColor(localX + worldOrigin[0], localZ + worldOrigin[1], height, 0, tint);
       colors.push(...[tint.r, tint.g, tint.b].map((c, i) => THREE.MathUtils.lerp(paving[i], c, country)));
     }
@@ -1665,7 +1666,7 @@ function* populateExpandedUrbanDistrict(
   landMat.polygonOffsetFactor = 1;
   landMat.polygonOffsetUnits = 1;
   if (activeUrbanWorldOrigin) {
-    const groundGeometry = createCityOwnedTerrainGeometry(activeUrbanWorldOrigin, config.riverChannel);
+    const groundGeometry = createCityOwnedTerrainGeometry(activeUrbanWorldOrigin, Math.min(config.spreadRadius, 1080), config.riverChannel);
     const groundMesh = new THREE.Mesh(groundGeometry, landMat);
     groundMesh.name = 'UnifiedCityTerrainTiles';
     groundMesh.receiveShadow = true;
@@ -1893,7 +1894,12 @@ export function* buildHeroCityInStages(
     group.add(b.group);
     cityBeachZones.push(b.beachZone);
     for (const ob of b.obstacles) cityObstacles.push(ob);
-    clearCenters.push({ x: opts.x, z: opts.z, r: Math.max(opts.length, opts.depth) * 0.45 });
+    // A string of circles down the strand, so no tower is planted on the sand.
+    const steps = Math.ceil(opts.length / opts.depth);
+    for (let i = 0; i <= steps; i++) {
+      const along = (i / steps - 0.5) * opts.length;
+      clearCenters.push({ x: opts.x + Math.cos(opts.rotY) * along, z: opts.z - Math.sin(opts.rotY) * along, r: opts.depth * 0.95 });
+    }
   };
 
   if (destinationId === 'disneyland') {
@@ -2156,8 +2162,8 @@ export function* buildHeroCityInStages(
     const khufuDoorY = getGizaDesertHeightAt(0, 114);
     const sphinxDoorY = getGizaDesertHeightAt(195, 165);
     portals.push(
-      createGroundedPortalBuilding('shop', 'Giza Bazaar & Café', 235, shopY, 175, uniforms, 3031),
-      createGroundedPortalBuilding('office', 'Cairo Archaeology HQ (3 Floors)', 255, offY, 95, uniforms, 3032),
+      createGroundedPortalBuilding('shop', 'Giza Bazaar & Café', 235, shopY, 175, uniforms, 3031, 'adobe'),
+      createGroundedPortalBuilding('office', 'Cairo Archaeology HQ (3 Floors)', 255, offY, 95, uniforms, 3032, 'adobe'),
       createLandmarkDoorPortal('pyramid', 'Great Pyramid of Khufu — King’s Chamber', 0, khufuDoorY, 114, 3033, 0),
       createLandmarkDoorPortal('temple', 'Great Sphinx Valley Temple', 195, sphinxDoorY, 165, 3034, 0.42),
       createLandmarkDoorPortal('house', 'Cairo Limestone Courtyard Villa', 485, getGizaDesertHeightAt(485, 40), 40, 3035, 0),
@@ -2476,8 +2482,8 @@ export function* buildHeroCityInStages(
     const rioClear: Array<{ x: number; z: number; r: number }> = [
       { x: -90, z: -85, r: 215 },
       { x: 220, z: -120, r: 155 },
-      { x: 65, z: 165, r: 24 },
-      { x: -45, z: 165, r: 26 },
+      { x: 65, z: 98, r: 24 },
+      { x: -45, z: 98, r: 26 },
     ];
     // Iconic Copacabana Sandy Beach & Boardwalk right along Rio's Atlantic shore!
     placeBeach({ x: 40, z: 145, length: 340, depth: 44, rotY: 0, tropical: true, seed: 9690 }, rioClear);
@@ -2508,8 +2514,8 @@ export function* buildHeroCityInStages(
       outPortals: portals,
     });
     portals.push(
-      createGroundedPortalBuilding('cafe', 'Copacabana Beach Café', 65, 0, 165, uniforms, 8111),
-      createGroundedPortalBuilding('office', 'Guanabara Bay Tower (3 Floors)', -45, 0, 165, uniforms, 8112),
+      createGroundedPortalBuilding('cafe', 'Copacabana Beach Café', 65, 0, 104, uniforms, 8111),
+      createGroundedPortalBuilding('office', 'Guanabara Bay Tower (3 Floors)', -45, 0, 104, uniforms, 8112),
       createLandmarkDoorPortal('temple', 'Corcovado Summit Sanctuary Chapel', -90, 200, -76, 8113, 0)
     );
   } else if (destinationId === 'rome') {
@@ -2552,7 +2558,7 @@ export function* buildHeroCityInStages(
     });
     portals.push(
       createGroundedPortalBuilding('cafe', 'Trattoria del Colosseo', 110, 0, 80, uniforms, 8221),
-      createGroundedPortalBuilding('office', 'Via Veneto Architecture Studio', -110, 0, 80, uniforms, 8222),
+      createGroundedPortalBuilding('office', 'Via Veneto Architecture Studio', -110, 0, 80, uniforms, 8222, 'mediterranean'),
       createLandmarkDoorPortal('museum', 'Colosseum Imperial Gallery', 0, 0, 62, 8223, 0),
       createLandmarkDoorPortal('temple', 'Pantheon Rotunda Sanctuary', -210, 0, -104, 8224, 0)
     );
@@ -2591,7 +2597,7 @@ export function* buildHeroCityInStages(
     });
     portals.push(
       createGroundedPortalBuilding('shop', 'Plaka Agora Market & Bakery', 195, 0, 145, uniforms, 8331),
-      createGroundedPortalBuilding('office', 'Aegean Maritime Office', -195, 0, 145, uniforms, 8332),
+      createGroundedPortalBuilding('office', 'Aegean Maritime Office', -195, 0, 145, uniforms, 8332, 'mediterranean'),
       createLandmarkDoorPortal('temple', 'Parthenon Inner Sanctuary (Acropolis)', 10, 78.6, 28, 8333, 0.24)
     );
   } else if (destinationId === 'swiss-alps') {

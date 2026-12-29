@@ -79,7 +79,7 @@ class SurfaceWriter {
   }
 }
 
-/** Roads, kerbs, paving, crossings and gardens in five draw calls. */
+/** Roads, kerbs, paving, crossings and gardens in four draw calls. */
 export function buildStreetSurfaces(plan: CityPlan, textures: ProceduralTextureBundle, uniforms: UrbanShaderUniforms): THREE.Group {
   const group = new THREE.Group();
   group.name = 'CityStreets';
@@ -113,6 +113,7 @@ export function buildStreetSurfaces(plan: CityPlan, textures: ProceduralTextureB
     uniforms, { puddleBias: 0.5 }
   );
   slabMaterial.color.multiplyScalar(2.1);
+  for (const r of plan.apron) slabs.top(r, 0.025, 14.4);
   group.add(slabs.mesh('CitySidewalks', slabMaterial));
 
   const paint = new SurfaceWriter();

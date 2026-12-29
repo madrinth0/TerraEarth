@@ -141,6 +141,7 @@ export const BROAD_LOBES: ReadonlyArray<CrownLobe> = [
 export function createTreeTrunk(): THREE.BufferGeometry {
   const limbs: Array<[P3, P3, number, number]> = [];
   const solids: Solid[] = [];
+  const far: THREE.BufferGeometry[] = [];
   const path = (points: P3[], from: number, to: number) => {
     const start = limbs.length;
     for (let i = 1; i < points.length; i++) {
@@ -149,6 +150,12 @@ export function createTreeTrunk(): THREE.BufferGeometry {
     }
     const own = limbs.slice(start).map((limb) => solid.limb(...limb));
     solids.push((x, y, z) => Math.min(...own.map((part) => part(x, y, z))));
+    // From a distance each limb is one tapering stick.
+    if (points.length < 4) return;
+    const a = new THREE.Vector3(...points[0]), b = new THREE.Vector3(...points[points.length - 1]), along = b.clone().sub(a), length = along.length();
+    far.push(new THREE.CylinderGeometry(to, from, length, 5, 1, true)
+      .applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), along.normalize()))
+      .translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2).toNonIndexed());
   };
   path([[0, -0.4, 0], [0.05, 1.2, 0.03], [0.12, 2.5, 0.08], [0.05, 3.7, 0.02], [0.14, 5.1, -0.05], [0.02, 6.6, 0.16]], 0.34, 0.11);
   path([[0.1, 2.7, 0.07], [0.62, 3.7, 0.02], [1.2, 4.6, -0.4], [1.75, 5.7, -0.85]], 0.2, 0.1);
@@ -191,7 +198,7 @@ export function createTreeTrunk(): THREE.BufferGeometry {
     return geometry;
   };
   const trunk = build(0.125);
-  trunk.userData.lod = build(0.24);
+  trunk.userData.lod = mergeGeometries(far)!;
   return trunk;
 }
 
