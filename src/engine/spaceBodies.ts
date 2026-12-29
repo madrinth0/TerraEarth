@@ -349,6 +349,11 @@ uniform mat4 modelMatrix;
 uniform sampler2D uPits;
 ${NOISE_GLSL}
 ${FIRE_GLSL}
+float relief( vec2 uv, float wide ) {
+  float h = texture2D( uMap, uv ).a;
+  if ( uNear > 0.0 ) h += ( ( texture2D( uMap, uv * 11.0 ).a - 0.5 ) * 0.084 + ( texture2D( uMap, uv * 67.0 + 0.31 ).a - 0.5 ) * 0.072 * smoothstep( 0.004, 0.001, wide ) ) * uNear;
+  return h;
+}
 void main() {
   vec3 view = normalize( cameraPosition - vWorld );
   vec4 map = texture2D( uMap, vUv );
@@ -382,12 +387,12 @@ void main() {
     color += vec3( 0.25, 0.2, 0.16 ) * exp( -pow( ( r - 1.05 ) * 6.0, 2.0 ) );
   }
   vec3 n = normalize( vN );
-  // Bump from screen-space slopes of the baked height.
-  vec3 px = dFdx( vWorld ), py = dFdy( vWorld );
-  vec3 r1 = cross( py, n ), r2 = cross( n, px );
-  float det = dot( px, r1 ), span = max( length( px ), length( py ) );
-  vec3 grad = sign( det ) * ( dFdx( height ) * r1 + dFdy( height ) * r2 );
-  vec3 bumped = normalize( abs( det ) * n - grad * uBump * span * 14.0 );
+  // Slopes taken from the map itself: differences between screen pixels come in blocks of four and show.
+  float step_ = clamp( fwidth( vUv.y ) * 1.5, 0.0006, 0.02 );
+  vec3 east = normalize( vec3( local.z, 1e-5, -local.x ) ), north = cross( local, east );
+  float here = relief( vUv, step_ );
+  vec2 slope = vec2( ( relief( vUv + vec2( step_ * 0.5, 0.0 ), step_ ) - here ) / max( 0.12, length( local.xz ) ), relief( vUv + vec2( 0.0, step_ ), step_ ) - here ) / ( step_ * 3.1416 );
+  vec3 bumped = normalize( n - normalize( mat3( modelMatrix ) * ( east * slope.x + north * slope.y ) + n * 1e-4 ) * min( length( slope ) * uBump * 0.085, 1.4 ) );
   if ( uPitted * uNear > 0.0 ) bumped = normalize( bumped - normalize( mat3( modelMatrix )[ 0 ] ) * pitted.x - normalize( mat3( modelMatrix )[ 1 ] ) * pitted.y - normalize( mat3( modelMatrix )[ 2 ] ) * pitted.z );
   float day = dot( n, uSun ), lit = clamp( dot( bumped, uSun ), 0.0, 1.0 ) * smoothstep( -0.06, 0.12, day );
   #ifdef CLOUDS
@@ -411,7 +416,8 @@ void main() {
       float at = ( length( n + uSun * t ) - uRing.x ) / ( uRing.y - uRing.x );
       if ( t > 0.0 && at > 0.0 && at < 1.0 ) lit *= 1.0 - texture2D( uRingMap, vec2( at, 0.5 ) ).a * 0.8;
     }
-    color *= lit * 2.1;
+    // Snow and pale cloud keep their colour instead of burning out.
+    color *= lit * 2.1 / ( 1.0 + 0.9 * max( color.r, max( color.g, color.b ) ) );
   #endif
   color += map.rgb * map.rgb * 0.004;
   if ( uBlow.y + max( uTide.w, 0.0 ) > 0.01 ) {

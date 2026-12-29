@@ -210,11 +210,40 @@ export function buildRelic(seed: number, stone: string, light: string): THREE.Bu
 /** Terraced tableland: soft steps between level shelves. */
 const shelves = (h: number, step: number, soft: number) => { const t = h / step, k = Math.floor(t); return (k + smoothstep(t - k, 1 - soft, 1)) * step; };
 
-export function groundOf(place: Pick<AlienWorld, 'kind' | 'seed' | 'name'> & { id?: string }): World {
+export function groundOf(place: Pick<AlienWorld, 'kind' | 'seed' | 'name' | 'structure'> & { id?: string }): World {
+  if (place.structure === 'station' || place.structure === 'forge') return plating(place, place.structure);
   const world = landOf(place), form = landform(place.kind, place.seed), town = settlementOf(place, Boolean(place.id?.startsWith(`x:${RULED_GALAXY}.`)));
   if (!form && !town) return world;
   const { height, broad } = world;
-  return { ...world, town: town ?? undefined, height: form ? (x, z) => height(x, z) + form(x, z) : height, broad: form && broad ? (x, z) => broad(x, z) + form(x, z) : broad };
+  return { ...world, arch: place.structure === 'ring', town: town ?? undefined, height: form ? (x, z) => height(x, z) + form(x, z) : height, broad: form && broad ? (x, z) => broad(x, z) + form(x, z) : broad };
+}
+
+/** The outside of something built: decks at different heights, trenches between them, masts and vents. */
+function plating(place: Pick<AlienWorld, 'kind' | 'seed' | 'name'> & { id?: string }, shape: 'station' | 'forge'): World {
+  const rand = stream(place.seed ^ 0x2b7e1516), s = 1 + Math.floor(rand() * 900), hot = shape === 'forge', lamp = hot ? '#ff8a2a' : '#7dff9a', steel = hot ? '#5b5048' : '#6d7278', dark = hot ? '#2a2320' : '#34383d', box = (w: number, h: number, d: number, x: number, y: number, z: number, a = dark, b = steel, glow = 0) => paint(new THREE.BoxGeometry(w, h, d).translate(x, y + h / 2, z), [a, glow], [b, glow]);
+  const block = (size: number) => {
+    const parts = [box(size, size * 0.7, size * 1.4, 0, 0, 0), box(size * 0.7, size * 0.45, size, size * 0.1, size * 0.7, 0)];
+    for (let i = 0; i < 9; i++) { const t = size * (0.08 + rand() * 0.16); parts.push(box(t, t * (0.5 + rand() * 2.4), t * (1 + rand()), (rand() - 0.5) * size * 0.8, size * (rand() < 0.5 ? 0.7 : 1.1), (rand() - 0.5) * size)); }
+    for (let i = 0; i < 4; i++) parts.push(box(size * 1.02, size * 0.03, size * 0.16, 0, size * (0.16 + 0.13 * i), (rand() - 0.5) * size, lamp, lamp, 1.4));
+    return merge(parts);
+  };
+  const mast = merge([paint(new THREE.CylinderGeometry(0.12, 0.5, 26, 8).translate(0, 13, 0), [dark, 0], [steel, 0]), paint(new THREE.SphereGeometry(2.6, 14, 6, 0, 6.29, 0, 1.1).rotateX(-1).translate(0, 21, 1.4), [steel, 0], ['#9aa0a6', 0]), box(1.4, 3, 1.4, 0, 0, 0), paint(new THREE.SphereGeometry(0.3, 8, 6).translate(0, 26.2, 0), [lamp, 3], [lamp, 3])]);
+  const deck = (x: number, z: number) => {
+    // Great plates of about seventy metres, some raised, one row in five a trench.
+    const i = Math.floor(x / 74), j = Math.floor(z / 74), u = x / 74 - i, v = z / 74 - j, edge = smoothstep(Math.min(u, v, 1 - u, 1 - v), 0.02, 0.07);
+    return (noise2(i * 1.7 + 0.5, j * 1.3 + 0.5, s) > 0.55 ? 5 : 0) * edge + (noise2(i * 2.3 + 9, j * 2.9 + 4, s) > 0.8 ? 16 : 0) * edge - (((j % 6) + 6) % 6 === 3 ? 26 : 0) * smoothstep(Math.min(v, 1 - v), 0.05, 0.1) - (((i % 9) + 9) % 9 === 5 ? 26 : 0) * smoothstep(Math.min(u, 1 - u), 0.05, 0.1);
+  };
+  const people = settlementOf(place, true);
+  return {
+    name: place.name, kind: place.kind, structure: shape, airless: true, sky: ['#000000', '#000000', '#000000', '#fff8ec'], relief: 0.012, level: 24, light: lamp, ground: [dark, steel, hot ? '#7a6c60' : '#8d939a'], height: deck, roughness: 0.55,
+    rocks: { perChunk: 0, size: 1, color: steel },
+    growth: [{ geometry: block(6), count: 14, size: 1.5, sway: 0 }, { geometry: block(3), count: 46, size: 1, sway: 0 }, { geometry: mast, count: 5, size: 1, sway: 0 }],
+    pattern: `vec2 big = abs( fract( w / 18.5 ) - 0.5 ), mid = abs( fract( w / vec2( 4.6, 3.1 ) + vec2( 0.0, 0.0 ) ) - 0.5 ); vec2 cell = floor( w / vec2( 4.6, 3.1 ) );
+      ground = mix( vec3( ${hot ? '0.20, 0.17, 0.15' : '0.21, 0.225, 0.24'} ), ground, 0.12 ) * ( 0.7 + 0.5 * hh( cell ) ) * ( 0.8 + 0.4 * n2( w * 0.05 ) );
+      ground *= mix( 0.35, 1.0, smoothstep( 0.497, 0.47, max( mid.x, mid.y ) ) ) * mix( 0.25, 1.0, smoothstep( 0.497, 0.488, max( big.x, big.y ) ) );
+      ground = mix( ground, vec3( ${hot ? '2.4, 0.75, 0.12' : '0.35, 1.5, 0.6'} ), step( 0.93, hh( floor( w / 18.5 ) + 5.0 ) ) * smoothstep( 0.49, 0.494, max( big.x, big.y ) ) );`,
+    town: people ? { ...people, style: 'forge', rank: 'city', radius: 212, streets: 'grid' } : undefined,
+  };
 }
 
 /** One great feature that sets a world apart from others of its kind, clear of the landing site. */

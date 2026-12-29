@@ -1,3 +1,4 @@
+import type { AlienKind } from './alienModels';
 import * as THREE from 'three';
 import { coarsen, limb, merge, paint } from './alienWorlds';
 import { palette, stream, type AlienWorld, type WorldKind } from './galaxyMap';
@@ -8,7 +9,7 @@ import type { BuildingFootprintMeta } from './proceduralCrowdBehavior';
  * architecture: thick domes and wind towers against heat, pods on legs over ice, shells on stilts over
  * water, houses hung in trees, sealed tanks in bad air. The seed decides whether anyone is there at all.
  */
-export type AlienKind = 'vesh' | 'korrim' | 'threll' | 'ombari' | 'sporrel';
+
 type Rand = () => number;
 type Style = 'adobe' | 'terrace' | 'pod' | 'burrow' | 'canopy' | 'stilt' | 'cap' | 'prism' | 'forge' | 'tank' | 'raft';
 export type Rank = 'camp' | 'town' | 'city' | 'ruin';

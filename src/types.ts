@@ -81,6 +81,7 @@ export type CosmicRealm =
   | 'blackhole'
   | 'stars'
   | 'andromeda'
+  | 'empire'
   | 'random-world'
   | 'tesseract';
 export type PlanetId =

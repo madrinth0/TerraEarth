@@ -1,3 +1,4 @@
+import { createInhabitants, type Inhabitants } from './inhabitants';
 import * as THREE from 'three';
 import { buildFlag, buildLunarModule, buildLunarRover, buildMarsRover, buildPrint, buildVenera, relicMaterial } from './spaceRelics';
 import { craterTile } from './craterTile';
@@ -33,8 +34,8 @@ export interface PlanetarySurfaceHandle {
   getGroundHeightAt: (x: number, z: number) => number;
   /** Buildings a walker has to go round. */
   solids: BuildingFootprintMeta[];
-  /** Who lives here, and where they gather. */
-  people: { kind: SettlementPlan['people']; spots: Array<{ x: number; z: number; yaw: number }> } | null;
+  /** Who lives here. */
+  people: Inhabitants | null;
   update: (elapsed: number, playerPos: THREE.Vector3) => void;
   dispose: () => void;
 }
@@ -77,6 +78,9 @@ export interface World {
   /** No ground at all, only cloud tops or fire: nothing is levelled and nothing lies about. */
   deck?: boolean;
   plumes?: boolean;
+  /** Built, not born: what it is, and whether the land curves up and over on both sides. */
+  structure?: string;
+  arch?: boolean;
 }
 
 const cratered = (seed: number, relief: number) => (x: number, z: number): number =>
@@ -187,8 +191,8 @@ const TILE = 5;
 function groundMaterial(world: string, def: World, base: number, textures: ProceduralTextureBundle, far: boolean, town: THREE.Vector4 | null): THREE.MeshStandardMaterial {
   const plain = new THREE.MeshStandardMaterial({ map: def.plates ? textures.cracked : textures.planetRegolith, normalMap: def.plates ? textures.crackedNormal : textures.planetRegolithNormal, vertexColors: true, roughness: def.roughness ?? 0.95, metalness: 0 });
   const material = def.deck ? plain : deepen(plain, def.relief);
-  material.normalScale.setScalar(def.deck ? 0 : 0.8);
-  material.customProgramCacheKey = () => `tf-world-${def.kind ?? world}-${far}${town ? '-town' : ''}`;
+  material.normalScale.setScalar(def.deck ? 0 : def.structure ? 0.1 : 0.8);
+  material.customProgramCacheKey = () => `tf-world-${def.structure ?? def.kind ?? world}-${far}${town ? '-town' : ''}`;
   const pits = def.pits ?? 0;
   // Underfoot, craters a pace across; on the far ground, those the coarse grid cannot hold.
   const sizes = far ? [[1 / 830, 0.75], [1 / 3900, 0.6]] : [[1 / 23, 0.3]];
@@ -248,6 +252,36 @@ function plume(height: number, spread: number, tint: string): THREE.Points {
   }));
   points.frustumCulled = false;
   return points;
+}
+
+/** The rest of a ringworld, climbing out of the haze on both sides and meeting overhead. */
+function createArch(haze: string): THREE.Mesh {
+  const R = 42_000, W = 4_200, N = 160, at: number[] = [], uv: number[] = [], index: number[] = [];
+  for (let i = 0; i <= N; i++) { const a = 0.16 + (i / N) * (Math.PI * 2 - 0.32); for (const w of [-1, 1]) { at.push(Math.sin(a) * R, R - Math.cos(a) * R, w * W - 9_000); uv.push(a, w); } }
+  for (let i = 0; i < N; i++) index.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+  const g = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(at, 3)).setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)).setIndex(index);
+  const mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
+    side: THREE.DoubleSide, depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, uniforms: { uHaze: { value: new THREE.Color(haze) } },
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 ); }',
+    fragmentShader: `varying vec2 vUv; uniform vec3 uHaze;
+    float h2( vec2 p ) { vec3 q = fract( vec3( p.xyx ) * 0.1031 ); q += dot( q, q.yzx + 33.33 ); return fract( ( q.x + q.y ) * q.z ); }
+    float v2( vec2 p ) { vec2 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f ); return mix( mix( h2( i ), h2( i + vec2( 1, 0 ) ), f.x ), mix( h2( i + vec2( 0, 1 ) ), h2( i + vec2( 1, 1 ) ), f.x ), f.y ); }
+    float f2( vec2 p ) { return v2( p ) * 0.5 + v2( p * 2.1 + 9.0 ) * 0.27 + v2( p * 4.3 ) * 0.15 + v2( p * 8.7 ) * 0.08; }
+    void main() {
+      vec2 p = vec2( vUv.x * 10.0, vUv.y ) * 2.2; float land = f2( p ), up = smoothstep( 0.0, 0.9, min( vUv.x, 6.2832 - vUv.x ) - 0.12 );
+      vec3 c = mix( vec3( 0.03, 0.13, 0.26 ), mix( vec3( 0.13, 0.24, 0.09 ), vec3( 0.42, 0.34, 0.2 ), smoothstep( 0.5, 0.66, f2( p * 1.7 + 4.0 ) ) ), smoothstep( 0.49, 0.51, land ) );
+      c = mix( c, vec3( 0.9 ), smoothstep( 0.5, 0.68, f2( p * vec2( 1.2, 2.4 ) + 20.0 ) ) * 0.85 );
+      // Night has fallen on the part that is overhead, and its towns are lit.
+      float dark = smoothstep( 0.62, 0.42, abs( vUv.x - 3.3 ) / 1.6 ); c = mix( c, vec3( 0.02, 0.03, 0.05 ) + vec3( 1.0, 0.7, 0.35 ) * smoothstep( 0.72, 0.9, v2( p * 26.0 ) ) * smoothstep( 0.5, 0.6, land ), dark );
+      c = mix( c, vec3( 0.45, 0.48, 0.52 ), smoothstep( 0.95, 0.965, abs( vUv.y ) ) );
+      gl_FragColor = vec4( mix( uHaze, c, 0.35 + 0.45 * up ), smoothstep( 0.02, 0.5, up ) * 0.92 );
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+  }));
+  mesh.renderOrder = -9;
+  mesh.frustumCulled = false;
+  return mesh;
 }
 
 const CHUNK = 380;
@@ -554,6 +588,11 @@ export function createPlanetarySurface(planetId: PlanetId, textures: ProceduralT
   }
   const home = town ? buildSettlement(town, { kind: def.kind as AlienWorld['kind'], seed: town.seed }, townAt, height, level, uTime) : null;
   if (home) { group.add(home.group); animated.push((t) => home.update(t, here)); }
+  const floor = (x: number, z: number) => home?.decks.find((d) => Math.hypot(x - d.x, z - d.z) < d.r)?.y ?? height(x, z);
+  const people = home && town!.rank !== 'ruin' ? createInhabitants(town!.people, home.spots, home.solids, floor, town!.seed) : null;
+  let last = 0;
+  if (people) { group.add(people.group); animated.push((t) => { people.update(t, Math.min(0.1, Math.max(0, t - last)), here); last = t; }); }
+  if (def.arch) { const arch = createArch(def.sky[1]); group.add(arch); animated.push(() => arch.position.set(here.x, 0, here.z)); }
   if (def.life === 'drifters') { const flock = createDrifters(uTime, def.leaf ?? '#88aaff', def.light ?? '#ffffff'); group.add(flock.mesh); animated.push((t) => flock.update(t, here, height)); }
   if (def.plumes) { const arcs = createProminences(uTime); group.add(arcs); }
 
@@ -570,7 +609,7 @@ export function createPlanetarySurface(planetId: PlanetId, textures: ProceduralT
       const deck = home?.decks.find((d) => Math.hypot(x - d.x, z - d.z) < d.r);
       return deck ? deck.y : Math.max(planetId === 'titan' ? LAKE_LEVEL : level, height(x, z));
     },
-    solids: home?.solids ?? [], people: home && town!.rank !== 'ruin' ? { kind: town!.people, spots: home.spots } : null,
+    solids: home?.solids ?? [], people,
     update: (elapsed, playerPos) => {
       sync(playerPos.x, playerPos.z);
       strewn.forEach((s) => s.follow(playerPos.x, playerPos.z));
@@ -590,6 +629,7 @@ export function createPlanetarySurface(planetId: PlanetId, textures: ProceduralT
         mesh.geometry?.dispose();
         if (mesh.material) (mesh.material as THREE.Material).dispose();
       });
+      people?.dispose();
       def.growth?.forEach((g) => g.geometry.dispose());
       afar.forEach((g) => g.dispose());
       tallMats.forEach((m) => m.dispose());
