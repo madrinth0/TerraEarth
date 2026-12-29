@@ -43,7 +43,7 @@ function momentAtlas(): THREE.CanvasTexture {
       for (let x = ox + 10; x < ox + 500; ) {
         const w = 9 + rand() * 17, h = 58 + rand() * 28;
         if (rand() < 0.16) { x += w * (1 + rand() * 2.4); continue; }
-        const hue = [14, 24, 34, 205, 95, 355][Math.floor(rand() * 6)], light = 9 + rand() * 13, spine = g.createLinearGradient(x, 0, x + w, 0);
+        const hue = [14, 24, 34, 205, 74, 355][Math.floor(rand() * 6)], light = 9 + rand() * 13, spine = g.createLinearGradient(x, 0, x + w, 0);
         spine.addColorStop(0, `hsl(${hue} 45% ${light * 2.6}%)`); spine.addColorStop(0.18, `hsl(${hue} 45% ${light}%)`); spine.addColorStop(0.85, `hsl(${hue} 45% ${light}%)`); spine.addColorStop(1, `hsl(${hue} 60% ${light * 3}%)`);
         g.save(); g.translate(x, base); if (rand() < 0.08) g.rotate(0.16); g.fillStyle = spine; g.fillRect(0, -h, w - 1.4, h);
         g.fillStyle = 'rgba(255,214,150,0.35)'; g.fillRect(2, -h + 9, w - 5.4, 2); g.fillRect(2, -15, w - 5.4, 1.5);

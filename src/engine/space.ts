@@ -808,17 +808,19 @@ export function createSpace(renderer: THREE.WebGLRenderer): SpaceSystem {
         gap = Math.sqrt(gap);
         if (star && gap < SYSTEM_NEAR) openSystem(star);
         else if (system && system.sun.position.distanceTo(eye) > SYSTEM_FAR) closeSystem();
-        clearance = Math.max(gap - SYSTEM_NEAR * 0.5, 1e8);
+        if (!system || system.star.id !== star?.id) clearance = Math.max(gap - SYSTEM_NEAR * 0.5, 1e8);
       }
+      let closest = Infinity;
       const home = rising || eye.distanceTo(sun.position) < 3e10;
       bodies.forEach((body, id) => {
         body.distance = eye.distanceTo(body.position);
         body.mesh.visible = !body.gone && (!rising || body === earth) && (home || SPECS[id] === undefined);
         if (body.gone) return;
         const height = body.distance - body.radius * (id === 'blackhole' ? 0.6 : 1);
-        if (height < clearance) { clearance = height; Object.assign(nearest, { id, name: body.name, height, radius: body.radius }); }
+        if (height < closest) { closest = height; Object.assign(nearest, { id, name: body.name, height, radius: body.radius }); }
         body.fade = rising ? ascent : 1;
       });
+      clearance = Math.min(clearance, closest);
       sorted.sort((a, b) => b.distance - a.distance);
       let layer = 0;
       for (const body of sorted) if (body.mesh.visible) body.update(elapsed, eye, sunOf(body).position, camera, -9.8 + 0.12 * layer++);
