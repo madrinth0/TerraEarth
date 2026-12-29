@@ -24,7 +24,13 @@ export type ArchStyle =
   | 'nordic'
   | 'tokyo'
   | 'warehouse'
-  | 'house';
+  | 'house'
+  | 'cabin'
+  | 'adobe'
+  | 'barn'
+  | 'hut'
+  | 'empire'
+  | 'chrysler';
 
 export interface BuildingSpec {
   x: number;
@@ -300,6 +306,8 @@ class Builder {
   private readonly tint: Rgb;
   private readonly trim: Rgb;
   private readonly blank: number;
+  /** Middle of the street door at the foot of the wall, in the building's own frame. */
+  entrance: Pt | null = null;
 
   constructor(private readonly w: MeshWriter, private readonly spec: BuildingSpec, private readonly near: boolean) {
     this.rand = random(spec.seed + 1);
@@ -453,6 +461,7 @@ class Builder {
         if (door > 0) this.w.wall(a, at(door), 0, height, layer, u0, u0 + door, 0, 1, tint, 0.6, 1);
         if (door + 1 < bays) this.w.wall(at(door + 1), b, 0, height, layer, u0 + door + 1, u0 + bays, 0, 1, tint, 0.6, 1);
         const l = at(door), r = at(door + 1);
+        this.entrance = [(l[0] + r[0]) / 2, l[1]];
         if (this.near) {
           // Entrance is physically recessed with side reveals and a soffit.
           const deep = 0.9;
@@ -710,6 +719,102 @@ class Builder {
     } else this.roofPlant(poly, y, { tank: true });
   }
 
+  /** Three-bay stone portal several storeys tall, glazed behind metal mullions, around the street door. */
+  private grandPortal(z: number, width: number, height: number): void {
+    if (!this.near) return;
+    const side = 1.6;
+    for (const s of [-1, 1]) {
+      this.w.box(s * (width / 2 + side / 2), z + 0.5, 0, side, 1.0, height + 1.2, FACADE.TRIM, this.trim);
+      this.w.box(s * (width / 2 + side / 2), z + 0.35, height + 1.2, side * 0.7, 0.7, 2.6, FACADE.TRIM, this.trim);
+      this.w.box(s * (width / 2 + side / 2), z + 0.25, height + 3.8, side * 0.4, 0.5, 1.6, FACADE.TRIM, this.trim);
+    }
+    this.w.box(0, z + 0.45, height, width, 0.9, 1.2, FACADE.TRIM, this.trim, FACADE.TRIM, true);
+    this.w.wall([-width / 2, z + 0.44], [width / 2, z + 0.44], 4.4, height, FACADE.CURTAIN, 0, Math.round(width / 1.6), 1, 1 + height / 3, STEEL, 0.75, 0.9);
+    for (let i = 1; i < 6; i++) this.w.box(-width / 2 + (width * i) / 6, z + 0.5, 4.4, 0.22, 0.3, height - 4.4, FACADE.METAL, STEEL);
+    this.w.box(0, z + 1, 4.0, width + 0.4, 2, 0.4, FACADE.METAL, STEEL, FACADE.METAL, true);
+  }
+
+  /** The 1931 tower: five-storey base, stepped shoulders, a long shaft with recessed centres, and the mooring mast. */
+  private empire(): void {
+    const { width: w, depth: d, height: h } = this.spec;
+    let y = this.groundFloor(rect(w, d), 6, FACADE.LOBBY, FACADE.PLAIN_RENDER), level = 1;
+    this.grandPortal(d / 2, 11, 17);
+    const total = Math.round((h * 0.72 - 6) / STOREY_HEIGHT);
+    // [share of the storeys, width, depth]; the last steps are the 72nd, 81st and 85th floors.
+    const steps: Array<[number, number, number]> = [[0.055, 1, 1], [0.19, 0.8, 0.84], [0.05, 0.7, 0.76], [0.06, 0.62, 0.7], [0.5, 0.56, 0.62], [0.1, 0.48, 0.52], [0.045, 0.4, 0.44]];
+    for (const [share, kw, kd] of steps) {
+      const n = Math.max(2, Math.round(total * share)), poly = rect(w * kw, d * kd), base = y;
+      this.w.seed = (this.spec.seed + level) % 251;
+      y = this.storeys(poly, y, n, FACADE.DECO, level, FACADE.PLAIN_RENDER);
+      this.piers(poly, base, y + 1.4, 2, 0.9, 0.35, FACADE.TRIM, this.trim);
+      // Shoulders flank the long shaft, leaving its middle bays set back between them.
+      if (share === 0.5) for (const s of [-1, 1]) {
+        const wing: Pt[] = rect(w * 0.13, d * 0.5).map(([px, pz]) => [px + s * w * 0.3, pz]), top = this.storeys(wing, base, Math.round(n * 0.8), FACADE.DECO, level, FACADE.PLAIN_RENDER);
+        this.flatRoof(wing, top, 1.2, this.trim, FACADE.TRIM);
+      }
+      this.flatRoof(poly, y, 1.2, this.trim, FACADE.TRIM);
+      this.stringCourse(poly, y - 0.25, 0.4, 0.55);
+      level += n;
+    }
+    const sides = this.near ? 16 : 8, mast = h - y, r = d * 0.13;
+    this.w.cylinder(0, 0, y, r * 1.5, r * 1.4, mast * 0.08, sides, FACADE.TRIM, this.trim);
+    this.w.cylinder(0, 0, y + mast * 0.08, r, r * 0.86, mast * 0.34, sides, FACADE.CURTAIN, STEEL);
+    for (const turn of [0, 1]) for (const s of [-1, 1]) {
+      const at = s * r * 1.05;
+      this.w.box(turn ? 0 : at, turn ? at : 0, y + mast * 0.06, turn ? 1.3 : r * 0.7, turn ? r * 0.7 : 1.3, mast * 0.3, FACADE.METAL, STEEL);
+      this.w.box(turn ? 0 : at * 0.92, turn ? at * 0.92 : 0, y + mast * 0.36, turn ? 1 : r * 0.42, turn ? r * 0.42 : 1, mast * 0.06, FACADE.METAL, STEEL);
+    }
+    this.w.cylinder(0, 0, y + mast * 0.42, r * 0.95, r * 0.8, mast * 0.05, sides, FACADE.TRIM, [255, 236, 196], 0);
+    this.w.cylinder(0, 0, y + mast * 0.47, r * 0.66, r * 0.3, mast * 0.08, sides, FACADE.METAL, STEEL);
+    this.w.cylinder(0, 0, y + mast * 0.55, r * 0.28, r * 0.16, mast * 0.22, 8, FACADE.METAL, STEEL);
+    this.w.cylinder(0, 0, y + mast * 0.77, r * 0.12, 0.08, mast * 0.23, 6, FACADE.METAL, STEEL);
+  }
+
+  /** Steel sunburst crown of stacked arches over a slim brick shaft. */
+  private chrysler(): void {
+    const { width: w, depth: d, height: h } = this.spec, STAINLESS: Rgb = [206, 218, 230];
+    let y = this.groundFloor(rect(w, d), 6, FACADE.LOBBY, FACADE.PLAIN_RENDER), level = 1;
+    this.grandPortal(d / 2, 8, 13);
+    const total = Math.round((h * 0.7 - 6) / STOREY_HEIGHT);
+    for (const [share, k] of [[0.2, 1], [0.12, 0.82], [0.68, 0.62]]) {
+      const n = Math.max(2, Math.round(total * share)), poly = rect(w * k, d * k), base = y;
+      this.w.seed = (this.spec.seed + level) % 251;
+      y = this.storeys(poly, y, n, FACADE.DECO, level, FACADE.PLAIN_RENDER);
+      this.piers(poly, base, y + 1, 2, 0.8, 0.3, FACADE.TRIM, this.trim);
+      this.flatRoof(poly, y, 1.2, this.trim, FACADE.TRIM);
+      this.stringCourse(poly, y - 0.3, 0.4, 0.6);
+      level += n;
+    }
+    // Eagles at the corners of the 61st floor.
+    const half = w * 0.31;
+    if (this.near) for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      this.w.cylinder(sx * (half + 0.9), sz * (half + 0.9), y - 2.6, 0.5, 1, 1.4, 8, FACADE.TRIM, STAINLESS);
+      this.w.cylinder(sx * (half + 1.5), sz * (half + 1.5), y - 1.2, 0.9, 0.25, 0.9, 8, FACADE.TRIM, STAINLESS);
+    }
+    const crown = h * 0.17, tiers = 7, segments = this.near ? 14 : 8;
+    for (let i = 0; i < tiers; i++) {
+      const t = i / tiers, r = half * (1 - t * 0.82), foot = y + crown * t * 0.8, rise = crown * (0.42 - t * 0.12), deep = r * 0.98;
+      const arc = Array.from({ length: segments + 1 }, (_, s) => {
+        const a = (s / segments) * Math.PI;
+        return [Math.cos(a) * r, foot + Math.pow(Math.sin(a), 0.72) * rise] as Pt;
+      });
+      for (const turn of [0, 1, 2, 3]) {
+        const c = [1, 0, -1, 0][turn], s = [0, 1, 0, -1][turn];
+        const at = (u: number, v: number, z: number): [number, number, number] => [u * c + z * s, v, -u * s + z * c];
+        this.w.face([...arc].map(([u, v]) => at(u, v, deep)), arc.map(([u, v]) => [u / 4, (v - foot) / 4] as Pt), FACADE.TRIM, STAINLESS, 1);
+        for (let k = 0; k < segments; k++) this.w.face([at(arc[k][0], arc[k][1], deep), at(arc[k][0], arc[k][1], 0), at(arc[k + 1][0], arc[k + 1][1], 0), at(arc[k + 1][0], arc[k + 1][1], deep)], [[0, 0], [1, 0], [1, 0.4], [0, 0.4]], FACADE.TRIM, STAINLESS, 0.8);
+        // Triangular windows fan round each arch and glow after dark.
+        const lights = this.near ? 7 : 0;
+        for (let k = 1; k <= lights; k++) {
+          const a = (k / (lights + 1)) * Math.PI, e = 0.13, ring = (b: number, f: number) => at(Math.cos(b) * r * f, foot + Math.pow(Math.sin(b), 0.72) * rise * f, deep + 0.06);
+          this.w.face([ring(a - e, 0.7), ring(a, 0.95), ring(a + e, 0.7)], [[0.4, 0.3], [0.5, 0.7], [0.6, 0.3]], FACADE.CURTAIN, [255, 244, 214], 1, 160);
+        }
+      }
+    }
+    const tip = y + crown * 0.98;
+    this.w.cylinder(0, 0, tip, half * 0.2, 0.1, h - tip, 8, FACADE.TRIM, STAINLESS);
+  }
+
   private glass(): void {
     const { width: w, depth: d, height: h } = this.spec;
     const r = this.rand();
@@ -960,6 +1065,7 @@ class Builder {
     this.chimney(w * 0.28, -d * 0.1, y, Math.min(w, d) * 0.42);
     // Front door with a porch canopy on posts.
     const px = (this.rand() - 0.5) * w * 0.3;
+    this.entrance = [px, d / 2];
     this.w.wall([px - 0.7, d / 2 + 0.06], [px + 0.7, d / 2 + 0.06], base, base + 2.35, FACADE.ENTRANCE, 0, 1, 0, 0.72, WHITE, 0.7, 0.9);
     this.w.box(px, d / 2 + 0.9, 0, 2.6, 1.8, 0.33, FACADE.TRIM, STONE);
     this.w.box(px, d / 2 + 0.9, 2.95, 2.8, 2.0, 0.16, FACADE.TRIM, WHITE, roofLayer, true);
@@ -971,9 +1077,160 @@ class Builder {
       this.w.wall([side * (w / 2 - 1.9) - 1.35, d / 2 + 2.43], [side * (w / 2 - 1.9) + 1.35, d / 2 + 2.43], 0, 2.25, FACADE.SHUTTER, 0.06, 0.94, 0, 0.9, WHITE);
     }
   }
+
+  /** Framed window on side 0 front, 1 right, 2 back or 3 left, `along` metres from its middle. */
+  private casement(side: number, along: number, y: number, wide: number, tall: number, frame: Rgb, inset = 0): void {
+    const { width: w, depth: d } = this.spec;
+    const facing = side % 2 === 0, out = (facing ? d : w) / 2 - inset, sign = side < 2 ? 1 : -1;
+    const at = (t: number, z: number): Pt => (facing ? [sign * t, sign * z] : [sign * z, -sign * t]);
+    this.w.wall(at(along - wide / 2, out + 0.03), at(along + wide / 2, out + 0.03), y, y + tall, FACADE.SASH, 0.32, 0.68, 0.22, 0.8, WHITE, 0.75, 1);
+    if (!this.near) return;
+    const strip = (t: number, y0: number, sw: number, sh: number, deep: number) => {
+      const [cx, cz] = at(t, out + deep / 2);
+      this.w.box(cx, cz, y0, facing ? sw : deep, facing ? deep : sw, sh, FACADE.TRIM, frame);
+    };
+    strip(along, y - 0.1, wide + 0.34, 0.1, 0.16);
+    strip(along, y + tall, wide + 0.3, 0.14, 0.1);
+    for (const s of [-1, 1]) strip(along + s * (wide / 2 + 0.06), y, 0.12, tall, 0.08);
+  }
+
+  /** Plank door in a timber frame, standing a hand's breadth proud of the wall. */
+  private plankDoor(x: number, y: number, wide: number, tall: number, tint: Rgb): void {
+    const z = this.spec.depth / 2;
+    this.entrance = [x, z];
+    this.w.box(x, z + 0.04, y, wide + 0.3, 0.12, tall + 0.16, FACADE.TRIM, TIMBER);
+    this.w.wall([x - wide / 2, z + 0.11], [x + wide / 2, z + 0.11], y, y + tall, FACADE.METAL, 0, wide / 4, 0, tall / 4, tint, 0.7, 0.95);
+    if (!this.near) return;
+    for (const v of [0.18, 0.78]) this.w.box(x, z + 0.13, y + tall * v, wide * 0.96, 0.05, 0.13, FACADE.TRIM, IRON);
+    this.w.box(x + wide * 0.36, z + 0.16, y + tall * 0.46, 0.05, 0.08, 0.2, FACADE.METAL, IRON);
+  }
+
+  private plinth(poly: Pt[], top: number, tint = STONE): void {
+    const deep = Math.max(0.4, this.spec.foundation ?? 0);
+    const wide = offsetFootprint(poly, () => 0.12);
+    for (let e = 0; e < 4; e++) this.w.wall(wide[e], wide[(e + 1) % 4], -deep, top, FACADE.STONE_ARCH, 0, edgeLength(poly[e], poly[(e + 1) % 4]) / 4, 0, 0.04, tint, 0.55, 0.85);
+    this.cap(wide, top, FACADE.TRIM, tint, 0.9);
+  }
+
+  /** Weatherboarded walls with corner posts. */
+  private boarded(poly: Pt[], y0: number, y1: number, tint: Rgb, post: Rgb): void {
+    for (let e = 0; e < 4; e++) {
+      const a = poly[e], b = poly[(e + 1) % 4];
+      // The shutter tile's middle strip reads as horizontal boards; its frame is kept out of the walls.
+      this.w.wall(a, b, y0, y1, FACADE.SHUTTER, 0.1, 0.9, 0.05, 0.05 + (y1 - y0) * 0.22, tint, 0.65, 1);
+      if (this.near) this.w.box(a[0], a[1], y0, 0.24, 0.24, y1 - y0, FACADE.TRIM, post);
+    }
+  }
+
+  private cabin(): void {
+    const { width: w, depth: d, height: h } = this.spec;
+    const poly = rect(w, d), base = 0.45, y = Math.max(base + 2.7, h * 0.52), dark: Rgb = [TIMBER[0] * 0.7, TIMBER[1] * 0.7, TIMBER[2] * 0.7];
+    this.plinth(poly, base);
+    this.boarded(poly, base, y, this.tint, dark);
+    const street = this.rand() < 0.5;
+    this.gableRoof(poly, y, (street ? w : d) * 0.42, 0.8, FACADE.SLATE, this.rand() < 0.5 ? SLATE : TIMBER, street, FACADE.SHUTTER);
+    this.chimney(-w * 0.3, -d * 0.12, y, Math.min(w, d) * 0.5);
+    this.plankDoor(0, base, 1.05, 2.1, dark);
+    for (const side of [0, 1, 2, 3]) {
+      const span = side % 2 === 0 ? w : d;
+      for (const s of side === 0 || span > 7 ? [-1, 1] : [0]) this.casement(side, s * span * 0.29, base + 0.95, 1.15, 1.25, WHITE);
+    }
+    // Porch deck, posts and a lean-to roof across the front.
+    const deep = 2.1, z = d / 2 + deep / 2;
+    this.w.box(0, z, -0.5, w * 0.86, deep, base + 0.42, FACADE.SHUTTER, TIMBER);
+    this.w.face([[-w * 0.47, y - 0.5, d / 2 + deep + 0.3], [w * 0.47, y - 0.5, d / 2 + deep + 0.3], [w * 0.47, y + 0.05, d / 2], [-w * 0.47, y + 0.05, d / 2]], [[0, 0], [w / 4, 0], [w / 4, 0.6], [0, 0.6]], FACADE.SLATE, SLATE);
+    this.w.face([[-w * 0.47, y - 0.02, d / 2], [w * 0.47, y - 0.02, d / 2], [w * 0.47, y - 0.58, d / 2 + deep + 0.3], [-w * 0.47, y - 0.58, d / 2 + deep + 0.3]], [[0, 0], [w / 4, 0], [w / 4, 0.6], [0, 0.6]], FACADE.SHUTTER, TIMBER, 0.55);
+    for (const s of [-1, -0.42, 0.42, 1]) this.w.box(s * w * 0.4, d / 2 + deep - 0.15, base - 0.05, 0.16, 0.16, y - 0.5 - base, FACADE.TRIM, dark);
+    if (this.near) for (const s of [-1, 1]) for (const rail of [0.45, 0.95]) this.w.box(s * w * 0.285, d / 2 + deep - 0.15, base + rail, w * 0.23, 0.07, 0.07, FACADE.TRIM, dark);
+  }
+
+  /** Thick battered mud-brick walls, roof beams poking through and a pole-and-reed shade. */
+  private adobe(): void {
+    const { width: w, depth: d, height: h } = this.spec;
+    const block = (cx: number, cz: number, bw: number, bd: number, y0: number, y1: number) => {
+      const lean = Math.min(0.32, (y1 - y0) * 0.07);
+      const at = (k: number): Pt[] => rect(bw - k * 2, bd - k * 2).map(([x, z]) => [x + cx, z + cz]);
+      const low = at(0), high = at(lean), inner = at(lean + 0.4);
+      for (let e = 0; e < 4; e++) {
+        const f = (e + 1) % 4, u = edgeLength(low[e], low[f]) / 4, v = (y1 - y0) / 4;
+        this.w.face([[low[e][0], y0, low[e][1]], [low[f][0], y0, low[f][1]], [high[f][0], y1, high[f][1]], [high[e][0], y1, high[e][1]]], [[0, 0], [u, 0], [u, v], [0, v]], FACADE.PLAIN_RENDER, this.tint, [0.6, 0.6, 1, 1]);
+        this.w.face([[high[e][0], y1, high[e][1]], [high[f][0], y1, high[f][1]], [inner[f][0], y1 + 0.06, inner[f][1]], [inner[e][0], y1 + 0.06, inner[e][1]]], [[0, 0], [u, 0], [u, 0.1], [0, 0.1]], FACADE.PLAIN_RENDER, this.tint);
+        if (this.near) this.w.wall(inner[f], inner[e], y1 - 0.4, y1 + 0.06, FACADE.PLAIN_RENDER, 0, u, 0, 0.1, this.tint, 0.6, 0.9);
+      }
+      this.cap(inner, this.near ? y1 - 0.4 : y1 + 0.06, FACADE.PLAIN_RENDER, this.tint, 0.85);
+    };
+    const wall = Math.min(h * 0.72, 3.9), side = this.rand() < 0.5 ? -1 : 1;
+    block(0, 0, w, d, -Math.max(0.5, this.spec.foundation ?? 0), wall);
+    block(side * w * 0.2, -d * 0.18, w * 0.52, d * 0.56, wall - 0.4, Math.max(wall + 1.6, h));
+    this.plankDoor(-side * w * 0.12, 0.05, 1.05, 2.05, TIMBER);
+    this.casement(0, side * w * 0.27, 1.25, 0.75, 0.8, TIMBER, 0.1);
+    for (const s of [1, 3]) this.casement(s, -d * 0.12, 1.35, 0.7, 0.75, TIMBER, 0.1);
+    if (!this.near) return;
+    const beams = Math.floor(w / 1.1);
+    for (let i = 0; i < beams; i++) this.w.box((i - (beams - 1) / 2) * 1.1, d / 2 - 0.05, wall - 0.75, 0.17, 0.75, 0.17, FACADE.TRIM, TIMBER);
+    const px = -side * w * 0.12, reach = 2.3;
+    for (const s of [-1, 1]) this.w.box(px + s * 1.7, d / 2 + reach, -0.4, 0.13, 0.13, 2.9, FACADE.TRIM, TIMBER);
+    this.w.box(px, d / 2 + reach / 2, 2.48, 3.9, reach + 0.5, 0.12, FACADE.SHUTTER, [196, 170, 120], FACADE.SHUTTER, true);
+  }
+
+  private barn(): void {
+    const { width: w, depth: d, height: h } = this.spec;
+    const poly = rect(w, d), base = 0.4, y = h * 0.52;
+    this.plinth(poly, base);
+    this.boarded(poly, base, y, this.tint, WHITE);
+    this.gableRoof(poly, y, h * 0.44, 0.6, FACADE.METAL, STEEL, true, FACADE.SHUTTER);
+    // Sliding doors with braces, and a hay loft hatch above them.
+    const wide = Math.min(4.4, w * 0.34), tall = Math.min(3.8, y - base - 0.3), z = d / 2;
+    this.entrance = [0, z];
+    const braced = (x: number, y0: number, bw: number, bh: number) => {
+      this.w.wall([x - bw / 2, z + 0.08], [x + bw / 2, z + 0.08], y0, y0 + bh, FACADE.METAL, 0, bw / 4, 0, bh / 4, this.tint, 0.6, 0.85);
+      if (!this.near) return;
+      for (const s of [-1, 1]) this.w.box(x + s * (bw / 2 - 0.09), z + 0.11, y0, 0.18, 0.1, bh, FACADE.TRIM, WHITE);
+      for (const v of [0, 0.5, 1]) this.w.box(x, z + 0.11, y0 + v * (bh - 0.18), bw, 0.1, 0.18, FACADE.TRIM, WHITE);
+      for (const s of [-1, 1]) {
+        const a = x - s * (bw / 2 - 0.15), b = x + s * (bw / 2 - 0.15), t = 0.09;
+        const strip = [[a, y0 + 0.12 - t, z + 0.14], [b, y0 + bh * 0.5 - t, z + 0.14], [b, y0 + bh * 0.5 + t, z + 0.14], [a, y0 + 0.12 + t, z + 0.14]] as [number, number, number][];
+        this.w.face(s > 0 ? strip : strip.reverse(), [[0, 0], [1, 0], [1, 0.05], [0, 0.05]], FACADE.TRIM, WHITE);
+      }
+    };
+    for (const s of [-1, 1]) braced(s * wide * 0.25, base, wide / 2 - 0.03, tall);
+    braced(0, y + 0.35, 1.7, 1.7);
+    this.w.box(0, z + 0.12, base + tall, wide * 1.5, 0.1, 0.14, FACADE.METAL, IRON);
+    for (const s of [1, 3]) for (const t of [-0.3, 0, 0.3]) this.casement(s, t * d, base + 1.2, 0.95, 1.0, WHITE);
+    this.w.cylinder(0, 0, y + h * 0.42, 0.55, 0.55, 0.9, 10, FACADE.METAL, STEEL, 0.4);
+  }
+
+  /** Stilted timber house under a deep thatched roof. */
+  private hut(): void {
+    const { width: w, depth: d, height: h } = this.spec;
+    const poly = rect(w * 0.82, d * 0.82), base = 0.7, y = base + 2.35, straw: Rgb = [186, 160, 112];
+    const deck = rect(w * 1.04, d * 1.04);
+    this.cap(deck, base, FACADE.SHUTTER, TIMBER, 0.9);
+    for (let e = 0; e < 4; e++) this.w.wall(deck[e], deck[(e + 1) % 4], base - 0.22, base, FACADE.TRIM, 0, 2, 0, 0.05, TIMBER, 0.7, 0.9);
+    const deep = Math.max(0.6, this.spec.foundation ?? 0);
+    for (const [x, z] of deck) for (const k of [0.94, 0.3]) this.w.box(x * k, z * 0.94, -deep, 0.2, 0.2, deep + base - 0.1, FACADE.TRIM, TIMBER);
+    this.boarded(poly, base, y, this.tint, TIMBER);
+    for (const [x, z] of deck) this.w.box(x * 0.95, z * 0.95, base, 0.15, 0.15, y - base + 0.1, FACADE.TRIM, TIMBER);
+    this.hipRoof(rect(w, d), y, Math.max(2.4, h - y), 0.9, FACADE.SLATE, straw);
+    const z = (d * 0.82) / 2;
+    this.entrance = [0, z];
+    this.w.wall([-0.55, z + 0.05], [0.55, z + 0.05], base, base + 2, FACADE.METAL, 0, 0.3, 0, 0.5, TIMBER, 0.6, 0.8);
+    for (const s of [-1, 1]) this.w.wall([s * w * 0.25 - 0.5, z + 0.05], [s * w * 0.25 + 0.5, z + 0.05], base + 0.9, base + 1.8, FACADE.SASH, 0.32, 0.68, 0.22, 0.8, WHITE, 0.7, 0.9);
+    for (let i = 0; i < 3; i++) this.w.box(0, d * 0.52 + 0.18 + i * 0.34, -deep, 1.6, 0.36, deep + base - 0.2 * (i + 1), FACADE.TRIM, TIMBER);
+  }
 }
 
 const scratchWriter = new MeshWriter();
+
+/** Where a building's own street door stands, in the frame of its parent; null when its ground floor has none. */
+export function streetEntrance(spec: BuildingSpec): { x: number; z: number } | null {
+  scratchWriter.reset();
+  const builder = new Builder(scratchWriter, spec, false);
+  builder.build();
+  if (!builder.entrance) return null;
+  const [x, z] = builder.entrance, cos = Math.cos(spec.rotation), sin = Math.sin(spec.rotation);
+  return { x: spec.x + x * cos + z * sin, z: spec.z - x * sin + z * cos };
+}
 
 /** Batches any set of buildings into one geometry. */
 export function buildBuildingsGeometry(specs: ReadonlyArray<BuildingSpec>, near: boolean, skip?: ReadonlySet<BuildingSpec>): THREE.BufferGeometry | null {

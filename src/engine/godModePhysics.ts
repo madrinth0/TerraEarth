@@ -10,9 +10,11 @@ import {
   type GrabbableEntityKind,
   type GrabbableEntitySpec,
 } from './godModeEffects';
-import { buildBusBody, buildCarBody, buildCarCabin, buildLorryBody } from './carBody';
+import { buildBusBody, buildCarBody, buildCarCabin, buildLorryBody, buildWheel } from './carBody';
+import { applyFoliageShader, createBroadCrown } from './foliage';
+import type { UrbanShaderUniforms } from './urbanShader';
 import { type ObstacleRect } from './livingCity';
-import { perturbGeometryWatertight, safeMergeGeometries } from './organicGeometry';
+import { BROAD_LOBES, createTreeTrunk, perturbGeometryWatertight, safeMergeGeometries } from './organicGeometry';
 import type { BuildingFootprintMeta } from './proceduralCrowdBehavior';
 import type { ProceduralTextureBundle } from './proceduralTextures';
 import { buildCompleteAnimalGrabGeometry } from './wildlife';
@@ -303,7 +305,7 @@ export class GodModePhysicsSystem {
   private readonly disposables: Array<{ dispose: () => void }> = [];
   private readonly audio: FlightAudioEngine;
 
-  constructor(textures: ProceduralTextureBundle, audio: FlightAudioEngine) {
+  constructor(textures: ProceduralTextureBundle, audio: FlightAudioEngine, uniforms: UrbanShaderUniforms) {
     this.audio = audio;
     this.group.name = 'GodModePhysicsRoot';
     this.effects = new GodModeEffectsSystem(textures);
@@ -348,74 +350,23 @@ export class GodModePhysicsSystem {
       }),
       BODY_POOL_MAX
     );
-    const carWheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.28, 12);
-    carWheelGeo.rotateZ(Math.PI / 2);
     this.carWheelInst = makeInst(
-      carWheelGeo,
-      new THREE.MeshStandardMaterial({
-        color: '#111827',
-        roughness: 0.82,
-        metalness: 0.2,
-      }),
+      buildWheel(14),
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.2 }),
       BODY_POOL_MAX * 4
     );
 
-    // 2. Sculpted Multi-Branch Tree InstancedMeshes (normalized Y in [-0.5..0.5] for 1:1 height!)
-    const tBase = new THREE.CylinderGeometry(0.11, 0.22, 0.68, 8);
-    tBase.translate(0, -0.16, 0);
-    const tBranch1 = new THREE.CylinderGeometry(0.05, 0.09, 0.36, 6);
-    tBranch1.rotateZ(0.45);
-    tBranch1.translate(-0.14, 0.16, 0.06);
-    const tBranch2 = new THREE.CylinderGeometry(0.05, 0.09, 0.34, 6);
-    tBranch2.rotateZ(-0.42);
-    tBranch2.rotateY(1.2);
-    tBranch2.translate(0.13, 0.14, -0.08);
-    const trunkGeo = safeMergeGeometries([tBase, tBranch1, tBranch2]);
-    tBase.dispose();
-    tBranch1.dispose();
-    tBranch2.dispose();
+    // 2. The streets' own broadleaf tree, squeezed into the body's unit box.
+    const boxed = (geometry: THREE.BufferGeometry) => geometry.scale(1 / 7, 1 / 9.2, 1 / 7).translate(0, -0.5, 0);
+    const trunkGeo = createTreeTrunk().userData.lod as THREE.BufferGeometry;
     this.treeTrunkInst = makeInst(
-      trunkGeo,
-      new THREE.MeshStandardMaterial({
-        color: '#6b472d',
-        map: textures.bark,
-        roughness: 0.92,
-      }),
+      boxed(trunkGeo),
+      new THREE.MeshStandardMaterial({ color: '#8a7460', map: textures.bark, normalMap: textures.barkNormal, roughness: 0.95 }),
       BODY_POOL_MAX
     );
-
-    const cMain = perturbGeometryWatertight(new THREE.IcosahedronGeometry(0.38, 1), {
-      amplitudeX: 0.08,
-      amplitudeY: 0.07,
-      amplitudeZ: 0.08,
-      seed: 31,
-    });
-    cMain.translate(0, 0.28, 0);
-    const cL = perturbGeometryWatertight(new THREE.IcosahedronGeometry(0.28, 1), {
-      amplitudeX: 0.07,
-      amplitudeY: 0.06,
-      amplitudeZ: 0.07,
-      seed: 27,
-    });
-    cL.translate(-0.22, 0.18, 0.14);
-    const cR = perturbGeometryWatertight(new THREE.IcosahedronGeometry(0.27, 1), {
-      amplitudeX: 0.07,
-      amplitudeY: 0.06,
-      amplitudeZ: 0.07,
-      seed: 29,
-    });
-    cR.translate(0.21, 0.2, -0.12);
-    const canopyGeo = safeMergeGeometries([cMain, cL, cR]);
-    cMain.dispose();
-    cL.dispose();
-    cR.dispose();
     this.treeCanopyInst = makeInst(
-      canopyGeo,
-      new THREE.MeshStandardMaterial({
-        color: '#ffffff',
-        map: textures.foliage,
-        roughness: 0.88,
-      }),
+      boxed(createBroadCrown(BROAD_LOBES, 1.0, 910)),
+      applyFoliageShader(new THREE.MeshStandardMaterial({ color: '#7fa25c', roughness: 0.9 }), uniforms),
       BODY_POOL_MAX
     );
 

@@ -568,6 +568,7 @@ export class TerraFlightEngine {
 
     // 1. Minecraft-Style Infinite Procedural Chunk World
     this.infiniteWorld = createInfiniteWorld(this.urbanUniforms, this.textures);
+    this.applyQualityLevel();
     this.scene.add(this.infiniteWorld.group);
     applyWorldQualityPass(this.infiniteWorld.group, { maxAnisotropy: this.renderer.capabilities.getMaxAnisotropy(), castShadows: false });
 
@@ -590,7 +591,7 @@ export class TerraFlightEngine {
     this.worldEvents = createWorldEventsSystem((distance) => { if (distance < 1200) this.audio.playFireworkBurst(1 - distance / 1300); });
     this.scene.add(this.worldEvents.group);
 
-    this.godPhysics = new GodModePhysicsSystem(this.textures, this.audio);
+    this.godPhysics = new GodModePhysicsSystem(this.textures, this.audio, this.urbanUniforms);
     this.scene.add(this.godPhysics.group);
 
     this.buildingDestruction = new BuildingDestructionSystem(this.textures);
@@ -2142,7 +2143,7 @@ export class TerraFlightEngine {
     const ground = isPlanet ? y : y;
     const specs: Record<typeof kind, GrabbableEntitySpec> = {
       pedestrian: { kind: 'pedestrian', label: 'Spawned Human', x, y: ground + 1.05, z, yaw: this.yaw, scaleX: 0.38, scaleY: 1.75, scaleZ: 0.38, colorHex: '#527c9b', accentHex: '#d7b49a', skinHex: '#d7b49a', pantsHex: '#263b52', hairHex: '#493a32', mass: 0.65, organic: true },
-      tree: { kind: 'tree', label: 'Spawned Tree', x, y: ground + 3.8, z, yaw: this.yaw, scaleX: 1.6, scaleY: 7.6, scaleZ: 1.6, colorHex: '#477b43', accentHex: '#6b5038', mass: 3.4, organic: false },
+      tree: { kind: 'tree', label: 'Spawned Tree', x, y: ground + 3.8, z, yaw: this.yaw, scaleX: 5.8, scaleY: 7.6, scaleZ: 5.8, colorHex: '#477b43', accentHex: '#6b5038', mass: 3.4, organic: false },
       car: { kind: 'car', label: 'Spawned Car', x, y: ground + 0.8, z, yaw: this.yaw, scaleX: 2.1, scaleY: 1.55, scaleZ: 4.4, colorHex: '#477da8', accentHex: '#d8e2ea', mass: 3, organic: false },
       boulder: { kind: 'boulder', label: 'Spawned Meteorite', x, y: ground + 2.1, z, yaw: this.yaw, scaleX: 4.2, scaleY: 3.7, scaleZ: 4.0, colorHex: '#625b55', accentHex: '#b16a45', mass: 5, organic: false },
       aircraft: { kind: 'aircraft', label: 'Spawned Aircraft', subKind: 'plane', x, y: ground + 5.2, z, yaw: this.yaw, scaleX: 1, scaleY: 1, scaleZ: 1, colorHex: '#d9e2eb', accentHex: '#64748b', mass: 3.2, organic: false },

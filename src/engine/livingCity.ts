@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { buildBusBody, buildCarBody, buildCarCabin, buildLorryBody, cabinStyle } from './carBody';
+import { buildBusBody, buildCarBody, buildCarCabin, buildLorryBody, buildWheel, cabinStyle } from './carBody';
+import { getDestinationById, laneSide } from '../data/destinations';
 import { createHeadlightBeams, GroundShadows, isMoverNight } from './moverGround';
 import { PeopleRenderer, type PersonPose } from './people';
 import { getCitySchedule } from './worldSystems';
@@ -415,10 +416,11 @@ export function createLivingCity(
   const carPalette = (paletteByCity[destinationId] ?? paletteByCity.custom).map((c) => new THREE.Color(c));
 
   const laneBuckets = new Map<string, VehicleAgent[]>();
+  const country = getDestinationById(destinationId).country;
 
   // Helper to attach a vehicle to a matching road lane bucket
   const attachVehicleToRoad = (road: RoadLaneSpec, dir: 1 | -1, v: VehicleAgent) => {
-    const laneOffset = dir === 1 ? 3.2 : -3.2;
+    const laneOffset = laneSide(country, road.axis, dir) * 3.2;
     v.axis = road.axis;
     v.roadCenter = road.center;
     v.laneCoord = road.center + laneOffset;
@@ -441,7 +443,7 @@ export function createLivingCity(
   for (let i = 0; i < targetRoadCars; i++) {
     const road = roadSpecs[i % roadSpecs.length];
     const dir: 1 | -1 = Math.floor(i / roadSpecs.length) % 2 === 0 ? 1 : -1;
-    const laneOffset = dir === 1 ? 3.2 : -3.2;
+    const laneOffset = laneSide(country, road.axis, dir) * 3.2;
     const laneCoord = road.center + laneOffset;
     const laneKey = `${road.axis}_${Math.round(laneCoord)}_${dir}_${Math.round(road.y ?? 0)}`;
     const existing = laneBuckets.get(laneKey) ?? [];
@@ -556,7 +558,7 @@ export function createLivingCity(
       axis: matchingRoad.axis,
       roadCenter: matchingRoad.center,
       laneKey: '',
-      laneCoord: matchingRoad.center + (dir === 1 ? 3.2 : -3.2),
+      laneCoord: matchingRoad.center + laneSide(country, matchingRoad.axis, dir) * 3.2,
       pos: matchingRoad.axis === 'x' ? spot.entryX : spot.entryZ,
       minBound: matchingRoad.min + 4,
       maxBound: matchingRoad.max - 4,
@@ -788,7 +790,7 @@ export function createLivingCity(
   // Buses and lorries have bodies of their own; each is one more instanced draw.
   const heavyMeshes = (['bus', 'truck'] as const).map((kind) => {
     const fleet = vehicles.flatMap((v, i) => (v.kind === kind ? [i] : []));
-    const geometry = kind === 'bus' ? buildBusBody(destinationId === 'london' ? 2 : 1) : buildLorryBody();
+    const geometry = kind === 'bus' ? buildBusBody(destinationId === 'london' ? 2 : 1, laneSide(country, 'z', 1)) : buildLorryBody();
     const mesh = new THREE.InstancedMesh(geometry, chassisMat, Math.max(1, fleet.length));
     mesh.count = fleet.length;
     mesh.frustumCulled = false;
@@ -814,34 +816,10 @@ export function createLivingCity(
   const taillightInst = new THREE.InstancedMesh(taillightGeo, taillightMat, Math.max(1, carN));
   taillightInst.frustumCulled = false;
 
-  const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.28, 16, 2);
-  wheelGeo.rotateZ(Math.PI / 2);
-  const wheelMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.86, metalness: 0.08 });
+  const wheelGeo = buildWheel();
+  const wheelMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.2 });
   const wheelInst = new THREE.InstancedMesh(wheelGeo, wheelMat, Math.max(1, carN * 4));
   wheelInst.frustumCulled = false;
-
-  // Separate alloy faces make each wheel read as a tyre, rim and hub instead of a black cylinder.
-  const rimParts: THREE.BufferGeometry[] = [];
-  const rimRing = new THREE.TorusGeometry(0.225, 0.026, 7, 16);
-  rimRing.rotateY(Math.PI / 2);
-  const rimHub = new THREE.CylinderGeometry(0.115, 0.115, 0.052, 12);
-  rimHub.rotateZ(Math.PI / 2);
-  rimParts.push(rimRing, rimHub);
-  for (let spokeIndex = 0; spokeIndex < 5; spokeIndex++) {
-    const spoke = new THREE.BoxGeometry(0.052, 0.30, 0.052);
-    spoke.translate(0, 0.135, 0);
-    spoke.rotateX((spokeIndex / 5) * Math.PI * 2);
-    rimParts.push(spoke);
-  }
-  const rimGeo = safeMergeGeometries(rimParts);
-  rimParts.forEach((part) => part.dispose());
-  const rimMat = new THREE.MeshStandardMaterial({
-    color: '#aeb8c5',
-    roughness: 0.34,
-    metalness: 0.82,
-  });
-  const rimInst = new THREE.InstancedMesh(rimGeo, rimMat, Math.max(1, carN * 4));
-  rimInst.frustumCulled = false;
 
   const tmpCol = new THREE.Color();
   for (let i = 0; i < carN; i++) {
@@ -863,7 +841,7 @@ export function createLivingCity(
   }
   if (chassisInst.instanceColor) chassisInst.instanceColor.needsUpdate = true;
 
-  group.add(chassisInst, cabinInst, headlightInst, taillightInst, wheelInst, rimInst, ...heavyMeshes);
+  group.add(chassisInst, cabinInst, headlightInst, taillightInst, wheelInst, ...heavyMeshes);
   const beamInst = createHeadlightBeams(carN);
   const groundShadows = new GroundShadows(carN + pedestrians.length + 4);
   group.add(beamInst, groundShadows.mesh);
@@ -1535,15 +1513,17 @@ export function createLivingCity(
         gone?.mesh.setMatrixAt(gone.slot, zeroMat);
         for (let w = 0; w < 4; w++) {
           wheelInst.setMatrixAt(i * 4 + w, zeroMat);
-          rimInst.setMatrixAt(i * 4 + w, zeroMat);
         }
         continue;
       }
-      const cx = v.worldX;
-      const cy = v.yHeight;
-      const cz = v.worldZ;
       const sinY = Math.sin(v.yaw);
       const cosY = Math.cos(v.yaw);
+      // Distant cars think less often; between thoughts they roll on, so they never visibly step.
+      const coast = v.state === 'driving' ? v.currentSpeed * vehicleSimulationTime[i] : 0;
+      const cx = v.worldX + sinY * coast;
+      const cy = v.yHeight - Math.sin(v.pitch) * coast;
+      const cz = v.worldZ + cosY * coast;
+      const roll = v.state === 'driving' ? (v.pos * v.dir + coast) / 0.4 : 0;
       const sinP = Math.sin(v.pitch);
       const cosP = Math.cos(v.pitch);
 
@@ -1624,20 +1604,10 @@ export function createLivingCity(
           const wy = cy + upY * 0.36 * wheelScale + fwdY * lz;
           const wz = cz + rightZ * lx + upZ * 0.36 * wheelScale + fwdZ * lz;
           dummy.position.set(wx, wy, wz);
-          dummy.rotation.set(v.pitch, v.yaw, 0, 'YXZ');
+          dummy.rotation.set(v.pitch + roll, v.yaw, 0, 'YXZ');
           dummy.scale.set(1, wheelScale, wheelScale);
           dummy.updateMatrix();
           wheelInst.setMatrixAt(wi, dummy.matrix);
-
-          // Alloy face is offset onto the outward-facing sidewall of this tyre.
-          const outward = lx < 0 ? -1 : 1;
-          dummy.position.set(
-            wx + rightX * outward * 0.145,
-            wy,
-            wz + rightZ * outward * 0.145
-          );
-          dummy.updateMatrix();
-          rimInst.setMatrixAt(wi, dummy.matrix);
           wi++;
         }
       }
@@ -1648,7 +1618,6 @@ export function createLivingCity(
       headlightInst.instanceMatrix.needsUpdate = true;
       taillightInst.instanceMatrix.needsUpdate = true;
       wheelInst.instanceMatrix.needsUpdate = true;
-      rimInst.instanceMatrix.needsUpdate = true;
       beamInst.visible = isMoverNight();
       headlightMat.emissiveIntensity = beamInst.visible ? 2.6 : 0.55;
       beamInst.instanceMatrix.needsUpdate = true;
@@ -1656,7 +1625,9 @@ export function createLivingCity(
     }
 
     // 2. Environment-Aware Pedestrians: Obstacle Avoidance, Angry Bumping & Boarding Parked Cars
-    spatialGrid.clear();
+    // Buckets are kept between frames; new ones every frame would feed the garbage collector.
+    if (spatialGrid.size > 4096) spatialGrid.clear();
+    for (const bucket of spatialGrid.values()) bucket.length = 0;
     const CELL = 3.0;
     const hashCell = (cx: number, cz: number) => ((cx + 2048) << 12) ^ (cz + 2048);
     const playerNearGround = Boolean(playerLocalPos && playerLocalPos.y < 14);
@@ -2345,8 +2316,6 @@ export function createLivingCity(
     taillightMat.dispose();
     wheelGeo.dispose();
     wheelMat.dispose();
-    rimGeo.dispose();
-    rimMat.dispose();
     for (const mesh of heavyMeshes) mesh.geometry.dispose();
     beamInst.geometry.dispose();
     (beamInst.material as THREE.Material).dispose();

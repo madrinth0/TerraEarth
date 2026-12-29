@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { REFLECTION_LAYER } from './planarReflection';
 
 /** Meshes replaced by a batch live here: undrawn, but still raycast and driven by game logic. */
 export const BATCH_SOURCE_LAYER = 8;
@@ -9,6 +10,7 @@ interface Source {
   visible: boolean;
   key: string;
   batch: Batch | null;
+  mirrored: boolean;
 }
 
 interface Batch {
@@ -54,7 +56,7 @@ export class StaticBatcher {
       if ((mesh.layers.mask & 1) === 0 || mesh.name.startsWith('City') || mesh.name === 'UnifiedCityTerrainTiles') return;
       const position = mesh.geometry.attributes.position;
       if (!position || position.count > 12000 || mesh.geometry.morphAttributes.position || mesh.renderOrder !== 0) return;
-      this.sources.push({ mesh, matrix: new Float32Array(16), visible: true, key: '', batch: null });
+      this.sources.push({ mesh, matrix: new Float32Array(16), visible: true, key: '', batch: null, mirrored: false });
     });
     this.snapshot();
   }
@@ -93,11 +95,11 @@ export class StaticBatcher {
       return;
     }
     const dirty = new Set<Batch>();
-    // Comparing materials is the slow part, so each source gets it once every 16 frames.
-    this.phase = (this.phase + 1) & 15;
+    // Comparing materials is the slow part, so each source gets it once every 64 frames.
+    this.phase = (this.phase + 1) & 63;
     for (let i = this.sources.length - 1; i >= 0; i--) {
       const source = this.sources[i];
-      if (!source.batch || !this.changed(source, (i & 15) === this.phase)) continue;
+      if (!source.batch || !this.changed(source, (i & 63) === this.phase)) continue;
       dirty.add(source.batch);
       source.batch.sources.splice(source.batch.sources.indexOf(source), 1);
       this.release(source);
@@ -110,6 +112,7 @@ export class StaticBatcher {
     source.batch = null;
     source.mesh.layers.disable(BATCH_SOURCE_LAYER);
     source.mesh.layers.enable(0);
+    if (source.mirrored) source.mesh.layers.enable(REFLECTION_LAYER);
   }
 
   private build(): void {
@@ -142,7 +145,9 @@ export class StaticBatcher {
       const batch: Batch = { key, mesh, sources };
       for (const source of sources) {
         source.batch = batch;
+        source.mirrored = source.mesh.layers.isEnabled(REFLECTION_LAYER);
         source.mesh.layers.disable(0);
+        source.mesh.layers.disable(REFLECTION_LAYER);
         source.mesh.layers.enable(BATCH_SOURCE_LAYER);
       }
       this.batches.push(batch);

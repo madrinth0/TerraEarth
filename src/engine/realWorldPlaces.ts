@@ -277,8 +277,8 @@ function liftDarkWalls(root: THREE.Group): void {
     mesh.geometry.boundingBox!.getSize(size);
     if (size.y < 2.4 || size.x < 5 || size.z < 3) return;
     material.color.getHSL(hsl);
-    // Brand colours keep their saturation; dull dark walls are lightened.
-    if (hsl.l < 0.36 || (hsl.l < 0.4 && hsl.s > 0.8)) material.color.setHSL(hsl.h, hsl.s > 0.8 ? hsl.s * 0.85 : Math.min(hsl.s, 0.24), hsl.s > 0.8 ? 0.4 : 0.36 + hsl.l * 0.4);
+    // Painted walls weather: no cladding stays as pure as the logo it carries, and none reads as a hole.
+    material.color.setHSL(hsl.h, Math.min(hsl.s, hsl.l < 0.36 ? 0.3 : 0.5), hsl.l < 0.36 ? 0.36 + hsl.l * 0.4 : Math.min(hsl.l, 0.82));
     material.metalness = Math.min(material.metalness, 0.1);
   });
 }

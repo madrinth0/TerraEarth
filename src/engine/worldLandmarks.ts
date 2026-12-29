@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { ALPS_ORIGIN, getAlpineMountainHeightAt, getGreatWallHeightAt, isNearGlobalHighway, sampleInfiniteGroundHeight } from './infiniteWorld';
 import {
-  createImperfectBuildingArchetypes,
   createOrganicTreeGeometries,
   perturbGeometryWatertight,
   safeMergeGeometries,
@@ -9,7 +8,8 @@ import {
 import { buildColosseum, buildTajGate, buildTajMausoleum } from './landmarkForms';
 import { buildAcropolis, buildBasaltRidge, buildMatterhorn, buildRioPeak, landformMaterial, landformMesh } from './rockForms';
 import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
-import { applyUrbanFidelityShader, type UrbanShaderUniforms } from './urbanShader';
+import { CityArchitecture, type BuildingSpec } from './cityArchitecture';
+import { applyUrbanFidelityShader, createCityFacadeMaterial, type UrbanShaderUniforms } from './urbanShader';
 
 function makeUrbanMat(
   color: string,
@@ -438,7 +438,7 @@ export function createAthensLandmarks(textures: ProceduralTextureBundle): THREE.
 /**
  * 4. SWISS ALPS / ZERMATT — Jagged Matterhorn Peak, Glacial Valley, Pine Slopes & Timber Chalets
  */
-export function createSwissAlpsTerrainAndLandmarks(textures: ProceduralTextureBundle): THREE.Group {
+export function createSwissAlpsTerrainAndLandmarks(textures: ProceduralTextureBundle, uniforms: UrbanShaderUniforms): THREE.Group {
   const g = new THREE.Group();
   // Continuous unified Alpine terrain is rendered seamlessly by infiniteWorld.ts (zero Z-fighting or seams!)
 
@@ -452,14 +452,11 @@ export function createSwissAlpsTerrainAndLandmarks(textures: ProceduralTextureBu
   g.add(matterhorn);
 
   // Cozy Gabled Swiss Timber Chalets in Zermatt Valley!
-  const arch = createImperfectBuildingArchetypes();
-  const chaletMat = new THREE.MeshStandardMaterial({ map: textures.woodFloor, normalMap: textures.woodFloorNormal, normalScale: new THREE.Vector2(0.24, 0.24), roughness: 0.88 });
-  const chalets = new THREE.InstancedMesh(arch.gabledTownhouse, chaletMat, 75);
-  const dummy = new THREE.Object3D();
+  const chalets: BuildingSpec[] = [];
   const [originX, originZ] = ALPS_ORIGIN;
   const onHorn = (x: number, z: number) => Math.hypot(x + 40, z + 240) < 290;
   const sites: Array<[number, number]> = [];
-  const timber = ['#8f9a9c', '#b3bcba', '#6f7a7c', '#c3c8c2'];
+  const timber = ['#8a5c3a', '#6b4a34', '#a57b52', '#75543c'];
   const tint = new THREE.Color();
   for (let i = 0; i < 240 && sites.length < 75; i++) {
     const a = i * 2.39996;
@@ -474,21 +471,19 @@ export function createSwissAlpsTerrainAndLandmarks(textures: ProceduralTextureBu
     if (low < 1.5 || Math.max(...corners) - low > 4.5) continue;
     // Gables face down the slope, towards the view.
     const facing = Math.atan2(corners[0] + corners[2] - corners[1] - corners[3], corners[0] + corners[1] - corners[2] - corners[3]);
-    dummy.position.set(cx, low - 0.4, cz);
-    dummy.rotation.set(0, facing + ((i % 5) - 2) * 0.08, 0);
-    dummy.scale.set(11 + (i % 5) * 1.4, 8 + (i % 4) * 1.5, 10 + (i % 3) * 1.8);
-    dummy.updateMatrix();
-    chalets.setMatrixAt(sites.length, dummy.matrix);
-    chalets.setColorAt(sites.length, tint.set(timber[i % timber.length]));
+    chalets.push({
+      x: cx, y: Math.max(...corners), z: cz, rotation: facing + ((i % 5) - 2) * 0.08, width: 10 + (i % 5) * 1.1, depth: 9 + (i % 3) * 1.4, height: 7.5 + (i % 4),
+      style: 'cabin', seed: i * 71 + 5, foundation: Math.max(...corners) - low + 0.6, tint: tint.set(timber[i % timber.length]).clone(),
+    });
     sites.push([cx, cz]);
   }
-  chalets.count = sites.length;
-  chalets.instanceMatrix.needsUpdate = true;
-  chalets.computeBoundingSphere();
-  g.add(chalets);
+  const village = new CityArchitecture(chalets, createCityFacadeMaterial(uniforms));
+  village.group.userData.architecture = village;
+  g.add(village.group);
 
   // Alpine Conifer Forest on valley slopes
   const trees = createOrganicTreeGeometries();
+  const dummy = new THREE.Object3D();
   const pineCount = 220;
   const trunks = new THREE.InstancedMesh(
     trees.trunk,

@@ -36,7 +36,6 @@ import {
 } from './realWorldPlaces';
 import { createWildflowerMaterial,
   createDetailedWeatheredPyramid,
-  createImperfectBuildingArchetypes,
   createOrganicTreeGeometries,
   createParkBenchGeo,
 } from './organicGeometry';
@@ -44,6 +43,7 @@ import { getProceduralNormalMap, type ProceduralTextureBundle } from './procedur
 import {
   applyUrbanFidelityShader,
   applyWeatherSurfaceShader,
+  createCityFacadeMaterial,
   fitFacadeUVs,
   type UrbanShaderUniforms,
 } from './urbanShader';
@@ -64,7 +64,7 @@ import { applyFoliageShader } from './foliage';
 import type { GrabbableEntitySpec } from './godModeEffects';
 import { buildCityDistrict, THEME_STYLES, type CityDistrict } from './cityDistrict';
 import { planCity } from './cityLayout';
-import type { BuildingSpec } from './cityArchitecture';
+import { CityArchitecture, streetEntrance, type BuildingSpec } from './cityArchitecture';
 import { AD_SHEET, AD_SLOTS, advertSheet } from './adverts';
 import { createUrbanRegionSample, sampleUrbanRegion } from './worldRegions';
 import type {
@@ -734,127 +734,15 @@ function addOutskirtFarmAndHay(
   parent.add(g);
 }
 
-/**
- * Adds Urban Grit & Street-Level Realism across the city:
- * - Cobblestone Service Alleyways with Dumpsters, Crates & Streetlamps
- * - Organic Dirt Marks & Oil Grime Decals along gutters & alleys
- * - Scattered Urban Litter (crumpled cups, newspapers, cans, cardboard scraps)
- */
-// ======================= ARCHITECTURALLY GROUNDED HERO LANDMARKS =======================
+/** A landmark drawn by the facade builder, standing at the origin. */
+function createFacadeLandmark(spec: Omit<BuildingSpec, 'x' | 'y' | 'z' | 'rotation'>, uniforms: UrbanShaderUniforms): THREE.Group {
+  const tower = new CityArchitecture([{ x: 0, y: 0, z: 0, rotation: 0, ...spec }], createCityFacadeMaterial(uniforms));
+  tower.group.userData.architecture = tower;
+  return tower.group;
+}
 
-function createEmpireStateBuilding(
-  uniforms: UrbanShaderUniforms,
-  textures: ProceduralTextureBundle
-): THREE.Group {
-  const g = new THREE.Group();
-  const limestone = makeUrbanMat('#dcd4c6', uniforms, {
-    roughness: 0.62,
-    metalness: 0.12,
-    style: 0.16,
-    map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24),
-  });
-  const trimMetal = makeMetalMat(textures, '#dbe3ed', 0.18, 0.92);
-  const goldTrim = makeMetalMat(textures, '#eab308', 0.24, 0.88);
-  const crownGlass = new THREE.MeshPhysicalMaterial({
-    color: '#a8d4f5',
-    emissive: '#60a5fa',
-    emissiveIntensity: 0.35,
-    roughness: 0.08,
-    metalness: 0.58,
-    clearcoat: 1.0,
-  });
-  const crownLightMat = new THREE.MeshStandardMaterial({
-    color: '#fef3c7',
-    emissive: '#fbbf24',
-    emissiveIntensity: 2.2,
-    roughness: 0.2,
-  });
-
-  // Flagship Art Deco Setback Tiers obeying 1916 NYC Zoning Sky-Exposure Plane
-  const tiers: Array<[number, number, number, number]> = [
-    [76, 26, 52, 0],
-    [60, 38, 42, 26],
-    [44, 96, 32, 64],
-    [34, 58, 25, 160],
-    [24, 34, 19, 218],
-    [16, 20, 15, 252],
-  ];
-  for (let ti = 0; ti < tiers.length; ti++) {
-    const [w, h, d, yBase] = tiers[ti];
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), limestone);
-    mesh.position.y = yBase + h * 0.5;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    g.add(mesh);
-
-    // Recessed Art Deco stepped corner wings on main shaft
-    if (ti === 2 || ti === 3) {
-      for (const sx of [-1, 1]) {
-        const wing = new THREE.Mesh(new THREE.BoxGeometry(5.5, h * 0.86, d * 0.58), limestone);
-        wing.position.set(sx * (w * 0.5 + 1.8), yBase + h * 0.43, 0);
-        wing.castShadow = true;
-        g.add(wing);
-      }
-    }
-
-    // Stepped Art Deco setback parapet & illuminated crown uplighting strips on upper tiers
-    const ledge = new THREE.Mesh(new THREE.BoxGeometry(w + 2.0, 1.5, d + 2.0), trimMetal);
-    ledge.position.y = yBase + h;
-    g.add(ledge);
-
-    if (ti >= 3) {
-      const lightBand = new THREE.Mesh(new THREE.BoxGeometry(w + 0.6, 0.8, d + 0.6), crownLightMat);
-      lightBand.position.y = yBase + h - 1.2;
-      g.add(lightBand);
-    }
-  }
-
-  // Signature Empire State Vertical Chrome-Nickel Mullion Piers running up all 4 faces!
-  for (const sx of [-16, -8, 0, 8, 16]) {
-    const finF = new THREE.Mesh(new THREE.BoxGeometry(1.15, 96, 1.4), trimMetal);
-    finF.position.set(sx, 112, 16.3);
-    const finB = finF.clone();
-    finB.position.z = -16.3;
-    g.add(finF, finB);
-  }
-  for (const sz of [-10, 0, 10]) {
-    const finL = new THREE.Mesh(new THREE.BoxGeometry(1.4, 96, 1.15), trimMetal);
-    finL.position.set(-22.2, 112, sz);
-    const finR = finL.clone();
-    finR.position.x = 22.2;
-    g.add(finL, finR);
-  }
-
-  // Grand Art Deco 5th Ave Entrance Archway & Marquee
-  const archFrame = new THREE.Mesh(new THREE.BoxGeometry(16, 12, 3.2), goldTrim);
-  archFrame.position.set(0, 6, 26.2);
-  const archGlass = new THREE.Mesh(new THREE.BoxGeometry(11.5, 9.5, 3.5), crownGlass);
-  archGlass.position.set(0, 4.75, 26.2);
-  g.add(archFrame, archGlass);
-
-  // 86th-Floor Open Observation Deck Balustrade + 102nd-Floor Glass Drum + Ribbed Mooring Mast + Broadcast Needle
-  const obsDeck = new THREE.Mesh(new THREE.BoxGeometry(19, 2.2, 17), trimMetal);
-  obsDeck.position.y = 273;
-  const deckRing = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 9.2, 4.5, 24), trimMetal);
-  deckRing.position.y = 276.5;
-  const mastGlass = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 6.8, 36, 20), crownGlass);
-  mastGlass.position.y = 296;
-  // 8 vertical Art Deco steel fins wrapping the mooring mast!
-  for (let m = 0; m < 8; m++) {
-    const ma = (m / 8) * Math.PI * 2;
-    const rib = new THREE.Mesh(new THREE.BoxGeometry(0.9, 38, 1.8), trimMetal);
-    rib.position.set(Math.cos(ma) * 6.0, 296, Math.sin(ma) * 6.0);
-    rib.rotation.y = -ma;
-    g.add(rib);
-  }
-  const obsCap = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 4.8, 4.5, 20), crownLightMat);
-  obsCap.position.y = 315.5;
-  const spireLower = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 2.5, 26, 12), trimMetal);
-  spireLower.position.y = 330;
-  const spireTip = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 1.1, 34, 10), trimMetal);
-  spireTip.position.y = 359;
-  g.add(obsDeck, deckRing, mastGlass, obsCap, spireLower, spireTip);
-
+function createEmpireStateBuilding(uniforms: UrbanShaderUniforms): THREE.Group {
+  const g = createFacadeLandmark({ width: 76.8, depth: 51.2, height: 377, style: 'empire', seed: 1931, tint: new THREE.Color('#dcd4c6') }, uniforms);
   addAviationBeacon(g, 0, 377, 0, '#ff453a');
   return g;
 }
@@ -892,15 +780,10 @@ function createChamferedShaft(baseHalf: number, topHalf: number, height: number)
 
 function createOneWTC(uniforms: UrbanShaderUniforms, textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
-  const baseMat = makeUrbanMat('#7c8b9c', uniforms, { roughness: 0.42, metalness: 0.45, style: 0.72, map: textures.concrete, normalMap: textures.concreteNormal, normalScale: new THREE.Vector2(0.18, 0.18) });
   const glassMat = makeUrbanMat('#88bce3', uniforms, { roughness: 0.14, metalness: 0.68, style: 0.88, map: textures.metal, normalMap: textures.metalNormal, normalScale: new THREE.Vector2(0.08, 0.08) });
   const steelMat = makeMetalMat(textures, '#dce4ee', 0.2, 0.92);
 
-  // Reinforced concrete blast-resistant cubic podium
-  const podium = new THREE.Mesh(new THREE.BoxGeometry(50, 40, 50), baseMat);
-  podium.position.y = 20;
-  podium.castShadow = true;
-  g.add(podium);
+  g.add(createFacadeLandmark({ width: 51.2, depth: 51.2, height: 40, style: 'modern', shop: false, seed: 13, tint: new THREE.Color('#aebcc6') }, uniforms));
 
   // Tapering chamfered octagonal glass shaft
   const shaft = new THREE.Mesh(createChamferedShaft(25, 17.6, 245), glassMat);
@@ -919,38 +802,9 @@ function createOneWTC(uniforms: UrbanShaderUniforms, textures: ProceduralTexture
   return g;
 }
 
-function createChryslerBuilding(
-  uniforms: UrbanShaderUniforms,
-  textures: ProceduralTextureBundle
-): THREE.Group {
-  const g = new THREE.Group();
-  const stoneMat = makeUrbanMat('#dfd8ca', uniforms, { roughness: 0.62, metalness: 0.16, style: 0.22, map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.18, 0.18) });
-  const chromeMat = makeMetalMat(textures, '#e4ecf5', 0.15, 0.96);
-
-  const base = new THREE.Mesh(new THREE.BoxGeometry(44, 42, 44), stoneMat);
-  base.position.y = 21;
-  const shaft = new THREE.Mesh(new THREE.BoxGeometry(28, 152, 28), stoneMat);
-  shaft.position.y = 42 + 76;
-  shaft.castShadow = true;
-  g.add(base, shaft);
-
-  const crownPts = [
-    new THREE.Vector2(15, 0),
-    new THREE.Vector2(14.4, 11),
-    new THREE.Vector2(12, 13),
-    new THREE.Vector2(11.4, 23),
-    new THREE.Vector2(9.2, 25),
-    new THREE.Vector2(8.4, 34),
-    new THREE.Vector2(6.2, 37),
-    new THREE.Vector2(5.2, 45),
-    new THREE.Vector2(2.4, 52),
-    new THREE.Vector2(0.35, 84),
-  ];
-  const crown = new THREE.Mesh(new THREE.LatheGeometry(crownPts, 20), chromeMat);
-  crown.position.y = 194;
-  g.add(crown);
-
-  addAviationBeacon(g, 0, 279, 0, '#fbbf24');
+function createChryslerBuilding(uniforms: UrbanShaderUniforms): THREE.Group {
+  const g = createFacadeLandmark({ width: 44.8, depth: 44.8, height: 282, style: 'chrysler', seed: 1930, tint: new THREE.Color('#dfdcd4') }, uniforms);
+  addAviationBeacon(g, 0, 282, 0, '#fbbf24');
   return g;
 }
 
@@ -1727,30 +1581,20 @@ function buildGizaPlateau(
   parent.add(farmG);
 
   // Dry, elevated Cairo District using Imperfect Stucco Vernacular Architecture (ZERO sterile cubes or flooding!)
-  const cairoMat = makeUrbanMat('#d1c2aa', uniforms, { roughness: 0.76, metalness: 0.08, style: 0.22, map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.22, 0.22) });
-  const cairoArch = createImperfectBuildingArchetypes();
-  const cairoCount = 220;
-  const cairoBlocks = new THREE.InstancedMesh(cairoArch.stuccoVilla, cairoMat, cairoCount);
+  const cairo: BuildingSpec[] = [];
   const rand = mulberry32(606);
-  const dummy = new THREE.Object3D();
-  const cCol = new THREE.Color();
-  for (let i = 0; i < cairoCount; i++) {
-    const cx = 525 + rand() * 420;
-    const cz = -580 + rand() * 940;
-    const gy = getGizaDesertHeightAt(cx, cz);
-    const h = 14 + rand() * 42;
-    dummy.position.set(cx, gy - 0.5, cz);
-    dummy.rotation.set(0, Math.floor(rand() * 4) * (Math.PI / 2) + (rand() - 0.5) * 0.08, 0);
-    dummy.scale.set(14 + rand() * 18, h, 14 + rand() * 18);
-    dummy.updateMatrix();
-    cairoBlocks.setMatrixAt(i, dummy.matrix);
-    cCol.set('#d4c3a7').offsetHSL((rand() - 0.5) * 0.03, 0, (rand() - 0.5) * 0.12);
-    cairoBlocks.setColorAt(i, cCol);
+  for (let i = 0; i < 220; i++) {
+    const x = 525 + rand() * 420, z = -580 + rand() * 940;
+    const tall = rand() < 0.45;
+    cairo.push({
+      x, y: getGizaDesertHeightAt(x, z) + 0.4, z, rotation: Math.floor(rand() * 4) * (Math.PI / 2) + (rand() - 0.5) * 0.08,
+      width: 12 + rand() * 9, depth: 12 + rand() * 9, height: tall ? 18 + rand() * 24 : 5 + rand() * 2, style: tall ? 'mediterranean' : 'adobe',
+      seed: Math.floor(rand() * 1e6), foundation: 3, tint: new THREE.Color('#d4c3a7').offsetHSL((rand() - 0.5) * 0.03, 0, (rand() - 0.5) * 0.12),
+    });
   }
-  cairoBlocks.instanceMatrix.needsUpdate = true;
-  if (cairoBlocks.instanceColor) cairoBlocks.instanceColor.needsUpdate = true;
-  cairoBlocks.computeBoundingSphere();
-  parent.add(cairoBlocks);
+  const blocks = new CityArchitecture(cairo, createCityFacadeMaterial(uniforms));
+  blocks.group.userData.architecture = blocks;
+  parent.add(blocks.group);
 }
 
 /** Turns a spread of ordinary buildings into enterable ones, doors on the street front. */
@@ -1770,10 +1614,9 @@ function addDistrictPortals(portals: StreetPortal[], buildings: BuildingSpec[], 
     const b = near[i];
     const pool = b.height > 42 ? tall : low;
     const kind = pool[(seed + i) % pool.length];
-    const reach = b.depth * 0.5 + 0.2;
-    portals.push(
-      createLandmarkDoorPortal(kind, `${tag}${names[kind] ?? 'Building'} #${100 + i}`, b.x + Math.sin(b.rotation) * reach, 0.16, b.z + Math.cos(b.rotation) * reach, seed * 100 + i, b.rotation)
-    );
+    const door = streetEntrance(b);
+    if (!door) continue;
+    portals.push(createLandmarkDoorPortal(kind, `${tag}${names[kind] ?? 'Building'} #${100 + i}`, door.x + Math.sin(b.rotation) * 0.2, 0.16, door.z + Math.cos(b.rotation) * 0.2, seed * 100 + i, b.rotation, true));
   }
 }
 
@@ -2091,7 +1934,7 @@ export function* buildHeroCityInStages(
     });
     activeParks = [{ x: 0, z: 0, w: 260, d: 270 }];
   } else if (destinationId === 'new-york') {
-    const empire = createEmpireStateBuilding(uniforms, textures);
+    const empire = createEmpireStateBuilding(uniforms);
     yield;
     const owtc = createOneWTC(uniforms, textures);
     // Give the hero skyline's large exposed surfaces actual deterministic relief,
@@ -2099,7 +1942,7 @@ export function* buildHeroCityInStages(
     // Positioned cleanly inside the West Midtown block (-262, 165) — 90m clear of Central Park West (x=-172)!
     owtc.position.set(-262, 0, 165);
     yield;
-    const chrysler = createChryslerBuilding(uniforms, textures);
+    const chrysler = createChryslerBuilding(uniforms);
     chrysler.position.set(150, 0, -130);
     yield;
     const liberty = createStatueOfLiberty(textures);
@@ -2212,9 +2055,9 @@ export function* buildHeroCityInStages(
     });
 
     portals.push(
-      createGroundedPortalBuilding('shop', 'Metro Market & Café (5th Ave)', 24, 0, 118, textures, uniforms, 1011),
-      createGroundedPortalBuilding('office', 'Skyline Tower Office (3 Floors)', -38, 0, 18, textures, uniforms, 1012),
-      createLandmarkDoorPortal('observatory', 'Empire State Building Lobby & Observatory', 0, 0, 27.5, 1013, 0),
+      createGroundedPortalBuilding('shop', 'Metro Market & Café (5th Ave)', 24, 0, 118, uniforms, 1011),
+      createGroundedPortalBuilding('office', 'Skyline Tower Office (3 Floors)', -38, 0, 18, uniforms, 1012),
+      createLandmarkDoorPortal('observatory', 'Empire State Building Lobby & Observatory', 0, 0, 25.8, 1013, 0, true),
       createLandmarkDoorPortal('penthouse', 'One World Trade Sky Observatory', -262, 0, 191, 1014, 0),
       createLandmarkDoorPortal('museum', 'Chrysler Building Art Deco Lobby', 150, 0, -106, 1015, 0),
       createLandmarkDoorPortal('barn', 'Hudson Valley Farm Barn', 818, 0, -542, 1016, 0)
@@ -2301,8 +2144,8 @@ export function* buildHeroCityInStages(
     });
 
     portals.push(
-      createGroundedPortalBuilding('shop', 'Thames Corner Café & Market', 48, 0, 152, textures, uniforms, 2021),
-      createGroundedPortalBuilding('office', 'City of London Sky Office (3 Floors)', 75, 0, -112, textures, uniforms, 2022),
+      createGroundedPortalBuilding('shop', 'Thames Corner Café & Market', 48, 0, 152, uniforms, 2021),
+      createGroundedPortalBuilding('office', 'City of London Sky Office (3 Floors)', 75, 0, -112, uniforms, 2022),
       createLandmarkDoorPortal('library', 'Palace of Westminster & Big Ben', -265, 0, -118, 2023, 0),
       createLandmarkDoorPortal('observatory', 'The Shard Skyview Observatory', 115, 0, -40, 2024, 0)
     );
@@ -2313,8 +2156,8 @@ export function* buildHeroCityInStages(
     const khufuDoorY = getGizaDesertHeightAt(0, 114);
     const sphinxDoorY = getGizaDesertHeightAt(195, 165);
     portals.push(
-      createGroundedPortalBuilding('shop', 'Giza Bazaar & Café', 235, shopY, 175, textures, uniforms, 3031),
-      createGroundedPortalBuilding('office', 'Cairo Archaeology HQ (3 Floors)', 255, offY, 95, textures, uniforms, 3032),
+      createGroundedPortalBuilding('shop', 'Giza Bazaar & Café', 235, shopY, 175, uniforms, 3031),
+      createGroundedPortalBuilding('office', 'Cairo Archaeology HQ (3 Floors)', 255, offY, 95, uniforms, 3032),
       createLandmarkDoorPortal('pyramid', 'Great Pyramid of Khufu — King’s Chamber', 0, khufuDoorY, 114, 3033, 0),
       createLandmarkDoorPortal('temple', 'Great Sphinx Valley Temple', 195, sphinxDoorY, 165, 3034, 0.42),
       createLandmarkDoorPortal('house', 'Cairo Limestone Courtyard Villa', 485, getGizaDesertHeightAt(485, 40), 40, 3035, 0),
@@ -2381,8 +2224,8 @@ export function* buildHeroCityInStages(
     });
 
     portals.push(
-      createGroundedPortalBuilding('shop', 'Shibuya Konbini & Espresso', 74, 0, 82, textures, uniforms, 3041),
-      createGroundedPortalBuilding('office', 'Minato Tech Tower (3 Floors)', -120, 0, 82, textures, uniforms, 3042),
+      createGroundedPortalBuilding('shop', 'Shibuya Konbini & Espresso', 74, 0, 82, uniforms, 3041),
+      createGroundedPortalBuilding('office', 'Minato Tech Tower (3 Floors)', -120, 0, 82, uniforms, 3042),
       createLandmarkDoorPortal('observatory', 'Tokyo Tower FootTown & Observatory', 0, 0, 44, 3043, 0)
     );
   } else if (destinationId === 'paris') {
@@ -2513,8 +2356,8 @@ export function* buildHeroCityInStages(
     });
 
     portals.push(
-      createGroundedPortalBuilding('cafe', 'Boulangerie & Café de Seine', 132, 0, 205, textures, uniforms, 4041),
-      createGroundedPortalBuilding('office', 'Champs-Élysées Studio (3 Floors)', -162, 0, -132, textures, uniforms, 4042),
+      createGroundedPortalBuilding('cafe', 'Boulangerie & Café de Seine', 132, 0, 205, uniforms, 4041),
+      createGroundedPortalBuilding('office', 'Champs-Élysées Studio (3 Floors)', -162, 0, -132, uniforms, 4042),
       createLandmarkDoorPortal('museum', 'Musée du Louvre — Grand Pyramid', 245, 0, -184, 4043, 0),
       createLandmarkDoorPortal('observatory', 'Eiffel Tower Pier Elevator & Summit', 31, 0, 31, 4044, Math.PI / 4)
     );
@@ -2619,8 +2462,8 @@ export function* buildHeroCityInStages(
     });
 
     portals.push(
-      createGroundedPortalBuilding('cafe', 'Embarcadero Coffee & Market', 98, 0, -362, textures, uniforms, 5051),
-      createGroundedPortalBuilding('office', 'Bayfront Tech HQ (3 Floors)', 142, 0, -362, textures, uniforms, 5052),
+      createGroundedPortalBuilding('cafe', 'Embarcadero Coffee & Market', 98, 0, -362, uniforms, 5051),
+      createGroundedPortalBuilding('office', 'Bayfront Tech HQ (3 Floors)', 142, 0, -362, uniforms, 5052),
       createLandmarkDoorPortal('penthouse', 'Transamerica Pyramid Sky Lobby', 185, 0, -240, 5053, 0)
     );
   } else if (destinationId === 'grand-canyon') {
@@ -2665,8 +2508,8 @@ export function* buildHeroCityInStages(
       outPortals: portals,
     });
     portals.push(
-      createGroundedPortalBuilding('cafe', 'Copacabana Beach Café', 65, 0, 165, textures, uniforms, 8111),
-      createGroundedPortalBuilding('office', 'Guanabara Bay Tower (3 Floors)', -45, 0, 165, textures, uniforms, 8112),
+      createGroundedPortalBuilding('cafe', 'Copacabana Beach Café', 65, 0, 165, uniforms, 8111),
+      createGroundedPortalBuilding('office', 'Guanabara Bay Tower (3 Floors)', -45, 0, 165, uniforms, 8112),
       createLandmarkDoorPortal('temple', 'Corcovado Summit Sanctuary Chapel', -90, 200, -76, 8113, 0)
     );
   } else if (destinationId === 'rome') {
@@ -2708,8 +2551,8 @@ export function* buildHeroCityInStages(
       outPortals: portals,
     });
     portals.push(
-      createGroundedPortalBuilding('cafe', 'Trattoria del Colosseo', 110, 0, 80, textures, uniforms, 8221),
-      createGroundedPortalBuilding('office', 'Via Veneto Architecture Studio', -110, 0, 80, textures, uniforms, 8222),
+      createGroundedPortalBuilding('cafe', 'Trattoria del Colosseo', 110, 0, 80, uniforms, 8221),
+      createGroundedPortalBuilding('office', 'Via Veneto Architecture Studio', -110, 0, 80, uniforms, 8222),
       createLandmarkDoorPortal('museum', 'Colosseum Imperial Gallery', 0, 0, 62, 8223, 0),
       createLandmarkDoorPortal('temple', 'Pantheon Rotunda Sanctuary', -210, 0, -104, 8224, 0)
     );
@@ -2747,12 +2590,12 @@ export function* buildHeroCityInStages(
       outPortals: portals,
     });
     portals.push(
-      createGroundedPortalBuilding('shop', 'Plaka Agora Market & Bakery', 195, 0, 145, textures, uniforms, 8331),
-      createGroundedPortalBuilding('office', 'Aegean Maritime Office', -195, 0, 145, textures, uniforms, 8332),
+      createGroundedPortalBuilding('shop', 'Plaka Agora Market & Bakery', 195, 0, 145, uniforms, 8331),
+      createGroundedPortalBuilding('office', 'Aegean Maritime Office', -195, 0, 145, uniforms, 8332),
       createLandmarkDoorPortal('temple', 'Parthenon Inner Sanctuary (Acropolis)', 10, 78.6, 28, 8333, 0.24)
     );
   } else if (destinationId === 'swiss-alps') {
-    group.add(createSwissAlpsTerrainAndLandmarks(textures));
+    group.add(createSwissAlpsTerrainAndLandmarks(textures, uniforms));
     portals.push(
       createLandmarkDoorPortal('chalet', 'Matterhorn Alpine Chalet Lodge', 115, 6.2, 165, 8441, 0),
       createLandmarkDoorPortal('cafe', 'Zermatt Mountain Fondue & Cocoa House', 48, 6.2, 130, 8442, 0.4),
@@ -2799,8 +2642,8 @@ export function* buildHeroCityInStages(
       outPortals: portals,
     });
     portals.push(
-      createGroundedPortalBuilding('shop', 'Dubai Marina Souk & Coffee', 95, 0, 120, textures, uniforms, 8551),
-      createGroundedPortalBuilding('office', 'Emirates Sky Tower Office', -95, 0, 120, textures, uniforms, 8552),
+      createGroundedPortalBuilding('shop', 'Dubai Marina Souk & Coffee', 95, 0, 120, uniforms, 8551),
+      createGroundedPortalBuilding('office', 'Emirates Sky Tower Office', -95, 0, 120, uniforms, 8552),
       createLandmarkDoorPortal('penthouse', 'Burj Khalifa At-The-Top Sky Penthouse', 0, 0, 38, 8553, 0),
       createLandmarkDoorPortal('penthouse', 'Burj Al Arab Royal Suite', 306, 4.2, 224, 8554, 0)
     );
@@ -2836,8 +2679,8 @@ export function* buildHeroCityInStages(
       outPortals: portals,
     });
     portals.push(
-      createGroundedPortalBuilding('shop', 'Agra Spice & Chai Bazaar', 145, 0, 335, textures, uniforms, 8661),
-      createGroundedPortalBuilding('museum', 'Yamuna Heritage Center', -145, 0, 335, textures, uniforms, 8662),
+      createGroundedPortalBuilding('shop', 'Agra Spice & Chai Bazaar', 145, 0, 335, uniforms, 8661),
+      createGroundedPortalBuilding('museum', 'Yamuna Heritage Center', -145, 0, 335, uniforms, 8662),
       createLandmarkDoorPortal('temple', 'Taj Mahal Inner Marble Sanctuary', 0, 8, 38, 8663, 0)
     );
   } else if (destinationId === 'great-wall') {
@@ -2900,8 +2743,8 @@ export function* buildHeroCityInStages(
       outPortals: portals,
     });
     portals.push(
-      createGroundedPortalBuilding('cafe', 'Circular Quay Espresso & Market', 85, 0, 292, textures, uniforms, 8771),
-      createGroundedPortalBuilding('office', 'Harbourfront Tower (3 Floors)', -15, 0, 292, textures, uniforms, 8772),
+      createGroundedPortalBuilding('cafe', 'Circular Quay Espresso & Market', 85, 0, 292, uniforms, 8771),
+      createGroundedPortalBuilding('office', 'Harbourfront Tower (3 Floors)', -15, 0, 292, uniforms, 8772),
       createLandmarkDoorPortal('museum', 'Sydney Opera House Concert Hall', 115, 9.5, 80, 8773, 0)
     );
   } else if (destinationId === 'reykjavik') {
@@ -2932,8 +2775,8 @@ export function* buildHeroCityInStages(
       outPortals: portals,
     });
     portals.push(
-      createGroundedPortalBuilding('cafe', 'Nordic Harbor Bakery', 65, 0, 75, textures, uniforms, 8881),
-      createGroundedPortalBuilding('observatory', 'Arctic Geothermal & Aurora Lab', -55, 0, 75, textures, uniforms, 8882),
+      createGroundedPortalBuilding('cafe', 'Nordic Harbor Bakery', 65, 0, 75, uniforms, 8881),
+      createGroundedPortalBuilding('observatory', 'Arctic Geothermal & Aurora Lab', -55, 0, 75, uniforms, 8882),
       createLandmarkDoorPortal('temple', 'Hallgrímskirkja Cathedral Nave', 0, 0, -18, 8883, 0)
     );
   } else {
@@ -3147,8 +2990,8 @@ export function* buildHeroCityInStages(
         citySeed + 71,
         0
       ),
-      createGroundedPortalBuilding('cafe', `${lm1} Café & Market`, 54, 0, 48, textures, uniforms, citySeed + 72),
-      createGroundedPortalBuilding('office', `${lm2} Executive Tower`, -54, 0, 48, textures, uniforms, citySeed + 73)
+      createGroundedPortalBuilding('cafe', `${lm1} Café & Market`, 54, 0, 48, uniforms, citySeed + 72),
+      createGroundedPortalBuilding('office', `${lm2} Executive Tower`, -54, 0, 48, uniforms, citySeed + 73)
     );
   }
 
@@ -3234,6 +3077,12 @@ export function* buildHeroCityInStages(
     obstacles: cityObstacles,
   };
 
+  const buildings: CityArchitecture[] = [];
+  group.traverse((object) => {
+    if (object.userData.architecture) buildings.push(object.userData.architecture as CityArchitecture);
+  });
+  const viewer = new THREE.Vector3();
+
   const update = (
     elapsed: number,
     dt: number,
@@ -3245,7 +3094,10 @@ export function* buildHeroCityInStages(
       londonEyeWheel.rotation.z = elapsed * 0.08;
     }
     themeParkInstance?.update(elapsed, dt);
-    if (playerLocalPos) district?.update(playerLocalPos);
+    if (playerLocalPos) {
+      district?.update(playerLocalPos);
+      for (const building of buildings) building.update(building.group.worldToLocal(group.localToWorld(viewer.copy(playerLocalPos))));
+    }
     livingCity?.update(elapsed, dt, playerLocalPos, crowdDriven, streetLife);
   };
 
@@ -3264,6 +3116,7 @@ export function* buildHeroCityInStages(
       }
     });
     district?.dispose();
+    for (const building of buildings) building.dispose();
     cityAdTextures.forEach((texture) => texture.dispose());
   };
 

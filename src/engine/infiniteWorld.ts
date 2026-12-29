@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import { deepen } from './surfaceTextures';
 import { composeWatershedNetwork, getWorldSimulationInterval } from './worldSystems';
-import { DESTINATIONS, findNearestWorldDestination } from '../data/destinations';
+import { DESTINATIONS, findNearestWorldDestination, laneSide } from '../data/destinations';
 import type { DestinationId } from '../types';
-import { buildCarBody, buildCarCabin, cabinStyle } from './carBody';
+import { buildCarBody, buildCarCabin, cabinStyle, buildWheel } from './carBody';
 import { createHeadlightBeams, GroundShadows, isMoverNight } from './moverGround';
 import { GrassField } from './grassField';
 import { StaticBatcher } from './staticBatcher';
 import { applyFoliageShader, createBroadCrown } from './foliage';
-import { CityArchitecture, type ArchStyle, type BuildingSpec } from './cityArchitecture';
+import { CityArchitecture, type ArchStyle, type BuildingSpec, streetEntrance } from './cityArchitecture';
 import { tintForStyle } from './cityLayout';
 import { manageInstancesIn } from './instanceLod';
 import {
@@ -17,7 +17,6 @@ import {
 } from './livingCity';
 import { createWildflowerMaterial,
   createFireHydrantGeo,
-  createImperfectBuildingArchetypes,
   createOrganicTreeGeometries,
   createParkBenchGeo,
   perturbGeometryWatertight,
@@ -979,7 +978,6 @@ export function createInfiniteWorld(
   };
   const resetTerrainDamage = () => refreshAround(clearTerrainDamage());
 
-  const archetypes = createImperfectBuildingArchetypes();
   const organicTrees = createOrganicTreeGeometries();
   const worldDetails = createWorldDetailKit();
 
@@ -1124,9 +1122,7 @@ export function createInfiniteWorld(
     towerShaft: makeUrban('#a6b2c0', 0.56),
     podium: makeUrban('#7e8792', 0.2, textures.concrete),
     brick: makeUrban('#b56e57', 0.14, textures.brick),
-    sandstoneBldg: makeUrban('#d4be98', 0.18, textures.sandstone),
     stuccoBldg: makeUrban('#dfd8ce', 0.16, textures.stuccoWall),
-    barnWood: new THREE.MeshStandardMaterial({ map: textures.planks, normalMap: textures.planksNormal, normalScale: new THREE.Vector2(0.28, 0.28), color: '#9c362c', roughness: 0.86 }),
     roofMetal: new THREE.MeshStandardMaterial({
       map: textures.corrugatedMetal,
       normalMap: textures.corrugatedMetalNormal,
@@ -1149,7 +1145,6 @@ export function createInfiniteWorld(
     cactusFoliage: new THREE.MeshStandardMaterial({ color: '#7f9c63', roughness: 0.8 }),
     wildflowerMat: createWildflowerMaterial(),
     fungiMat: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.7 }),
-    adobeHut: new THREE.MeshStandardMaterial({ map: textures.stuccoWall, normalMap: textures.stuccoWallNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#c89d70', roughness: 0.93, metalness: 0.02 }),
     beaconLight: new THREE.MeshBasicMaterial({
       color: '#fbbf24',
       transparent: true,
@@ -1623,7 +1618,12 @@ export function createInfiniteWorld(
     lastY: number;
     lastZ: number;
     lastYaw: number;
+    /** Climb per metre travelled. */
+    lastRise: number;
     simulationAccumulator: number;
+    /** Rule of the road where this car is, so it never swaps sides in view. */
+    country: string;
+    shown: boolean;
   }
 
   const WILD_CAR_COUNT = 44;
@@ -1631,14 +1631,13 @@ export function createInfiniteWorld(
   const wChassisGeo = buildCarBody();
   const wCabinGeo = buildCarCabin();
   const wLampGeo = buildDualLampGeo();
-  const wWheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.28, 10);
-  wWheelGeo.rotateZ(Math.PI / 2);
+  const wWheelGeo = buildWheel(14);
 
   const wChassisMat = new THREE.MeshStandardMaterial({ roughness: 0.32, metalness: 0.25, vertexColors: true });
   const wCabinMat = new THREE.MeshStandardMaterial({ roughness: 0.16, metalness: 0.3, vertexColors: true });
   const wHeadMat = new THREE.MeshStandardMaterial({ color: '#fffbeb', emissive: '#fef3c7', emissiveIntensity: 2.2 });
   const wTailMat = new THREE.MeshStandardMaterial({ color: '#ef4444', emissive: '#ef4444', emissiveIntensity: 2.0 });
-  const wWheelMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.82 });
+  const wWheelMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.2 });
 
   const wChassisInst = new THREE.InstancedMesh(wChassisGeo, wChassisMat, WILD_CAR_COUNT);
   const wCabinInst = new THREE.InstancedMesh(wCabinGeo, wCabinMat, WILD_CAR_COUNT);
@@ -1672,7 +1671,10 @@ export function createInfiniteWorld(
       lastY: 0,
       lastZ: 0,
       lastYaw: 0,
+      lastRise: 0,
       simulationAccumulator: 0,
+      country: '',
+      shown: false,
     });
     wChassisInst.setColorAt(i, col);
     wCabinInst.setColorAt(i, col);
@@ -1945,11 +1947,6 @@ export function createInfiniteWorld(
     [-0.9, 0.6, -0.5, 0.95, 0.66, 0.9],
   ], 0.55, 917, 18);
 
-  const doorGlowMat = new THREE.MeshBasicMaterial({
-    color: '#fde68a',
-    transparent: true,
-    opacity: 0.72,
-  });
 
   // Shared Quest 3–optimized NYC-level urban detail & wilderness vernacular assets (zero per-chunk geo bloat)
   const parkBenchGeo = createParkBenchGeo();
@@ -1970,9 +1967,6 @@ export function createInfiniteWorld(
   const benchMat = new THREE.MeshStandardMaterial({ map: textures.planks, normalMap: textures.planksNormal, normalScale: new THREE.Vector2(0.22, 0.22), color: '#8d6442', roughness: 0.86 });
   const pedBodyMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.84 });
   const pedHeadMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.82 });
-  const bambooHutMat = new THREE.MeshStandardMaterial({ map: textures.hay, normalMap: getProceduralNormalMap(textures.hay), normalScale: new THREE.Vector2(0.2, 0.2), color: '#c4a66a', roughness: 0.92 });
-  const timberCabinMat = new THREE.MeshStandardMaterial({ map: textures.planks, normalMap: textures.planksNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#875c3c', roughness: 0.9 });
-  const geothermalOutpostMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, normalMap: textures.corrugatedMetalNormal, normalScale: new THREE.Vector2(0.24, 0.24), color: '#475569', roughness: 0.62, metalness: 0.45 });
 
   /** Yields between sections so streaming can be spread over several frames. */
   function* buildChunkSteps(cx: number, cz: number, detailScale: number): Generator<void, StreamedChunk> {
@@ -1991,6 +1985,14 @@ export function createInfiniteWorld(
     // landmark template is currently mounted in the scene.
     const hubTransitionWeight = chunkRegion.highRiseDensity;
     const rand = chunkRand(cx, cz, 19);
+    const rural: BuildingSpec[] = [];
+    /** Puts up a country building on its slope and returns the spot in front of its door. */
+    const settle = ({ x, z, top, bottom, ...plan }: Omit<BuildingSpec, 'y' | 'seed' | 'foundation'> & { top: number; bottom: number }): THREE.Vector3 => {
+      const spec: BuildingSpec = { ...plan, tint: plan.tint.clone(), x: x - wx0 + CHUNK_SIZE / 2, y: top, z: z - wz0 + CHUNK_SIZE / 2, seed: Math.floor(rand() * 1e6), foundation: top - bottom + 0.6 };
+      rural.push(spec);
+      const door = streetEntrance(spec) ?? { x: spec.x + Math.sin(spec.rotation) * spec.depth * 0.5, z: spec.z + Math.cos(spec.rotation) * spec.depth * 0.5 };
+      return new THREE.Vector3(door.x + Math.sin(spec.rotation) * 1.3 + wx0 - CHUNK_SIZE / 2, top + 1.7, door.z + Math.cos(spec.rotation) * 1.3 + wz0 - CHUNK_SIZE / 2);
+    };
     const cg = new THREE.Group();
     const disposableGeos: THREE.BufferGeometry[] = [];
     const portals: ProceduralChunkPortal[] = [];
@@ -2180,12 +2182,12 @@ export function createInfiniteWorld(
                 kind: 'tree',
                 label: biome === 'cherry-blossom' ? 'Cherry Tree' : biome === 'redwood-forest' ? 'Redwood' : 'Forest Tree',
                 x: p.x,
-                y: p.y + 3.8 * p.tall,
+                y: p.y + 4.6 * p.tall,
                 z: p.z,
                 yaw: rotY,
-                scaleX: p.s,
-                scaleY: p.tall,
-                scaleZ: p.s,
+                scaleX: 7 * p.s,
+                scaleY: 9.2 * p.tall,
+                scaleZ: 7 * p.s,
                 colorHex: treeColorHex,
                 accentHex: '#5c3d28',
                 radius: 2.8 * p.s,
@@ -2491,10 +2493,6 @@ export function createInfiniteWorld(
       const isDesertHutBiome = biome === 'desert' || biome === 'savanna' || biome === 'badlands-mesa';
       if ((isDesertHutBiome || biome === 'mediterranean') && !nearGizaCore && rand() < 0.45) {
         const count = isDesertHutBiome ? 6 + Math.floor(rand() * 6) : 8 + Math.floor(rand() * 8);
-        const dwellingGeo = isDesertHutBiome ? archetypes.desertAdobeHut : archetypes.stuccoVilla;
-        const dwellingMat = isDesertHutBiome ? sharedMats.adobeHut : sharedMats.sandstoneBldg;
-        const houses = new THREE.InstancedMesh(dwellingGeo, dwellingMat, count);
-        const hutDoorPositions: Array<{ x: number; y: number; z: number; rotY: number }> = [];
         let hPlaced = 0;
         for (let i = 0; i < count * 2 && hPlaced < count; i++) {
           const bx = wx0 + (rand() - 0.5) * 200;
@@ -2518,19 +2516,11 @@ export function createInfiniteWorld(
           const sw = isDesertHutBiome ? 7.5 + rand() * 4.5 : 10 + rand() * 10;
           const sh = isDesertHutBiome ? 4.4 + rand() * 2.2 : 6.5 + rand() * 11;
           const sd = isDesertHutBiome ? 7.5 + rand() * 4.5 : 10 + rand() * 10;
-          dummy.position.set(bx, minCorner - 0.6, bz);
-          dummy.rotation.set(0, rotY, 0);
-          dummy.scale.set(sw, sh + 0.6, sd);
-          dummy.updateMatrix();
-          houses.setMatrixAt(hPlaced, dummy.matrix);
-          col
-            .set(biome === 'mediterranean' ? '#f5efe6' : '#cfa375')
-            .offsetHSL((rand() - 0.5) * 0.04, (rand() - 0.5) * 0.1, (rand() - 0.5) * 0.12);
-          houses.setColorAt(hPlaced, col);
+          const front = settle({
+            style: isDesertHutBiome ? 'adobe' : 'house', x: bx, z: bz, rotation: rotY, width: sw, depth: sd, height: sh, top: maxCorner, bottom: minCorner,
+            tint: col.set(biome === 'mediterranean' ? '#f5efe6' : '#cfa375').offsetHSL((rand() - 0.5) * 0.04, (rand() - 0.5) * 0.1, (rand() - 0.5) * 0.12),
+          });
           if (hPlaced < 3) {
-            const doorX = bx + Math.sin(rotY) * (sd * 0.42);
-            const doorZ = bz + Math.cos(rotY) * (sd * 0.42);
-            hutDoorPositions.push({ x: doorX, y: by + 0.1, z: doorZ, rotY });
             portals.push({
               id: hPlaced % 2 === 0 ? 'house' : 'cafe',
               label:
@@ -2541,33 +2531,13 @@ export function createInfiniteWorld(
                   : hPlaced % 2 === 0
                     ? `Nomad Adobe Desert Hut #${(chunkSeedBase + hPlaced) % 99}`
                     : `Oasis Mud-Brick Tea Hut`,
-              worldPos: new THREE.Vector3(bx + Math.sin(rotY) * (sd * 0.56), by + 1.6, bz + Math.cos(rotY) * (sd * 0.56)),
+              worldPos: front,
               rotY,
               triggerRadius: 8.5,
               seed: chunkSeedBase + hPlaced * 31,
             });
           }
           hPlaced++;
-        }
-        if (hPlaced > 0) {
-          houses.count = hPlaced;
-          houses.instanceMatrix.needsUpdate = true;
-          if (houses.instanceColor) houses.instanceColor.needsUpdate = true;
-          houses.computeBoundingSphere();
-          cg.add(houses);
-        }
-        if (hutDoorPositions.length > 0) {
-          const hutDoors = new THREE.InstancedMesh(unitBox, doorGlowMat, hutDoorPositions.length);
-          hutDoorPositions.forEach((dm, idx) => {
-            dummy.position.set(dm.x, dm.y, dm.z);
-            dummy.rotation.set(0, dm.rotY, 0);
-            dummy.scale.set(1.6, 2.3, 0.3);
-            dummy.updateMatrix();
-            hutDoors.setMatrixAt(idx, dummy.matrix);
-          });
-          hutDoors.instanceMatrix.needsUpdate = true;
-          hutDoors.computeBoundingSphere();
-          cg.add(hutDoors);
         }
       }
 
@@ -2584,18 +2554,6 @@ export function createInfiniteWorld(
 
       if ((isTropicalHutBiome || isTimberCabinBiome || isVolcanicOutpostBiome) && rand() < 0.42) {
         const wCount = isVolcanicOutpostBiome ? 3 : 4;
-        const wGeo = isTropicalHutBiome
-          ? archetypes.desertAdobeHut
-          : isTimberCabinBiome
-            ? archetypes.gabledTownhouse
-            : archetypes.weatheredPodium;
-        const wMat = isTropicalHutBiome
-          ? bambooHutMat
-          : isTimberCabinBiome
-            ? timberCabinMat
-            : geothermalOutpostMat;
-        const wInst = new THREE.InstancedMesh(wGeo, wMat, wCount);
-        const wDoors: Array<{ x: number; y: number; z: number; rotY: number }> = [];
         let wPlaced = 0;
         for (let i = 0; i < wCount * 3 && wPlaced < wCount; i++) {
           const bx = wx0 + (rand() - 0.5) * 195;
@@ -2619,15 +2577,12 @@ export function createInfiniteWorld(
           const sw = isVolcanicOutpostBiome ? 11 + rand() * 5 : 8 + rand() * 4.5;
           const sh = isTropicalHutBiome ? 4.6 + rand() * 1.8 : isTimberCabinBiome ? 6.5 + rand() * 3.0 : 5.8 + rand() * 2.4;
           const sd = isVolcanicOutpostBiome ? 10 + rand() * 4 : 8 + rand() * 4.5;
-          dummy.position.set(bx, minC - 0.6, bz);
-          dummy.rotation.set(0, rotY, 0);
-          dummy.scale.set(sw, sh + 0.6, sd);
-          dummy.updateMatrix();
-          wInst.setMatrixAt(wPlaced, dummy.matrix);
+          const front = settle({
+            style: isVolcanicOutpostBiome ? 'warehouse' : isTropicalHutBiome ? 'hut' : 'cabin',
+            x: bx, z: bz, rotation: rotY, width: sw, depth: sd, height: sh, top: maxC, bottom: minC,
+            tint: col.set(isVolcanicOutpostBiome ? '#6d7c8c' : isTropicalHutBiome ? '#a98a58' : ['#875c3c', '#6b4a34', '#9a7350', '#5d6156'][Math.floor(rand() * 4)]).offsetHSL(0, 0, (rand() - 0.5) * 0.06),
+          });
           if (wPlaced < 2) {
-            const doorX = bx + Math.sin(rotY) * (sd * 0.44);
-            const doorZ = bz + Math.cos(rotY) * (sd * 0.44);
-            wDoors.push({ x: doorX, y: by + 0.1, z: doorZ, rotY });
             const archId: InteriorArchetype = isVolcanicOutpostBiome
               ? wPlaced === 0
                 ? 'office'
@@ -2657,36 +2612,13 @@ export function createInfiniteWorld(
             portals.push({
               id: archId,
               label: placeName,
-              worldPos: new THREE.Vector3(
-                bx + Math.sin(rotY) * (sd * 0.58),
-                by + 1.6,
-                bz + Math.cos(rotY) * (sd * 0.58)
-              ),
+              worldPos: front,
               rotY,
               triggerRadius: 8.5,
               seed: chunkSeedBase + wPlaced * 41,
             });
           }
           wPlaced++;
-        }
-        if (wPlaced > 0) {
-          wInst.count = wPlaced;
-          wInst.instanceMatrix.needsUpdate = true;
-          wInst.computeBoundingSphere();
-          cg.add(wInst);
-        }
-        if (wDoors.length > 0) {
-          const wDoorInst = new THREE.InstancedMesh(unitBox, doorGlowMat, wDoors.length);
-          wDoors.forEach((dm, idx) => {
-            dummy.position.set(dm.x, dm.y, dm.z);
-            dummy.rotation.set(0, dm.rotY, 0);
-            dummy.scale.set(1.7, 2.4, 0.32);
-            dummy.updateMatrix();
-            wDoorInst.setMatrixAt(idx, dummy.matrix);
-          });
-          wDoorInst.instanceMatrix.needsUpdate = true;
-          wDoorInst.computeBoundingSphere();
-          cg.add(wDoorInst);
         }
       }
     } else if (biome === 'ocean' || biome === 'coral-atoll') {
@@ -2729,20 +2661,11 @@ export function createInfiniteWorld(
           const hy = sampleInfiniteGroundHeight(hx, hz);
           if (hy >= 1.35) {
             const hRot = rand() * Math.PI * 2;
-            const hutMesh = new THREE.Mesh(archetypes.desertAdobeHut, bambooHutMat);
-            hutMesh.position.set(hx, hy - 0.4, hz);
-            hutMesh.rotation.y = hRot;
-            hutMesh.scale.set(8.2, 4.8, 8.2);
-            cg.add(hutMesh);
-            const hDoor = new THREE.Mesh(unitBox, doorGlowMat);
-            hDoor.position.set(hx + Math.sin(hRot) * 3.8, hy + 0.1, hz + Math.cos(hRot) * 3.8);
-            hDoor.rotation.y = hRot;
-            hDoor.scale.set(1.6, 2.3, 0.3);
-            cg.add(hDoor);
+            const front = settle({ style: 'hut', x: hx, z: hz, rotation: hRot, width: 8.6, depth: 8.6, height: 5.4, top: hy + 0.3, bottom: hy - 0.6, tint: col.set('#a98a58') });
             portals.push({
               id: 'house',
               label: `Lagoon Bamboo Beach Hut #${chunkSeedBase % 99}`,
-              worldPos: new THREE.Vector3(hx + Math.sin(hRot) * 4.9, hy + 1.6, hz + Math.cos(hRot) * 4.9),
+              worldPos: front,
               rotY: hRot,
               triggerRadius: 8.5,
               seed: chunkSeedBase + 77,
@@ -2769,23 +2692,12 @@ export function createInfiniteWorld(
         const maxBarnY = Math.max(by, bc1, bc2, bc3, bc4);
         if (minBarnY >= 2.2 && maxBarnY - minBarnY < 3.2 && !isOffLimits(bx, bz, 22)) {
           const barnRot = (rand() - 0.5) * 0.35;
-          const barn = new THREE.Mesh(archetypes.gabledTownhouse, sharedMats.barnWood);
-          barn.position.set(bx, minBarnY - 0.35, bz);
-          barn.rotation.y = barnRot;
-          barn.scale.set(22, 13.5, 16);
-          cg.add(barn);
-
-          // Warm lit doorway marker & enterable Barn / Farmhouse portal!
-          const doorMesh = new THREE.Mesh(unitBox, doorGlowMat);
-          doorMesh.position.set(bx + Math.sin(barnRot) * 8.1, minBarnY + 0.1, bz + Math.cos(barnRot) * 8.1);
-          doorMesh.rotation.y = barnRot;
-          doorMesh.scale.set(2.8, 3.2, 0.35);
-          cg.add(doorMesh);
+          const front = settle({ style: 'barn', x: bx, z: bz, rotation: barnRot, width: 14, depth: 21, height: 11.5, top: minBarnY + 0.7, bottom: minBarnY, tint: col.set(rand() < 0.65 ? '#8f2f25' : '#77706a') });
 
           portals.push({
             id: 'barn',
             label: `Timber Barn & Farmhouse #${(chunkSeedBase % 400) + 1}`,
-            worldPos: new THREE.Vector3(bx + Math.sin(barnRot) * 9.5, minBarnY + 1.8, bz + Math.cos(barnRot) * 9.5),
+            worldPos: front,
             rotY: barnRot,
             triggerRadius: 9.5,
             seed: chunkSeedBase + 7,
@@ -2946,7 +2858,6 @@ export function createInfiniteWorld(
         return styleMix[0][0];
       };
 
-      const doorMarkerPositions: Array<{ x: number; y: number; z: number; rotY: number }> = [];
       const specs: BuildingSpec[] = [];
       const megaArchetypes: InteriorArchetype[] = ['office', 'penthouse', 'cafe', 'shop', 'museum', 'apartment'];
       const suburbArchetypes: InteriorArchetype[] = ['house', 'apartment', 'cafe', 'shop', 'library'];
@@ -3007,19 +2918,16 @@ export function createInfiniteWorld(
 
         // One enterable building per quadrant, on the street front.
         const quadrant = `${gx > wx0},${gz > wz0}`;
-        if (row === 0 && !quadrantDoors.has(quadrant)) {
+        const own = row === 0 && !quadrantDoors.has(quadrant) ? streetEntrance(specs[specs.length - 1]) : null;
+        if (own) {
           quadrantDoors.add(quadrant);
           const pool = isMega ? megaArchetypes : suburbArchetypes;
           const index = specs.length;
           const arch = pool[(chunkSeedBase + index) % pool.length];
-          const front = (distance: number, y: number) =>
-            new THREE.Vector3(gx + Math.sin(rotY) * (depth * 0.5 + distance), y, gz + Math.cos(rotY) * (depth * 0.5 + distance));
-          const door = front(0.12, baseY + 0.1);
-          doorMarkerPositions.push({ x: door.x, y: door.y, z: door.z, rotY });
           portals.push({
             id: arch,
             label: `${INTERIOR_LABELS[arch]} #${((chunkSeedBase + index * 13) % 899) + 100}`,
-            worldPos: front(2.2, baseY + 1.7),
+            worldPos: new THREE.Vector3(own.x + wx0 - halfChunk + Math.sin(rotY) * 1.3, baseY + 1.7, own.z + wz0 - halfChunk + Math.cos(rotY) * 1.3),
             rotY,
             triggerRadius: 7.5,
             seed: chunkSeedBase + index * 19,
@@ -3033,20 +2941,6 @@ export function createInfiniteWorld(
         cg.add(architecture.group);
       }
       yield;
-
-      if (doorMarkerPositions.length > 0) {
-        const doorInst = new THREE.InstancedMesh(unitBox, doorGlowMat, doorMarkerPositions.length);
-        doorMarkerPositions.forEach((dm, idx) => {
-          dummy.position.set(dm.x, dm.y, dm.z);
-          dummy.rotation.set(0, dm.rotY, 0);
-          dummy.scale.set(2.4, 3.0, 0.35);
-          dummy.updateMatrix();
-          doorInst.setMatrixAt(idx, dummy.matrix);
-        });
-        doorInst.instanceMatrix.needsUpdate = true;
-        doorInst.computeBoundingSphere();
-        cg.add(doorInst);
-      }
 
       yield;
       // NYC-Level Street Infrastructure along chunk avenues: Streetlamps, Parked Cars, Benches, Hydrants & Sidewalk Crowds!
@@ -3393,12 +3287,12 @@ export function createInfiniteWorld(
             kind: 'tree',
             label: isMega ? 'Boulevard Tree' : 'Yard Tree',
             x: tx,
-            y: ty + 3.2 * sc,
+            y: ty + 4.6 * sc,
             z: tz,
             yaw: rotY,
-            scaleX: sc,
-            scaleY: sc,
-            scaleZ: sc,
+            scaleX: 7 * sc,
+            scaleY: 9.2 * sc,
+            scaleZ: 7 * sc,
             colorHex: '#3b7a3e',
             accentHex: '#5c3d28',
             radius: 2.4 * sc,
@@ -3478,6 +3372,11 @@ export function createInfiniteWorld(
     // cap anisotropy at 4 to avoid excessive sampler cost on mobile/VR GPUs.
     applyWorldQualityPass(cg, { maxAnisotropy: 4, castShadows: false });
     yield;
+    if (rural.length) {
+      architecture = new CityArchitecture(rural, sharedMats.cityFacade, CHUNK_SIZE);
+      architecture.group.position.set(wx0 - CHUNK_SIZE / 2, 0, wz0 - CHUNK_SIZE / 2);
+      cg.add(architecture.group);
+    }
     manageInstancesIn(cg, { maxDistance: 620, lodDistance: 48 });
     return { key, cx, cz, biome, detailScale, group: cg, disposableGeos, architecture, batcher, portals, grabbables };
   }
@@ -3684,9 +3583,11 @@ export function createInfiniteWorld(
     } while (performance.now() < deadline);
 
     for (const chunk of chunks.values()) chunk.batcher?.update(1 / 72);
-    const urban = Array.from(chunks.values()).filter((chunk) => chunk.architecture);
-    if (urban.length > 0) {
-      const chunk = urban[architectureCursor++ % urban.length];
+    let urban = 0;
+    for (const chunk of chunks.values()) if (chunk.architecture) urban++;
+    let turn = urban ? architectureCursor++ % urban : -1;
+    for (const chunk of chunks.values()) {
+      if (!chunk.architecture || turn-- !== 0) continue;
       localViewer.set(worldX, viewerY, worldZ).sub(chunk.architecture!.group.position);
       chunk.architecture!.update(localViewer);
     }
@@ -3717,12 +3618,19 @@ export function createInfiniteWorld(
     const baseCx = nearestEvenChunk(worldX);
     const baseCz = nearestEvenChunk(worldZ);
 
+    const { country } = findNearestWorldDestination(worldX, worldZ).dest;
+    const slide = (mesh: THREE.InstancedMesh, first: number, n: number, x: number, y: number, z: number) => {
+      const m = mesh.instanceMatrix.array;
+      for (let k = first; k < first + n; k++) {
+        m[k * 16 + 12] += x;
+        m[k * 16 + 13] += y;
+        m[k * 16 + 14] += z;
+      }
+    };
     wildShadows.begin();
     for (let i = 0; i < WILD_CAR_COUNT; i++) {
       const c = wildCars[i];
       const roadLine = c.corridorIdx * CHUNK_SIZE;
-      const laneOff = c.dir === 1 ? 2.5 : -2.5;
-
       // Re-anchor car smoothly to a nearby highway corridor if the player flew far away
       const curX = c.axis === 'z' ? roadLine : c.pos;
       const curZ = c.axis === 'z' ? c.pos : roadLine;
@@ -3731,7 +3639,9 @@ export function createInfiniteWorld(
         c.corridorIdx = (c.axis === 'z' ? baseCx : baseCz) + ringOff;
         c.pos = (c.axis === 'z' ? worldZ : worldX) + ((i * 73) % 900) - 450;
         c.visible = true;
+        c.country = country;
       }
+      const laneOff = laneSide(c.country, c.axis, c.dir) * 2.5;
 
       const activeRoadLine = c.corridorIdx * CHUNK_SIZE;
       const latCenter = getGlobalCorridorOffset(c.pos, c.corridorIdx);
@@ -3739,7 +3649,19 @@ export function createInfiniteWorld(
       const wz = c.axis === 'z' ? c.pos : activeRoadLine + latCenter + laneOff;
       const simulationInterval = getWorldSimulationInterval(Math.hypot(wx - worldX, wz - worldZ));
       c.simulationAccumulator = Math.min(0.25, c.simulationAccumulator + safeDt);
-      if (simulationInterval > 0 && c.simulationAccumulator < simulationInterval) continue;
+      if (simulationInterval > 0 && c.simulationAccumulator < simulationInterval) {
+        // Between thoughts a distant car rolls straight on instead of stepping.
+        if (c.shown) {
+          const run = c.speed * safeDt, x = Math.sin(c.lastYaw) * run, y = c.lastRise * run, z = Math.cos(c.lastYaw) * run;
+          for (const mesh of [wChassisInst, wCabinInst, wHeadInst, wTailInst, wildBeams]) slide(mesh, i, 1, x, y, z);
+          slide(wWheelInst, i * 4, 4, x, y, z);
+          c.lastX += x;
+          c.lastY += y;
+          c.lastZ += z;
+          wildShadows.add(c.lastX, c.lastY - 0.85, c.lastZ, c.lastYaw, c.width * 0.5, c.length * 0.49, c.height * 1.25);
+        }
+        continue;
+      }
       const carDt = c.simulationAccumulator;
       c.simulationAccumulator = 0;
 
@@ -3753,7 +3675,8 @@ export function createInfiniteWorld(
 
       const offRoad = !highwayExistsAt(wx, wz, c.axis);
       const garaged = (i * 0.618034) % 1 >= volume;
-      if (c.hijacked || inHeroFlatCore || offRoad || garaged) {
+      c.shown = !(c.hijacked || inHeroFlatCore || offRoad || garaged);
+      if (!c.shown) {
         // Hide hijacked, off-road/ocean or inside hero core and gently turn around if hitting shoreline!
         if (offRoad && !c.hijacked && !inHeroFlatCore) {
           c.dir = c.dir === 1 ? -1 : 1;
@@ -3825,6 +3748,7 @@ export function createInfiniteWorld(
       c.lastY = cy + 0.85;
       c.lastZ = wz;
       c.lastYaw = yaw;
+      c.lastRise = -Math.sin(pitch);
 
       const sinY = Math.sin(yaw);
       const cosY = Math.cos(yaw);
@@ -3889,7 +3813,7 @@ export function createInfiniteWorld(
             cy + upY * 0.36 + fwdY * lz,
             wz + rightZ * lx + upZ * 0.36 + fwdZ * lz
           );
-          dummy.rotation.set(pitch, yaw, 0, 'YXZ');
+          dummy.rotation.set(pitch + (c.pos * c.dir) / 0.36, yaw, 0, 'YXZ');
           dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
           wWheelInst.setMatrixAt(wi++, dummy.matrix);
@@ -3919,7 +3843,6 @@ export function createInfiniteWorld(
       if (mesh.geometry) mesh.geometry.dispose();
     });
     cityRoadConnectorGroup.clear();
-    archetypes.dispose();
     organicTrees.dispose();
     boulderGeo.dispose();
     icebergGeo.dispose();
@@ -3927,7 +3850,6 @@ export function createInfiniteWorld(
     unitBox.dispose();
     hayCylGeo.dispose();
     lavaPoolGeo.dispose();
-    doorGlowMat.dispose();
     mountainRoadMat.dispose();
     wildHighwayMat.dispose();
     embankmentMat.dispose();
@@ -3958,9 +3880,6 @@ export function createInfiniteWorld(
     benchMat.dispose();
     pedBodyMat.dispose();
     pedHeadMat.dispose();
-    bambooHutMat.dispose();
-    timberCabinMat.dispose();
-    geothermalOutpostMat.dispose();
     Object.values(sharedMats).forEach((m) => m.dispose());
     grass.dispose();
     regionBeacons.geometry.dispose();
