@@ -24,6 +24,8 @@ export type CrowdSocialState =
   | 'reacting-scatter';
 
 export interface BuildingFootprintMeta {
+  /** Walls that end above a drop: those below this height pass under them. */
+  floor?: number;
   x: number;
   z: number;
   width: number;

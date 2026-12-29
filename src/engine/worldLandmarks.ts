@@ -72,6 +72,7 @@ export function createRioLandmarks(textures: ProceduralTextureBundle): THREE.Gro
   terraceBase.position.y = 197.5;
   const terraceDeck = new THREE.Mesh(new THREE.CylinderGeometry(18.5, 19, 1.8, 20), soapstoneMat);
   terraceDeck.position.y = 200.9;
+  terraceDeck.userData.walkTop = true;
   const railingRing = new THREE.Mesh(new THREE.TorusGeometry(18.0, 0.38, 8, 28), soapstoneMat);
   railingRing.rotation.x = Math.PI / 2;
   railingRing.position.y = 202.1;
@@ -326,6 +327,7 @@ export function createAthensLandmarks(textures: ProceduralTextureBundle): THREE.
   step2.position.y = 2.7;
   const step3 = new THREE.Mesh(new THREE.BoxGeometry(57.2, 1.8, 97.2), marbleMat);
   step3.position.y = 4.5;
+  for (const step of [step1, step2, step3]) step.userData.walkTop = true;
   parthenon.add(step1, step2, step3);
 
   const addDoricColumn = (cx: number, cz: number, fracH: number) => {
@@ -564,6 +566,7 @@ export function createDubaiLandmarks(
     new THREE.MeshStandardMaterial({ map: textures.sand, normalMap: getProceduralNormalMap(textures.sand), normalScale: new THREE.Vector2(0.24, 0.24), color: '#e6c78c', roughness: 0.88 })
   );
   island.position.y = 1;
+  island.userData.walkTop = true;
   const seawallRing = new THREE.Mesh(new THREE.TorusGeometry(55, 2.2, 8, 28), silverMat);
   seawallRing.rotation.x = Math.PI / 2;
   seawallRing.position.y = 3.2;
@@ -605,6 +608,7 @@ export function createDubaiLandmarks(
   // Curved causeway bridge connecting the private island cleanly toward mainland Dubai
   const causeway = new THREE.Mesh(new THREE.BoxGeometry(110, 3.2, 12), new THREE.MeshStandardMaterial({ map: textures.roadLanes, normalMap: getProceduralNormalMap(textures.roadLanes), normalScale: new THREE.Vector2(0.24, 0.24), roughness: 0.78 }));
   causeway.position.set(-92, 3.2, 0);
+  causeway.userData.walkTop = true;
 
   sailGroup.add(island, seawallRing, sailMesh, skyRestaurant, mast, helipad, heliSupport, causeway);
   sailGroup.position.set(320, 0, 210);
@@ -637,6 +641,7 @@ export function createTajMahalLandmarks(textures: ProceduralTextureBundle): THRE
   // Elevated Marble Terrace Plinth
   const plinth = new THREE.Mesh(new THREE.BoxGeometry(108, 8, 108), marble);
   plinth.position.y = 4;
+  plinth.userData.walkTop = true;
   plinth.receiveShadow = true;
   g.add(plinth);
 
@@ -946,6 +951,7 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
   const opera = new THREE.Group();
   const base = new THREE.Mesh(new THREE.BoxGeometry(92, 11, 66), podiumMat);
   base.position.y = 4;
+  base.userData.walkTop = true;
   opera.add(base);
 
   // The opera shells sit on a working glass foyer, not a featureless concrete plinth.
@@ -994,6 +1000,7 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
   }
   const entryLanding = new THREE.Mesh(new THREE.BoxGeometry(29, 0.36, 3.0), podiumMat);
   entryLanding.position.set(0, 2.2, 43.0);
+  entryLanding.userData.walkTop = true;
   opera.add(entryLanding);
 
   const shellSpecs: Array<[number, number, number, number, number]> = [
@@ -1148,6 +1155,7 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
     );
   }
   bridge.position.set(-75, 0, -25);
+  bridge.userData.span = true;
   g.add(bridge);
   return g;
 }

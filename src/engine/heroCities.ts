@@ -57,6 +57,7 @@ import { buildCityDistrict, THEME_STYLES, type CityDistrict } from './cityDistri
 import { planCity } from './cityLayout';
 import { CityArchitecture, streetEntrance, type BuildingSpec } from './cityArchitecture';
 import { AD_SHEET, AD_SLOTS, advertSheet } from './adverts';
+import { forgetLand, landHeightAt, landmarkBlocks, quayBlocks, registerLand } from './standingGround';
 import { createUrbanRegionSample, sampleUrbanRegion } from './worldRegions';
 import type {
   BuildingFootprintMeta,
@@ -103,6 +104,8 @@ export interface HeroCityHandle {
 
 let activeBuildingCollector: BuildingFootprintMeta[] | null = null;
 let activeObstacleCollector: ObstacleRect[] | null = null;
+/** What stood in the city before its blocks were built: the landmarks themselves. */
+let activeLandmarks: THREE.Object3D[] | null = null;
 
 let activeUrbanWorldOrigin: [number, number] | null = null;
 let activeCityStyle = 'glass-metropolis';
@@ -1608,6 +1611,7 @@ function* populateExpandedUrbanDistrict(
     outPortals?: StreetPortal[];
   }
 ): Generator<void, RoadLaneSpec[]> {
+  activeLandmarks = parent.children.filter((child) => !child.userData.ordinary);
   const regionScratch = createUrbanRegionSample();
   const clippedRoads = clipRoadSpecsOutsideParks(config.roads, config.parkZones);
 
@@ -1813,6 +1817,7 @@ export function* buildHeroCityInStages(
   activeUrbanWorldOrigin = isUrbanHub ? [destinationOrigin[0], destinationOrigin[1]] : null;
   activeCityStyle = THEME_STYLES[destinationId] ? destinationId : (getDestinationById(destinationId).archTheme ?? (destinationId === 'tokyo' ? 'asian-neon' : 'glass-metropolis'));
   activeDistrict = null;
+  activeLandmarks = null;
   const cityAdTextures: THREE.Texture[] = [];
 
   let londonEyeWheel: THREE.Group | null = null;
@@ -1836,6 +1841,7 @@ export function* buildHeroCityInStages(
     for (const spec of venues) {
       yield;
       const built = createRealWorldVenue(spec, textures, uniforms);
+      built.group.userData.ordinary = true;
       group.add(built.group);
       clearCenters.push(built.clearCenter);
       for (const p of built.portals) portals.push(p);
@@ -1860,6 +1866,7 @@ export function* buildHeroCityInStages(
     clearCenters: Array<{ x: number; z: number; r: number }>
   ) => {
     const b = createRealLifeBeach(textures, opts);
+    b.group.userData.ordinary = true;
     group.add(b.group);
     cityBeachZones.push(b.beachZone);
     for (const ob of b.obstacles) cityObstacles.push(ob);
@@ -1942,6 +1949,7 @@ export function* buildHeroCityInStages(
     });
     bridge.position.set(390, 0, 70);
     bridge.rotation.y = Math.PI / 2;
+    bridge.userData.span = true;
     group.add(empire, owtc, chrysler, liberty, bridge);
     // Landmarks are not laid out with the blocks, so nobody would be stopped by their walls.
     cityBuildings.push(
@@ -2048,7 +2056,7 @@ export function* buildHeroCityInStages(
     );
   } else if (destinationId === 'london') {
     const shard = createTheShard(uniforms, textures);
-    shard.position.set(115, 0, -68);
+    shard.position.set(115, 0, -88);
     yield;
     const gherkin = createGherkin(uniforms, textures);
     gherkin.position.set(20, 0, -210);
@@ -2058,9 +2066,10 @@ export function* buildHeroCityInStages(
     yield;
     const towerBridge = createTowerBridge(textures);
     towerBridge.position.set(-10, 0, 38);
+    towerBridge.userData.span = true;
     yield;
     const eye = createLondonEye(textures);
-    eye.group.position.set(-225, 0, 92);
+    eye.group.position.set(-225, 0, 126);
     eye.group.rotation.y = 0.35;
     londonEyeWheel = eye.wheel;
     group.add(shard, gherkin, bigBen, towerBridge, eye.group);
@@ -2085,12 +2094,12 @@ export function* buildHeroCityInStages(
     ];
 
     const londonClear: Array<{ x: number; z: number; r: number }> = [
-      { x: 115, z: -68, r: 54 },
+      { x: 115, z: -88, r: 44 },
       { x: 20, z: -210, r: 46 },
       { x: -265, z: -135, r: 84 },
-      { x: -225, z: 92, r: 72 },
+      { x: -225, z: 136, r: 44 },
       { x: 48, z: 152, r: 24 },
-      { x: 75, z: -112, r: 26 },
+      { x: 62, z: -112, r: 24 },
     ];
 
     yield* placeVenues(
@@ -2129,9 +2138,9 @@ export function* buildHeroCityInStages(
 
     portals.push(
       createGroundedPortalBuilding('shop', 'Thames Corner Café & Market', 48, 0, 152, uniforms, 2021),
-      createGroundedPortalBuilding('office', 'City of London Sky Office (3 Floors)', 75, 0, -112, uniforms, 2022),
+      createGroundedPortalBuilding('office', 'City of London Sky Office (3 Floors)', 62, 0, -112, uniforms, 2022),
       createLandmarkDoorPortal('library', 'Palace of Westminster & Big Ben', -265, 0, -118, 2023, 0),
-      createLandmarkDoorPortal('observatory', 'The Shard Skyview Observatory', 115, 0, -40, 2024, 0)
+      createLandmarkDoorPortal('observatory', 'The Shard Skyview Observatory', 115, 0, -60, 2024, 0)
     );
   } else if (destinationId === 'giza') {
     buildGizaPlateau(group, textures, uniforms);
@@ -2271,6 +2280,7 @@ export function* buildHeroCityInStages(
         textures,
       });
       seineBridge.position.set(bx, 0, 112);
+      seineBridge.userData.span = true;
       group.add(seineBridge);
     }
     group.add(eiffel, arc, louvre);
@@ -2360,6 +2370,7 @@ export function* buildHeroCityInStages(
       textures,
     });
     goldenGate.position.set(0, 0, 15);
+    goldenGate.userData.span = true;
 
     const transamerica = new THREE.Group();
     const bodyMat = makeUrbanMat('#e3e7ec', uniforms, { roughness: 0.42, metalness: 0.24, style: 0.65, map: textures.concrete, normalMap: textures.concreteNormal, normalScale: new THREE.Vector2(0.16, 0.16) });
@@ -2469,7 +2480,7 @@ export function* buildHeroCityInStages(
     placeBeach({ x: 40, z: 145, length: 340, depth: 44, rotY: 0, tropical: true, seed: 9690 }, rioClear);
     yield* placeVenues(
       [
-        { kind: 'starbucks', x: -120, z: 85, rotY: 0, roadAxis: 'x', roadCoord: 120, seed: 9601, cityTag: 'Copacabana' },
+        { kind: 'starbucks', x: 10, z: 85, rotY: 0, roadAxis: 'x', roadCoord: 120, seed: 9601, cityTag: 'Copacabana' },
         { kind: 'shopping-centre', x: 220, z: 75, rotY: 0, roadAxis: 'x', roadCoord: 120, seed: 9602, cityTag: 'Rio' },
         { kind: 'gym', x: -245, z: 82, rotY: 0, roadAxis: 'x', roadCoord: 120, seed: 9603, cityTag: 'Ipanema' },
         { kind: 'parking-garage', x: 350, z: 78, rotY: 0, roadAxis: 'x', roadCoord: 120, seed: 9604, cityTag: 'Rio' },
@@ -2487,7 +2498,7 @@ export function* buildHeroCityInStages(
       riverChannel: cityRiver(destinationId),
       roads: [
         { axis: 'x', center: 120, min: -680, max: 680 },
-        { axis: 'z', center: 115, min: -560, max: 120 },
+        { axis: 'z', center: -315, min: -560, max: 120 },
       ],
       baseColor: '#d9ccb8',
       palette: ['#e2d5c1', '#c7b8a3', '#d49b76', '#9db5c4', '#c9d1d6'],
@@ -2496,7 +2507,7 @@ export function* buildHeroCityInStages(
     portals.push(
       createGroundedPortalBuilding('cafe', 'Copacabana Beach Café', 65, 0, 104, uniforms, 8111),
       createGroundedPortalBuilding('office', 'Guanabara Bay Tower (3 Floors)', -45, 0, 104, uniforms, 8112),
-      createLandmarkDoorPortal('temple', 'Corcovado Summit Sanctuary Chapel', -90, 200, -76, 8113, 0)
+      createLandmarkDoorPortal('temple', 'Corcovado Summit Sanctuary Chapel', -90, 201.8, -78.5, 8113, 0)
     );
   } else if (destinationId === 'rome') {
     group.add(createRomeLandmarks(textures));
@@ -2871,6 +2882,7 @@ export function* buildHeroCityInStages(
         textures,
       });
       harborBridge.position.set(60, 0, 225);
+      harborBridge.userData.span = true;
       group.add(harborBridge);
 
       rawRoads.push(
@@ -3054,6 +3066,19 @@ export function* buildHeroCityInStages(
     addCityBillboards(group, cityBuildings, destinationId.length * 71, cityAdTextures);
   }
 
+  // After the hoardings, which go on whatever is broad and tall enough.
+  const landmarks = activeLandmarks ?? group.children.filter((child) => child !== livingCity!.group);
+  activeLandmarks = null;
+  registerLand(group, [destinationOrigin[0], destinationOrigin[1]], landmarks, finalRoads);
+  yield;
+  if (destinationId !== 'disneyland') cityBuildings.push(...yield* landmarkBlocks(group, landmarks, portals.map((p) => p.position), (x, z) => {
+    const wx = destinationOrigin[0] + x, wz = destinationOrigin[1] + z;
+    return Math.max(isUrbanHub ? 0.1 : sampleInfiniteGroundHeight(wx, wz), landHeightAt(wx, wz));
+  }));
+  for (const { mesh } of portals) if (mesh.userData.solid) cityBuildings.push(mesh.userData.solid);
+  const river = isUrbanHub ? cityRiver(destinationId) : undefined;
+  if (river) cityBuildings.push(...quayBlocks(river, finalRoads));
+
   const crowdMetadata: CrowdCityMetadata = {
     cityId: destinationId,
     buildings: cityBuildings,
@@ -3088,6 +3113,7 @@ export function* buildHeroCityInStages(
   };
 
   const dispose = () => {
+    forgetLand(group);
     livingCity?.dispose();
     themeParkInstance?.dispose();
     group.traverse((obj) => {
