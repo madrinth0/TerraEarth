@@ -2890,13 +2890,14 @@ export class TerraFlightEngine {
     this.turnRate = angle;
   }
 
-  /** Keeps a walker out of the city's buildings. */
+  /** Keeps a walker out of the buildings, here or on another world. */
   private stopAtWalls(): void {
-    if (!this.heroCity || !this.loadedHubOrigin || this.landedPlanet !== 'earth') return;
+    const away = this.landedPlanet !== 'earth', blocks = away ? this.activePlanetSurface?.solids : this.heroCity?.crowdMetadata.buildings, origin = away ? [0, 0] : this.loadedHubOrigin;
+    if (!blocks || !origin) return;
     this.camera.getWorldPosition(this._turnPivot);
     if (!this.xrSession) this._turnPivot.copy(this.flightRig.position);
-    const x = this._turnPivot.x - this.loadedHubOrigin[0], z = this._turnPivot.z - this.loadedHubOrigin[1];
-    for (const block of this.heroCity.crowdMetadata.buildings) {
+    const x = this._turnPivot.x - origin[0], z = this._turnPivot.z - origin[1];
+    for (const block of blocks) {
       const push = pushOut(block, x, z, 0.35);
       if (!push || this._turnPivot.y > block.height) continue;
       // Deep inside means the player flew in and started walking there; do not throw them out.

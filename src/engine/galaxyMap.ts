@@ -186,6 +186,9 @@ export const GALAXIES: readonly GalaxyRecord[] = [
   { name: 'Black Eye', at: [15, 4, -13], lean: [-0.4, 5.2, 0.8], tint: '#ffe0d0' },
 ];
 
+/** Place in the list of the one galaxy whose people rule nearly every world in it, too far off for us to have noticed. */
+export const RULED_GALAXY = 7;
+
 /** A named star's most welcoming world, or its star when nothing there is. */
 export function worldAt(name: string): AlienId | null {
   const star = starsNear(0, SUN_AT, 5).find((s) => s.name === name);

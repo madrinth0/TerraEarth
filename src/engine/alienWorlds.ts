@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { palette, stream, type AlienWorld } from './galaxyMap';
+import { palette, RULED_GALAXY, stream, type AlienWorld, type WorldKind } from './galaxyMap';
 import { ridged } from './rockForms';
 import { craters, fbm, noise2 } from './worldRelief';
 import type { World } from './planetSurface';
+import { settlementOf } from './settlements';
 
 /**
  * The ground, plants and landmarks of worlds that exist only as a seed. Each kind has its own way of
@@ -27,7 +28,7 @@ export interface Growth {
 
 type Shade = readonly [color: string, glow: number];
 /** Paints a piece in one colour, shading to a second toward its top; `glow` is light of its own. */
-function paint(geometry: THREE.BufferGeometry, [low, lowGlow]: Shade, [high, highGlow]: Shade): THREE.BufferGeometry {
+export function paint(geometry: THREE.BufferGeometry, [low, lowGlow]: Shade, [high, highGlow]: Shade): THREE.BufferGeometry {
   const g = geometry.index ? geometry.toNonIndexed() : geometry, at = g.attributes.position;
   g.computeBoundingBox();
   const { min, max } = g.boundingBox!, a = new THREE.Color(low), b = new THREE.Color(high), c = new THREE.Color();
@@ -43,13 +44,36 @@ function paint(geometry: THREE.BufferGeometry, [low, lowGlow]: Shade, [high, hig
   g.deleteAttribute('uv');
   return g;
 }
-const merge = (parts: THREE.BufferGeometry[]): THREE.BufferGeometry => {
+export const merge = (parts: THREE.BufferGeometry[]): THREE.BufferGeometry => {
   const whole = mergeGeometries(parts)!;
   parts.forEach((p) => p.dispose());
   return whole;
 };
+/** A plain copy for the distance: corners within `cell` metres of each other become one, and what collapses goes. */
+export function coarsen(geometry: THREE.BufferGeometry, cell: number): THREE.BufferGeometry {
+  const at = geometry.attributes.position, sums = new Map<string, [x: number, y: number, z: number, n: number]>(), keys: string[] = [];
+  for (let i = 0; i < at.count; i++) {
+    const key = `${Math.round(at.getX(i) / cell)},${Math.round(at.getY(i) / cell)},${Math.round(at.getZ(i) / cell)}`, sum = sums.get(key);
+    keys.push(key);
+    if (sum) { sum[0] += at.getX(i); sum[1] += at.getY(i); sum[2] += at.getZ(i); sum[3]++; } else sums.set(key, [at.getX(i), at.getY(i), at.getZ(i), 1]);
+  }
+  const kept: number[] = [], seen = new Set<string>();
+  for (let i = 0; i < at.count; i += 3) {
+    const [a, b, c] = [keys[i], keys[i + 1], keys[i + 2]], id = [a, b, c].sort().join('|');
+    if (a === b || b === c || a === c || seen.has(id)) continue;
+    seen.add(id);
+    kept.push(i, i + 1, i + 2);
+  }
+  const out = new THREE.BufferGeometry();
+  for (const name of Object.keys(geometry.attributes)) {
+    const from = geometry.attributes[name], size = from.itemSize, data = new Float32Array(kept.length * size);
+    kept.forEach((v, i) => { for (let k = 0; k < size; k++) data[i * size + k] = name === 'position' ? sums.get(keys[v])![k] / sums.get(keys[v])![3] : from.array[v * size + k]; });
+    out.setAttribute(name, new THREE.BufferAttribute(data, size));
+  }
+  return out;
+}
 /** A tapering stem through some points. */
-function limb(points: [number, number, number][], r0: number, r1: number, sides = 6, steps = 7): THREE.BufferGeometry {
+export function limb(points: [number, number, number][], r0: number, r1: number, sides = 6, steps = 7): THREE.BufferGeometry {
   const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p))), g = new THREE.TubeGeometry(curve, steps, 1, sides, false), at = g.attributes.position, c = new THREE.Vector3(), p = new THREE.Vector3();
   for (let i = 0; i < at.count; i++) {
     const t = Math.floor(i / (sides + 1)) / steps;
@@ -186,7 +210,51 @@ export function buildRelic(seed: number, stone: string, light: string): THREE.Bu
 /** Terraced tableland: soft steps between level shelves. */
 const shelves = (h: number, step: number, soft: number) => { const t = h / step, k = Math.floor(t); return (k + smoothstep(t - k, 1 - soft, 1)) * step; };
 
-export function groundOf({ kind, seed, name }: Pick<AlienWorld, 'kind' | 'seed' | 'name'>): World {
+export function groundOf(place: Pick<AlienWorld, 'kind' | 'seed' | 'name'> & { id?: string }): World {
+  const world = landOf(place), form = landform(place.kind, place.seed), town = settlementOf(place, Boolean(place.id?.startsWith(`x:${RULED_GALAXY}.`)));
+  if (!form && !town) return world;
+  const { height, broad } = world;
+  return { ...world, town: town ?? undefined, height: form ? (x, z) => height(x, z) + form(x, z) : height, broad: form && broad ? (x, z) => broad(x, z) + form(x, z) : broad };
+}
+
+/** One great feature that sets a world apart from others of its kind, clear of the landing site. */
+function landform(kind: WorldKind, seed: number): ((x: number, z: number) => number) | null {
+  const forms = FORMS[kind];
+  if (!forms) return null;
+  const rand = stream(seed ^ 0x6d2b79f5), form = forms[Math.floor(rand() * forms.length)], s = 1 + Math.floor(rand() * 900), k = 0.75 + rand() * 0.6, turn = rand() * 6.28, c = Math.cos(turn), n = Math.sin(turn);
+  const clear = (x: number, z: number, from = 130, to = 420) => smoothstep(Math.hypot(x, z), from, to);
+  /** Distance to the nearest of a scatter of points, and a number of its own. */
+  const nearest = (x: number, z: number, size: number): [d: number, own: number] => {
+    const i = Math.floor(x / size), j = Math.floor(z / size);
+    let best = Infinity, own = 0;
+    for (let a = i - 1; a <= i + 1; a++) for (let b = j - 1; b <= j + 1; b++) {
+      const u = noise2(a + 0.5, b + 0.5, s), v = noise2(b + 0.5, a + 0.5, s + 7), d = Math.hypot((a + u) * size - x, (b + v) * size - z);
+      if (d < best) { best = d; own = noise2(a * 1.7 + 0.5, b * 1.3 + 0.5, s + 13); }
+    }
+    return [best, own];
+  };
+  switch (form) {
+    // Steep green-sided towers rising straight out of level land.
+    case 'karst': return (x, z) => { const [d, own] = nearest(x, z, 150 * k), r = (22 + own * 34) * (0.8 + noise2(x * 0.03, z * 0.03, s) * 0.5); return own < 0.3 ? 0 : (60 + own * 130) * k * (1 - smoothstep(d, r * 0.55, r * 1.12)) * (0.85 + noise2(x * 0.06, z * 0.06, s + 3) * 0.3) * clear(x, z); };
+    case 'canyon': return (x, z) => { const d = Math.abs(x * c + z * n - 260 + (fbm(x * 0.0016, z * 0.0016, s, 3) - 0.5) * 900), t = 1 - smoothstep(d, 60 * k, 190 * k); return -210 * k * shelves(t, 0.17, 0.4) * clear(x, z, 60, 260); };
+    case 'volcano': return (x, z) => { const d = Math.hypot(x - n * 1250, z - c * 1250) * (0.92 + noise2(x * 0.004, z * 0.004, s) * 0.2), rim = 120 * k; return d < rim ? 470 * k * (0.62 + 0.38 * (d / rim) ** 2) : 470 * k * Math.exp(-(d - rim) / (330 * k)) * (0.94 + noise2(x * 0.02, z * 0.02, s) * 0.12); };
+    case 'basin': return (x, z) => { const d = Math.hypot(x - n * 900, z - c * 900) / (520 * k); return d > 2.4 ? 0 : 150 * k * (Math.exp(-(((d - 1) * 5) ** 2)) - 0.85 * (1 - smoothstep(d, 0.72, 1)) + 0.5 * Math.exp(-((d * 7) ** 2))); };
+    // Ridges the wind has cut, all pointing the same way.
+    case 'yardang': return (x, z) => { const u = x * c + z * n, v = -x * n + z * c, w = noise2(u * 0.004, v * 0.017, s) * 0.65 + noise2(u * 0.009, v * 0.04, s + 5) * 0.35; return smoothstep(w, 0.46, 0.62) * (26 + noise2(u * 0.002, v * 0.002, s) * 60) * k * clear(x, z, 90, 260); };
+    // Beds tipped on edge: long slopes that end in a cliff.
+    case 'cuesta': return (x, z) => { const t = (x * c + z * n) / (260 * k) + (fbm(x * 0.002, z * 0.002, s, 3) - 0.5) * 1.6, f = t - Math.floor(t); return (f < 0.86 ? f / 0.86 : (1 - f) / 0.14) * 78 * k * clear(x, z); };
+    case 'sinks': return (x, z) => { const [d, own] = nearest(x, z, 230 * k), r = 20 + own * 46; return own < 0.35 ? 0 : -(40 + own * 60) * (1 - smoothstep(d + noise2(x * 0.05, z * 0.05, s) * 9, r * 0.8, r * 1.15)) * clear(x, z, 60, 160); };
+    case 'range': return (x, z) => { const v = -x * n + z * c + 1100 + (fbm(x * 0.001, z * 0.001, s, 3) - 0.5) * 500; return ridged(x * 0.0016, z * 0.0016, s, 4) ** 1.6 * 620 * k * Math.exp(-((v / 520) ** 2)); };
+    default: return null;
+  }
+}
+const FORMS: Partial<Record<WorldKind, string[]>> = {
+  barren: ['basin', 'range', 'canyon', 'plain', 'volcano'], dunes: ['yardang', 'canyon', 'basin', 'karst', 'plain'], mesa: ['canyon', 'karst', 'cuesta', 'sinks'], ice: ['cuesta', 'range', 'sinks', 'canyon', 'volcano'],
+  crystal: ['karst', 'cuesta', 'basin', 'plain'], lava: ['volcano', 'canyon', 'yardang', 'volcano'], toxic: ['sinks', 'karst', 'plain', 'yardang'], fungus: ['karst', 'sinks', 'range', 'canyon'],
+  forest: ['karst', 'canyon', 'range', 'volcano', 'plain', 'sinks'], ocean: ['karst', 'volcano', 'plain', 'range'], ruins: ['cuesta', 'range', 'canyon', 'basin'],
+};
+
+function landOf({ kind, seed, name }: Pick<AlienWorld, 'kind' | 'seed' | 'name'>): World {
   const rand = stream(seed ^ 0x3c6ef372), s = 1 + Math.floor(rand() * 900), p = palette(kind, seed), scale = 0.75 + rand() * 0.6, high = 0.6 + rand() * 0.9;
   const airless = kind === 'barren' || (kind === 'ice' && !styleHasAir(seed));
   const growth: Growth[] = [], [leaf, bright, bloom] = p.life;

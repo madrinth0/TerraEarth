@@ -187,7 +187,7 @@ export function createTesseract(onExit: () => void): PlanetarySurfaceHandle {
     planetId: 'tesseract', name: 'The Fourth Dimension', group, airless: false,
     skyZenith: '#35281b', skyHorizon: '#35281b', fogColor: '#35281b', sunColor: '#ffce8a', fog: [0, 0.00001, 0.00001, 9000],
     spawn: { x: 0.7, z: 0.4, yaw: 0 },
-    getGroundHeightAt: () => -1e5,
+    getGroundHeightAt: () => -1e5, solids: [], people: null,
     update(elapsed, here) {
       uHere.value.copy(here);
       uTime.value = elapsed % 3600;
