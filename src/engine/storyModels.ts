@@ -414,7 +414,7 @@ function regentGeometry(): THREE.BufferGeometry {
   return rig.geometry();
 }
 
-export const buildDoom = (): Figure => {
+export const buildRegent = (): Figure => {
   const rig = new Rig(BODY), geometry = regentGeometry(), material = armourMaterial(), group = new THREE.Group(), actor = new Actor(rig), mesh = rig.mesh(geometry, material);
   const mantle = new Mantle(group, rig.bone('chest'), [[rig.bone('hips'), rig.bone('chest'), 0.225], [rig.bone('chest'), rig.bone('neck'), 0.17], [rig.bone('thighR'), rig.bone('shinR'), 0.17], [rig.bone('thighL'), rig.bone('shinL'), 0.17]]);
   group.add(mesh, mantle.mesh);
@@ -479,7 +479,7 @@ function hollowGeometry(): THREE.BufferGeometry {
 
 /** Every puppet on stage shares one body; the last to leave frees it. */
 const troupe = { count: 0, geometry: null as THREE.BufferGeometry | null, material: null as THREE.MeshStandardMaterial | null };
-export const buildDoombot = (): Figure => {
+export const buildPuppet = (): Figure => {
   if (!troupe.count++) { troupe.geometry = hollowGeometry(); troupe.material = armourMaterial(); }
   const rig = new Rig(BODY), group = new THREE.Group(), actor = new Actor(rig), mesh = rig.mesh(troupe.geometry!, troupe.material!), head = rig.bone('head');
   group.add(mesh);
@@ -571,7 +571,7 @@ const RELIC_FRAGMENT = /* glsl */ `
   }`;
 
 /** About 0.1 m across, centred on the origin. */
-export const buildStone = (kind: StoneKind): StoryModel => {
+export const buildRelic = (kind: StoneKind): StoryModel => {
   const { color, deep } = RELICS[kind], order = Object.keys(RELICS).indexOf(kind), geometry = relicGeometry(kind), group = new THREE.Group();
   const uniforms = { uColor: { value: new THREE.Color(color) }, uDeep: { value: new THREE.Color(deep) }, uTime: { value: 0 }, uKind: { value: order } };
   const material = new THREE.ShaderMaterial({ uniforms, vertexShader: RELIC_VERTEX, fragmentShader: RELIC_FRAGMENT });
@@ -613,7 +613,7 @@ function phalanx(x: number, y: number, z: number, long: number, r: number, tip: 
   ];
 }
 
-export const buildGauntlet = (): Gauntlet => {
+export const buildOrreryGlove = (): Gauntlet => {
   const rig = new Rig(GLOVE), group = new THREE.Group(), material = armourMaterial();
   const cross = (z: number, w: number, up: number, down: number, sq = 2.6): P3[] => Array.from({ length: 18 }, (_, c): P3 => { const a = (c / 18) * Math.PI * 2, s = Math.sin(a), k = Math.cos(a), p = 2 / sq; return [Math.sign(s) * Math.abs(s) ** p * w, Math.sign(k) * Math.abs(k) ** p * (k > 0 ? up : down), z]; });
   rig.add('palm', 0.85,
@@ -652,7 +652,7 @@ export const buildGauntlet = (): Gauntlet => {
   orrery.position.z = 0.122;
   group.add(glove, orrery);
   const stones = kinds.map((kind, i) => {
-    const stone = buildStone(kind), a = (i / 6) * Math.PI * 2;
+    const stone = buildRelic(kind), a = (i / 6) * Math.PI * 2;
     stone.group.scale.setScalar(0.3);
     stone.group.position.set(Math.sin(a) * (ringRadius + 0.016), Math.cos(a) * (ringRadius + 0.016), 0);
     stone.group.rotation.z = -a;
