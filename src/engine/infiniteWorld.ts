@@ -974,6 +974,7 @@ export function createInfiniteWorld(
     // Dry land stays dry: a pit must not open onto the sea plane underneath.
     const dig = Math.min(depth, ground - 0.4);
     if (dig > 0.3) refreshAround(createTerrainCrater(worldX, worldZ, radius, dig));
+    grass.invalidate();
     return ground;
   };
   const resetTerrainDamage = () => refreshAround(clearTerrainDamage());
@@ -1428,7 +1429,9 @@ export function createInfiniteWorld(
       for (let i = 0; i < vertexCount; i++) {
         const x = object.position.x + positions.getX(i);
         const z = object.position.z + positions.getZ(i);
-        positions.setY(i, sampleInfiniteGroundHeight(x, z));
+        // The grid is too coarse for the shape of a pit, so it dips under the finer patch laid in there.
+        const pit = getTerrainDamageOffset(x, z);
+        positions.setY(i, sampleInfiniteGroundHeight(x, z) + Math.min(0, pit) * 0.4);
       }
       // Skirts are appended as top/bottom pairs after the terrain grid.
       for (let i = vertexCount; i + 1 < positions.count; i += 2) {
@@ -3441,6 +3444,7 @@ export function createInfiniteWorld(
   let grassHub: { x: number; z: number; radius: number } | null = null;
   const grass = new GrassField(uniforms, (x, z, color) => {
     if (grassHub && Math.hypot(x - grassHub.x, z - grassHub.z) < grassHub.radius) return null;
+    if (getTerrainDamageOffset(x, z) !== 0) return null;
     const biome = sampleInfiniteBiome(x, z);
     const spec = GRASS[biome];
     if (!spec) return null;

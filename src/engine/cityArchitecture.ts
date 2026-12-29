@@ -1,3 +1,4 @@
+import type { SkinPart } from './ruins';
 import * as THREE from 'three';
 import { roofAdverts } from './adverts';
 import { STREET, streetSignMaterial } from './signage';
@@ -210,6 +211,11 @@ class MeshWriter {
       this.signs.normal.push(nx * this.cos + nz * this.sin, 0, -nx * this.sin + nz * this.cos);
       this.signs.uv.push(u, v);
     }
+  }
+
+  /** Indices and sign vertices so far. */
+  get written(): [number, number] {
+    return [this.indexCount, this.signs.uv.length / 2];
   }
 
   get empty(): boolean {
@@ -1233,15 +1239,25 @@ export function streetEntrance(spec: BuildingSpec): { x: number; z: number } | n
 }
 
 /** Batches any set of buildings into one geometry. */
+/** The indices and sign vertices one building takes up in its block. */
+interface Span { from: number; to: number; signsFrom: number; signsTo: number }
+
 export function buildBuildingsGeometry(specs: ReadonlyArray<BuildingSpec>, near: boolean, skip?: ReadonlySet<BuildingSpec>): THREE.BufferGeometry | null {
   scratchWriter.reset();
   const first = specs.length ? Math.abs(Math.round(specs[0].x * 7 + specs[0].z * 13)) : 0;
+  const spans = new Map<BuildingSpec, Span>();
   specs.forEach((spec, i) => {
     if (skip?.has(spec)) return;
     scratchWriter.signAt = first + i * 3;
+    const [from, signsFrom] = scratchWriter.written;
     new Builder(scratchWriter, spec, near).build();
+    const [to, signsTo] = scratchWriter.written;
+    spans.set(spec, { from, to, signsFrom, signsTo });
   });
-  return scratchWriter.empty ? null : scratchWriter.build();
+  if (scratchWriter.empty) return null;
+  const geometry = scratchWriter.build();
+  geometry.userData.spans = spans;
+  return geometry;
 }
 
 /** Layer holding invisible per-building volumes that only gameplay raycasts can see. */
@@ -1287,6 +1303,16 @@ export class CityArchitecture {
   constructor(private readonly specs: BuildingSpec[], private readonly material: THREE.Material, private readonly cellSize = 190, deferred = false) {
     this.group.name = 'CityArchitecture';
     this.proxies = createBuildingProxies(specs);
+    // When one of these is hit it is redrawn on its own, so that holes can be cut in it.
+    this.proxies.userData.skinOf = (i: number): SkinPart[] => {
+      const geometry = buildBuildingsGeometry([specs[i]], true);
+      if (!geometry) return [];
+      this.group.updateWorldMatrix(true, false);
+      const matrix = this.group.matrixWorld.clone(), signs = geometry.userData.signs as THREE.BufferGeometry | undefined;
+      const parts: SkinPart[] = [{ geometry, material: this.material, matrix, owned: true }];
+      if (signs) parts.push({ geometry: signs, material: streetSignMaterial(roofAdverts), matrix, owned: true });
+      return parts;
+    };
     this.group.add(this.proxies);
     if (!deferred) for (const _ of this.buildCells()) void _;
   }
@@ -1370,14 +1396,33 @@ export class CityArchitecture {
   private syncDestruction(): void {
     this.proxyVersion = this.proxies.instanceMatrix.version;
     const dirty = new Set<CityCell>();
+    // A building that goes only has its triangles blanked; rebuilding the block would drop frames.
+    const blank = (mesh: THREE.Mesh | null, spec: BuildingSpec) => {
+      const span = (mesh?.geometry.userData.spans as Map<BuildingSpec, Span> | undefined)?.get(spec);
+      if (!mesh || !span) return;
+      const index = mesh.geometry.index!;
+      index.array.fill(0, span.from, span.to);
+      index.addUpdateRange(span.from, span.to - span.from);
+      index.needsUpdate = true;
+      const signs = (mesh.children[0] as THREE.Mesh | undefined)?.geometry.attributes.position as THREE.BufferAttribute | undefined;
+      if (!signs || span.signsTo === span.signsFrom) return;
+      signs.array.fill(0, span.signsFrom * 3, span.signsTo * 3);
+      signs.addUpdateRange(span.signsFrom * 3, (span.signsTo - span.signsFrom) * 3);
+      signs.needsUpdate = true;
+    };
     this.specs.forEach((spec, i) => {
       this.proxies.getMatrixAt(i, this.scratch);
       const gone = Math.abs(this.scratch.elements[5]) < 1e-4;
       const cell = this.cellOf.get(spec);
       if (!cell || cell.hidden.has(spec) === gone) return;
-      if (gone) cell.hidden.add(spec);
-      else cell.hidden.delete(spec);
-      dirty.add(cell);
+      if (gone) {
+        cell.hidden.add(spec);
+        blank(cell.near, spec);
+        blank(cell.far, spec);
+      } else {
+        cell.hidden.delete(spec);
+        dirty.add(cell);
+      }
     });
     for (const cell of dirty) {
       for (const near of [false, true]) {

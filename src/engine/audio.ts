@@ -21,7 +21,13 @@ export class FlightAudioEngine {
   private enabled = false;
   private initialized = false;
   private timeScale = 1.0;
-  private lastSfxTime = 0;
+  /** When each kind of sound last began, so that one never silences another. */
+  private readonly lastPlayed = new Map<string, number>();
+  private readonly voiceEnds: number[] = [];
+  /** World matrix of the listener's head. */
+  public ear: { elements: ArrayLike<number> } | null = null;
+  private spot: [number, number, number] | null = null;
+  private voice: AudioNode | null = null;
   private lastStepTime = 0;
 
   public setEnabled(enabled: boolean): void {
@@ -262,11 +268,33 @@ export class FlightAudioEngine {
     this.spaceGain.gain.setTargetAtTime(spaceBlend * 0.065, now, 0.35);
   }
 
-  private canTriggerSfx(minGapSec = 0.045): boolean {
+  /** Puts the next sound at a place in the world: later, duller and quieter the further off it is. */
+  public near(x: number, y: number, z: number): this {
+    this.spot = [x, y, z];
+    return this;
+  }
+
+  private canTriggerSfx(kind: string, minGapSec: number): boolean {
+    const spot = this.spot;
+    this.spot = null;
     if (!this.enabled || !this.ctx || !this.slowMoFilter) return false;
     const now = this.ctx.currentTime;
-    if (now - this.lastSfxTime < minGapSec) return false;
-    this.lastSfxTime = now;
+    if (now - (this.lastPlayed.get(kind) ?? -9) < minGapSec) return false;
+    while (this.voiceEnds.length && this.voiceEnds[0] < now) this.voiceEnds.shift();
+    if (this.voiceEnds.length >= 12) return false;
+    this.lastPlayed.set(kind, now);
+    this.voiceEnds.push(now + 0.7);
+    this.voice = this.slowMoFilter;
+    if (!spot || !this.ear) return true;
+    const m = this.ear.elements, dx = spot[0] - m[12], dy = spot[1] - m[13], dz = spot[2] - m[14], far = Math.hypot(dx, dy, dz);
+    const level = this.ctx.createGain(), dull = this.ctx.createBiquadFilter(), late = this.ctx.createDelay(2), side = this.ctx.createStereoPanner();
+    level.gain.value = 45 / (45 + far);
+    dull.type = 'lowpass';
+    dull.frequency.value = Math.max(260, 16000 * Math.exp(-far / 170));
+    late.delayTime.value = Math.min(1.9, far / 343);
+    side.pan.value = far > 1 ? Math.max(-0.85, Math.min(0.85, (dx * m[0] + dy * m[1] + dz * m[2]) / far)) : 0;
+    dull.connect(late).connect(level).connect(side).connect(this.slowMoFilter);
+    this.voice = dull;
     return true;
   }
 
@@ -276,7 +304,8 @@ export class FlightAudioEngine {
     freqEnd: number,
     duration: number,
     volume: number,
-    q = 1.2
+    q = 1.2,
+    attack = 0.012
   ): void {
     if (!this.ctx || !this.slowMoFilter || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
@@ -286,6 +315,7 @@ export class FlightAudioEngine {
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
     src.playbackRate.value = pitchScale;
+    src.loop = true;
 
     const filt = this.ctx.createBiquadFilter();
     filt.type = filterType;
@@ -295,17 +325,17 @@ export class FlightAudioEngine {
 
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, now);
-    g.gain.exponentialRampToValueAtTime(Math.min(0.65, volume), now + 0.012);
+    g.gain.exponentialRampToValueAtTime(Math.min(0.65, volume), now + attack);
     g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
 
     src.connect(filt);
     filt.connect(g);
-    g.connect(this.slowMoFilter);
+    g.connect(this.voice ?? this.slowMoFilter);
     src.start(now, Math.random() * 0.8, dur + 0.05);
   }
 
   public playTreeUproot(): void {
-    if (!this.canTriggerSfx(0.06)) return;
+    if (!this.canTriggerSfx('playTreeUproot', 0.06)) return;
     this.playNoiseBurst('bandpass', 420, 120, 0.28, 0.34, 1.8);
     if (!this.ctx || !this.slowMoFilter) return;
     const now = this.ctx.currentTime;
@@ -318,13 +348,13 @@ export class FlightAudioEngine {
     g.gain.setValueAtTime(0.18, now);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
     osc.connect(g);
-    g.connect(this.slowMoFilter);
+    g.connect(this.voice ?? this.slowMoFilter);
     osc.start(now);
     osc.stop(now + 0.22);
   }
 
   public playMetalCrunch(intensity = 0.8): void {
-    if (!this.canTriggerSfx(0.05)) return;
+    if (!this.canTriggerSfx('playMetalCrunch', 0.05)) return;
     const v = Math.min(1, Math.max(0.25, intensity));
     this.playNoiseBurst('bandpass', 1400, 260, 0.26, 0.32 * v, 2.2);
     if (!this.ctx || !this.slowMoFilter) return;
@@ -338,13 +368,13 @@ export class FlightAudioEngine {
     g.gain.setValueAtTime(0.18 * v, now);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
     osc.connect(g);
-    g.connect(this.slowMoFilter);
+    g.connect(this.voice ?? this.slowMoFilter);
     osc.start(now);
     osc.stop(now + 0.26);
   }
 
   public playExplosion(intensity = 1.0): void {
-    if (!this.canTriggerSfx(0.07)) return;
+    if (!this.canTriggerSfx('playExplosion', 0.07)) return;
     const v = Math.min(1.2, Math.max(0.35, intensity));
     this.playNoiseBurst('lowpass', 620, 75, 0.85, 0.52 * v, 0.9);
     if (!this.ctx || !this.slowMoFilter) return;
@@ -359,26 +389,53 @@ export class FlightAudioEngine {
     g.gain.setValueAtTime(0.42 * v, now);
     g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
     osc.connect(g);
-    g.connect(this.slowMoFilter);
+    g.connect(this.voice ?? this.slowMoFilter);
     osc.start(now);
     osc.stop(now + dur + 0.05);
   }
 
+  /** Masonry breaking or landing: a dry crack over a thud. `size` from 0 to 1. */
+  public playConcrete(size = 0.6): void {
+    if (!this.canTriggerSfx('playConcrete', 0.05)) return;
+    this.playNoiseBurst('bandpass', 1500 - size * 700, 320, 0.1 + size * 0.12, 0.3 + size * 0.25, 0.9);
+    this.playNoiseBurst('lowpass', 420 - size * 200, 45, 0.25 + size * 0.5, 0.25 + size * 0.4, 0.8);
+  }
+
+  /** The groan and crack of a building about to go. */
+  public playCreak(): void {
+    if (!this.canTriggerSfx('playCreak', 0.4)) return;
+    this.playNoiseBurst('bandpass', 260, 90, 0.9, 0.5, 9, 0.2);
+    this.playNoiseBurst('bandpass', 2100, 700, 0.12, 0.35, 1);
+  }
+
+  /** The long roar of floors coming down. */
+  public playCollapse(size = 1): void {
+    if (!this.canTriggerSfx('playCollapse', 0.55)) return;
+    this.playNoiseBurst('lowpass', 520, 50, 2 + size * 2.5, 0.35 + size * 0.3, 0.7, 0.12);
+    this.playNoiseBurst('bandpass', 900, 240, 1.2 + size * 1.5, 0.12 + size * 0.12, 0.6, 0.2);
+  }
+
+  /** Something heavy falling out of the sky, louder until it lands. */
+  public playIncoming(seconds: number): void {
+    if (!this.canTriggerSfx('playIncoming', 0.3)) return;
+    this.playNoiseBurst('bandpass', 1500, 330, seconds + 0.25, 0.5, 5, seconds);
+  }
+
   public playGlassShatter(): void {
-    if (!this.canTriggerSfx(0.06)) return;
+    if (!this.canTriggerSfx('playGlassShatter', 0.06)) return;
     this.playNoiseBurst('highpass', 3200, 1400, 0.22, 0.24, 1.4);
   }
 
   /** A deep whump for the cavity, then the hiss of falling water; `size` in metres. */
   public playSplash(size: number): void {
-    if (!this.canTriggerSfx(0.08)) return;
+    if (!this.canTriggerSfx('playSplash', 0.08)) return;
     const big = Math.min(1, size / 14);
     this.playNoiseBurst('lowpass', 900 - big * 520, 120 - big * 70, 0.35 + big * 0.9, 0.2 + big * 0.4, 0.8);
     this.playNoiseBurst('highpass', 2400 - big * 900, 700, 0.6 + big * 2.2, 0.08 + big * 0.14, 0.6);
   }
 
   public playWetSplat(intensity = 0.8): void {
-    if (!this.canTriggerSfx(0.05)) return;
+    if (!this.canTriggerSfx('playWetSplat', 0.05)) return;
     const v = Math.min(1, Math.max(0.3, intensity));
     this.playNoiseBurst('bandpass', 580, 160, 0.16, 0.34 * v, 1.5);
     if (!this.ctx || !this.slowMoFilter) return;
@@ -392,19 +449,19 @@ export class FlightAudioEngine {
     g.gain.setValueAtTime(0.22 * v, now);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
     osc.connect(g);
-    g.connect(this.slowMoFilter);
+    g.connect(this.voice ?? this.slowMoFilter);
     osc.start(now);
     osc.stop(now + 0.16);
   }
 
   public playLightningCrack(): void {
-    if (!this.canTriggerSfx(0.08)) return;
+    if (!this.canTriggerSfx('playLightningCrack', 0.08)) return;
     this.playNoiseBurst('highpass', 2400, 420, 0.22, 0.38, 1.1);
     this.playNoiseBurst('lowpass', 320, 55, 0.72, 0.34, 0.8);
   }
 
   public playShockwaveSlam(): void {
-    if (!this.canTriggerSfx(0.1)) return;
+    if (!this.canTriggerSfx('playShockwaveSlam', 0.1)) return;
     this.playNoiseBurst('lowpass', 480, 60, 0.95, 0.55, 1.1);
     if (!this.ctx || !this.slowMoFilter) return;
     const now = this.ctx.currentTime;
@@ -417,13 +474,13 @@ export class FlightAudioEngine {
     g.gain.setValueAtTime(0.48, now);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.8);
     osc.connect(g);
-    g.connect(this.slowMoFilter);
+    g.connect(this.voice ?? this.slowMoFilter);
     osc.start(now);
     osc.stop(now + 0.85);
   }
 
   public playPanicSiren(): void {
-    if (!this.canTriggerSfx(1.2) || !this.ctx || !this.slowMoFilter) return;
+    if (!this.canTriggerSfx('playPanicSiren', 1.2) || !this.ctx || !this.slowMoFilter) return;
     const now = this.ctx.currentTime;
     const pitchScale = 0.55 + this.timeScale * 0.45;
     const osc = this.ctx.createOscillator();
@@ -436,7 +493,7 @@ export class FlightAudioEngine {
     g.gain.linearRampToValueAtTime(0.075, now + 0.08);
     g.gain.linearRampToValueAtTime(0.0001, now + 0.68);
     osc.connect(g);
-    g.connect(this.slowMoFilter);
+    g.connect(this.voice ?? this.slowMoFilter);
     osc.start(now);
     osc.stop(now + 0.72);
   }
@@ -507,7 +564,7 @@ export class FlightAudioEngine {
   }
 
   public playJump(): void {
-    if (!this.canTriggerSfx(0.15) || !this.ctx || !this.slowMoFilter) return;
+    if (!this.canTriggerSfx('playJump', 0.15) || !this.ctx || !this.slowMoFilter) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -518,13 +575,13 @@ export class FlightAudioEngine {
     g.gain.exponentialRampToValueAtTime(0.12, now + 0.02);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
     osc.connect(g);
-    g.connect(this.slowMoFilter);
+    g.connect(this.voice ?? this.slowMoFilter);
     osc.start(now);
     osc.stop(now + 0.18);
   }
 
   public playLand(impactStrength = 0.6): void {
-    if (!this.canTriggerSfx(0.12) || !this.ctx || !this.slowMoFilter) return;
+    if (!this.canTriggerSfx('playLand', 0.12) || !this.ctx || !this.slowMoFilter) return;
     const v = Math.max(0.25, Math.min(1.0, impactStrength));
     this.playNoiseBurst('lowpass', 340, 80, 0.14, 0.22 * v, 1.0);
     const now = this.ctx.currentTime;
@@ -536,13 +593,13 @@ export class FlightAudioEngine {
     g.gain.setValueAtTime(0.18 * v, now);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
     osc.connect(g);
-    g.connect(this.slowMoFilter);
+    g.connect(this.voice ?? this.slowMoFilter);
     osc.start(now);
     osc.stop(now + 0.17);
   }
 
   public playSonicBoom(): void {
-    if (!this.canTriggerSfx(1.2) || !this.ctx || !this.slowMoFilter) return;
+    if (!this.canTriggerSfx('playSonicBoom', 1.2) || !this.ctx || !this.slowMoFilter) return;
     this.playNoiseBurst('lowpass', 780, 65, 0.65, 0.48, 0.9);
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
@@ -553,13 +610,13 @@ export class FlightAudioEngine {
     g.gain.setValueAtTime(0.36, now);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.52);
     osc.connect(g);
-    g.connect(this.slowMoFilter);
+    g.connect(this.voice ?? this.slowMoFilter);
     osc.start(now);
     osc.stop(now + 0.55);
   }
 
   public playLaserPulse(): void {
-    if (!this.canTriggerSfx(0.08) || !this.ctx || !this.slowMoFilter) return;
+    if (!this.canTriggerSfx('playLaserPulse', 0.08) || !this.ctx || !this.slowMoFilter) return;
     const now = this.ctx.currentTime;
     const pitchScale = 0.55 + this.timeScale * 0.45;
     const osc = this.ctx.createOscillator();
@@ -570,13 +627,13 @@ export class FlightAudioEngine {
     g.gain.setValueAtTime(0.14, now);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
     osc.connect(g);
-    g.connect(this.slowMoFilter);
+    g.connect(this.voice ?? this.slowMoFilter);
     osc.start(now);
     osc.stop(now + 0.13);
   }
 
   public playFreezeChime(): void {
-    if (!this.canTriggerSfx(0.09) || !this.ctx || !this.slowMoFilter) return;
+    if (!this.canTriggerSfx('playFreezeChime', 0.09) || !this.ctx || !this.slowMoFilter) return;
     const now = this.ctx.currentTime;
     const pitchScale = 0.65 + this.timeScale * 0.35;
     const osc = this.ctx.createOscillator();
@@ -587,18 +644,18 @@ export class FlightAudioEngine {
     g.gain.setValueAtTime(0.11, now);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
     osc.connect(g);
-    g.connect(this.slowMoFilter);
+    g.connect(this.voice ?? this.slowMoFilter);
     osc.start(now);
     osc.stop(now + 0.15);
   }
 
   public playTornadoRoar(): void {
-    if (!this.canTriggerSfx(0.35)) return;
+    if (!this.canTriggerSfx('playTornadoRoar', 0.35)) return;
     this.playNoiseBurst('bandpass', 320, 140, 1.4, 0.42, 1.1);
   }
 
   public playUfoWarble(): void {
-    if (!this.canTriggerSfx(0.35) || !this.ctx || !this.slowMoFilter) return;
+    if (!this.canTriggerSfx('playUfoWarble', 0.35) || !this.ctx || !this.slowMoFilter) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -611,13 +668,13 @@ export class FlightAudioEngine {
     g.gain.exponentialRampToValueAtTime(0.16, now + 0.06);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.52);
     osc.connect(g);
-    g.connect(this.slowMoFilter);
+    g.connect(this.voice ?? this.slowMoFilter);
     osc.start(now);
     osc.stop(now + 0.55);
   }
 
   public playFireworkBurst(near = 1): void {
-    if (!this.canTriggerSfx(0.08)) return;
+    if (!this.canTriggerSfx('playFireworkBurst', 0.08)) return;
     this.playNoiseBurst('bandpass', 1100, 180, 0.38, 0.28 * near, 1.0);
   }
 

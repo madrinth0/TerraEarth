@@ -664,8 +664,10 @@ export class TerraFlightEngine {
         // A city stands on a flat pavement, so there only the broken slabs show; open country is dug out as well.
         const paved = this.onCityPad(x, z);
         const under = paved ? y : this.infiniteWorld.damageTerrainAt(x, z, radius, depth);
-        if (under > -0.5) this.godPhysics.effects.stampCrater(x, under, z, paved ? Math.min(9, radius * 0.6) : radius * 0.92, paved);
+        if (under > -0.5) this.godPhysics.effects.stampCrater(x, under, z, paved ? Math.min(9, radius * 0.6) : radius * 0.98, paved, (px, pz) => this.getOutdoorGroundHeight(px, pz));
       },
+      stepCollapses: (dt: number) => this.buildingDestruction.update(dt, this._worldPos),
+      inHeadset: () => this.xrSession !== null,
       wallAlongRay: (origin: THREE.Vector3, dir: THREE.Vector3, maxRange: number) =>
         this.buildingDestruction.wallAlongRay(origin, dir, maxRange),
       damagePlanetAt: (x: number, y: number, z: number, impactRadius: number) =>
@@ -3795,6 +3797,7 @@ export class TerraFlightEngine {
       this.sonicBoomCooldown = 6.0;
     }
     this.prevSpeedKmh = speedKmh;
+    this.audio.ear = this.camera.matrixWorld;
     this.audio.updateFlight(isInside ? 0 : Math.min(speedKmh, 1200), altMeters);
     this.audio.updateEnvironment(this.activeWeatherLabel, altMeters, isInside);
 

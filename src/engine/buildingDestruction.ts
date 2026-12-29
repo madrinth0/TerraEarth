@@ -1,15 +1,17 @@
 import * as THREE from 'three';
 import { createWorldRaycaster } from './instanceLod';
 import type { GrabbableEntitySpec } from './godModeEffects';
-import { safeMergeGeometries } from './organicGeometry';
 import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
+import { RuinSkin, rubbleHeapGeometry, storeyGeometry, type SkinPart } from './ruins';
 
-const MAX_DESTRUCTIBLE_BUILDINGS = 28;
-const MAX_INTACT_CELLS = 12000;
-const MAX_DAMAGED_CELLS = 5000;
-const DAMAGED_VARIANT_COUNT = 12;
-const MAX_DAMAGED_CELLS_PER_VARIANT = Math.ceil(MAX_DAMAGED_CELLS / DAMAGED_VARIANT_COUNT);
-const MAX_REBAR_INSTANCES = 4200;
+const MAX_DESTRUCTIBLE_BUILDINGS = 44;
+const MAX_CELLS = 2400;
+/** Shapes that are not boxes are sampled with rays, which cost more. */
+const MAX_SAMPLED_CELLS = 640;
+const MAX_ROOMS = 2600;
+/** Fewer loose cells than this fall as single pieces rather than as a section of building. */
+const SECTION_CELLS = 14;
+const GRAVITY = 9.81;
 
 interface HiddenSourceRef {
   kind: 'mesh' | 'instance';
@@ -35,15 +37,56 @@ interface VoxelBuilding {
   cellW: number;
   cellH: number;
   cellD: number;
-  /** 0 = destroyed, 1 = intact exterior, 2 = exposed damaged interior rim */
+  /** 0 = destroyed, 1 = intact, 2 = laid open by a neighbour's loss */
   cells: Uint8Array;
+  /** Which cells held any building to begin with, and how many on each storey. */
+  born: Uint8Array;
+  bornOnLayer: Uint16Array;
+  /** Made a frame or two after the first hit; until then the original is still drawn. */
+  skin: RuinSkin | null;
+  stale: boolean;
+  boxy: boolean;
+  /** How much of the building lies in a heap on its site, 0 to 1. */
+  heap: number;
   color: THREE.Color;
-  damagedColor: THREE.Color;
   colorHex: string;
   source: HiddenSourceRef;
   lastTouched: number;
   totalCells: number;
   aliveCells: number;
+}
+
+/** The part of a building that has lost its footing, on its way down. */
+interface FallingSection {
+  vb: VoxelBuilding;
+  skin: RuinSkin;
+  cells: Uint8Array;
+  /** Lowest storey still in one piece, and how many cells are left. */
+  bottom: number;
+  left: number;
+  /** Storeys below that still stand, and carry or break under the weight. */
+  standing: number;
+  wait: number;
+  drop: number;
+  speed: number;
+  lean: number;
+  leanSpeed: number;
+  /** Direction it leans in. */
+  axisX: number;
+  axisZ: number;
+  crushed: number;
+}
+
+/** Something a collapse did this step, for whoever makes the noise, dust and debris. */
+export interface CollapseEvent {
+  kind: 'crack' | 'storey' | 'rest';
+  x: number; y: number; z: number;
+  width: number; depth: number;
+  speed: number;
+  /** Cubic metres of building broken up. */
+  volume: number;
+  colorHex: string;
+  label: string;
 }
 
 export interface BuildingCarveResult {
@@ -55,59 +98,6 @@ export interface BuildingCarveResult {
   hitZ: number;
   buildingLabel: string;
   chunks: GrabbableEntitySpec[];
-}
-
-function buildFracturedMasonryGeometry(seed = 1, reliefScale = 0.17): THREE.BufferGeometry {
-  // Shared chipped relief with deterministic offsets for coincident vertices.
-  const geo = new THREE.BoxGeometry(1, 1, 1, 3, 3, 3);
-  const positions = geo.getAttribute('position') as THREE.BufferAttribute;
-  const normals = geo.getAttribute('normal') as THREE.BufferAttribute;
-  const hash = (x: number, y: number, z: number): number => {
-    let h = Math.imul(Math.round(x * 100) + 17 + seed * 13, 374761393);
-    h ^= Math.imul(Math.round(y * 100) + 31, 668265263);
-    h ^= Math.imul(Math.round(z * 100) + 47, 2147483647);
-    h = Math.imul(h ^ (h >>> 13), 1274126177);
-    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-  };
-  for (let i = 0; i < positions.count; i++) {
-    const x = positions.getX(i);
-    const y = positions.getY(i);
-    const z = positions.getZ(i);
-    const relief = (hash(x, y, z) - 0.5) * reliefScale;
-    const edgeFactor = 0.55 + 0.45 * Math.max(Math.abs(normals.getX(i)), Math.abs(normals.getY(i)), Math.abs(normals.getZ(i)));
-    positions.setXYZ(
-      i,
-      x + normals.getX(i) * relief * edgeFactor,
-      y + normals.getY(i) * relief * edgeFactor,
-      z + normals.getZ(i) * relief * edgeFactor
-    );
-  }
-  positions.needsUpdate = true;
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return geo;
-}
-
-function buildRebarClusterGeo(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const offsets: Array<[number, number, number, number, number]> = [
-    [-0.24, 0.14, 0.42, 0.22, -0.18],
-    [0.2, -0.1, 0.46, -0.16, 0.24],
-    [0.02, 0.24, -0.44, 0.18, 0.12],
-    [-0.18, -0.22, -0.42, -0.25, -0.14],
-    [0.44, 0.08, 0.12, 0.14, 0.28],
-    [-0.44, -0.06, -0.14, -0.18, -0.22],
-  ];
-  for (const [ox, oy, oz, rx, rz] of offsets) {
-    const rod = new THREE.CylinderGeometry(0.035, 0.035, 0.62, 5);
-    rod.rotateX(Math.PI / 2 + rx);
-    rod.rotateZ(rz);
-    rod.translate(ox, oy, oz);
-    parts.push(rod);
-  }
-  const merged = safeMergeGeometries(parts);
-  for (const p of parts) p.dispose();
-  return merged;
 }
 
 /** Debris that misses this window tries again on its next contact. */
@@ -128,9 +118,10 @@ const NON_BUILDING_ROOTS: ReadonlySet<string> = new Set([
  * Converts ANY hit/grabbed building or iconic landmark (Empire State Building, Chrysler,
  * One WTC, Eiffel Tower, Big Ben, Burj Khalifa, Hero City towers, Real-World Venues,
  * or Infinite World procedural skyscrapers/houses) on-demand into a 3D structural voxel grid:
+ * - Keeps the building's own walls and windows and tears real holes in them
  * - Carves real jagged 3D holes/notches where cars, chunks, meteors, lightning, or hands strike
- * - Exposes charred interior concrete floor slabs & bent protruding steel rebar around carved cavities
- * - Runs zero-GC bottom-up structural connectivity BFS so undermined upper floors detach and collapse!
+ * - Shows broken floors, columns, partitions and bent bars inside the holes
+ * - Runs zero-GC bottom-up structural connectivity BFS so undermined upper floors come down storey by storey
  * - Lets players rip textured architectural chunks directly off ANY building wall/tower and hurl them!
  * - Fully restores all hidden original meshes & instanced buildings on Reset / Rebuild City.
  */
@@ -143,10 +134,14 @@ export class BuildingDestructionSystem {
   private visualsDirty = false;
   private sceneRoots: THREE.Object3D[] = [];
 
-  // Single-draw-call pooled InstancedMeshes for all carved/damaged buildings
-  private intactInst: THREE.InstancedMesh;
-  private damagedInst: THREE.InstancedMesh[] = [];
-  private rebarInst: THREE.InstancedMesh;
+  /** What is seen through the holes, and what is left of buildings that came down. */
+  private readonly rooms: THREE.InstancedMesh;
+  private readonly heaps: THREE.InstancedMesh;
+  private readonly sections: FallingSection[] = [];
+  private readonly events: CollapseEvent[] = [];
+  /** Buildings in reach of a blast that there was no time for yet. */
+  private readonly waiting: Array<{ mesh: THREE.InstancedMesh; id: number; args: [number, number, number, number] }> = [];
+  private readonly viewer = new THREE.Vector3();
 
   // Zero-GC scratch helpers
   private readonly _raycaster = createWorldRaycaster();
@@ -160,8 +155,8 @@ export class BuildingDestructionSystem {
   private readonly _instColor = new THREE.Color();
   private readonly _rayOrigin = new THREE.Vector3();
   private readonly _rayDir = new THREE.Vector3();
-  private readonly _bfsQueue = new Int32Array(1024);
-  private readonly _bfsVisited = new Uint8Array(1024);
+  private readonly _bfsQueue = new Int32Array(MAX_CELLS);
+  private readonly _bfsVisited = new Uint8Array(MAX_CELLS);
   private readonly _intersectResults: THREE.Intersection[] = [];
 
   private readonly candidates: THREE.Mesh[] = [];
@@ -175,59 +170,29 @@ export class BuildingDestructionSystem {
   constructor(textures: ProceduralTextureBundle) {
     this.group.name = 'ProceduralBuildingDestructionRoot';
 
-    const intactGeo = new THREE.BoxGeometry(1, 1, 1);
-    const intactMat = new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      map: textures.concrete,
-      roughness: 0.62,
-      metalness: 0.24,
-    });
-    this.disposables.push(intactGeo, intactMat);
-    this.intactInst = new THREE.InstancedMesh(intactGeo, intactMat, MAX_INTACT_CELLS);
-    this.intactInst.frustumCulled = true;
-    this.intactInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.intactInst.count = 0;
-    this.group.add(this.intactInst);
-
-    const debrisMaterials: Array<{ map: THREE.Texture; roughness: number; metalness: number }> = [
-      { map: textures.concrete, roughness: 0.96, metalness: 0.04 },
-      { map: textures.brick, roughness: 0.91, metalness: 0.02 },
-      { map: textures.sandstone, roughness: 0.94, metalness: 0.01 },
-      { map: textures.mountainRock, roughness: 0.98, metalness: 0.0 },
-    ];
-    const debrisRelief = [0.17, 0.22, 0.13, 0.27, 0.11, 0.31, 0.2, 0.35, 0.14, 0.25, 0.09, 0.29];
-    for (let variant = 0; variant < DAMAGED_VARIANT_COUNT; variant++) {
-      const geo = buildFracturedMasonryGeometry(variant + 1, debrisRelief[variant]);
-      const surface = debrisMaterials[variant % debrisMaterials.length];
-      const mat = new THREE.MeshStandardMaterial({
-        color: '#d4d0c8',
-        map: surface.map,
-        normalMap: getProceduralNormalMap(surface.map),
-        normalScale: new THREE.Vector2(0.34, 0.34),
-        roughness: surface.roughness,
-        metalness: surface.metalness,
-      });
-      this.disposables.push(geo, mat);
-      const inst = new THREE.InstancedMesh(geo, mat, MAX_DAMAGED_CELLS_PER_VARIANT);
-      inst.frustumCulled = true;
-      inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      inst.count = 0;
-      this.damagedInst.push(inst);
-      this.group.add(inst);
-    }
-
-    const rebarGeo = buildRebarClusterGeo();
-    const rebarMat = new THREE.MeshStandardMaterial({
-      color: '#475569',
-      roughness: 0.55,
-      metalness: 0.78,
-    });
-    this.disposables.push(rebarGeo, rebarMat);
-    this.rebarInst = new THREE.InstancedMesh(rebarGeo, rebarMat, MAX_REBAR_INSTANCES);
-    this.rebarInst.frustumCulled = true;
-    this.rebarInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.rebarInst.count = 0;
-    this.group.add(this.rebarInst);
+    const concrete = { map: textures.concrete, normalMap: getProceduralNormalMap(textures.concrete), roughness: 0.93, metalness: 0, vertexColors: true };
+    const make = (geometry: THREE.BufferGeometry, count: number): THREE.InstancedMesh => {
+      // The shapes carry no texture coordinates; concrete is laid on from three sides, a metre to a metre.
+      const p = geometry.attributes.position, n = geometry.attributes.normal, uv = new Float32Array(p.count * 2);
+      for (let i = 0; i < p.count; i++) {
+        const flat = Math.abs(n.getY(i)) > 0.7;
+        uv[i * 2] = (Math.abs(n.getX(i)) > 0.7 ? p.getZ(i) : p.getX(i)) * 1.5;
+        uv[i * 2 + 1] = (flat ? p.getZ(i) : p.getY(i)) * 1.5;
+      }
+      geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      const material = new THREE.MeshStandardMaterial(concrete);
+      const mesh = new THREE.InstancedMesh(geometry, material, count);
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.count = 0;
+      mesh.receiveShadow = true;
+      mesh.userData.reach = 1800;
+      this.disposables.push(geometry, material, mesh);
+      this.group.add(mesh);
+      return mesh;
+    };
+    this.rooms = make(storeyGeometry(), MAX_ROOMS);
+    this.heaps = make(rubbleHeapGeometry(), MAX_DESTRUCTIBLE_BUILDINGS);
+    this.heaps.castShadow = true;
   }
 
   public setDestructibleRoots(roots: THREE.Object3D[]): void {
@@ -235,14 +200,17 @@ export class BuildingDestructionSystem {
     this.candidatesAt = -Infinity;
   }
 
+  private findCandidates(): void {
+    const now = performance.now();
+    if (now - this.candidatesAt <= 400) return;
+    this.candidatesAt = now;
+    this.candidates.length = 0;
+    for (const root of this.sceneRoots) if (root.visible) this.collectCandidates(root);
+  }
+
   /** Raycasts only meshes that could pass computeHitWorldBounds; impacts must not test every leaf in the city. */
   private castAtBuildings(): void {
-    const now = performance.now();
-    if (now - this.candidatesAt > 400) {
-      this.candidatesAt = now;
-      this.candidates.length = 0;
-      for (const root of this.sceneRoots) if (root.visible) this.collectCandidates(root);
-    }
+    this.findCandidates();
     for (const mesh of this.candidates) this._raycaster.intersectObject(mesh, false, this._intersectResults);
   }
 
@@ -382,19 +350,21 @@ export class BuildingDestructionSystem {
 
   private evictOldestIfNeeded(): void {
     if (this.buildings.length < MAX_DESTRUCTIBLE_BUILDINGS) return;
-    let oldestIdx = 0;
-    let oldestTouch = Infinity;
-    for (let i = 0; i < this.buildings.length; i++) {
-      if (this.buildings[i].lastTouched < oldestTouch) {
-        oldestTouch = this.buildings[i].lastTouched;
-        oldestIdx = i;
+    // The one furthest away goes back up, where it is least likely to be seen doing so.
+    let pick = -1, far = -1;
+    this.buildings.forEach((vb, i) => {
+      if (this.sections.some((section) => section.vb === vb)) return;
+      const d = Math.hypot((vb.minX + vb.maxX) / 2 - this.viewer.x, (vb.minZ + vb.maxZ) / 2 - this.viewer.z);
+      if (d > far) {
+        far = d;
+        pick = i;
       }
-    }
-    const removed = this.buildings.splice(oldestIdx, 1)[0];
-    if (removed) {
-      this.restoreBuildingSource(removed);
-      this.visualsDirty = true;
-    }
+    });
+    if (pick < 0) return;
+    const [removed] = this.buildings.splice(pick, 1);
+    removed.skin?.dispose();
+    if (removed.skin) this.restoreBuildingSource(removed);
+    this.visualsDirty = true;
   }
 
   private voxelizeHitMesh(mesh: THREE.Mesh, instanceId?: number): VoxelBuilding | null {
@@ -416,16 +386,17 @@ export class BuildingDestructionSystem {
     const h = Math.max(2.5, bounds.maxY - bounds.minY);
     const d = Math.max(1.5, bounds.maxZ - bounds.minZ);
 
-    // Finer structural cells keep damage from reading as a handful of giant Lego blocks.
-    // The global instancing pools keep the draw-call cost bounded even with this higher detail.
-    let nx = THREE.MathUtils.clamp(Math.round(w / 3.8), 3, 12);
-    let nz = THREE.MathUtils.clamp(Math.round(d / 3.8), 3, 12);
-    let ny = THREE.MathUtils.clamp(Math.round(h / 4.2), 3, 28);
-    while (nx * ny * nz > 520) {
-      if (ny > 8) ny--;
-      else if (nx >= nz && nx > 3) nx--;
-      else if (nz > 3) nz--;
-      else break;
+    // A storey high and a room wide, so that a hole is made of rooms.
+    const boxy = mesh.geometry.type === 'BoxGeometry';
+    let nx = THREE.MathUtils.clamp(Math.round(w / 4.2), 2, 16);
+    let nz = THREE.MathUtils.clamp(Math.round(d / 4.2), 2, 16);
+    let ny = THREE.MathUtils.clamp(Math.round(h / Math.max(3.6, h / 56)), 2, 56);
+    while (nx * ny * nz > (boxy ? MAX_CELLS : MAX_SAMPLED_CELLS)) {
+      const tall = h / ny, wide = w / nx, deep = d / nz;
+      if (ny > 2 && tall <= Math.min(wide, deep) * 1.35) ny--;
+      else if (nx > 2 && (wide <= deep || nz <= 2)) nx--;
+      else if (nz > 2) nz--;
+      else ny--;
     }
 
     const total = nx * ny * nz;
@@ -445,7 +416,7 @@ export class BuildingDestructionSystem {
     // FrontSide raycasts miss back faces from inside the mesh, which made the
     // occupancy test fall back to a rectangular AABB and flatten pyramids/domes.
     let boxInverse: THREE.Matrix4 | null = null;
-    if (mesh.geometry.type === 'BoxGeometry') {
+    if (boxy) {
       boxInverse = this._mat4;
       if (mesh instanceof THREE.InstancedMesh && instanceId !== undefined) {
         mesh.getMatrixAt(instanceId, boxInverse);
@@ -498,9 +469,12 @@ export class BuildingDestructionSystem {
       // Keep the sampled silhouette and allow later collapse to follow its real outline.
     }
 
+    // Specks the sampling left hanging in the air belong to no storey.
+    this.findSupport(nx, ny, nz, cells, boxy);
+    for (let i = 0; i < total; i++) if (!this._bfsVisited[i]) cells[i] = 0;
+
     const colorHex = this.extractBuildingColor(mesh, instanceId);
     const col = new THREE.Color(colorHex);
-    const dmgCol = col.clone().multiplyScalar(0.52);
 
     // Hide the original intact mesh or single instanced building slot!
     const source: HiddenSourceRef =
@@ -519,14 +493,10 @@ export class BuildingDestructionSystem {
             wasVisible: mesh.visible,
           };
 
-    if (source.kind === 'instance' && source.instancedMesh && source.instanceId !== undefined && source.originalMatrix) {
-      source.instancedMesh.getMatrixAt(source.instanceId, source.originalMatrix);
-      source.instancedMesh.setMatrixAt(source.instanceId, this._zeroMatrix);
-      source.instancedMesh.instanceMatrix.needsUpdate = true;
-    } else {
-      mesh.visible = false;
-    }
+    source.instancedMesh?.getMatrixAt(instanceId!, source.originalMatrix!);
 
+    const bornOnLayer = new Uint16Array(ny);
+    cells.forEach((state, i) => { if (state) bornOnLayer[Math.floor(i / (nx * nz))]++; });
     const vb: VoxelBuilding = {
       id: this.nextBuildingId++,
       label: this.deriveBuildingLabel(mesh, h),
@@ -543,8 +513,13 @@ export class BuildingDestructionSystem {
       cellH: h / ny,
       cellD: d / nz,
       cells,
+      born: cells.slice(),
+      bornOnLayer,
+      skin: null,
+      stale: true,
+      boxy,
+      heap: 0,
       color: col,
-      damagedColor: dmgCol,
       colorHex,
       source,
       lastTouched: ++this.touchCounter,
@@ -559,15 +534,6 @@ export class BuildingDestructionSystem {
 
   private cellIndex(vb: VoxelBuilding, ix: number, iy: number, iz: number): number {
     return (iy * vb.nz + iz) * vb.nx + ix;
-  }
-
-  private cellWorldCenter(vb: VoxelBuilding, ix: number, iy: number, iz: number, out: THREE.Vector3): THREE.Vector3 {
-    out.set(
-      vb.minX + (ix + 0.5) * vb.cellW,
-      vb.minY + (iy + 0.5) * vb.cellH,
-      vb.minZ + (iz + 0.5) * vb.cellD
-    );
-    return out;
   }
 
   /**
@@ -689,159 +655,291 @@ export class BuildingDestructionSystem {
   }
 
   /**
-   * Marks adjacent surviving cells as exposed damaged concrete+rebar and runs zero-GC
-   * bottom-up structural connectivity BFS so unsupported upper sections detach & collapse!
+   * Marks in `_bfsVisited` the cells that something still holds up. In framed buildings each storey
+   * rests on the one below and reaches out at most three rooms past it; modelled shapes such as
+   * arches only have to hang together.
    */
-  private applyExposureAndCollapse(
-    vb: VoxelBuilding,
-    chunksOut: GrabbableEntitySpec[],
-    maxNewChunks: number
-  ): number {
-    const { nx, ny, nz, cells } = vb;
-    const total = nx * ny * nz;
-
-    // 1. Mark any surviving cell touching an empty carved cell as damaged (2 = exposed interior + rebar)
-    for (let iy = 0; iy < ny; iy++) {
-      for (let iz = 0; iz < nz; iz++) {
-        for (let ix = 0; ix < nx; ix++) {
-          const idx = (iy * nz + iz) * nx + ix;
-          if (cells[idx] !== 1) continue;
-          const hasDestroyedNeighbor =
-            (ix > 0 && cells[idx - 1] === 0) ||
-            (ix + 1 < nx && cells[idx + 1] === 0) ||
-            (iz > 0 && cells[idx - nx] === 0) ||
-            (iz + 1 < nz && cells[idx + nx] === 0) ||
-            (iy > 0 && cells[idx - nx * nz] === 0) ||
-            (iy + 1 < ny && cells[idx + nx * nz] === 0);
-          if (hasDestroyedNeighbor) {
-            cells[idx] = 2;
-          }
-        }
-      }
-    }
-
-    // 2. Zero-GC structural support BFS starting from grounded bottom tier (iy === 0)
-    if (total > this._bfsVisited.length) return 0;
-    this._bfsVisited.fill(0, 0, total);
-    let qHead = 0;
-    let qTail = 0;
-    for (let iz = 0; iz < nz; iz++) {
-      for (let ix = 0; ix < nx; ix++) {
-        const idx = iz * nx + ix;
-        if (cells[idx] !== 0) {
-          this._bfsVisited[idx] = 1;
-          this._bfsQueue[qTail++] = idx;
-        }
-      }
-    }
-
-    const layerStride = nx * nz;
-    while (qHead < qTail) {
-      const cur = this._bfsQueue[qHead++];
-      const iy = Math.floor(cur / layerStride);
-      const rem = cur - iy * layerStride;
-      const iz = Math.floor(rem / nx);
-      const ix = rem - iz * nx;
-
-      const tryPush = (nIdx: number) => {
-        if (cells[nIdx] !== 0 && this._bfsVisited[nIdx] === 0) {
-          this._bfsVisited[nIdx] = 1;
-          this._bfsQueue[qTail++] = nIdx;
-        }
-      };
-
-      if (ix > 0) tryPush(cur - 1);
-      if (ix + 1 < nx) tryPush(cur + 1);
-      if (iz > 0) tryPush(cur - nx);
-      if (iz + 1 < nz) tryPush(cur + nx);
-      if (iy > 0) tryPush(cur - layerStride);
-      if (iy + 1 < ny) tryPush(cur + layerStride);
-    }
-
-    // 3. Unsupported cells fall as connected 2x2x2 structural clusters.
-    // Grouping preserves large slabs and wall sections instead of spawning one body
-    // per voxel (or silently deleting every unsupported cell after the first few).
-    type FallingCluster = {
-      key: number;
-      count: number;
-      minX: number; maxX: number;
-      minY: number; maxY: number;
-      minZ: number; maxZ: number;
+  private findSupport(nx: number, ny: number, nz: number, cells: Uint8Array, framed: boolean): void {
+    const held = this._bfsVisited, queue = this._bfsQueue, layer = nx * nz;
+    held.fill(0, 0, layer * ny);
+    let head = 0, tail = 0;
+    const push = (i: number, reach: number) => {
+      if (cells[i] === 0 || held[i]) return;
+      held[i] = reach;
+      queue[tail++] = i;
     };
-    const clusters = new Map<number, FallingCluster>();
-    const clusterStrideX = Math.ceil(nx / 2);
-    const clusterStrideZ = Math.ceil(nz / 2);
-    let collapsed = 0;
-    for (let iy = 0; iy < ny; iy++) {
-      for (let iz = 0; iz < nz; iz++) {
-        for (let ix = 0; ix < nx; ix++) {
-          const idx = (iy * nz + iz) * nx + ix;
-          if (cells[idx] === 0 || this._bfsVisited[idx] !== 0) continue;
-          cells[idx] = 0;
-          vb.aliveCells--;
-          collapsed++;
+    for (let iy = 0; iy < (framed ? ny : 1); iy++) {
+      for (let k = 0; k < layer; k++) if (iy === 0 || held[(iy - 1) * layer + k]) push(iy * layer + k, 1);
+      while (head < tail) {
+        const i = queue[head++], y = Math.floor(i / layer), rem = i - y * layer, z = Math.floor(rem / nx), x = rem - z * nx;
+        const next = framed ? held[i] + 1 : 1;
+        if (next <= 4) {
+          if (x > 0) push(i - 1, next);
+          if (x + 1 < nx) push(i + 1, next);
+          if (z > 0) push(i - nx, next);
+          if (z + 1 < nz) push(i + nx, next);
+        }
+        if (framed) continue;
+        if (y > 0) push(i - layer, 1);
+        if (y + 1 < ny) push(i + layer, 1);
+      }
+    }
+  }
 
-          const cx = Math.floor(ix / 2);
-          const cy = Math.floor(iy / 2);
-          const cz = Math.floor(iz / 2);
-          const key = (cy * clusterStrideZ + cz) * clusterStrideX + cx;
-          let cluster = clusters.get(key);
-          if (!cluster) {
-            cluster = {
-              key, count: 0,
-              minX: ix, maxX: ix,
-              minY: iy, maxY: iy,
-              minZ: iz, maxZ: iz,
-            };
-            clusters.set(key, cluster);
-          }
-          cluster.count++;
-          cluster.minX = Math.min(cluster.minX, ix);
-          cluster.maxX = Math.max(cluster.maxX, ix);
-          cluster.minY = Math.min(cluster.minY, iy);
-          cluster.maxY = Math.max(cluster.maxY, iy);
-          cluster.minZ = Math.min(cluster.minZ, iz);
-          cluster.maxZ = Math.max(cluster.maxZ, iz);
+  /** Lets go of every storey above one that carries over three times its share, or whose load overhangs it. */
+  private findOverload(vb: VoxelBuilding): void {
+    const { nx, ny, nz, cells, bornOnLayer } = vb, held = this._bfsVisited, layer = nx * nz;
+    let above = 0, bornAbove = 0, sumX = 0, sumZ = 0;
+    for (let iy = ny - 1; iy >= 0; iy--) {
+      let alive = 0, minX = nx, maxX = -1, minZ = nz, maxZ = -1, atX = 0, atZ = 0;
+      for (let k = 0; k < layer; k++) {
+        const i = iy * layer + k;
+        if (cells[i] === 0 || !held[i]) continue;
+        const z = Math.floor(k / nx), x = k - z * nx;
+        alive++;
+        atX += x;
+        atZ += z;
+        minX = Math.min(minX, x);
+        maxX = Math.max(maxX, x);
+        minZ = Math.min(minZ, z);
+        maxZ = Math.max(maxZ, z);
+      }
+      if (alive > 0 && above > 0) {
+        const load = above / alive / Math.max(0.2, bornAbove / Math.max(1, bornOnLayer[iy]));
+        const x = sumX / above, z = sumZ / above;
+        if (load > 3 || x < minX - 0.5 || x > maxX + 0.5 || z < minZ - 0.5 || z > maxZ + 0.5) {
+          held.fill(0, (iy + 1) * layer, ny * layer);
+          return this.findOverload(vb);
         }
       }
+      above += alive;
+      bornAbove += bornOnLayer[iy];
+      sumX += atX;
+      sumZ += atZ;
+    }
+  }
+
+  /** Lays open the rooms round a new hole, then brings down whatever nothing holds up any more. */
+  private applyExposureAndCollapse(vb: VoxelBuilding, chunksOut: GrabbableEntitySpec[], maxNewChunks: number): number {
+    const { nx, ny, nz, cells } = vb, total = nx * ny * nz, layer = nx * nz;
+    vb.stale = true;
+    this.expose(vb);
+
+    this.findSupport(nx, ny, nz, cells, vb.boxy);
+    if (vb.boxy) this.findOverload(vb);
+    const loose: number[] = [];
+    for (let i = 0; i < total; i++) if (cells[i] !== 0 && !this._bfsVisited[i]) loose.push(i);
+    if (!loose.length) return 0;
+
+    const own = new Uint8Array(total);
+    let bottom = ny, x = 0, z = 0;
+    for (const i of loose) {
+      own[i] = 1;
+      cells[i] = 0;
+      bottom = Math.min(bottom, Math.floor(i / layer));
+      const k = i % layer;
+      x += k % nx;
+      z += Math.floor(k / nx);
+    }
+    vb.aliveCells -= loose.length;
+    this.expose(vb);
+
+    if (loose.length < SECTION_CELLS || this.sections.length >= 6) {
+      for (const i of loose) {
+        if (chunksOut.length >= maxNewChunks) break;
+        chunksOut.push(this.brokenPiece(vb, i, 'collapsed-chunk'));
+      }
+      return loose.length;
     }
 
-    // Prioritise the largest coherent pieces. Smaller fragments are represented
-    // by the dust/rubble pass and can be fractured further when a slab hits ground.
-    if (chunksOut.length < maxNewChunks && clusters.size > 0) {
-      const falling = Array.from(clusters.values()).sort((a, b) => b.count - a.count || a.key - b.key);
-      for (let i = 0; i < falling.length && chunksOut.length < maxNewChunks; i++) {
-        const c = falling[i];
-        const minX = vb.minX + c.minX * vb.cellW;
-        const maxX = vb.minX + (c.maxX + 1) * vb.cellW;
-        const minY = vb.minY + c.minY * vb.cellH;
-        const maxY = vb.minY + (c.maxY + 1) * vb.cellH;
-        const minZ = vb.minZ + c.minZ * vb.cellD;
-        const maxZ = vb.minZ + (c.maxZ + 1) * vb.cellD;
-        const variation = Math.sin((vb.id * 73.1 + c.key * 19.7) * 0.071);
-        const sx = Math.max(1.4, maxX - minX);
-        const sy = Math.max(1.4, maxY - minY);
-        const sz = Math.max(1.4, maxZ - minZ);
-        chunksOut.push({
-          kind: 'building-chunk',
-          label: `${vb.label} Structural Section`,
-          x: (minX + maxX) * 0.5,
-          y: (minY + maxY) * 0.5,
-          z: (minZ + maxZ) * 0.5,
-          yaw: variation * 0.16,
-          scaleX: Math.min(18, sx * (0.92 + Math.abs(variation) * 0.035)),
-          scaleY: Math.min(18, sy * 0.94),
-          scaleZ: Math.min(18, sz * (0.92 + Math.abs(variation) * 0.035)),
-          colorHex: vb.colorHex,
-          accentHex: '#475569',
-          mass: Math.max(2.5, Math.min(180, vb.cellW * vb.cellH * vb.cellD * c.count * 0.018)),
-          organic: false,
-          subKind: 'collapsed-structural-cluster',
-        });
+    // It leans away from whatever is left under it.
+    let underX = 0, underZ = 0, under = 0;
+    for (let k = 0; k < layer; k++) if (bottom > 0 && cells[(bottom - 1) * layer + k]) {
+      underX += k % nx;
+      underZ += Math.floor(k / nx);
+      under++;
+    }
+    const leanX = under ? (x / loose.length - underX / under) * vb.cellW : Math.sin(vb.id * 7.3) * 0.6;
+    const leanZ = under ? (z / loose.length - underZ / under) * vb.cellD : Math.cos(vb.id * 7.3) * 0.6;
+    const offset = Math.hypot(leanX, leanZ) || 1e-3, tall = (ny - bottom) * vb.cellH;
+    this.ensureSkin(vb);
+    const skin = vb.skin!.twin(vb);
+    this.group.add(skin.group);
+    const section: FallingSection = {
+      vb, skin, cells: own, bottom, left: loose.length, standing: bottom,
+      wait: 0.35 + Math.min(0.5, tall / 250), drop: 0, speed: 0,
+      lean: 0, leanSpeed: (GRAVITY * offset) / ((tall * tall) / 3 + 30),
+      axisX: leanZ / offset, axisZ: -leanX / offset, crushed: 0,
+    };
+    this.showSection(section);
+    this.sections.push(section);
+    this.note('crack', vb, vb.minY + bottom * vb.cellH, 0, 0);
+    return loose.length;
+  }
+
+  private expose(vb: VoxelBuilding): void {
+    const { nx, ny, nz, cells } = vb, layer = nx * nz;
+    for (let i = 0; i < cells.length; i++) {
+      if (cells[i] !== 1) continue;
+      const y = Math.floor(i / layer), rem = i - y * layer, z = Math.floor(rem / nx), x = rem - z * nx;
+      if (
+        (x > 0 && cells[i - 1] === 0) || (x + 1 < nx && cells[i + 1] === 0) ||
+        (z > 0 && cells[i - nx] === 0) || (z + 1 < nz && cells[i + nx] === 0) ||
+        (y > 0 && cells[i - layer] === 0) || (y + 1 < ny && cells[i + layer] === 0)
+      ) cells[i] = 2;
+    }
+  }
+
+  /** A wall panel, floor slab, beam or lump out of one cell; a few are large and most are not. */
+  private brokenPiece(vb: VoxelBuilding, index: number, subKind: string): GrabbableEntitySpec {
+    const { nx, nz } = vb, layer = nx * nz, y = Math.floor(index / layer), k = index % layer;
+    const most = Math.min(4.6, Math.max(vb.cellW, vb.cellD)), size = Math.min(most, 0.9 * Math.pow(Math.random() + 1e-3, -1 / 2.2));
+    const [sx, sy, sz] = ([[1.25, 1.2, 0.24], [1.35, 0.2, 1.1], [0.3, 0.3, 1.9], [0.8, 0.62, 0.72]] as const)[Math.floor(Math.random() * 4)];
+    return {
+      kind: 'building-chunk',
+      label: `${vb.label} Chunk`,
+      x: vb.minX + ((k % nx) + 0.5) * vb.cellW,
+      y: vb.minY + (y + 0.5) * vb.cellH,
+      z: vb.minZ + (Math.floor(k / nx) + 0.5) * vb.cellD,
+      yaw: Math.random() * 6.28,
+      scaleX: size * sx,
+      scaleY: size * sy,
+      scaleZ: size * sz,
+      colorHex: '#' + this._color.set('#a39d92').lerp(vb.color, 0.4).getHexString(),
+      accentHex: '#6b4a35',
+      // Tonnes of solid concrete, on the same scale as the cars and people it lands among.
+      mass: Math.max(0.25, size ** 3 * sx * sy * sz * 2.4),
+      organic: false,
+      subKind,
+    };
+  }
+
+  private note(kind: CollapseEvent['kind'], vb: VoxelBuilding, y: number, speed: number, volume: number): void {
+    this.events.push({
+      kind, x: (vb.minX + vb.maxX) / 2, y, z: (vb.minZ + vb.maxZ) / 2,
+      width: vb.maxX - vb.minX, depth: vb.maxZ - vb.minZ, speed, volume, colorHex: vb.colorHex, label: vb.label,
+    });
+  }
+
+  /** Steps every collapse and catches up on buildings a blast reached but could not yet break. */
+  public update(dt: number, viewer: THREE.Vector3): CollapseEvent[] {
+    this.viewer.copy(viewer);
+    // Country that has been left behind takes its ruins with it.
+    const lost = this.buildings.findIndex(({ source }) => !this.sceneRoots.some((root) => this.isUnder(source.mesh, root)));
+    if (lost >= 0 && !this.sections.some((section) => section.vb === this.buildings[lost])) {
+      this.buildings.splice(lost, 1)[0].skin?.dispose();
+      this.visualsDirty = true;
+    }
+    const next = this.waiting.shift();
+    if (next?.mesh.parent) {
+      const vb = this.voxelizeHitMesh(next.mesh, next.id);
+      if (vb) {
+        this.carveCells(vb, ...next.args, [], 0);
+        this.applyExposureAndCollapse(vb, [], 0);
+        this.visualsDirty = true;
       }
     }
+    for (let i = this.sections.length - 1; i >= 0; i--) {
+      if (this.stepSection(this.sections[i], dt)) continue;
+      this.sections[i].skin.dispose();
+      this.sections.splice(i, 1);
+    }
+    return this.events.splice(0);
+  }
 
-    return collapsed;
+  private isUnder(object: THREE.Object3D | null, root: THREE.Object3D): boolean {
+    while (object && object !== root) object = object.parent;
+    return object === root;
+  }
+
+  /** False once there is nothing left of it. */
+  private stepSection(section: FallingSection, dt: number): boolean {
+    const { vb } = section, layer = vb.nx * vb.nz;
+    section.wait -= dt;
+    if (section.wait > 0) return true;
+    section.speed += GRAVITY * dt;
+    section.drop += section.speed * dt;
+    section.lean = Math.min(0.42, section.lean + section.leanSpeed * dt * Math.min(1, section.lean * 3 + 0.25));
+    section.leanSpeed += section.leanSpeed * dt * 0.5;
+    let broken = 0;
+    // The lowest storey breaks on whatever it meets, and so does what it lands on if it comes fast enough.
+    while (section.left > 0 && section.bottom * vb.cellH - section.drop <= section.standing * vb.cellH) {
+      let lost = 0;
+      for (let k = section.bottom * layer; k < (section.bottom + 1) * layer; k++) if (section.cells[k]) {
+        section.cells[k] = 0;
+        lost++;
+      }
+      section.bottom++;
+      section.left -= lost;
+      if (lost && section.standing > 0 && section.speed > 5) {
+        section.standing--;
+        for (let k = section.standing * layer; k < (section.standing + 1) * layer; k++) if (vb.cells[k]) {
+          vb.cells[k] = 0;
+          vb.aliveCells--;
+          lost++;
+        }
+        this.expose(vb);
+        vb.stale = true;
+      }
+      if (!lost) continue;
+      broken += lost;
+      section.speed *= 0.95 * Math.sqrt((section.left + 1) / (section.left + 1 + lost));
+    }
+    if (broken) {
+      section.crushed += broken;
+      vb.heap = Math.min(1, vb.heap + broken / Math.max(1, vb.bornOnLayer.reduce((a, b) => a + b, 0)));
+      this.visualsDirty = true;
+      const volume = broken * vb.cellW * vb.cellH * vb.cellD, y = vb.minY + section.standing * vb.cellH;
+      this.note('storey', vb, y, section.speed, volume);
+      if (section.left <= 0) {
+        this.note('rest', vb, y, section.speed, section.crushed * vb.cellW * vb.cellH * vb.cellD);
+        return false;
+      }
+      this.showSection(section);
+    }
+    const { group } = section.skin;
+    // Turns about the middle of the break, then drops.
+    const px = (vb.minX + vb.maxX) / 2, py = vb.minY + section.bottom * vb.cellH, pz = (vb.minZ + vb.maxZ) / 2;
+    group.quaternion.setFromAxisAngle(this._rayDir.set(section.axisX, 0, section.axisZ), section.lean);
+    group.position.set(-px, -py, -pz).applyQuaternion(group.quaternion).add(this._center.set(px, py - section.drop, pz));
+    return true;
+  }
+
+  private showSection({ skin, vb, cells }: FallingSection): void {
+    skin.show(vb, (i) => cells[i] !== 0 || (!vb.born[i] && this.besideAny(vb, i, cells)));
+  }
+
+  /** Whether any of the 26 cells round this one is set. */
+  private besideAny(vb: VoxelBuilding, index: number, cells: Uint8Array): boolean {
+    const { nx, ny, nz } = vb, layer = nx * nz, y = Math.floor(index / layer), rem = index - y * layer, z = Math.floor(rem / nx), x = rem - z * nx;
+    for (let j = Math.max(0, y - 1); j <= Math.min(ny - 1, y + 1); j++)
+      for (let k = Math.max(0, z - 1); k <= Math.min(nz - 1, z + 1); k++)
+        for (let i = Math.max(0, x - 1); i <= Math.min(nx - 1, x + 1); i++) if (cells[(j * nz + k) * nx + i]) return true;
+    return false;
+  }
+
+  /** Swaps the original for a copy that can have holes in it. */
+  private ensureSkin(vb: VoxelBuilding): void {
+    if (vb.skin) return;
+    const { source } = vb, { mesh } = source, skinOf = mesh.userData.skinOf as ((i: number) => SkinPart[]) | undefined;
+    let parts: SkinPart[];
+    if (skinOf) parts = skinOf(source.instanceId!);
+    else {
+      mesh.updateWorldMatrix(true, false);
+      const matrix = mesh.matrixWorld.clone();
+      let tint: THREE.Color | undefined;
+      if (source.instancedMesh) {
+        matrix.multiply(source.originalMatrix!);
+        if (source.instancedMesh.instanceColor) source.instancedMesh.getColorAt(source.instanceId!, (tint = new THREE.Color()));
+      }
+      parts = [{ geometry: mesh.geometry, material: Array.isArray(mesh.material) ? mesh.material[0] : mesh.material, matrix, tint }];
+    }
+    vb.skin = new RuinSkin(parts, vb);
+    this.group.add(vb.skin.group);
+    if (source.instancedMesh) {
+      source.instancedMesh.setMatrixAt(source.instanceId!, this._zeroMatrix);
+      source.instancedMesh.instanceMatrix.needsUpdate = true;
+    } else mesh.visible = false;
   }
 
   /**
@@ -869,29 +967,11 @@ export class BuildingDestructionSystem {
     vb.cells[idx] = 0;
     vb.aliveCells--;
     vb.lastTouched = ++this.touchCounter;
-
-    const c = this.cellWorldCenter(vb, cellIx, cellIy, cellIz, this._center);
-    const chunk: GrabbableEntitySpec = {
-      kind: 'building-chunk',
-      label: `${vb.label} Chunk`,
-      x: c.x,
-      y: c.y,
-      z: c.z,
-      yaw: 0,
-      scaleX: Math.min(9.5, Math.max(1.8, vb.cellW * 0.94)),
-      scaleY: Math.min(9.5, Math.max(1.8, vb.cellH * 0.94)),
-      scaleZ: Math.min(9.5, Math.max(1.8, vb.cellD * 0.94)),
-      colorHex: vb.colorHex,
-      accentHex: '#475569',
-      mass: Math.max(2.2, Math.min(10, vb.cellW * vb.cellH * vb.cellD * 0.028)),
-      organic: false,
-      subKind: 'ripped-chunk',
-    };
+    const chunk = this.brokenPiece(vb, idx, 'ripped-chunk');
 
     const collapsedChunks: GrabbableEntitySpec[] = [];
     this.applyExposureAndCollapse(vb, collapsedChunks, 6);
     this.visualsDirty = true;
-    this.syncInstancedMeshes();
 
     return { chunk, collapsedChunks };
   }
@@ -922,168 +1002,118 @@ export class BuildingDestructionSystem {
       chunks: [],
     };
 
-    const probeDist = Math.max(8, blastRadius * 1.45);
-    const touchedBuildings: VoxelBuilding[] = [];
+    const touched: VoxelBuilding[] = [];
+    for (const vb of this.buildings) if (vb.aliveCells > 0 && this.gap(vb, x, y, z) <= blastRadius) touched.push(vb);
+    this.reachIntact(x, y, z, blastRadius, touched);
+    if (!touched.length) this.probeLandmarks(x, y, z, blastRadius, velX, velY, velZ, result, touched);
+    if (!touched.length) return result;
 
-    // 1. Check already-voxelized buildings overlapping impact sphere
-    for (let i = 0; i < this.buildings.length; i++) {
-      const vb = this.buildings[i];
-      if (vb.aliveCells <= 0) continue;
-      if (
-        x + blastRadius >= vb.minX &&
-        x - blastRadius <= vb.maxX &&
-        y + blastRadius >= vb.minY &&
-        y - blastRadius <= vb.maxY &&
-        z + blastRadius >= vb.minZ &&
-        z - blastRadius <= vb.maxZ
-      ) {
-        touchedBuildings.push(vb);
-      }
-    }
-
-    // 2. Discover & voxelize any intact building/landmark along velocity direction or cardinal probes!
-    const vLen = Math.hypot(velX, velY, velZ);
-    const probeDirs: Array<[number, number, number]> = [];
-    if (vLen > 0.5) {
-      probeDirs.push([velX / vLen, velY / vLen, velZ / vLen]);
-    }
-    probeDirs.push([1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]);
-
-    const probeStart = performance.now();
-    for (let p = 0; p < probeDirs.length && touchedBuildings.length < 3; p++) {
-      if (this.probeMs + performance.now() - probeStart > PROBE_BUDGET_MS) break;
-      const [dx, dy, dz] = probeDirs[p];
-      this._rayOrigin.set(x - dx * Math.min(4.5, blastRadius * 0.45), y - dy * Math.min(3.5, blastRadius * 0.35), z - dz * Math.min(4.5, blastRadius * 0.45));
-      this._rayDir.set(dx, dy, dz).normalize();
-      this._raycaster.set(this._rayOrigin, this._rayDir);
-      this._raycaster.near = 0.1;
-      this._raycaster.far = probeDist;
-
-      this._intersectResults.length = 0;
-      this.castAtBuildings();
-      if (this._intersectResults.length === 0) continue;
-      this._intersectResults.sort((a, b) => a.distance - b.distance);
-
-      for (let i = 0; i < this._intersectResults.length; i++) {
-        const hit = this._intersectResults[i];
-        if (!(hit.object instanceof THREE.Mesh)) continue;
-        if (this.isNonBuildingObject(hit.object)) continue;
-        const vb = this.voxelizeHitMesh(hit.object, hit.instanceId);
-        if (vb && !touchedBuildings.includes(vb)) {
-          touchedBuildings.push(vb);
-          if (touchedBuildings.length === 1) {
-            result.hitX = hit.point.x;
-            result.hitY = hit.point.y;
-            result.hitZ = hit.point.z;
-          }
-          break;
-        }
-      }
-    }
-
-    this.probeMs += performance.now() - probeStart;
-
-    if (touchedBuildings.length === 0) return result;
-
-    // 3. Carve jagged 3D cells inside blastRadius on every impacted building!
-    for (let bi = 0; bi < touchedBuildings.length; bi++) {
-      const vb = touchedBuildings[bi];
+    let cx = x, cy = y, cz = z;
+    if (this.gap(touched[0], x, y, z) > blastRadius) [cx, cy, cz] = [result.hitX, result.hitY, result.hitZ];
+    for (const vb of touched) {
       vb.lastTouched = ++this.touchCounter;
-      result.buildingLabel = vb.label;
-
-      let carvedThis = 0;
-      let closestIdx = -1;
-      let closestDistSq = Infinity;
-      let closestIx = 0;
-      let closestIy = 0;
-      let closestIz = 0;
-
-      for (let iy = 0; iy < vb.ny; iy++) {
-        for (let iz = 0; iz < vb.nz; iz++) {
-          for (let ix = 0; ix < vb.nx; ix++) {
-            const idx = this.cellIndex(vb, ix, iy, iz);
-            if (vb.cells[idx] === 0) continue;
-            const c = this.cellWorldCenter(vb, ix, iy, iz, this._center);
-            const dx = c.x - result.hitX;
-            const dy = c.y - result.hitY;
-            const dz = c.z - result.hitZ;
-            const dSq = dx * dx + dy * dy + dz * dz;
-            if (dSq < closestDistSq) {
-              closestDistSq = dSq;
-              closestIdx = idx;
-              closestIx = ix;
-              closestIy = iy;
-              closestIz = iz;
-            }
-            const cellRad = Math.max(vb.cellW, vb.cellH, vb.cellD) * 0.48;
-            const jagged = 0.84 + (((ix * 7 + iy * 13 + iz * 19) & 7) / 7) * 0.34;
-            const effR = blastRadius * jagged + cellRad;
-            if (dSq <= effR * effR) {
-              vb.cells[idx] = 0;
-              vb.aliveCells--;
-              carvedThis++;
-              result.carvedCount++;
-              if (result.chunks.length < maxEjectChunks) {
-                result.chunks.push({
-                  kind: 'building-chunk',
-                  label: `${vb.label} Chunk`,
-                  x: c.x,
-                  y: c.y,
-                  z: c.z,
-                  yaw: 0,
-                  scaleX: Math.min(8.5, Math.max(1.6, vb.cellW * 0.85)),
-                  scaleY: Math.min(8.5, Math.max(1.6, vb.cellH * 0.85)),
-                  scaleZ: Math.min(8.5, Math.max(1.6, vb.cellD * 0.85)),
-                  colorHex: vb.colorHex,
-                  accentHex: '#475569',
-                  mass: Math.max(2.2, Math.min(10, vb.cellW * vb.cellH * vb.cellD * 0.025)),
-                  organic: false,
-                  subKind: 'blasted-chunk',
-                });
-              }
-            }
-          }
-        }
-      }
-
-      // Guarantee at least the directly struck cell is carved out on a direct hit!
-      if (carvedThis === 0 && closestIdx >= 0 && closestDistSq < (blastRadius + Math.max(vb.cellW, vb.cellH, vb.cellD)) ** 2) {
-        vb.cells[closestIdx] = 0;
-        vb.aliveCells--;
-        carvedThis++;
-        result.carvedCount++;
-        const c = this.cellWorldCenter(vb, closestIx, closestIy, closestIz, this._center);
-        if (result.chunks.length < maxEjectChunks) {
-          result.chunks.push({
-            kind: 'building-chunk',
-            label: `${vb.label} Chunk`,
-            x: c.x,
-            y: c.y,
-            z: c.z,
-            yaw: 0,
-            scaleX: Math.min(8.5, Math.max(1.6, vb.cellW * 0.88)),
-            scaleY: Math.min(8.5, Math.max(1.6, vb.cellH * 0.88)),
-            scaleZ: Math.min(8.5, Math.max(1.6, vb.cellD * 0.88)),
-            colorHex: vb.colorHex,
-            accentHex: '#475569',
-            mass: 3.5,
-            organic: false,
-            subKind: 'blasted-chunk',
-          });
-        }
-      }
-
-      if (carvedThis > 0) {
+      const taken: number[] = [];
+      this.carveCells(vb, cx, cy, cz, blastRadius, taken, 1);
+      if (!taken.length) continue;
+      if (!result.hit) {
         result.hit = true;
-        result.collapsedCount += this.applyExposureAndCollapse(vb, result.chunks, maxEjectChunks + 4);
+        result.buildingLabel = vb.label;
+        result.hitX = THREE.MathUtils.clamp(cx, vb.minX, vb.maxX);
+        result.hitY = THREE.MathUtils.clamp(cy, vb.minY, vb.maxY);
+        result.hitZ = THREE.MathUtils.clamp(cz, vb.minZ, vb.maxZ);
       }
-    }
-
-    if (result.hit) {
+      result.carvedCount += taken.length;
+      const pieces = Math.min(maxEjectChunks - result.chunks.length, Math.ceil(taken.length * 0.8));
+      for (let i = 0; i < pieces; i++) result.chunks.push(this.brokenPiece(vb, taken[Math.floor((i / pieces) * taken.length)], 'blasted-chunk'));
+      result.collapsedCount += this.applyExposureAndCollapse(vb, result.chunks, maxEjectChunks + 4);
       this.visualsDirty = true;
     }
-
     return result;
+  }
+
+  /** Distance from a point to the box round a building. */
+  private gap(vb: VoxelBuilding, x: number, y: number, z: number): number {
+    return Math.hypot(Math.max(vb.minX - x, 0, x - vb.maxX), Math.max(vb.minY - y, 0, y - vb.maxY), Math.max(vb.minZ - z, 0, z - vb.maxZ));
+  }
+
+  /** Finds unbroken buildings within a blast by arithmetic; the nearest three break now and the rest over the next frames. */
+  private reachIntact(x: number, y: number, z: number, radius: number, touched: VoxelBuilding[]): void {
+    this.findCandidates();
+    const found: Array<{ mesh: THREE.InstancedMesh; id: number; d: number }> = [];
+    for (const candidate of this.candidates) {
+      if (!candidate.userData.skinOf) continue;
+      const mesh = candidate as THREE.InstancedMesh, m = mesh.instanceMatrix.array;
+      const at = this._center.set(x, y, z).applyMatrix4(this._mat4.copy(mesh.matrixWorld).invert());
+      for (let id = 0, o = 0; id < mesh.count; id++, o += 16) {
+        const height = m[o + 5];
+        if (height < 1) continue;
+        const dx = Math.max(0, Math.abs(at.x - m[o + 12]) - (Math.abs(m[o]) + Math.abs(m[o + 8])) / 2);
+        const dz = Math.max(0, Math.abs(at.z - m[o + 14]) - (Math.abs(m[o + 2]) + Math.abs(m[o + 10])) / 2);
+        const dy = Math.max(m[o + 13] - at.y, 0, at.y - m[o + 13] - height), d = Math.hypot(dx, dy, dz);
+        if (d <= radius) found.push({ mesh, id, d });
+      }
+    }
+    found.sort((a, b) => a.d - b.d);
+    for (const { mesh, id } of found) {
+      if (this.buildings.some((vb) => vb.source.mesh === mesh && vb.source.instanceId === id)) continue;
+      if (touched.length >= 3) {
+        if (this.waiting.length < 10) this.waiting.push({ mesh, id, args: [x, y, z, radius] });
+        continue;
+      }
+      const vb = this.voxelizeHitMesh(mesh, id);
+      if (vb) touched.push(vb);
+    }
+  }
+
+  /** Modelled landmarks have no stand-in box, so they are looked for with a few rays. */
+  private probeLandmarks(x: number, y: number, z: number, radius: number, velX: number, velY: number, velZ: number, result: BuildingCarveResult, touched: VoxelBuilding[]): void {
+    const speed = Math.hypot(velX, velY, velZ), start = performance.now();
+    const rays: Array<[number, number, number]> = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]];
+    if (speed > 0.5) rays.unshift([velX / speed, velY / speed, velZ / speed]);
+    for (const [dx, dy, dz] of rays) {
+      if (this.probeMs + performance.now() - start > PROBE_BUDGET_MS) break;
+      const back = Math.min(4.5, radius * 0.45);
+      this._raycaster.set(this._rayOrigin.set(x - dx * back, y - dy * back, z - dz * back), this._rayDir.set(dx, dy, dz));
+      this._raycaster.near = 0.1;
+      this._raycaster.far = Math.max(8, radius * 1.45);
+      this._intersectResults.length = 0;
+      for (const mesh of this.candidates) if (!mesh.userData.skinOf) this._raycaster.intersectObject(mesh, false, this._intersectResults);
+      this._intersectResults.sort((a, b) => a.distance - b.distance);
+      for (const hit of this._intersectResults) {
+        if (!(hit.object instanceof THREE.Mesh) || this.isNonBuildingObject(hit.object)) continue;
+        const vb = this.voxelizeHitMesh(hit.object, hit.instanceId);
+        if (!vb) continue;
+        touched.push(vb);
+        [result.hitX, result.hitY, result.hitZ] = hit.point.toArray();
+        break;
+      }
+      if (touched.length) break;
+    }
+    this.probeMs += performance.now() - start;
+  }
+
+  /** Takes out the cells within a ragged sphere; at least the nearest one if `least` is set. */
+  private carveCells(vb: VoxelBuilding, x: number, y: number, z: number, radius: number, taken: number[], least: number): void {
+    const hx = vb.cellW * 0.22, hy = vb.cellH * 0.22, hz = vb.cellD * 0.22;
+    let nearest = -1, nearestAt = radius + Math.max(vb.cellW, vb.cellH, vb.cellD);
+    const take = (i: number) => {
+      vb.cells[i] = 0;
+      vb.aliveCells--;
+      taken.push(i);
+    };
+    for (let iy = 0, i = 0; iy < vb.ny; iy++) for (let iz = 0; iz < vb.nz; iz++) for (let ix = 0; ix < vb.nx; ix++, i++) {
+      if (vb.cells[i] === 0) continue;
+      const dx = Math.max(0, Math.abs(vb.minX + (ix + 0.5) * vb.cellW - x) - hx);
+      const dy = Math.max(0, Math.abs(vb.minY + (iy + 0.5) * vb.cellH - y) - hy);
+      const dz = Math.max(0, Math.abs(vb.minZ + (iz + 0.5) * vb.cellD - z) - hz);
+      const d = Math.hypot(dx, dy, dz);
+      if (d <= radius * (0.8 + (((ix * 7 + iy * 13 + iz * 19) & 7) / 7) * 0.3)) take(i);
+      else if (d < nearestAt) {
+        nearestAt = d;
+        nearest = i;
+      }
+    }
+    if (taken.length < least && nearest >= 0) take(nearest);
   }
 
   /**
@@ -1129,104 +1159,52 @@ export class BuildingDestructionSystem {
     if (this.visualsDirty) this.syncInstancedMeshes();
   }
 
-  public syncInstancedMeshes(): void {
-    if (!this.visualsDirty) return;
+  private syncInstancedMeshes(): void {
     this.visualsDirty = false;
-
-    let intactIdx = 0;
-    let damagedIdx = 0;
-    const damagedVariantCounts = new Array<number>(DAMAGED_VARIANT_COUNT).fill(0);
-    let rebarIdx = 0;
-
-    for (let bi = 0; bi < this.buildings.length; bi++) {
-      const vb = this.buildings[bi];
-      if (vb.aliveCells <= 0) continue;
-
-      for (let iy = 0; iy < vb.ny; iy++) {
-        for (let iz = 0; iz < vb.nz; iz++) {
-          for (let ix = 0; ix < vb.nx; ix++) {
-            const state = vb.cells[this.cellIndex(vb, ix, iy, iz)];
-            if (state === 0) continue;
-
-            const cx = vb.minX + (ix + 0.5) * vb.cellW;
-            const cy = vb.minY + (iy + 0.5) * vb.cellH;
-            const cz = vb.minZ + (iz + 0.5) * vb.cellD;
-
-            this._dummy.position.set(cx, cy, cz);
-            const variation = Math.sin((vb.id * 127.1 + ix * 311.7 + iy * 74.7 + iz * 191.9) * 0.017);
-            const yaw = variation * 0.075;
-            this._dummy.rotation.set(variation * 0.025, yaw, Math.cos(variation * 3.1) * 0.025);
-
-            if (state === 1 && intactIdx < MAX_INTACT_CELLS) {
-              const edge = 0.985 + Math.abs(variation) * 0.012;
-              this._dummy.scale.set(vb.cellW * edge, vb.cellH * edge, vb.cellD * edge);
-              this._dummy.updateMatrix();
-              this.intactInst.setMatrixAt(intactIdx, this._dummy.matrix);
-              this._color.copy(vb.color).multiplyScalar(0.91 + (variation + 1) * 0.055);
-              this.intactInst.setColorAt(intactIdx, this._color);
-              intactIdx++;
-            } else if (state === 2 && damagedIdx < MAX_DAMAGED_CELLS) {
-              // Slight organic recession on fractured interior cells for rugged exposed-concrete depth
-              const fracture = 0.7 + Math.abs(variation) * 0.2;
-              const chipX = Math.sin(variation * 4.1) * vb.cellW * 0.055;
-              const chipY = Math.cos(variation * 3.3) * vb.cellH * 0.045;
-              const chipZ = Math.sin(variation * 5.7) * vb.cellD * 0.055;
-              this._dummy.position.set(cx + chipX, cy + chipY, cz + chipZ);
-              this._dummy.rotation.set(
-                variation * 0.11,
-                yaw + Math.sin(variation * 2.7) * 0.12,
-                Math.cos(variation * 3.1) * 0.1
-              );
-              this._dummy.scale.set(
-                vb.cellW * fracture,
-                vb.cellH * (0.64 + Math.abs(Math.cos(variation * 4)) * 0.28),
-                vb.cellD * (0.72 + Math.abs(variation) * 0.19)
-              );
-              this._dummy.updateMatrix();
-              const variant = ((ix * 17 + iy * 31 + iz * 47 + vb.id * 13) >>> 0) % DAMAGED_VARIANT_COUNT;
-              const variantIndex = damagedVariantCounts[variant];
-              if (variantIndex < MAX_DAMAGED_CELLS_PER_VARIANT) {
-                const inst = this.damagedInst[variant];
-                inst.setMatrixAt(variantIndex, this._dummy.matrix);
-                this._color.copy(vb.damagedColor).multiplyScalar(0.76 + (variation + 1) * 0.12);
-                inst.setColorAt(variantIndex, this._color);
-                damagedVariantCounts[variant]++;
-                damagedIdx++;
-              }
-
-              if (rebarIdx < MAX_REBAR_INSTANCES) {
-                this._dummy.scale.set(
-                  Math.min(5.5, vb.cellW * 0.85),
-                  Math.min(5.5, vb.cellH * 0.85),
-                  Math.min(5.5, vb.cellD * 0.85)
-                );
-                this._dummy.rotation.set(0, ((ix * 3 + iy * 5 + iz * 7) % 4) * (Math.PI * 0.5), 0);
-                this._dummy.updateMatrix();
-                this.rebarInst.setMatrixAt(rebarIdx, this._dummy.matrix);
-                rebarIdx++;
-              }
-            }
-          }
+    let made = 0, rooms = 0;
+    this.heaps.count = 0;
+    for (const vb of this.buildings) {
+      if (!vb.skin) {
+        // One a frame: each means meshing a building afresh.
+        if (made++) {
+          this.visualsDirty = true;
+          continue;
         }
+        this.ensureSkin(vb);
+      }
+      if (vb.stale) {
+        vb.stale = false;
+        const { cells, born } = vb;
+        const gone = born.map((state, i) => (state && !cells[i] ? 1 : 0));
+        vb.skin!.show(vb, (i) => (born[i] ? cells[i] !== 0 : this.besideAny(vb, i, cells) || !this.besideAny(vb, i, gone)));
+        vb.skin!.group.visible = vb.aliveCells > 0;
+      }
+      if (vb.heap > 0) {
+        const wide = vb.maxX - vb.minX, deep = vb.maxZ - vb.minZ;
+        this._dummy.position.set((vb.minX + vb.maxX) / 2, vb.minY, (vb.minZ + vb.maxZ) / 2);
+        this._dummy.rotation.set(0, vb.id % 2 ? Math.PI : 0, 0);
+        this._dummy.scale.set(wide * 1.3, Math.min(16, 1.5 + (vb.maxY - vb.minY) * 0.13) * Math.sqrt(vb.heap), deep * 1.3);
+        this._dummy.updateMatrix();
+        this.heaps.setMatrixAt(this.heaps.count, this._dummy.matrix);
+        this.heaps.setColorAt(this.heaps.count++, this._color.set('#ffffff').lerp(vb.color, 0.35));
+      }
+      this._dummy.scale.set(vb.cellW, vb.cellH, vb.cellD);
+      for (let i = 0; i < vb.cells.length && rooms < MAX_ROOMS; i++) {
+        if (vb.cells[i] !== 2) continue;
+        const layer = vb.nx * vb.nz, iy = Math.floor(i / layer), k = i % layer;
+        this._dummy.position.set(vb.minX + ((k % vb.nx) + 0.5) * vb.cellW, vb.minY + (iy + 0.5) * vb.cellH, vb.minZ + (Math.floor(k / vb.nx) + 0.5) * vb.cellD);
+        this._dummy.rotation.set(0, (i * 7 + vb.id) % 3 === 0 ? Math.PI : 0, 0);
+        this._dummy.updateMatrix();
+        this.rooms.setMatrixAt(rooms, this._dummy.matrix);
+        this.rooms.setColorAt(rooms++, this._color.set('#ffffff').lerp(vb.color, 0.2).multiplyScalar(0.72 + ((i * 13) % 7) * 0.045));
       }
     }
-
-    this.intactInst.count = intactIdx;
-    this.intactInst.instanceMatrix.needsUpdate = true;
-    if (this.intactInst.instanceColor) this.intactInst.instanceColor.needsUpdate = true;
-    if (intactIdx > 0) this.intactInst.computeBoundingSphere();
-
-    for (let variant = 0; variant < this.damagedInst.length; variant++) {
-      const inst = this.damagedInst[variant];
-      inst.count = damagedVariantCounts[variant];
-      inst.instanceMatrix.needsUpdate = true;
-      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-      if (inst.count > 0) inst.computeBoundingSphere();
+    this.rooms.count = rooms;
+    for (const mesh of [this.rooms, this.heaps]) {
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      if (mesh.count) mesh.computeBoundingSphere();
     }
-
-    this.rebarInst.count = rebarIdx;
-    this.rebarInst.instanceMatrix.needsUpdate = true;
-    if (rebarIdx > 0) this.rebarInst.computeBoundingSphere();
   }
 
   public getDamagedBuildingCount(): number {
@@ -1234,16 +1212,13 @@ export class BuildingDestructionSystem {
   }
 
   public resetAll(): void {
-    for (let i = 0; i < this.buildings.length; i++) {
-      this.restoreBuildingSource(this.buildings[i]);
+    for (const section of this.sections.splice(0)) section.skin.dispose();
+    for (const vb of this.buildings.splice(0)) {
+      vb.skin?.dispose();
+      if (vb.skin) this.restoreBuildingSource(vb);
     }
-    this.buildings.length = 0;
-    this.intactInst.count = 0;
-    for (const inst of this.damagedInst) inst.count = 0;
-    this.rebarInst.count = 0;
-    this.intactInst.instanceMatrix.needsUpdate = true;
-    for (const inst of this.damagedInst) inst.instanceMatrix.needsUpdate = true;
-    this.rebarInst.instanceMatrix.needsUpdate = true;
+    this.waiting.length = this.events.length = 0;
+    this.rooms.count = this.heaps.count = 0;
     this.visualsDirty = false;
   }
 
