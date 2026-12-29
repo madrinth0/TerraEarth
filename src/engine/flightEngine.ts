@@ -3717,7 +3717,7 @@ export class TerraFlightEngine {
       this.camera.getWorldQuaternion(this._itemTurn);
       const s = this.itemSwing, arc = s < 1 ? Math.sin(s * Math.PI) : 0;
       this._itemAt.set(0.3 - arc * 0.45, -0.28 + arc * 0.16, -0.55 - arc * 0.25).applyQuaternion(this._itemTurn);
-      this._itemTurn.multiply(this._ctrlQuat.setFromEuler(this._euler.set(0.35 - arc * 0.7, 0.1 + arc * 1.9 - (s < 0.18 ? s * 6 : 0), arc * 0.5, 'YXZ')));
+      this._itemTurn.multiply(this._ctrlQuat.setFromEuler(this._euler.set(0.35 - arc * 0.7, 0.1 + arc * 1.1, arc * 0.5, 'YXZ')));
       this.camera.getWorldPosition(this._wristCamPos); this._itemAt.add(this._wristCamPos);
     }
     this._itemDir.set(0, 0, -1).applyQuaternion(this._itemTurn);

@@ -31,6 +31,11 @@ sea = false; walled = true;
 const crash = new Vehicle('car', '#fff'); crash.velocity.z = 55; crash.at.z = 380; go(crash, 1, { gas: 1 });
 assert(crash.at.z < 400 && crash.health < 0.6, `a wall stops a car and breaks it: ${crash.at.z} ${crash.health}`);
 
+const harbour = { ...road, ground: (_x: number, z: number) => (z > 60 ? 3 : -9), water: (_x: number, z: number) => (z > 60 ? null : 0) } as VehicleWorld;
+const boat = new Vehicle('boat', '#fff'); boat.at.y = -0.4;
+for (let i = 0; i < 72 * 15; i++) boat.step(1 / 72, { ...idle, gas: 1 }, harbour);
+assert(boat.at.z < 60 && boat.at.y < 0.5, `a boat stays in the water: ${boat.at.toArray()}`);
+
 const loose = { ...field, scene: new THREE.Group(), sound: quiet, spray: quiet, trail: quiet, burst: () => { wrecks++; }, shards: quiet, music: quiet, shine: quiet, photo: quiet, buzz: quiet } as ItemWorld;
 for (const kind of ITEM_KINDS) {
   const item = new Item(kind), half = item.make.half;

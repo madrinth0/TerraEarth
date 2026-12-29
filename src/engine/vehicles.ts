@@ -17,7 +17,7 @@ export const MAKES: Record<VehicleKind, Make> = {
   van: { label: 'Van', way: 'wheels', half: [1.02, 2.8], height: 2.35, eye: [0.45, 1.72, 1.55], top: 42, push: 5.5, grip: 6, mass: 2.6, wheel: [0.36, 0.86, 1.75], far: 8.6 },
   truck: { label: 'Truck', way: 'wheels', half: [1.25, 4.1], height: 3.4, eye: [0.55, 2.15, 2.75], top: 33, push: 3.8, grip: 5.5, mass: 9, wheel: [0.5, 1.08, 2.55], far: 13 },
   bus: { label: 'Bus', way: 'wheels', half: [1.27, 5.6], height: 3.1, eye: [0.62, 1.95, 4.7], top: 30, push: 3.4, grip: 5.5, mass: 11, wheel: [0.5, 1.1, 3.47], far: 15 },
-  boat: { label: 'Speedboat', way: 'boat', half: [1.15, 3.3], height: 1.6, eye: [-0.4, 1.72, -0.35], top: 27, push: 6, grip: 1.7, mass: 1.6, far: 9 },
+  boat: { label: 'Speedboat', way: 'boat', half: [1.15, 3.3], height: 1.6, eye: [-0.4, 1.86, -0.62], top: 27, push: 6, grip: 1.7, mass: 1.6, far: 9 },
   helicopter: { label: 'Helicopter', way: 'heli', half: [1.15, 3.4], height: 3.2, eye: [-0.42, 2.0, 0.95], top: 75, push: 9, grip: 0.5, mass: 2.2, far: 13 },
   plane: { label: 'Light plane', way: 'plane', half: [1.2, 2.8], height: 2.4, eye: [0.25, 1.92, 0.35], top: 85, push: 8, grip: 3, mass: 1.1, wheel: [0.25, 1.18, 1], far: 13 },
   spaceship: { label: 'Spaceship', way: 'ship', half: [2.3, 4.2], height: 2.3, eye: [0, 1.62, 1.75], top: 0, push: 0, grip: 2.2, mass: 7, far: 15 },
@@ -251,6 +251,15 @@ export class Vehicle {
       v.x += push.x * into * 1.18; v.z += push.z * into * 1.18;
       if (rolls) this.yaw += clamp((push.x * cos - push.z * sin) * end, -1, 1) * Math.min(0.25, into * 0.012);
     }
+    // A quay or a cliff face is no road: only as much of a step as a slope would give.
+    if (rolls || make.way === 'boat') for (const end of [1, -1]) {
+      const ex = sin * end, ez = cos * end, into = v.x * ex + v.z * ez;
+      if (into <= 0 || w.ground(at.x + ex * hz, at.z + ez * hz) - at.y < 0.6 + (rolls ? hz * 1.1 : 0)) continue;
+      at.x -= ex * into * dt; at.z -= ez * into * dt;
+      if (into > 2.5) { w.scrape(_a.set(at.x + ex * hz, at.y + 0.5, at.z + ez * hz), into / 11); w.shake(Math.min(1, into * 0.03)); }
+      if (into > 11) this.hurt((into - 8) * 0.014 / Math.sqrt(make.mass), w);
+      v.x -= ex * into * 1.2; v.z -= ez * into * 1.2;
+    }
     this.strikeIn -= dt;
     if (pace > 3.5 && this.strikeIn <= 0) {
       this.strikeIn = 0.07;
@@ -359,7 +368,7 @@ function buildCockpit(make: Make, open: boolean, paint: string): THREE.BufferGeo
   if (Math.abs(ex) > 0.1) parts.push(box(0.5, 0.13, 0.52, -ex, ey - 0.86, ez - 0.02, trim), box(0.5, 0.72, 0.13, -ex, ey - 0.5, ez - 0.33, trim), box(0.2, 0.2, 0.8, 0, ey - 0.85, ez + 0.2, back));
   // The bonnet, or as much of it as shows over the dash.
   const nose = make.half[1] - 0.05;
-  if (make.way === 'wheels' && nose - front > 0.5) parts.push(skin([front + 0.25, front + (nose - front) * 0.6, nose].map((z, i): P3[] => { const y = dash - 0.05 - i * 0.07, b = w * (1 - i * 0.06); return [[-b, y - 0.12, z], [-b * 0.86, y, z], [0, y + 0.05, z], [b * 0.86, y, z], [b, y - 0.12, z], [b, y - 0.4, z], [-b, y - 0.4, z]]; }), paint));
+  if ((make.way === 'wheels' || make.way === 'ship') && nose - front > 0.5) parts.push(skin([front + 0.25, front + (nose - front) * 0.6, nose].map((z, i): P3[] => { const y = dash - 0.05 - i * 0.07, b = w * (1 - i * 0.06); return [[-b, y - 0.12, z], [-b * 0.86, y, z], [0, y + 0.05, z], [b * 0.86, y, z], [b, y - 0.12, z], [b, y - 0.4, z], [-b, y - 0.4, z]]; }), paint));
   if (!open) for (const s of [-1, 1]) {
     // Pillars, roof edge and door tops: enough to feel inside something.
     parts.push(bar([[s * w, dash, front + 0.12], [s * w * 0.88, ey + 0.3, front - 0.5]], 0.035, back, 6, 4), bar([[s * w * 0.88, ey + 0.3, front - 0.5], [s * w * 0.88, ey + 0.33, ez - 0.9]], 0.03, back, 6, 3));
@@ -436,7 +445,7 @@ class Look {
     this.group.position.copy(of.at); this.group.position.y -= of.sink * 0.4;
     this.group.quaternion.copy(of.turn);
     this.cockpit.visible = inside;
-    this.body.visible = !inside || make.way !== 'wheels';
+    this.body.visible = !inside || (make.way !== 'wheels' && make.way !== 'ship');
     this.wheels.forEach((w, i) => w.rotation.set(of.rolled, i < 2 ? -of.steer * 0.5 : 0, 0));
     if (make.way === 'heli' || make.way === 'ship') this.wheel.rotation.set(of.pitch * 0.5, 0, of.steer * 0.3);
     else this.wheel.rotation.set(0.42, Math.PI, make.way === 'wheels' || make.way === 'boat' ? -of.steer * 2.2 : -of.steer * 0.9);
