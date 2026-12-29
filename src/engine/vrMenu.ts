@@ -416,8 +416,7 @@ export class VrInteractiveMenu {
         ctx.font = '700 15px sans-serif';
         ctx.fillText('GOD POWERS (Trigger fires · Grips grab/throw · Thumbstick Y reels):', 24, gy + 12);
 
-        // Two rows, however many tools there are.
-        const tools = godTools(), columns = Math.ceil(tools.length / 2), pitch = 984 / columns;
+        const tools = godTools(), columns = 7, pitch = 984 / columns, rows = Math.ceil(tools.length / columns);
         tools.forEach((tool, i) =>
           this.drawButton(
             `god_pow_${tool.id}`,
@@ -432,11 +431,12 @@ export class VrInteractiveMenu {
           )
         );
 
+        const below = gy + (rows - 2) * 40;
         // Row 2: Slow-Mo Time Scale + Throw Force + Movement Speed
         this.drawSlider(
           'god_timescale',
           24,
-          gy + 104,
+          below + 104,
           314,
           48,
           'Time Scale (Slow-Mo)',
@@ -450,7 +450,7 @@ export class VrInteractiveMenu {
         this.drawSlider(
           'god_throw',
           352,
-          gy + 104,
+          below + 104,
           314,
           48,
           'Throw Force',
@@ -464,7 +464,7 @@ export class VrInteractiveMenu {
         this.drawSlider(
           'slider_speed_god',
           680,
-          gy + 104,
+          below + 104,
           320,
           48,
           'Flight Speed',
@@ -486,7 +486,7 @@ export class VrInteractiveMenu {
           this.drawButton(
             `god_gore_${g.id}`,
             24 + idx * 144,
-            gy + 158,
+            below + 158,
             136,
             40,
             g.label,
@@ -498,7 +498,7 @@ export class VrInteractiveMenu {
         this.drawButton(
           'mode_fly',
           464,
-          gy + 158,
+          below + 158,
           112,
           40,
           'Fly',
@@ -509,7 +509,7 @@ export class VrInteractiveMenu {
         this.drawButton(
           'mode_walk',
           584,
-          gy + 158,
+          below + 158,
           112,
           40,
           'Walk',
@@ -520,7 +520,7 @@ export class VrInteractiveMenu {
         this.drawButton(
           'god_rebuild',
           712,
-          gy + 158,
+          below + 158,
           288,
           40,
           'Reset / Rebuild City',
@@ -543,12 +543,12 @@ export class VrInteractiveMenu {
         ctx.fillText(
           `Teleport Sandbox City (${this.destPage * pageSize + 1}–${this.destPage * pageSize + pageItems.length}/${DESTINATIONS.length}):`,
           24,
-          gy + 224
+          below + 224
         );
-        this.drawButton('dest_prev', 782, gy + 202, 102, 32, '< Prev', false, '#38bdf8', () => {
+        this.drawButton('dest_prev', 782, below + 202, 102, 32, '< Prev', false, '#38bdf8', () => {
           this.destPage = (this.destPage - 1 + totalPages) % totalPages;
         });
-        this.drawButton('dest_next', 896, gy + 202, 104, 32, 'Next >', false, '#38bdf8', () => {
+        this.drawButton('dest_next', 896, below + 202, 104, 32, 'Next >', false, '#38bdf8', () => {
           this.destPage = (this.destPage + 1) % totalPages;
         });
 
@@ -556,7 +556,7 @@ export class VrInteractiveMenu {
           const colIdx = idx % 4;
           const rowIdx = Math.floor(idx / 4);
           const bx = 24 + colIdx * 246;
-          const by = gy + 242 + rowIdx * 52;
+          const by = below + 242 + rowIdx * 52;
           const selected = snap.destination.id === d.id && snap.landedPlanet === 'earth';
           this.drawButton(`dest_${d.id}`, bx, by, 234, 42, d.name, selected, '#f59e0b', () => {
             cb.onSelectDestination(d);

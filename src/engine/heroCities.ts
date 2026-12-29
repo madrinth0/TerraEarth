@@ -1937,6 +1937,12 @@ export function* buildHeroCityInStages(
     bridge.position.set(390, 0, 70);
     bridge.rotation.y = Math.PI / 2;
     group.add(empire, owtc, chrysler, liberty, bridge);
+    // Landmarks are not laid out with the blocks, so nobody would be stopped by their walls.
+    cityBuildings.push(
+      { x: 0, z: 0, width: 76.8, depth: 51.2, height: 377, rotation: 0, kind: 'tower' },
+      { x: -262, z: 165, width: 51.2, depth: 51.2, height: 417, rotation: 0, kind: 'tower' },
+      { x: 150, z: -130, width: 44.8, depth: 44.8, height: 282, rotation: 0, kind: 'tower' }
+    );
 
     // Register Brooklyn Bridge flanking anchorage piers as pedestrian obstacles so ZERO walkers clip them!
     cityObstacles.push(
