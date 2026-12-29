@@ -18,7 +18,8 @@ export interface DriverHost extends VehicleWorld {
   /** Puts the player on their feet, or in the air. */
   stand(x: number, y: number, z: number, yaw: number, flying: boolean): void;
   seated(): void;
-  stolen(v: Vehicle): void;
+  /** A car has been taken from the street, or from where the player keeps theirs. */
+  taken(v: Vehicle, spec: GrabbableEntitySpec): void;
   buzz(strength: number): void;
   engine(kind: VehicleKind | null, effort: number, speed: number): void;
 }
@@ -59,7 +60,7 @@ export class Driver {
     if (!spec) return false;
     const v = this.fleet.take(spec);
     this.getIn(v);
-    host.stolen(v);
+    host.taken(v, spec);
     return true;
   }
 

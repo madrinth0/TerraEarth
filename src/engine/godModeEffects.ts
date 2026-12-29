@@ -46,6 +46,8 @@ export interface GrabbableEntitySpec {
   organic: boolean;
   /** Optional vehicle/prop subtype */
   subKind?: string;
+  /** Which of the player's own cars this is. */
+  owned?: string;
 }
 
 export interface GodModeEffectsContext {

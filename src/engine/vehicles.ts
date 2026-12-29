@@ -38,7 +38,9 @@ export interface VehicleWorld {
   smash(at: THREE.Vector3, velocity: THREE.Vector3, mass: number): void;
   /** Runs into whoever and whatever stands within reach; true if something was there. */
   strike(at: THREE.Vector3, reach: number, velocity: THREE.Vector3): boolean;
-  wreck(at: THREE.Vector3): void;
+  wreck(at: THREE.Vector3, v: Vehicle): void;
+  /** It has been cleared away. */
+  gone?(v: Vehicle): void;
   scrape(at: THREE.Vector3, force: number): void;
   smoke(at: THREE.Vector3): void;
   spray(at: THREE.Vector3, size: number): void;
@@ -59,6 +61,8 @@ export class Vehicle {
   yaw = 0; pitch = 0; roll = 0;
   steer = 0; rolled = 0; throttle = 0; spin = 0; health = 1; grounded = true;
   stolen = false;
+  /** Which of the player's cars it is, if any. */
+  owned: string | null = null;
   /** Which world it stands on. */
   place = 'earth';
   private lean = 0; private dip = 0; private bump = 0;
@@ -273,7 +277,7 @@ export class Vehicle {
   private hurt(amount: number, w: VehicleWorld): void {
     if (this.health <= 0 || amount <= 0) return;
     this.health -= amount;
-    if (this.health <= 0) { this.health = 0; w.wreck(_a.copy(this.at).setY(this.at.y + 1)); }
+    if (this.health <= 0) { this.health = 0; w.wreck(_a.copy(this.at).setY(this.at.y + 1), this); }
   }
   get sink(): number { return this.bump; }
 }
@@ -497,12 +501,13 @@ export class Vehicles {
   /** Takes over a car that was driving down the street. */
   take(spec: GrabbableEntitySpec): Vehicle {
     const v = this.add(STREET[spec.subKind ?? ''] ?? 'car', spec.x, this.world.ground(spec.x, spec.z), spec.z, spec.yaw, spec.colorHex);
-    v.stolen = true;
+    v.owned = spec.owned ?? null; v.stolen = !v.owned;
     return v;
   }
   remove(v: Vehicle): void {
     this.looks.get(v)?.dispose(); this.looks.delete(v);
     this.all.splice(this.all.indexOf(v), 1);
+    this.world.gone?.(v);
     if (this.mine === v) this.mine = null;
   }
   clear(): void { while (this.all.length) this.remove(this.all[0]); }

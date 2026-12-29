@@ -393,6 +393,7 @@ export default function App() {
   const handleItem = useCallback((kind: ItemKind) => engineRef.current?.giveItem(kind), []);
   const handleDrive = useCallback((kind: VehicleKind) => engineRef.current?.driveNew(kind) ?? null, []);
   const readQuests = useCallback(() => engineRef.current?.story.list() ?? [], []);
+  const readLife = useCallback(() => engineRef.current?.life.list() ?? [], []);
   const handleQuest = useCallback<QuestAct>((act, id) => engineRef.current?.questAct(act, id), []);
 
   const handleReturnEarth = useCallback(() => {
@@ -495,6 +496,7 @@ export default function App() {
         onRestorePlanets={handleRestorePlanets}
         onReturnEarth={handleReturnEarth}
         readQuests={readQuests}
+        readLife={readLife}
         onQuest={handleQuest}
         onDrive={handleDrive}
         onItem={handleItem}

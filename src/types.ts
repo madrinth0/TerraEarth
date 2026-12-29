@@ -1,3 +1,4 @@
+import type { LifeView } from './engine/life/life';
 export type HeroDestinationId =
   | 'new-york'
   | 'london'
@@ -224,6 +225,8 @@ export interface NearPortalInfo {
   label: string;
   distance: number;
   seed?: number;
+  /** What the door says for itself: its price, or that it is shut. */
+  sign?: string | null;
 }
 
 export interface CrowdMoodCounts {
@@ -299,6 +302,7 @@ export interface FlightTelemetry {
   vehicleHint: string | null;
   nearNpc: NearNpcInfo | null;
   activeDialogue: NpcDialogueSession | null;
+  life?: LifeView;
   realm: CosmicRealm;
   infiniteBiome: string;
   activeWeather: string;

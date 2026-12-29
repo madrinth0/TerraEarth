@@ -37,6 +37,9 @@ import {
   TIME_OF_DAY_PRESETS,
 } from './atmosphere';
 import { Incursion } from './incursion';
+import { Life, type Door, type LifeWorld } from './life/life';
+import type { Spot } from './life/ledger';
+import { Ticker } from './life/ticker';
 import { Story } from './story/story';
 import type { StoneKind, StoryWorld } from './story/types';
 import { FlightAudioEngine } from './audio';
@@ -304,8 +307,10 @@ export class TerraFlightEngine {
   private nearPortal: NearPortalInfo | null = null;
   /** The door that goes with `nearPortal`, and the one the player last went in by. */
   private readonly _indoorStep = { x: 0, z: 0 };
-  private nearDoor: { at: THREE.Vector3; yaw: number } | null = null;
-  private enteredBy: { at: THREE.Vector3; yaw: number } | null = null;
+  private nearDoor: { at: THREE.Vector3; yaw: number; door: Door } | null = null;
+  public readonly life: Life;
+  private readonly ticker = new Ticker();
+  private enteredBy: { at: THREE.Vector3; yaw: number; door: Door } | null = null;
   private doorCooldown = 0;
   private savedOutdoorPos = new THREE.Vector3();
   private savedOutdoorYaw = 0;
@@ -627,7 +632,7 @@ export class TerraFlightEngine {
       const near = THREE.MathUtils.clamp(6 / away, 0.1, 1) * (0.4 + size * 0.6);
       this.audio.playExplosion(near);
       this.audio.playCollapse(near);
-      if (what === 'touch') this.audio.playSonicBoom();
+      if (what === 'touch') { this.audio.playSonicBoom(); this.life.report('space', 'a planet or two', 'Space'); }
       for (const hand of [0, 1] as const) this.godBridge.pulseHaptic?.(hand, near, what === 'touch' ? 700 : 400);
     };
 
@@ -712,13 +717,21 @@ export class TerraFlightEngine {
         const under = paved ? y : this.infiniteWorld.damageTerrainAt(x, z, radius, depth);
         if (under > -0.5) this.godPhysics.effects.stampCrater(x, under, z, paved ? Math.min(9, radius * 0.6) : radius * 0.98, paved, (px, pz) => this.getOutdoorGroundHeight(px, pz));
       },
-      stepCollapses: (dt: number) => this.buildingDestruction.update(dt, this._worldPos),
+      stepCollapses: (dt: number) => {
+        const events = this.buildingDestruction.update(dt, this._worldPos);
+        for (const e of events) if (e.kind === 'rest') this.life.fell(e.x, e.z, e.volume);
+        return events;
+      },
       inHeadset: () => this.xrSession !== null,
       wallAlongRay: (origin: THREE.Vector3, dir: THREE.Vector3, maxRange: number) =>
         this.buildingDestruction.wallAlongRay(origin, dir, maxRange),
       damagePlanetAt: (x: number, y: number, z: number, impactRadius: number) =>
         this.space.damageAt(x, y, z, impactRadius),
-      witnessed: (x: number, z: number, heard: boolean) => this.witnessed(x, z, heard),
+      witnessed: (x: number, z: number, heard: boolean) => {
+        const seen = this.witnessed(x, z, heard);
+        if (seen) this.life.seen();
+        return seen;
+      },
       hidden: (x: number, z: number) => this.sightBlocked(this._worldPos.x, this._worldPos.y, this._worldPos.z, x, z),
       triggerCityPanic: (worldX: number, worldZ: number, radius: number) => {
         this.story.harm(worldX, worldZ, radius * 0.3);
@@ -746,6 +759,7 @@ export class TerraFlightEngine {
         this.heroCity?.restoreAllHijacked();
         this.wildlife.restoreAllHijacked();
         this.infiniteWorld.restoreAllHijackedProps();
+        this.life.mended();
       },
       pulseHaptic: (handIdx: 0 | 1, intensity: number, durationMs: number) => {
         if (!this.xrSession && intensity > 0.25) {
@@ -796,8 +810,11 @@ export class TerraFlightEngine {
     this.driver = this.createDriver();
     this.items = this.createItems();
     this.story = new Story(this.storyWorld(), { get: (key) => this.readStored(key), set: (key, text) => { try { window.localStorage.setItem(key, text); } catch { /* A private window keeps nothing. */ } } });
+    this.life = new Life(this.lifeWorld(), { get: (key) => this.readStored(key), set: (key, text) => { try { window.localStorage.setItem(key, text); } catch { /* A private window keeps nothing. */ } } });
+    this.camera.add(this.ticker.mesh);
     this.space.onWonder = (shape, fallen) => {
       const work = { swarm: 'dyson', ring: 'ringworld', station: 'battlestation', forge: 'forgeworld' }[shape as string];
+      if (fallen && work) this.life.report('space', { dyson: 'the Dyson swarm', ringworld: 'the ringworld', battlestation: 'the battle station', forgeworld: 'the forge world' }[work]!, 'Space');
       if (work) this.story.event(fallen ? 'megastructure-destroyed' : 'megastructure', work);
     };
 
@@ -901,6 +918,7 @@ export class TerraFlightEngine {
 
     this.buildCourseRings(this.destination);
     this.resetCameraToDestination(this.destination);
+    if (this.life.start) this.wakeAt(this.life.start);
 
     this.checkXrSupport();
     this.bindEvents();
@@ -1055,7 +1073,7 @@ export class TerraFlightEngine {
             ? this.vehicleHint()!
           : this.nearPortal
             ? `A: ENTER ${this.nearPortal.label}`
-            : `HDG ${Math.round(hdg)}° · SIZE ${this.vrConfig.playerScale.toFixed(1)}x`,
+            : `$${this.life.view.money.toLocaleString('en-US')} · HDG ${Math.round(hdg)}°`,
       20,
       110,
       360
@@ -1314,6 +1332,7 @@ export class TerraFlightEngine {
 
   public startDialogueWithNearestNpc(): boolean {
     if (this.activeInterior === 'none' && this.story.greet()) return true;
+    if (this.life.greet()) return true;
     if (this.activeInterior !== 'none' || !this.heroCity || !this.nearNpcSnapshot) {
       return false;
     }
@@ -1328,6 +1347,8 @@ export class TerraFlightEngine {
       wasBumped: snap.wasBumped,
       weatherLabel: this.activeWeatherLabel,
       timeOfDay: this.atmosphereConfig.preset,
+      news: this.life.talkOfTheTown(),
+      errand: this.life.jobless,
     });
 
     this.activeDialogueRuntime = runtime;
@@ -1345,7 +1366,9 @@ export class TerraFlightEngine {
 
   public selectDialogueChoice(choiceId: string): void {
     if (this.story.speaking) { this.story.choose(choiceId); return; }
+    if (this.life.speaking) { this.life.choose(choiceId); return; }
     if (!this.activeDialogueRuntime || !this.activeDialogueSession) return;
+    if (choiceId === 'errand') { this.life.offer(this.activeDialogueSession.name, this.activeDialogueSession.npcId); return; }
     const npcId = this.activeDialogueSession.npcId;
     const { session, moodChange } = advanceNpcDialogue(this.activeDialogueRuntime, choiceId);
 
@@ -1365,6 +1388,7 @@ export class TerraFlightEngine {
 
   public closeDialogue(): void {
     if (this.story.speaking) { this.story.hush(); return; }
+    if (this.life?.speaking) { this.life.hush(); return; }
     if (!this.activeDialogueSession && !this.activeDialogueRuntime && !this.vrDialoguePanel.isOpen) {
       return;
     }
@@ -1427,6 +1451,7 @@ export class TerraFlightEngine {
     this.placeRig(new THREE.Vector3(handle.spawnPos.x, this.xrSession ? 0 : eyeH, handle.spawnPos.z), handle.spawnYaw, -0.04);
     this.targetVelocity.set(0, 0, 0);
     this.roll = 0;
+    this.life.entered(type, this.enteredBy?.door.label === label ? this.enteredBy!.door : null);
     this.callbacks.onInteriorChange(type);
   }
 
@@ -1439,6 +1464,7 @@ export class TerraFlightEngine {
     this.interiorRoot.visible = false;
     this.activeInterior = 'none';
     this.activeBuildingLabel = null;
+    this.life.left();
 
     if (this.enteredBy) {
       // Out through the same door, facing the street.
@@ -1530,9 +1556,80 @@ export class TerraFlightEngine {
   // ==================== SPACE & OTHER WORLDS ====================
 
   public questAct(act: 'start' | 'drop' | 'choose', id: string): void {
-    if (act === 'start') this.story.start(id);
+    if (id.startsWith('life:')) this.life.act(act, id);
+    else if (act === 'start') this.story.start(id);
     else if (act === 'drop') this.story.abandon();
     else this.story.choose(id);
+  }
+
+  /** Walks through the nearest door, if whoever looks after it has no objection. */
+  private knock(): void {
+    const near = this.nearPortal, door = this.nearDoor?.door;
+    if (!near) return;
+    if (door && door.label === near.label && !this.life.mayEnter(door)) { this.doorCooldown = 3; return; }
+    this.enterInterior(near.id, near.seed ?? 1, near.label);
+  }
+
+  /** Puts the player at a saved place, in whichever city it belongs to. */
+  private wakeAt(at: Spot): void {
+    const { dest } = findNearestWorldDestination(at.x, at.z);
+    if (dest.id !== this.destination.id) {
+      this.destination = dest;
+      this.buildCourseRings(dest);
+      this.callbacks.onDestinationAutoChange(dest);
+    }
+    this.resetCameraToDestination(dest);
+    this.placeRig(this._scratchVec.set(at.x, at.y + (this.xrSession ? 0 : this.getEffectiveEyeHeight(false)), at.z).clone(), at.yaw, 0);
+    this.doorCooldown = 4;
+  }
+
+  /** What everyday life may ask of the engine. */
+  private lifeWorld(): LifeWorld {
+    const near = (reach: number, x: number, z: number) => Math.hypot(x - this._worldPos.x, z - this._worldPos.z) < reach, { emergency } = this.godPhysics.effects;
+    const law = { near: false, looking: false };
+    return {
+      ...this.storyWorld(),
+      busy: () => this.story.speaking || this.activeDialogueRuntime !== null,
+      god: () => this.gameMode === 'god-mode',
+      night: () => this.atmosphereConfig.sunElevation < 0,
+      doors: () => (this.heroCity && this.loadedHubOrigin ? this.heroCity.portals.map((p) => ({ type: p.id, label: p.label, seed: p.seed ?? 1, x: p.position.x + this.loadedHubOrigin![0], y: p.position.y, z: p.position.z + this.loadedHubOrigin![1], yaw: p.mesh.rotation.y })) : []),
+      enter: (door) => this.enterInterior(door.type as InteriorArchetype, door.seed, door.label),
+      kerb: (door, count) => {
+        const { map } = street, [ox, oz] = this.loadedHubOrigin ?? [0, 0], found: Spot[] = [], s = Math.sin(door.yaw), c = Math.cos(door.yaw);
+        // Along the pavement, as near the road as there is room, leaving the way to the door clear.
+        for (let along = 5; along < 70 && found.length < count; along += 0.5) for (const side of [1, -1]) {
+          if (found.length >= count || found.some((f) => Math.abs((f.x - door.x) * c - (f.z - door.z) * s - along * side) < 5.8)) continue;
+          for (let out = 11; out >= 2; out -= 0.5) {
+            const x = door.x + s * out + c * along * side, z = door.z + c * out - s * along * side, onPad = this.onCityPad(x, z);
+            const clear = [-1.7, 0, 1.7].every((k) => { const px = x + c * k - ox, pz = z - s * k - oz; return !map || !onPad || (map.open(px, pz, 1) && !map.road(px + s * 0.9, pz + c * 0.9) && !map.road(px - s * 0.9, pz - c * 0.9)); });
+            if (!clear) continue;
+            found.push({ x, y: this.getOutdoorGroundHeight(x, z), z, yaw: door.yaw + Math.PI / 2 });
+            break;
+          }
+        }
+        return found;
+      },
+      witnessed: (x, z) => this.witnessed(x, z, false),
+      report: (x, z, severity) => emergency.report(x, z, severity, false),
+      police: () => {
+        law.near = emergency.units.some((u) => u.active && !u.hijacked && u.kind === 'police' && u.parked && near(55, u.x, u.z));
+        law.looking = emergency.heat > 0.05;
+        return law;
+      },
+      panic: (x, z, reach) => this.godBridge.triggerCityPanic(x, z, reach),
+      sleep: () => {
+        const preset = this.atmosphereConfig.sunElevation < 5 ? 'crisp-noon' : 'night', next = { ...this.atmosphereConfig, ...TIME_OF_DAY_PRESETS[preset], preset } as AtmosphereConfig;
+        this.startSpatialPortalDissolve('#020308', () => { this.updateAtmosphereConfig(next); this.callbacks.onSyncConfigs?.({ atmosphereConfig: next }); }, 1.6, preset === 'night' ? 'Later that night' : 'Good morning');
+      },
+      travel: (to) => this.fadeTo('Home', () => {
+        const { dest } = findNearestWorldDestination(to.x, to.z);
+        if (this.landedPlanet !== 'earth' || this.space.active || this.loadedHubId !== dest.id) this.arriveOnEarth(dest, 0);
+        this.wakeAt(to);
+      }),
+      bring: (npc) => this.crowdBehavior.bring(npc),
+      city: () => (this.heroCity && this.loadedHubOrigin && this.landedPlanet === 'earth' ? { root: this.heroCity.group, hub: this.loadedHubId!, x: this.loadedHubOrigin[0], z: this.loadedHubOrigin[1], known: this.destination.heroLandmarks[0] } : null),
+      wrecked: () => this.godPhysics.wrecks,
+    };
   }
 
   /** What the story may ask of the engine. */
@@ -2385,6 +2482,7 @@ export class TerraFlightEngine {
     if (this.landedPlanet !== 'earth' || this.space.active || this.activeInterior !== 'none') return;
     const at = this.heroCity && this.loadedHubOrigin;
     this.story.event('incursion');
+    this.life.report('incursion', 'another Earth');
     this.incursion.start(at ? this.heroCity : null, at || [this._worldPos.x, this._worldPos.z]);
   }
 
@@ -2711,6 +2809,7 @@ export class TerraFlightEngine {
       if (code === 'Digit1') this.teleportToFloor(1);
       if (code === 'Digit2') this.teleportToFloor(2);
       if (code === 'Digit3') this.teleportToFloor(3);
+      if (code === 'KeyT' && this.nearNpcInfo) { this.startDialogueWithNearestNpc(); return; }
       if (code === 'Escape' || code === 'KeyF') {
         this.exitInterior();
         return;
@@ -2723,7 +2822,7 @@ export class TerraFlightEngine {
       this.startDialogueWithNearestNpc();
       return;
     } else if (code === 'KeyF' && this.nearPortal) {
-      this.enterInterior(this.nearPortal.id, this.nearPortal.seed ?? 1, this.nearPortal.label);
+      this.knock();
       return;
     }
 
@@ -2898,6 +2997,7 @@ export class TerraFlightEngine {
       vehicleHint: this.vehicleHint(),
       nearNpc: this.nearNpcInfo,
       activeDialogue: this.activeDialogueSession,
+      life: this.life.view,
       realm: this.currentRealm,
       infiniteBiome: this.currentBiomeName,
       landedPlanet: this.landedPlanet,
@@ -3464,7 +3564,7 @@ export class TerraFlightEngine {
         this.startDialogueWithNearestNpc();
         this.dialogueToggleCooldown = 0.45;
       } else if (this.nearPortal && this.activeInterior === 'none') {
-        this.enterInterior(this.nearPortal.id, this.nearPortal.seed ?? 1, this.nearPortal.label);
+        this.knock();
         this.dialogueToggleCooldown = 0.8;
       }
     }
@@ -3532,6 +3632,8 @@ export class TerraFlightEngine {
         godStats: this.godPhysics.getStats(),
         biomeName: this.currentBiomeName,
         quests: () => this.story.list(),
+        life: () => this.life.list(),
+        money: this.life.view.money,
       }
     );
 
@@ -3583,7 +3685,8 @@ export class TerraFlightEngine {
         this.audio.near(at.x, at.y, at.z).playMetalCrunch(Math.min(1, pace / 30));
       },
       strike: (at, reach, v) => this.godPhysics.ram(at, reach, v, this.godConfig.goreLevel, bridge()),
-      wreck: (at) => {
+      wreck: (at, v) => {
+        if (v.owned) { this.life.garage.lose(v.owned); v.owned = null; }
         effects.spawnExplosion(at.x, at.y, at.z, 1.4, this.getOutdoorGroundHeight(at.x, at.z), this.space.active);
         this.audio.near(at.x, at.y, at.z).playExplosion(0.9);
         bridge().triggerCityPanic(at.x, at.z, 60);
@@ -3595,7 +3698,13 @@ export class TerraFlightEngine {
       inSpace: () => this.space.active,
       cruise: (boost) => cruiseSpeed(this.space.active, this.space.active ? this.space.clearance : this.flightRig.position.y - this.getOutdoorGroundHeight(this.flightRig.position.x, this.flightRig.position.z), this.vrConfig.speedMultiplier * (boost ? 4 : 1.2)),
       gravity: () => 9.8 * gravityOn(this.landedPlanet),
-      street: (at, reach, take) => (this.landedPlanet !== 'earth' || this.space.active ? null : bridge().hijackNearestWorldEntity(_at.copy(at), null, reach, take ? 'take' : 'look')),
+      gone: (v) => { if (v.owned) this.life.garage.drive(v.owned, false); },
+      street: (at, reach, take) => {
+        if (this.landedPlanet !== 'earth' || this.space.active) return null;
+        const own = this.life.standing.find((s) => Math.hypot(s.at.x - at.x, s.at.z - at.z) < reach + 1 && Math.abs(s.at.y - at.y) < 5);
+        if (own) return { kind: 'car', label: own.car.stolen ? own.car.name : `Your ${own.car.name}`, ...own.at, scaleX: 2, scaleY: 1.4, scaleZ: 4.5, colorHex: own.car.color, mass: 1, organic: false, subKind: own.car.kind, owned: own.car.id };
+        return bridge().hijackNearestWorldEntity(_at.copy(at), null, reach, take ? 'take' : 'look') ?? null;
+      },
       stand: (x, y, z, yaw, flying) => {
         this.setMovement(flying ? 'fly' : 'walk');
         this.placeRig(_at.set(x, y + (this.xrSession ? 0 : this.getEffectiveEyeHeight(false)), z), yaw, 0);
@@ -3605,11 +3714,13 @@ export class TerraFlightEngine {
         this.manualOverride = true;
         if (this.vrConfig.playerScale !== 1) { this.updateVrConfig({ ...this.vrConfig, playerScale: 1 }); this.callbacks.onSyncConfigs?.({ vrConfig: this.vrConfig }); }
       },
-      stolen: (v) => {
+      taken: (v, spec) => {
+        if (spec.owned) { this.life.garage.drive(spec.owned, true); return; }
         const side = v.make.half[0] + 0.6, x = v.at.x + Math.cos(v.yaw) * side, z = v.at.z - Math.sin(v.yaw) * side;
         this.godPhysics.toss({ kind: 'pedestrian', label: 'Driver', x, y: v.at.y + 1, z, yaw: v.yaw, scaleX: 0.65, scaleY: 1.72, scaleZ: 0.55, colorHex: '#5b6b7c', mass: 0.65, organic: true }, Math.cos(v.yaw) * 3, 1.4, -Math.sin(v.yaw) * 3);
         bridge().triggerCityPanic(x, z, 18);
-        if (this.witnessed(x, z, false)) effects.emergency.report(x, z, 0.4, false);
+        v.owned = this.life.stealCar(spec)?.id ?? null;
+        if (v.owned) this.life.garage.drive(v.owned, true);
       },
       buzz: (strength) => { bridge().pulseHaptic?.(0, strength, 40); bridge().pulseHaptic?.(1, strength, 40); },
       engine: (kind, effort, speed) => this.audio.updateEngine(kind, effort, speed),
@@ -4082,7 +4193,9 @@ export class TerraFlightEngine {
     }
     this.camera.getWorldPosition(this._worldPos);
     if (this.activeInterior === 'none') { this.updateSpaceTravel(); this.updateDescent(dt); }
-    if (!this.paused) this.story.update(elapsed, dt);
+    if (!this.paused) { this.story.update(elapsed, dt); this.life.update(dt); }
+    if (this.xrSession) this.ticker.show(this.life.view.breaking, this.life.view.note);
+    else this.ticker.mesh.visible = false;
 
     const simDt = this.paused
       ? 0
@@ -4336,7 +4449,8 @@ export class TerraFlightEngine {
                 if (dist < bestPortalDist) {
                   bestPortalDist = dist;
                   bestPortal = { id: p.id, label: p.label, distance: Math.round(dist), seed: p.seed };
-                  this.nearDoor = { at: new THREE.Vector3(p.position.x + this.loadedHubOrigin[0], p.position.y, p.position.z + this.loadedHubOrigin[1]), yaw: p.mesh.rotation.y };
+                  this.nearDoor = { at: new THREE.Vector3(p.position.x + this.loadedHubOrigin[0], p.position.y, p.position.z + this.loadedHubOrigin[1]), yaw: p.mesh.rotation.y, door: { type: p.id, label: p.label, seed: p.seed ?? 1, x: p.position.x + this.loadedHubOrigin[0], y: p.position.y, z: p.position.z + this.loadedHubOrigin[1], yaw: p.mesh.rotation.y } };
+                  bestPortal.sign = this.life.sign(this.nearDoor.door);
                 }
               }
             }
@@ -4345,7 +4459,8 @@ export class TerraFlightEngine {
               if (dist < bestPortalDist) {
                 bestPortalDist = dist;
                 bestPortal = { id: wp.id, label: wp.label, distance: Math.round(dist), seed: wp.seed };
-                this.nearDoor = { at: wp.worldPos, yaw: wp.rotY };
+                this.nearDoor = { at: wp.worldPos, yaw: wp.rotY, door: { type: wp.id, label: wp.label, seed: wp.seed ?? 1, x: wp.worldPos.x, y: wp.worldPos.y, z: wp.worldPos.z, yaw: wp.rotY } };
+                bestPortal.sign = this.life.sign(this.nearDoor.door);
               }
             }
             this.cachedNearPortal = bestPortal;
@@ -4361,7 +4476,7 @@ export class TerraFlightEngine {
             Math.hypot(door.x - this._worldPos.x, door.z - this._worldPos.z) < 2.6 && Math.abs(door.y - this._worldPos.y) < 4 &&
             (door.x - this._worldPos.x) * this.velocity.x + (door.z - this._worldPos.z) * this.velocity.z > 0.8
           ) {
-            this.enterInterior(bestPortal.id, bestPortal.seed ?? 1, bestPortal.label);
+            if (!this.life.speaking) this.knock();
           }
 
           // 4. Horizon Guide Compass
@@ -4521,6 +4636,7 @@ export class TerraFlightEngine {
       }
     }
 
+    if (this.life.company) this.nearNpcInfo = this.life.company;
     if (this.story.company) this.nearNpcInfo = this.story.company;
     const nextRingDist = this.updateRings(elapsed);
     this.updateSkyEnvironment(dt, isInside);
@@ -4676,6 +4792,7 @@ export class TerraFlightEngine {
         vehicleHint: this.vehicleHint(),
         nearNpc: this.nearNpcInfo,
         activeDialogue: this.activeDialogueSession,
+        life: this.life.view,
         realm: this.currentRealm,
         infiniteBiome: this.currentBiomeName,
         landedPlanet: this.landedPlanet,
@@ -4782,6 +4899,8 @@ export class TerraFlightEngine {
     this.worldEvents.dispose();
     this.incursion.dispose();
     this.story.dispose();
+    this.life.dispose();
+    this.ticker.dispose();
     this.godPhysics.dispose();
     this.buildingDestruction.dispose();
     this.activeInteriorHandle?.dispose();

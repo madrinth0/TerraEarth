@@ -20,7 +20,7 @@ export function QuestList({ read, onAct }: { read: () => QuestView[]; onAct: Que
             <h3 className="text-sm font-semibold text-slate-100">
               {q.title}
               {q.progress && <span className="ml-2 text-xs font-normal text-amber-200">{q.progress[0]} of {q.progress[1]}</span>}
-              {q.state === 'done' && <span className="ml-2 text-xs font-normal text-emerald-300">Done</span>}
+              {q.state === 'done' && <span className="ml-2 text-xs font-normal text-emerald-300">{q.verb ?? 'Done'}</span>}
             </h3>
             <p className="mt-0.5 text-xs leading-relaxed text-slate-300">{q.summary}</p>
             {q.objective && <p className="mt-1.5 text-xs font-medium text-amber-200">{q.objective}</p>}
@@ -28,7 +28,7 @@ export function QuestList({ read, onAct }: { read: () => QuestView[]; onAct: Que
               <button key={c.id} type="button" onClick={() => act('choose', c.id)} className={`${button} mr-1.5 mt-2 border-amber-400/60 text-amber-100 hover:bg-amber-500/20`}>{c.label}</button>
             ))}
           </div>
-          {q.state === 'open' && <button type="button" onClick={() => act('start', q.id)} className={`${button} border-amber-400 bg-amber-500 text-slate-950`}>Start</button>}
+          {q.state === 'open' && <button type="button" onClick={() => act('start', q.id)} className={`${button} border-amber-400 bg-amber-500 text-slate-950`}>{q.verb ?? 'Start'}</button>}
           {q.state === 'active' && <button type="button" onClick={() => act('drop', q.id)} className={`${button} border-white/20 text-slate-200 hover:bg-white/10`}>Set aside</button>}
         </li>
       ))}
