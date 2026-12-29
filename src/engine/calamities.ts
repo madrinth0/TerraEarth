@@ -158,6 +158,7 @@ export class Calamities {
   private readonly clock: Record<Calamity, number> = { nuke: -1, earthquake: -1, tsunami: -1, invasion: -1 };
   private readonly at: Record<Calamity, THREE.Vector3> = { nuke: new THREE.Vector3(), earthquake: new THREE.Vector3(), tsunami: new THREE.Vector3(), invasion: new THREE.Vector3() };
   private readonly heading = new THREE.Vector2(0, -1);
+  private turn = false;
   private readonly due: Record<Calamity, number> = { nuke: 0, earthquake: 0, tsunami: 0, invasion: 0 };
   private cloud: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> | null = null;
   private burst: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> | null = null;
@@ -237,9 +238,11 @@ export class Calamities {
     if (t < 4) world.shake(near * 0.9 * (1 - t / 4) * dt * 12);
     const front = 95 * t;
     if (front < 330 && (this.due.nuke -= dt) <= 0) {
-      this.due.nuke = 0.09;
+      this.due.nuke = 0.045;
       const strength = 1 - front / 330;
-      for (let i = 0; i < 2; i++) { const a = Math.random() * 6.283, cx = x + Math.cos(a) * front, cz = z + Math.sin(a) * front; world.carve(cx, world.ground(cx, cz) + 6 + Math.random() * 30 * strength, cz, 6 + 12 * strength, -Math.cos(a) * 34 * strength, 5, -Math.sin(a) * 34 * strength, 4); }
+      { const a = Math.random() * 6.283, cx = x + Math.cos(a) * front, cz = z + Math.sin(a) * front; world.carve(cx, world.ground(cx, cz) + 6 + Math.random() * 30 * strength, cz, 6 + 12 * strength, -Math.cos(a) * 34 * strength, 5, -Math.sin(a) * 34 * strength, 4); }
+      // One building a turn, and the street every other.
+      if ((this.turn = !this.turn)) return;
       const a = Math.random() * 6.283, lx = x + Math.cos(a) * front, lz = z + Math.sin(a) * front;
       world.loosen(lx, world.ground(lx, lz) + 1.5, lz, 30);
       world.effects.puffs.skirt(x, y, z, front, 34 * strength + 5, 7, '#a99684');
