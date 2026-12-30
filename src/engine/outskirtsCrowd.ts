@@ -39,12 +39,13 @@ export class OutskirtsCrowd {
   private readonly looks: PersonLook[] = [];
   private readonly shown: Walker[] = [];
   private readonly pose: PersonPose = {
-    x: 0, y: 0, z: 0, yaw: 0, scale: 1, gait: 0, stride: 0, lean: 0, headPitch: 0, headYaw: 0, armL: 0, armR: 0, spreadL: 0, spreadR: 0,
+    x: 0, y: 0, z: 0, yaw: 0, scale: 1, gait: 0, stride: 0, lean: 0, headPitch: 0, headYaw: 0,
   };
   private viewerX = 0;
   private viewerZ = 0;
   private volume = 1;
   private time = 0;
+  private dt = 0;
 
   constructor(private readonly place: (walker: Walker) => void) {
     this.group.add(this.people.group, this.shadows.mesh);
@@ -67,6 +68,7 @@ export class OutskirtsCrowd {
 
   begin(x: number, z: number, volume: number, dt: number): void {
     this.time += dt;
+    this.dt = dt;
     this.viewerX = x;
     this.viewerZ = z;
     this.volume = volume;
@@ -108,18 +110,14 @@ export class OutskirtsCrowd {
     this.people.begin();
     shadows.begin();
     for (const w of shown) {
-      const swing = Math.sin(w.gait) * w.going, still = 1 - w.going, breath = Math.sin(this.time * 1.7 + w.keen * 20);
       pose.x = w.x; pose.y = w.y; pose.z = w.z; pose.yaw = w.yaw; pose.scale = w.scaleY;
       pose.gait = w.gait;
       pose.stride = 0.42 * w.going * (w.pace / 1.3);
-      pose.lean = 0.03 * w.going + breath * 0.008 * still;
-      const phone = w.doing === 'phone' ? still : 0;
-      pose.headPitch = 0.42 * phone + breath * 0.02;
-      pose.headYaw = Math.sin(this.time * 0.6 + w.keen * 30) * 0.45 * (still - phone);
-      pose.armL = swing * 0.5;
-      pose.armR = -swing * 0.5 * (1 - phone) - 1.15 * phone;
-      pose.spreadL = 0.07; pose.spreadR = 0.07;
-      pose.holds = phone > 0.4 ? 'phone' : undefined;
+      pose.lean = 0.03 * w.going;
+      pose.move = w.doing === 'phone' ? 'phone' : w.going > 0.5 ? undefined : 'wait';
+      pose.clock = this.time + w.keen * 40;
+      pose.own = w.keen;
+      pose.dt = this.dt;
       this.people.pose(w.instanceIdx, pose, Math.abs(w.x - viewerX) + Math.abs(w.z - viewerZ));
       shadows.add(w.x, w.y - 0.02, w.z, w.yaw, 0.24, 0.2, 1.7);
     }

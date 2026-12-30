@@ -1,3 +1,4 @@
+import { personMaterial } from './bodySurface';
 import { buildRagdollParts } from './people';
 import * as THREE from 'three';
 import { alienDoll, type AlienKind } from './alienModels';
@@ -562,7 +563,7 @@ export class GodModePhysicsSystem {
 
     // 8. Articulated 6-Part Ragdoll InstancedMeshes
     const person = buildRagdollParts();
-    const bodyMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 });
+    const bodyMat = personMaterial();
     this.ragTorsoInst = makeInst(person.torso, bodyMat, RAGDOLL_POOL_MAX);
     this.ragHeadInst = makeInst(person.head, bodyMat, RAGDOLL_POOL_MAX);
     this.ragArmLInst = makeInst(person.arm, bodyMat, RAGDOLL_POOL_MAX);

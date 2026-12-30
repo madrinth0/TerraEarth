@@ -28,7 +28,7 @@ export function personMaterial(): THREE.MeshStandardMaterial {
 varying vec3 vRest; varying vec3 vFab; uniform float uUfTime;
 // Only heads carry this: breadth of the jaw, fullness of the cheeks, length of the chin, and 1 + size of the nose.
 attribute vec4 aLook;
-#ifndef USE_INSTANCING
+#if ! defined( USE_INSTANCING ) && ! defined( USE_SKINNING )
 attribute vec3 aRest;
 #endif`)
       .replace('#include <color_vertex>', `vColor = vec4( 1.0 );
@@ -42,6 +42,8 @@ vRest = position; float who = float( gl_InstanceID ), hue = fract( aLook.x * 13.
 #ifdef USE_INSTANCING_COLOR
 hue = fract( hue + instanceColor.r * 91.7 + instanceColor.b * 53.3 );
 #endif
+#elif defined( USE_SKINNING )
+vRest = position; float who = modelMatrix[ 3 ].x, hue = fract( aLook.x * 13.7 + modelMatrix[ 3 ].x * 7.3 + modelMatrix[ 3 ].z * 3.1 );
 #else
 vRest = aRest; float who = modelMatrix[ 3 ].x, hue = fract( who * 7.3 + modelMatrix[ 3 ].z * 3.1 );
 #endif
@@ -56,7 +58,7 @@ vFab = vec3( uv, hue );
 if ( uv.y > 0.5 && uv.x > 0.5 && uv.x < 4.5 ) {
   // Lids drop for a tenth of a second every few seconds, each pair in its own time.
   float t = fract( uUfTime / 4.3 + who * 0.381 ), shut = smoothstep( 0.0, 0.012, t ) * smoothstep( 0.04, 0.02, t ) * 0.6;
-  #ifdef USE_INSTANCING
+  #if defined( USE_INSTANCING ) || defined( USE_SKINNING )
   vec3 hub = vec3( sign( position.x ) * 0.0312, 0.0085, 0.066 ), d = position - hub;
   transformed.yz = hub.yz + vec2( d.y * cos( shut ) - d.z * sin( shut ), d.y * sin( shut ) + d.z * cos( shut ) );
   #endif

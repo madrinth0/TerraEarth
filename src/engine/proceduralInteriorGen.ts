@@ -468,9 +468,9 @@ export interface ProceduralStyleBuildHooks {
     z: number,
     rotY: number,
     seated: boolean,
-    role: 'wave' | 'talk' | 'read' | 'type' | 'workout',
+    role: 'wave' | 'talk' | 'read' | 'type',
     shirtOverride?: string
-  ) => void;
+  ) => unknown;
   makeArtworkTexture: (seed: number, style: 'painting' | 'hieroglyph' | 'blueprint' | 'cinema') => THREE.CanvasTexture;
 }
 

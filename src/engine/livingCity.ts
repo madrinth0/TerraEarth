@@ -1,3 +1,4 @@
+import type { Move } from './motion';
 import * as THREE from 'three';
 import { buildBusBody, buildCarBody, buildCarCabin, buildLorryBody, buildWheel, cabinStyle } from './carBody';
 import { getDestinationById, laneSide } from '../data/destinations';
@@ -909,9 +910,9 @@ export function createLivingCity(
   }
   if (moodInst.instanceColor) moodInst.instanceColor.needsUpdate = true;
   if (pedN > 0) group.add(people.group, moodInst);
-  const JOINTS = 10, posture = new Float32Array(pedN * JOINTS);
+  const JOINTS = 6, posture = new Float32Array(pedN * JOINTS);
   const pose: PersonPose = {
-    x: 0, y: 0, z: 0, yaw: 0, scale: 1, gait: 0, stride: 0, lean: 0, headPitch: 0, headYaw: 0, armL: 0, armR: 0, spreadL: 0, spreadR: 0,
+    x: 0, y: 0, z: 0, yaw: 0, scale: 1, gait: 0, stride: 0, lean: 0, headPitch: 0, headYaw: 0,
   };
 
   const dummy = new THREE.Object3D();
@@ -2088,165 +2089,59 @@ export function createLivingCity(
 
       const isWalking = (p.mode === 'walk' || p.mode === 'walking-to-car' || p.mode === 'walking-to-building' || p.mode === 'leaving-building') && stride !== 0;
       const strideAngle = isWalking ? (isPanicking ? 0.78 : p.jogging ? 0.68 : p.mood === 'nervous' ? 0.48 : 0.42) : 0;
-      const legSwing = Math.sin(p.gait) * strideAngle;
-      let armLPitch = legSwing * 0.8;
-      let armRPitch = -legSwing * 0.8;
-      let armLRoll = 0.05;
-      let armRRoll = -0.05;
-      let torsoLean = 0;
-
-      if (isConversing) {
-        // Conversation cycles between listening, explaining and brief emphasis gestures.
-        // Per-NPC phase offsets prevent a whole crowd from moving in synchronized loops.
-        const talkPhase = elapsed * 1.55 + p.phase;
-        const speaking = Math.sin(talkPhase) > -0.12;
-        const emphasis = Math.max(0, Math.sin(talkPhase * 0.72 + p.phase * 0.4));
-        headPitch = Math.sin(talkPhase * 2.0) * (speaking ? 0.13 : 0.2) - (speaking ? 0.015 : 0.055);
-        headYawOff = (p.doing && p.seat ? headYawOff : 0) + Math.sin(talkPhase * 0.82) * 0.12;
-        if (speaking) {
-          armLPitch = -0.62 + Math.sin(talkPhase * 2.1) * 0.2;
-          armRPitch = -0.78 + Math.cos(talkPhase * 2.35) * 0.25 - emphasis * 0.22;
-          armLRoll = 0.12 + emphasis * 0.08;
-          armRRoll = -0.14 - emphasis * 0.12;
-        } else {
-          // Relaxed listener posture with small nods rather than constant hand-waving.
-          armLPitch = -0.3 + Math.sin(talkPhase * 0.55) * 0.06;
-          armRPitch = -0.36 + Math.cos(talkPhase * 0.62) * 0.07;
-          armLRoll = 0.04;
-          armRRoll = -0.04;
-        }
-      } else if (p.mode === 'angry-bump') {
-        // Heated shoulder-bump argument: lean forward, shake head rapidly, throw both arms in frustration!
-        torsoLean = 0.16;
-        headYawOff += Math.sin(elapsed * 12.5 + p.phase) * 0.36;
-        armLPitch = -1.75 + Math.sin(elapsed * 11.5 + p.phase) * 0.72;
-        armRPitch = -1.9 + Math.cos(elapsed * 12.2 + p.phase) * 0.75;
-        armLRoll = 0.38;
-        armRRoll = -0.38;
-      } else if (isWavingAtPlayer) {
-        armRPitch = -2.65;
-        armRRoll = -0.45 + Math.sin(elapsed * 9.5 + p.phase) * 0.34;
-        armLPitch = -0.25;
-      } else if (isGazingLandmark) {
-        armRPitch = -1.15;
-        armLPitch = -0.3;
-      } else if (p.mood === 'nervous') {
-        headYawOff += Math.sin(elapsed * 5.8 + p.phase) * 0.62;
-        torsoLean = 0.12;
-        armLPitch = -0.52 + Math.sin(elapsed * 9.0 + p.phase) * 0.12;
-        armRPitch = -0.45 + Math.cos(elapsed * 8.4 + p.phase) * 0.12;
-      } else if (p.mood === 'angry') {
-        torsoLean = 0.11;
-        headYawOff += Math.sin(elapsed * 7.2 + p.phase) * 0.22;
-        armLPitch = legSwing * 1.15 - 0.1;
-        armRPitch = -legSwing * 1.15 - 0.1;
-        armLRoll = 0.24;
-        armRRoll = -0.24;
-      } else if (p.crowdState === 'reacting-cheer') {
-        // Most people just look up; a few wave.
-        headPitch = -0.3;
-        if (i % 5 === 0) {
-          armRPitch = -2.5 + Math.cos(elapsed * 6.8 + p.phase) * 0.12;
-          armRRoll = -0.2 + Math.sin(elapsed * 6.8 + p.phase) * 0.22;
-        }
-      } else if (p.crowdState === 'in-group') {
-        if (p.crowdSpeaking) {
-          headPitch += Math.sin(elapsed * 4.2 + p.phase) * 0.14;
-          headYawOff += Math.sin(elapsed * 2.2 + p.phase) * 0.18;
-          armLPitch = -0.92 + Math.sin(elapsed * 4.6 + p.phase) * 0.36;
-          armRPitch = -1.05 + Math.cos(elapsed * 5.0 + p.phase) * 0.42;
-          armLRoll = 0.18;
-          armRRoll = -0.18;
-        } else {
-          // Attentive group listener: periodic nodding & relaxed posture
-          headPitch += Math.sin(elapsed * 2.6 + p.phase) * 0.12;
-          armLPitch = -0.28;
-          armRPitch = -0.35 + Math.sin(elapsed * 1.5 + p.phase) * 0.08;
-        }
-      } else if (p.mood === 'chatting') {
-        headPitch += Math.sin(elapsed * 3.4 + p.phase) * 0.16;
-        headYawOff += Math.sin(elapsed * 1.4 + p.phase) * 0.14;
-        armLPitch = -0.75 + Math.sin(elapsed * 3.8 + p.phase) * 0.32;
-        armRPitch = -0.82 + Math.cos(elapsed * 4.2 + p.phase) * 0.36;
-      } else if (p.mood === 'interacting') {
-        headPitch += 0.22;
-        if (!isWalking) {
-          armRPitch = -0.7 + Math.sin(elapsed * 2.1 + p.phase) * 0.12;
-          armLPitch = -0.2;
-        }
-      }
-
+      let torsoLean = isWalking ? 0.035 : 0;
+      // Talk goes back and forth; neighbours start on opposite turns.
+      const own = (i * 0.618034) % 1, says = (Math.floor(elapsed / 4.6 + p.phase * 0.2) + i) % 2 === 0, chat: Move = says ? 'talk' : 'listen';
       const doing = p.doing, settled = p.settled ?? 0, isSeated = doing !== undefined && (p.seat ?? 0) > 0;
-      if (doing && !isConversing && !isPanicking) {
+      let move: Move | undefined;
+
+      if (isPanicking) torsoLean = 0.2;
+      else if (p.mode === 'angry-bump') move = 'argue';
+      else if (isWavingAtPlayer) move = 'wave';
+      else if (isConversing) move = chat;
+      else if (doing) {
         // Each to their own at the same kind of place: some read their phone, some talk, some just look.
-        const own = (i * 7) % 10, t = elapsed + p.phase * 5;
-        armLPitch = armRPitch = isSeated ? -0.62 : 0;
-        headPitch = 0.04;
-        if (doing === 'cafe') {
-          const talks = Math.sin(t * 0.5) > 0.1;
-          armRPitch = Math.sin(t * 0.37) > 0.75 ? -1.75 : -0.85;
-          armLPitch = talks ? -0.95 + Math.sin(t * 3.1) * 0.22 : -0.8;
-          headPitch = talks ? Math.sin(t * 2.6) * 0.09 : 0.06;
-        } else if (doing === 'chat') {
-          const talks = Math.sin(t * 0.42) > 0.25;
-          armRPitch = talks ? -0.85 + Math.sin(t * 3.4) * 0.28 : own > 5 ? -0.45 : 0;
-          armLPitch = talks && own % 2 ? -0.75 + Math.cos(t * 2.9) * 0.25 : 0;
-          headPitch = Math.sin(t * 2.3) * 0.08;
-          headYawOff = Math.sin(t * 0.7) * 0.4;
-        } else if (doing === 'window') {
-          headYawOff = Math.sin(t * 0.45) * 0.45;
-          headPitch = 0.05 + Math.sin(t * 0.31) * 0.16;
-          if (own < 3) armRPitch = Math.sin(t * 0.4) > 0.6 ? -1.5 : 0;
-          torsoLean = own > 6 ? 0.14 : 0;
-        } else if (doing === 'door') {
-          armLPitch = armRPitch = 0.28;
-          headYawOff = Math.sin(t * 0.25) * 0.55;
-        } else if (doing === 'sweep') {
-          armRPitch = -0.75 + Math.sin(t * 2.6) * 0.3;
-          armLPitch = -0.95 + Math.sin(t * 2.6) * 0.3;
-          torsoLean = 0.24;
-          headPitch = 0.3;
-        } else if (own < 4) {
-          armRPitch = -1.12;
-          armLPitch = isSeated ? -0.7 : -0.1;
-          headPitch = 0.34;
-        } else if (own < 6 && isSeated) {
-          armLPitch = -0.8 + Math.sin(t * 2.2) * 0.2;
-          headYawOff = (i % 2 ? 0.7 : -0.7) + Math.sin(t * 1.3) * 0.1;
-        } else headYawOff = doing === 'bus' ? 0.75 + Math.sin(t * 0.3) * 0.5 : Math.sin(t * 0.22) * 0.6;
-      } else if (p.crowdWaiting) headYawOff = Math.sin(elapsed * 1.5 + p.phase) * 0.95;
-      else if (p.jogging && isWalking) {
-        armLPitch = -0.85 + legSwing * 0.7;
-        armRPitch = -0.85 - legSwing * 0.7;
-        torsoLean = 0.08;
-      }
-
-      // A varied street-life layer: phone checking, taking photos, coffee breaks,
-      // map reading, pointing things out, stretching and browsing shop windows.
-      if (!doing && !p.jogging && !p.crowdWaiting && !isConversing && p.mode !== 'angry-bump' && !isWavingAtPlayer && !isPanicking) {
-        const activityPhase = elapsed * 2.1 + p.phase;
+        const turn = Math.floor(elapsed / 8 + p.phase) % 3;
+        move = doing === 'cafe' ? (turn === 0 ? 'drink' : chat)
+          : doing === 'chat' ? chat
+          : doing === 'window' ? 'peer'
+          : doing === 'door' ? 'bouncer'
+          : doing === 'sweep' ? 'sweep'
+          : own < 0.36 ? 'phone'
+          : isSeated ? (own < 0.5 ? 'read' : own < 0.62 ? chat : own < 0.72 ? 'eat' : 'rest')
+          : own < 0.46 ? 'call' : 'wait';
+        if (doing === 'bus' && move === 'wait') headYawOff = 0.35;
+      } else if (p.crowdState === 'reacting-cheer') {
+        // Most people just look up; a few join in.
+        move = i % 5 === 0 ? 'cheer' : i % 5 < 3 ? 'clap' : 'stand';
+        headPitch = -0.3;
+      } else if (p.crowdState === 'in-group') move = p.crowdSpeaking ? 'talk' : 'listen';
+      else if (p.crowdWaiting) move = 'wait';
+      else if (p.jogging && isWalking) torsoLean = 0.05;
+      else if (p.mood === 'nervous') {
+        headYawOff += Math.sin(elapsed * 2.8 + p.phase) * 0.5;
+        torsoLean += 0.06;
+      } else if (p.mood === 'angry') torsoLean += 0.07;
+      else {
+        // A varied street-life layer: phone checking, taking photos, coffee breaks,
+        // map reading, pointing things out, stretching and browsing shop windows.
         switch (p.streetActivity) {
-          case 'phone': armLPitch = -1.08; armRPitch = -1.2 + Math.sin(activityPhase) * 0.08; headPitch = 0.28; break;
-          case 'photo': if (isWalking) break; armLPitch = -1.5; armRPitch = -1.48; headPitch = -0.12; torsoLean = 0.04; break;
-          case 'coffee': armRPitch = -1.32 + Math.sin(activityPhase * 0.55) * 0.1; headPitch = 0.1; break;
-          case 'map': armLPitch = -1.18; armRPitch = -0.92; headPitch = 0.32; break;
-          case 'pointing': if (isWalking) break; armRPitch = -1.45; armRRoll = -0.12; headYawOff = Math.sin(activityPhase * 0.3) * 0.18; break;
-          case 'stretch': if (isWalking || Math.sin(activityPhase * 0.1) < 0.8) break; armLPitch = -2.05 + Math.sin(activityPhase * 0.4) * 0.12; armRPitch = -2.05 - Math.sin(activityPhase * 0.4) * 0.12; torsoLean = -0.06; break;
-          case 'calling': armRPitch = -1.72; headYawOff = 0.18; break;
-          case 'bag-carry': armLPitch = -0.12; armRPitch = -0.1; break;
-          case 'window-shopping': headYawOff = Math.sin(activityPhase * 0.28) * 0.52; headPitch = -0.08; break;
+          case 'phone': move = 'phone'; break;
+          case 'coffee': move = 'drink'; break;
+          case 'calling': move = 'call'; break;
+          case 'photo': if (!isWalking) move = 'photo'; break;
+          case 'map': if (!isWalking) move = 'map'; break;
+          case 'pointing': if (!isWalking) move = 'point'; break;
+          case 'stretch': if (!isWalking) move = 'stretch'; break;
+          case 'window-shopping': if (!isWalking) move = 'peer'; break;
         }
-      }
-
-      if (isPanicking) {
-        torsoLean = 0.24;
-        armLPitch = legSwing * 1.2 - 0.7;
-        armRPitch = -legSwing * 1.2 - 0.7;
+        if (!move && p.mood === 'chatting') move = chat;
+        if (!move && !isWalking) move = 'stand';
       }
       const y0 = p.y || PED_GROUND_Y;
 
       // Every joint eases to where it is going, so nobody snaps from one posture to the next.
-      const joints = i * JOINTS, soon = 1 - Math.exp(-safeDt * 13), slow = 1 - Math.exp(-safeDt * 6);
+      const joints = i * JOINTS, slow = 1 - Math.exp(-safeDt * 6);
       const ease = (k: number, to: number, share: number): number => (posture[joints + k] += (to - posture[joints + k]) * share);
       pose.x = x;
       pose.y = y0;
@@ -2255,22 +2150,16 @@ export function createLivingCity(
       pose.gait = p.gait;
       pose.yaw = posture[joints] = lerpAngle(posture[joints], yaw, slow * 1.6 > 1 ? 1 : slow * 1.6);
       pose.stride = ease(1, strideAngle, slow * 1.4 > 1 ? 1 : slow * 1.4);
-      // Standing people breathe and shift their weight.
-      pose.lean = ease(2, torsoLean + (isWalking ? 0.035 : Math.sin(elapsed * 1.3 + p.phase) * 0.012), slow);
+      pose.lean = ease(2, torsoLean, slow);
       pose.headPitch = ease(3, headPitch, slow);
-      pose.headYaw = ease(4, headYawOff + (isWalking || doing ? 0 : Math.sin(elapsed * 0.4 + p.phase * 3) * 0.22), slow);
-      pose.armL = ease(5, armLPitch, soon);
-      pose.armR = ease(6, armRPitch, soon);
-      pose.spreadL = ease(7, 0.07 + Math.abs(armLRoll) * 0.5, slow);
-      pose.spreadR = ease(8, 0.07 + Math.abs(armRRoll) * 0.5, slow);
+      pose.headYaw = ease(4, headYawOff, slow);
+      pose.move = move;
+      pose.clock = elapsed + p.phase;
+      pose.own = own;
+      pose.dt = safeDt;
       pose.seat = p.seat;
-      pose.sit = ease(9, isSeated && !isPanicking ? THREE.MathUtils.smoothstep(settled, 0.45, 1) : 0, slow * 1.8 > 1 ? 1 : slow * 1.8);
-      pose.holds = isPanicking || isWavingAtPlayer || p.jogging ? undefined
-        : doing === 'sweep' ? 'broom' : doing === 'cafe' ? 'cup'
-        : doing === 'door' ? undefined
-        : doing && (i * 7) % 10 < 4 && doing !== 'window' && doing !== 'chat' ? 'phone'
-        : p.streetActivity === 'phone' || (p.streetActivity === 'photo' && !isWalking) || p.streetActivity === 'calling' ? (doing ? undefined : 'phone')
-        : p.streetActivity === 'coffee' ? 'cup' : p.streetActivity === 'bag-carry' ? 'bag' : undefined;
+      pose.sit = ease(5, isSeated && !isPanicking ? THREE.MathUtils.smoothstep(settled, 0.45, 1) : 0, slow * 1.8 > 1 ? 1 : slow * 1.8);
+      pose.holds = !move && !isPanicking && !p.jogging && p.streetActivity === 'bag-carry' ? 'bag' : undefined;
       people.pose(i, pose, viewDistance);
       groundShadows.add(x, y0, z, yaw, 0.24, 0.2, 1.7 * s);
 

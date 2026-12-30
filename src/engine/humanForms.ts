@@ -117,7 +117,8 @@ function hair(cut: Cut): THREE.BufferGeometry {
 const crease = (y: number, y0: number, reach: number, phase: number, size: number) => size * 0.62 * (sin((y - y0) * 96 + phase) + 0.6 * sin((y - y0) * 61 - phase * 1.7)) * Math.exp(-(((y - y0) / reach) ** 2));
 
 type Top = 'suit' | 'plain' | 'she';
-function torso(kind: Top): THREE.BufferGeometry {
+/** `seat` is the top of the trousers, which shows below a shirt. */
+function torso(kind: Top | 'seat'): THREE.BufferGeometry {
   const she = kind === 'she', chest = she ? 0.86 : 1;
   const flesh = even(blend(0.045,
     S.egg([0, 0.02, -0.012], [she ? 0.17 : 0.158, 0.115, 0.118]), S.egg([0, 0.17, 0], [she ? 0.11 : 0.143, 0.14, she ? 0.086 : 0.098]), S.egg([0, 0.36, -0.006], [0.163 * chest, 0.16, 0.112]),
@@ -125,7 +126,8 @@ function torso(kind: Top): THREE.BufferGeometry {
     she ? S.ball([0.06, 0.345, 0.072], 0.052) : S.egg([0.066, 0.4, 0.058], [0.075, 0.06, 0.03]), S.egg([0.075, 0.42, -0.085], [0.07, 0.09, 0.03])));
   const loose = kind === 'suit' ? 0.012 : 0.006;
   const cloth: Solid = (x, y, z) => { const a = atan2(x, z); return flesh(x, max(y, 0.015), z) - loose - 0.012 * smooth(-y, -0.02, 0.09) + crease(y + 0.05 * sin(a * 2), 0.12, 0.09, a * 2.5, 0.0035) + crease(y - abs(x) * 0.9, 0.3, 0.1, 3 * sin(a * 3), 0.0022) + 0.002 * sin(a * 9 + y * 13); };
-  const hem = kind === 'suit' ? -0.125 : -0.085, shape: Solid = (x, y, z) => {
+  if (kind === 'seat') return wear(mould((x, y, z) => max(flesh(x, y, z) + 0.001, y - 0.03), [-0.2, -0.12, -0.16], [0.2, 0.05, 0.14], 0.0188, (_x, y, _z, _up, h) => (y > 0 ? own('#1b1613') : grey(1 - h * 0.35)), 0.35), 'denim');
+  const hem = kind === 'suit' ? -0.125 : -0.022, shape: Solid = (x, y, z) => {
     let d = max(cloth(x, y, z), hem - y);
     if (kind === 'suit') { const v = y < 0.2 ? -1 : 0.018 + (y - 0.2) * 0.24; if (z > 0.02 && abs(x) < v) d += 0.012 * smooth(v - abs(x), 0, 0.012); if (z > 0 && abs(abs(x) - v - 0.014) < 0.016 && y > 0.22) d -= 0.004; }
     // Neck opening.
@@ -140,8 +142,6 @@ function torso(kind: Top): THREE.BufferGeometry {
   const parts = [wear(mould(shape, [-0.25, hem - 0.02, -0.18], [0.25, 0.63, 0.19], 0.0178, paint, 0.35), 'cloth', kind === 'suit' ? 1 : 0)];
   if (kind === 'suit') for (const y of [0.1, 0.18]) parts.push(wear(dye(new THREE.CylinderGeometry(0.0075, 0.0075, 0.005, 10).rotateX(Math.PI / 2).translate(0.012, y, 0.127), own('#20180f')), 'leather'));
   if (kind === 'plain') for (const s of [-1, 1]) parts.push(wear(bar([[s * 0.03, 0.545, 0.05], [s * 0.034, 0.49, 0.105], [s * 0.031, 0.42, 0.122]], 0.0026, grey(1.25), 4, 8), 'cloth'));
-  // Trousers show between hem and thigh, with a belt over them.
-  if (kind !== 'suit') { const seat = mould((x, y, z) => max(flesh(x, y, z) + 0.002, y + 0.05), [-0.2, -0.12, -0.16], [0.2, 0, 0.14], 0.022, () => own('#1b1d22')); parts.push(wear(seat, 'cloth')); }
   return join(parts);
 }
 
@@ -155,12 +155,13 @@ function arm(kind: 'upper' | 'fore' | 'bare'): THREE.BufferGeometry {
 }
 
 /** A relaxed right hand, thumb forward, palm towards the thigh. */
-function hand(): THREE.BufferGeometry {
-  const finger = (z: number, y: number, long: number, r: number, curl: number): Solid => sinew(0.003, [0.001, y, z, r * 1.08], [-0.004 - curl * 0.003, y - long * 0.45, z * 1.04, r], [-0.012 - curl * 0.008, y - long * 0.76, z * 1.03, r * 0.9], [-0.024 - curl * 0.01, y - long * 0.96, z, r * 0.74]);
+/** Hanging loose, or `shut` round something as thick as a bar that runs from thumb to little finger. */
+function hand(shut = false): THREE.BufferGeometry {
+  const finger = (z: number, y: number, long: number, r: number, curl: number): Solid => shut ? sinew(0.003, [0.001, y, z, r * 1.08], [-0.008, y - long * 0.4, z * 0.98, r], [-0.034, y - long * 0.46, z * 0.96, r * 0.95], [-0.047, y - long * 0.1, z * 0.95, r * 0.9], [-0.033, y + long * 0.06, z * 0.95, r * 0.8]) : sinew(0.003, [0.001, y, z, r * 1.08], [-0.004 - curl * 0.003, y - long * 0.45, z * 1.04, r], [-0.012 - curl * 0.008, y - long * 0.76, z * 1.03, r * 0.9], [-0.024 - curl * 0.01, y - long * 0.96, z, r * 0.74]);
   const palm = blend(0.012, S.limb([0, -0.205, 0], [0, -0.245, 0.002], 0.021, 0.021), S.block([0.001, -0.281, 0.002], [0.0135, 0.036, 0.037], 0.0125), S.egg([-0.009, -0.272, 0.024], [0.013, 0.03, 0.015]), S.egg([-0.008, -0.28, -0.022], [0.011, 0.028, 0.012]));
   const shape = blend(0.005, palm, finger(0.0285, -0.312, 0.08, 0.0083, 0.2), finger(0.0095, -0.316, 0.09, 0.0086, 0.6), finger(-0.0095, -0.313, 0.083, 0.0081, 0.9), finger(-0.0275, -0.306, 0.066, 0.0072, 1.2),
-    sinew(0.005, [-0.004, -0.246, 0.022, 0.0135], [-0.01, -0.282, 0.047, 0.0112], [-0.014, -0.312, 0.057, 0.0096], [-0.018, -0.334, 0.056, 0.007]));
-  return wear(mould(shape, [-0.055, -0.42, -0.05], [0.035, -0.19, 0.08], 0.0064, (_x, y, _z, _up, h) => new THREE.Color(1 - h * 0.2, 1 - h * 0.34 - smooth(-y, 0.36, 0.4) * 0.05, 1 - h * 0.36 - smooth(-y, 0.36, 0.4) * 0.05), 0.3), 'skin');
+    shut ? sinew(0.005, [-0.004, -0.246, 0.022, 0.0135], [-0.022, -0.278, 0.045, 0.0112], [-0.044, -0.305, 0.04, 0.0098], [-0.055, -0.32, 0.022, 0.0078]) : sinew(0.005, [-0.004, -0.246, 0.022, 0.0135], [-0.01, -0.282, 0.047, 0.0112], [-0.014, -0.312, 0.057, 0.0096], [-0.018, -0.334, 0.056, 0.007]));
+  return wear(mould(shape, [-0.07, -0.42, -0.05], [0.035, -0.19, 0.08], 0.0064, (_x, y, _z, _up, h) => new THREE.Color(1 - h * 0.2, 1 - h * 0.34 - smooth(-y, 0.36, 0.4) * 0.05, 1 - h * 0.36 - smooth(-y, 0.36, 0.4) * 0.05), 0.3), 'skin');
 }
 
 function leg(kind: 'thigh' | 'shin' | 'calf' | 'bareThigh'): THREE.BufferGeometry {
@@ -200,14 +201,14 @@ function hang(): THREE.BufferGeometry {
 }
 
 export function buildFineParts(): Record<string, THREE.BufferGeometry> {
-  const right = hand();
+  const right = hand(), fist = hand(true);
   return {
     headHe: skull(false), headShe: skull(true), eyesHe: eyes(false), eyesShe: eyes(true),
     crop: hair('crop'), quiff: hair('quiff'), curls: hair('curls'), loose: hair('loose'), tail: hair('tail'), bob: hair('bob'),
-    suit: torso('suit'), plain: torso('plain'), she: torso('she'),
-    upper: arm('upper'), fore: arm('fore'), bare: arm('bare'), handR: right, handL: flip(right),
+    hips: torso('seat'), suit: torso('suit'), plain: torso('plain'), she: torso('she'),
+    upper: arm('upper'), fore: arm('fore'), bare: arm('bare'), handR: right, handL: flip(right), fistR: fist, fistL: flip(fist),
     fineThigh: leg('thigh'), fineShin: leg('shin'), bareThigh: leg('bareThigh'), calf: leg('calf'), fineShoe: shoe(), fineCap: cap(), pack: pack(), hang: hang(),
   };
 }
-export type FinePart = 'headHe' | 'headShe' | 'eyesHe' | 'eyesShe' | Cut | Top | 'upper' | 'fore' | 'bare' | 'handR' | 'handL' | 'fineThigh' | 'fineShin' | 'bareThigh' | 'calf' | 'fineShoe' | 'fineCap' | 'pack' | 'hang';
+export type FinePart = 'headHe' | 'headShe' | 'eyesHe' | 'eyesShe' | Cut | Top | 'hips' | 'upper' | 'fore' | 'bare' | 'handR' | 'handL' | 'fistR' | 'fistL' | 'fineThigh' | 'fineShin' | 'bareThigh' | 'calf' | 'fineShoe' | 'fineCap' | 'pack' | 'hang';
 export type { Cut, Top };

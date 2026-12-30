@@ -1,14 +1,13 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { dressHall, Furnisher, furnishVenue, type Ceiling, type HallStyle, type PublicVenue } from './interiorKit';
 import { furnishShop, isShopKind } from './shopInteriors';
 import { exitSignTexture } from './signage';
 import { moverUniforms } from './moverGround';
 import { menuBoards } from './adverts';
 import { buildCarBody, buildCarCabin, cabinStyle } from './carBody';
-import { forge } from './bodyForge';
-import { personMaterial } from './bodySurface';
-import { BODY, buildPersonGeometries } from './people';
+import { Figure } from './figure';
+import { furnishGym } from './gym';
+import type { Move } from './motion';
 import type { InteriorArchetype } from '../types';
 import {
   buildStyleArchitecturalDetails,
@@ -360,92 +359,6 @@ function createWaterCoolingUnit(
   return { group: g, bubbles, fans };
 }
 
-let personParts: ReturnType<typeof buildPersonGeometries> | null = null;
-
-/** The same sculpted people as on the streets, folded into four meshes: body, head and two arms. */
-export function createAnimatedPerson(opts: {
-  shirtColor: string;
-  pantsColor: string;
-  skinColor: string;
-  hairColor: string;
-  hairStyle: 'short' | 'long' | 'curly' | 'bun';
-  seated: boolean;
-}): { group: THREE.Group; head: THREE.Object3D; leftArm: THREE.Object3D; rightArm: THREE.Object3D } {
-  const parts = (personParts ??= buildPersonGeometries());
-  const g = new THREE.Group();
-  const cloth = personMaterial();
-  const tint = new THREE.Color();
-  const longHair = opts.hairStyle === 'long' || opts.hairStyle === 'bun';
-  const take = (part: THREE.BufferGeometry, color?: string) => {
-    const copy = part.clone(), shade = copy.attributes.color;
-    copy.setAttribute('aRest', copy.attributes.position.clone());
-    // Colours above 3 are nobody's to tint (humanForms.ts).
-    if (color) {
-      tint.set(color);
-      for (let i = 0; i < shade.count; i++) if (shade.getX(i) <= 3) shade.setXYZ(i, shade.getX(i) * tint.r, shade.getY(i) * tint.g, shade.getZ(i) * tint.b);
-    }
-    return copy;
-  };
-  const weld = (pieces: THREE.BufferGeometry[]) => {
-    const geometry = mergeGeometries(pieces)!;
-    pieces.forEach((piece) => piece.dispose());
-    return geometry;
-  };
-  const hip = opts.seated ? 0.5 : BODY.hip;
-  type Name = 'torso' | 'thigh' | 'shin' | 'shoe' | 'head' | 'face' | 'hair' | 'upperArm' | 'forearm' | 'handL' | 'handR';
-  const bodyOf = (of: Record<Name, THREE.BufferGeometry>) => {
-    const pieces = [take(of.torso, opts.shirtColor).translate(0, hip, 0)];
-    for (const side of [-1, 1]) {
-      const x = side * (BODY.hipHalf + (opts.seated ? 0.02 : 0));
-      const swing = opts.seated ? -Math.PI / 2 : 0;
-      const knee = new THREE.Vector3(0, -BODY.thigh, 0).applyAxisAngle(new THREE.Vector3(1, 0, 0), swing);
-      const place = (part: THREE.BufferGeometry, color: string) => take(part, color).translate(x + knee.x, hip + knee.y, knee.z);
-      pieces.push(take(of.thigh, opts.pantsColor).rotateX(swing).translate(x, hip, 0), place(of.shin, opts.pantsColor), place(of.shoe, '#2a2420'));
-    }
-    return weld(pieces);
-  };
-  const headOf = (of: Record<Name, THREE.BufferGeometry>) => weld([take(of.head, opts.skinColor), take(of.face, of.face === parts.face ? undefined : opts.skinColor), take(of.hair, opts.hairColor)]);
-  const bend = opts.seated ? -0.75 : -0.4;
-  const armOf = (of: Record<Name, THREE.BufferGeometry>, side: number) => {
-    const lower = (part: THREE.BufferGeometry, color: string) => take(part, color).rotateX(bend).translate(0, -BODY.upperArm, 0);
-    return weld([take(of.upperArm, opts.shirtColor), lower(of.forearm, opts.shirtColor), lower(side < 0 ? of.handL : of.handR, opts.skinColor)]);
-  };
-
-  const simple = { ...parts, hair: longHair ? parts.hairLong : parts.hairShort, handL: parts.hand, handR: parts.hand };
-  const body = new THREE.Mesh(bodyOf(simple), cloth);
-  g.add(body);
-
-  const head = new THREE.Group(), face = new THREE.Mesh(headOf(simple), cloth);
-  head.position.set(0, hip + BODY.head, 0);
-  head.add(face);
-  g.add(head);
-
-  const arms: THREE.Mesh[] = [];
-  const makeArm = (side: number) => {
-    const arm = new THREE.Group();
-    arm.position.set(side * BODY.shoulderHalf, hip + BODY.shoulder, 0);
-    const mesh = new THREE.Mesh(armOf(simple, side), cloth);
-    mesh.rotation.z = side * 0.07;
-    arm.add(mesh);
-    arms.push(mesh);
-    if (opts.seated) arm.rotation.x = -0.6;
-    return arm;
-  };
-  const leftArm = makeArm(-1), rightArm = makeArm(1);
-  g.add(leftArm, rightArm);
-
-  void forge('people').then((f) => {
-    // Gone again before the finer body was ready.
-    if (!g.parent) return;
-    const cut = { short: 'crop', curly: 'curls', long: 'loose', bun: 'tail' }[opts.hairStyle];
-    const fine = { torso: longHair ? f.she : f.plain, thigh: f.fineThigh, shin: f.fineShin, shoe: f.fineShoe, head: longHair ? f.headShe : f.headHe, face: longHair ? f.eyesShe : f.eyesHe, hair: f[cut], upperArm: f.upper, forearm: f.fore, handL: f.handL, handR: f.handR };
-    const swap = (mesh: THREE.Mesh, geometry: THREE.BufferGeometry) => { mesh.geometry.dispose(); mesh.geometry = geometry; };
-    swap(body, bodyOf(fine)); swap(face, headOf(fine)); swap(arms[0], armOf(fine, -1)); swap(arms[1], armOf(fine, 1));
-  });
-
-  return { group: g, head, leftArm, rightArm };
-}
-
 function addWalkableStaircase(
   parent: THREE.Group,
   xCenter: number,
@@ -629,6 +542,7 @@ export function disposeGroup(group: THREE.Group, disposableTextures: THREE.Textu
   group.traverse((o) => {
     const m = o as THREE.Mesh;
     if (m.isMesh) {
+      (m.userData.figure as Figure | undefined)?.dispose();
       if (!m.geometry?.userData.sharedInteriorAsset) m.geometry?.dispose();
       if (Array.isArray(m.material)) {
         m.material.forEach((mt) => {
@@ -960,13 +874,10 @@ function buildProceduralUniqueInterior(
 
   const disposableTextures: THREE.Texture[] = [];
   const animatedPeople: Array<{
-    group: THREE.Group;
-    head: THREE.Object3D;
-    leftArm: THREE.Object3D;
-    rightArm: THREE.Object3D;
+    figure: Figure;
     phase: number;
-    role: 'wave' | 'talk' | 'read' | 'type' | 'workout' | 'eat' | 'serve' | 'cook' | 'customer-route' | 'venue-visitor';
-    route?: Array<{ x: number; y: number; z: number; task: 'browse' | 'checkout' | 'service' | 'refuel' | 'exercise' | 'eat' }>;
+    role: Move | 'customer-route' | 'venue-visitor';
+    route?: Array<{ x: number; y: number; z: number; task: 'browse' | 'checkout' | 'service' | 'refuel' | 'eat' }>;
     routeIndex: number;
     taskTimer: number;
     lastTaskTime?: number;
@@ -1098,9 +1009,9 @@ function buildProceduralUniqueInterior(
     wallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#fef2f2', roughness: 0.65 });
     accentWallMat = new THREE.MeshStandardMaterial({ map: textures.stuccoWall, color: '#a9cfc8', roughness: 0.5 });
   } else if (venueTheme === 'gym') {
-    floorMat = new THREE.MeshStandardMaterial({ map: textures.asphalt, color: '#334155', roughness: 0.85 });
-    wallMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#475569', roughness: 0.72 });
-    accentWallMat = new THREE.MeshStandardMaterial({ map: textures.corrugatedMetal, color: '#0f172a', roughness: 0.45 });
+    floorMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#8b9096', roughness: 0.7 });
+    wallMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#c9ccce', roughness: 0.78 });
+    accentWallMat = new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#3a4046', roughness: 0.7 });
   } else if (venueTheme === 'cinema') {
     floorMat = new THREE.MeshStandardMaterial({ map: textures.officeCarpet, color: '#450a0a', roughness: 0.92 });
     wallMat = new THREE.MeshStandardMaterial({ map: textures.officeCarpet, color: '#1e1b4b', roughness: 0.9 });
@@ -1456,23 +1367,30 @@ function buildProceduralUniqueInterior(
     z: number,
     rotY: number,
     seated: boolean,
-    role: 'wave' | 'talk' | 'read' | 'type' | 'workout' | 'eat' | 'serve' | 'cook' | 'customer-route' | 'venue-visitor',
+    role: Move | 'customer-route' | 'venue-visitor',
     shirtOverride?: string,
-    route?: Array<{ x: number; y: number; z: number; task: 'browse' | 'checkout' | 'service' | 'refuel' | 'exercise' | 'eat' }>
+    route?: Array<{ x: number; y: number; z: number; task: 'browse' | 'checkout' | 'service' | 'refuel' | 'eat' }>,
+    own?: number,
+    bare = false,
   ) => {
-    const p = createAnimatedPerson({
+    const phase = rand() * 6;
+    const figure = new Figure({
       shirtColor: shirtOverride || shirtTones[Math.floor(rand() * shirtTones.length)],
       pantsColor: ['#27303d', '#3b4a5e', '#5a5145', '#2b2b2f', '#6f6a5c'][Math.floor(rand() * 5)],
       skinColor: skinTones[Math.floor(rand() * skinTones.length)],
       hairColor: hairTones[Math.floor(rand() * hairTones.length)],
       hairStyle: (['short', 'long', 'curly', 'bun'] as const)[Math.floor(rand() * 4)],
       seated,
-    });
-    p.group.position.set(x, y, z);
-    p.group.rotation.y = rotY;
-    group.add(p.group);
-    animatedPeople.push({ group: p.group, head: p.head, leftArm: p.leftArm, rightArm: p.rightArm, phase: rand() * 6, role, route, routeIndex: 0, taskTimer: 1.4 });
+      bare,
+    }, own ?? (phase / 6) % 1);
+    figure.group.position.set(x, y, z);
+    figure.group.rotation.y = rotY;
+    group.add(figure.group);
+    animatedPeople.push({ figure, phase, role, route, routeIndex: 0, taskTimer: 1.4 });
+    return figure;
   };
+
+  let gymTick: ((time: number) => void) | undefined;
 
   const f2Y = fHeights[1] ?? 0;
   const f3Y = fHeights[2] ?? f2Y;
@@ -1557,52 +1475,16 @@ function buildProceduralUniqueInterior(
       { x: mainCenterX - mainSpanW * 0.12, y: 0, z: D / 2 - 2.4, task: 'browse' },
     ]);
   } else if (venueTheme === 'gym') {
-    // Cardio Treadmills, Squat Racks, Free Weight Benches & Mirrored Wall!
-    const rubberMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.75 });
-    const chromeMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.16, metalness: 0.95 });
-    const screenMat = new THREE.MeshStandardMaterial({ color: '#082f49', emissive: '#22d3ee', emissiveIntensity: 1.2 });
-
-    // Row of 5 Treadmills
-    for (let t = 0; t < 5; t++) {
-      const tx = mainCenterX - 6.0 + t * 2.8;
-      const deck = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.24, 2.4), rubberMat);
-      deck.position.set(tx, 0.12, -3.5);
-      const post = new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.35, 0.16), chromeMat);
-      post.position.set(tx, 0.78, -4.5);
-      const consoleBox = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.42, 0.18), screenMat);
-      consoleBox.position.set(tx, 1.48, -4.45);
-      consoleBox.rotation.x = -0.35;
-      group.add(deck, post, consoleBox);
-      if (t % 2 === 0) spawnNpc(tx, 0.24, -3.4, Math.PI, false, 'workout', '#0ea5e9');
+    const gym = furnishGym(furnisher, group, { D, centerX: mainCenterX, spanX: mainSpanW, high: FH, upper: f2Y });
+    gymTick = gym.tick;
+    for (const t of gym.people) {
+      const figure = spawnNpc(t.x, t.y, t.z, t.yaw, !!t.seated, t.move, t.shirt, undefined, t.own, t.bare);
+      figure.props = t.props;
     }
-    // Squat Racks & Barbell Benches
-    for (let r = 0; r < 3; r++) {
-      const rx = mainCenterX - 4.5 + r * 4.5;
-      const bench = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.52, 1.85), rubberMat);
-      bench.position.set(rx, 0.26, 2.2);
-      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 2.4, 8), chromeMat);
-      bar.rotation.z = Math.PI / 2;
-      bar.position.set(rx, 1.25, 1.5);
-      const plateL = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.12, 12), rubberMat);
-      plateL.rotation.z = Math.PI / 2;
-      plateL.position.set(rx - 1.0, 1.25, 1.5);
-      const plateR = plateL.clone();
-      plateR.position.x = rx + 1.0;
-      group.add(bench, bar, plateL, plateR);
-    }
-    spawnNpc(mainCenterX, 0, 2.8, Math.PI, false, 'workout', '#f43f5e');
-    spawnNpc(mainCenterX - 6.0, 0, -1.9, Math.PI, false, 'venue-visitor', '#0ea5e9', [
-      { x: mainCenterX - 6.0, y: 0, z: -3.4, task: 'exercise' },
-      { x: mainCenterX - 0.4, y: 0, z: -3.4, task: 'exercise' },
-      { x: mainCenterX + 4.0, y: 0, z: 2.2, task: 'exercise' },
+    spawnNpc(mainCenterX, 0, D / 2 - 3, Math.PI, false, 'venue-visitor', '#0ea5e9', [
+      { x: mainCenterX + 0.4, y: 0, z: -D / 2 + 5.2, task: 'browse' },
+      { x: mainCenterX + 0.4, y: 0, z: D / 2 - 4, task: 'service' },
     ]);
-    // Floor 2 Yoga Mats & Hydro-Cooling Juice Bar
-    const matCols = ['#ec4899', '#8b5cf6', '#10b981', '#38bdf8'];
-    for (let m = 0; m < 4; m++) {
-      const ym = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.04, 2.2), new THREE.MeshStandardMaterial({ color: matCols[m], roughness: 0.85 }));
-      ym.position.set(mainCenterX - 4.5 + m * 2.8, f2Y + 0.02, -1.5);
-      group.add(ym);
-    }
   } else if (venueTheme === 'garage') {
     // Structural Concrete Pillars + Painted Bays + Parked Vehicles!
     const stripeMat = new THREE.MeshBasicMaterial({ color: '#facc15' });
@@ -2571,94 +2453,35 @@ function buildProceduralUniqueInterior(
   // Keep unused corrugated material disposed cleanly if not added to scene
   const extraMats = [woodMat, tileMat, carpetMat, stoneMat, sandStoneMat, metalMat, corrMat, goldMat, darkWoodMat, glassMat];
 
+  let lastUpdate = 0;
   const update = (elapsed: number) => {
+    const dt = Math.min(0.05, Math.max(0, elapsed - lastUpdate));
+    lastUpdate = elapsed;
+    gymTick?.(elapsed);
     for (const p of animatedPeople) {
-      if (p.role === 'venue-visitor' && p.route && p.route.length > 0) {
+      const { figure, role } = p;
+      if (role === 'venue-visitor' && p.route?.length) {
         const target = p.route[p.routeIndex % p.route.length];
-        const taskDt = Math.min(0.05, Math.max(0, elapsed - (p.lastTaskTime ?? elapsed - 0.016)));
-        const dx = target.x - p.group.position.x;
-        const dz = target.z - p.group.position.z;
-        const distance = Math.hypot(dx, dz);
-        if (distance > 0.72) {
-          const step = Math.min(distance, 1.18 * taskDt);
-          p.group.position.x += (dx / Math.max(0.001, distance)) * step;
-          p.group.position.z += (dz / Math.max(0.001, distance)) * step;
-          p.group.position.y = Math.abs(Math.sin(elapsed * 5.2 + p.phase)) * 0.035;
-          p.group.rotation.y = Math.atan2(dx, dz);
-          p.leftArm.rotation.x = -Math.sin(elapsed * 5.2 + p.phase) * 0.24;
-          p.rightArm.rotation.x = Math.sin(elapsed * 5.2 + p.phase) * 0.24;
-          p.head.rotation.x = 0;
-        } else {
-          p.group.position.y = 0;
-          p.group.rotation.y = Math.atan2(dx, dz);
-          p.taskTimer -= taskDt;
-          const motion = Math.sin(elapsed * (target.task === 'exercise' ? 4.8 : 2.6) + p.phase);
-          p.head.rotation.x = target.task === 'browse' || target.task === 'checkout' ? 0.24 : 0.08;
-          if (target.task === 'browse' || target.task === 'service' || target.task === 'checkout' || target.task === 'refuel') {
-            p.rightArm.rotation.x = -1.0 + motion * 0.12;
-            p.rightArm.rotation.z = -0.16 + Math.sin(elapsed * 1.7 + p.phase) * 0.07;
-            p.leftArm.rotation.x = -0.72 + Math.cos(elapsed * 1.4 + p.phase) * 0.08;
-          } else if (target.task === 'exercise') {
-            p.leftArm.rotation.x = -1.1 + motion * 0.58;
-            p.rightArm.rotation.x = -1.1 - motion * 0.58;
-            p.group.position.y = Math.abs(motion) * 0.045;
-          } else {
-            const bite = Math.max(0, motion);
-            p.rightArm.rotation.x = -0.48 - bite * 0.62;
-            p.leftArm.rotation.x = -0.28 + Math.sin(elapsed * 0.7 + p.phase) * 0.08;
-          }
+        if (!figure.walk(target.x, target.z, dt, 0.72)) {
+          p.taskTimer -= dt;
           if (p.taskTimer <= 0) {
             p.routeIndex = (p.routeIndex + 1) % p.route.length;
-            p.taskTimer = 2.2 + ((p.phase * 17) % 2.4);
+            p.taskTimer = 4.2 + ((p.phase * 17) % 3.4);
           }
-        }
-        p.lastTaskTime = elapsed;
-        continue;
-      }
-      if (p.role === 'customer-route') {
-        const t = (elapsed * 0.045 + p.phase * 0.037) % 1;
-        const route = [
-          [p.phase % 2 < 1 ? -W * 0.24 : W * 0.24, D * 0.39],
-          [p.phase % 2 < 1 ? -W * 0.19 : W * 0.19, -D * 0.02],
-          [p.phase % 2 < 1 ? -W * 0.19 : W * 0.19, -D * 0.24],
-          [p.phase % 2 < 1 ? W * 0.22 : -W * 0.22, -D * 0.12],
-          [p.phase % 2 < 1 ? W * 0.25 : -W * 0.25, D * 0.39],
-        ];
-        const scaled = t * (route.length - 1); const seg = Math.min(route.length - 2, Math.floor(scaled)); const f = scaled - seg;
-        const a = route[seg]; const b = route[seg + 1];
-        p.group.position.x = mainCenterX + a[0] + (b[0] - a[0]) * f;
-        p.group.position.z = a[1] + (b[1] - a[1]) * f;
-        p.group.rotation.y = Math.atan2(b[0] - a[0], b[1] - a[1]);
-        const walking = seg === 0 || seg === 3;
-        p.group.position.y = walking ? Math.abs(Math.sin(elapsed * 5 + p.phase)) * 0.045 : 0;
-        p.leftArm.rotation.x = -0.3 + Math.sin(elapsed * 4 + p.phase) * 0.16;
-        p.rightArm.rotation.x = -0.28 - Math.sin(elapsed * 4 + p.phase) * 0.16;
-        p.head.rotation.y = Math.sin(elapsed * 1.2 + p.phase) * 0.12;
-        continue;
-      }
-      p.head.rotation.y = Math.sin(elapsed * 1.1 + p.phase) * 0.32;
-      if (p.role === 'wave') {
-        p.rightArm.rotation.x = -2.25;
-        p.rightArm.rotation.z = -0.35 + Math.sin(elapsed * 6.5 + p.phase) * 0.25;
-      } else if (p.role === 'type') {
-        p.leftArm.rotation.x = -1.08 + Math.sin(elapsed * 9.0 + p.phase) * 0.07;
-        p.rightArm.rotation.x = -1.08 + Math.cos(elapsed * 9.5 + p.phase) * 0.07;
-      } else if (p.role === 'workout') {
-        p.leftArm.rotation.x = -1.1 + Math.sin(elapsed * 5.2 + p.phase) * 0.65;
-        p.rightArm.rotation.x = -1.1 - Math.sin(elapsed * 5.2 + p.phase) * 0.65;
-      } else if (p.role === 'talk') {
-        p.rightArm.rotation.x = -0.78 + Math.sin(elapsed * 3.1 + p.phase) * 0.25;
-        p.leftArm.rotation.x = -0.65 + Math.cos(elapsed * 2.8 + p.phase) * 0.2;
-      } else if (p.role === 'eat') {
-        const bite = Math.max(0, Math.sin(elapsed * 1.8 + p.phase));
-        p.rightArm.rotation.x = -0.5 - bite * 0.72; p.rightArm.rotation.z = -0.12;
-        p.leftArm.rotation.x = -0.25 + Math.sin(elapsed * 0.8 + p.phase) * 0.08; p.head.rotation.x = 0.18 + bite * 0.18;
-      } else if (p.role === 'serve' || p.role === 'cook') {
-        p.leftArm.rotation.x = -0.8 + Math.sin(elapsed * 2.8 + p.phase) * 0.28;
-        p.rightArm.rotation.x = -0.9 + Math.cos(elapsed * 2.4 + p.phase) * 0.3;
-        p.head.rotation.x = 0.12 + Math.sin(elapsed * 1.4 + p.phase) * 0.12;
+          figure.act(target.task === 'service' || target.task === 'checkout' ? 'talk' : target.task === 'refuel' ? 'wait' : target.task, elapsed);
+        } else figure.act('stand', elapsed);
+      } else if (role === 'customer-route') {
+        // Down one aisle, across and back up the other, stopping at the shelves on the way.
+        const side = p.phase % 2 < 1 ? -1 : 1, stops = [[0.24, 0.39], [0.19, -0.02], [0.19, -0.24], [-0.22, -0.12], [-0.25, 0.39]], [sx, sz] = stops[p.routeIndex % stops.length];
+        if (!figure.walk(mainCenterX + side * sx * W, sz * D, dt)) {
+          p.taskTimer -= dt;
+          if (p.taskTimer <= 0) { p.routeIndex++; p.taskTimer = p.routeIndex % stops.length === 0 ? 0.4 : 5; }
+          figure.act('browse', elapsed);
+        } else figure.act('stand', elapsed);
       } else {
-        p.head.rotation.x = 0.22;
+        // Talk goes back and forth, and nobody waves for ever.
+        const turn = Math.floor(elapsed / 5.5 + p.phase) % 2;
+        figure.act(role === 'talk' && turn ? 'listen' : role === 'wave' && (elapsed + p.phase * 3) % 13 > 3 ? 'stand' : role as Move, elapsed);
       }
     }
     for (const fl of flickeringLights) {
