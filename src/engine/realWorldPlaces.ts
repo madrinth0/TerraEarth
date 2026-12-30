@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { venueSign } from './venueSigns';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { InteriorArchetype } from '../types';
-import { createLandmarkDoorPortal } from './architecture';
+import { createLandmarkDoorPortal, seatDoor } from './architecture';
 import type { StreetPortal } from './interiors';
 import type { ObstacleRect, ParkingSpotSpec } from './livingCity';
 import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
@@ -1884,7 +1884,8 @@ export function createRealWorldVenue(
 
   return {
     group: root,
-    portals,
+    // A market or a skatepark in the open has no wall to put a door in.
+    portals: placement.kind === 'street-concert' ? [] : portals.filter((portal) => seatDoor(portal, root)),
     parkingSpots,
     obstacles,
     clearCenter: { x: placement.x, z: placement.z, r: clearR * venueScale, plaza: true },

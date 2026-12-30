@@ -706,6 +706,33 @@ export function createLandmarkDoorPortal(
   };
 }
 
+const seatRay = new THREE.Raycaster();
+/**
+ * Moves a door along the way it faces until its back meets the wall drawn there. Most rays have to agree
+ * on where that wall is, so a fountain, a lamp or a parked van is not taken for one. False when there is none.
+ */
+export function seatDoor(portal: StreetPortal, walls: THREE.Object3D, back = 28): boolean {
+  const { position: p, mesh } = portal, sin = Math.sin(mesh.rotation.y), cos = Math.cos(mesh.rotation.y), out = 14;
+  walls.updateWorldMatrix(true, true);
+  const solid: THREE.Object3D[] = [];
+  walls.traverse((o) => { if ((o as THREE.Mesh).isMesh && !(o as THREE.InstancedMesh).isInstancedMesh && o.visible) solid.push(o); });
+  seatRay.far = out + back;
+  seatRay.ray.direction.set(-sin, 0, -cos);
+  const rays = [[0.8, -1.2], [0.8, 1.2], [2, -0.4], [2, 0.6], [3.4, -1.1], [3.4, 1.1]].map(([up, side]) => {
+    seatRay.ray.origin.set(p.x + sin * out + cos * side, p.y + up, p.z + cos * out - sin * side);
+    return seatRay.intersectObjects(solid, false).map((h) => h.distance - out);
+  });
+  // The first plane that at least five of the six meet; a leaning wall gets some depth.
+  const wall = rays.flat().sort((a, b) => a - b).find((d) => rays.filter((r) => r.some((h) => h >= d && h < d + 2)).length >= 5);
+  if (wall === undefined) return false;
+  const move = wall - 0.02;
+  p.x -= sin * move;
+  p.z -= cos * move;
+  mesh.position.copy(p);
+  mesh.userData.seated = true;
+  return true;
+}
+
 /** Still garden water on a flat disc: sky in it, ripples, and a bed that shows near the edge. */
 export function pondWater(uniforms: UrbanShaderUniforms): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
