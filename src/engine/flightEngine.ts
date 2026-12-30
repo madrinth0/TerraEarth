@@ -59,6 +59,7 @@ import { NEARBY } from './alienWorlds';
 import { anyWorld, capital, isAlien, lookUp, worldAt } from './galaxyMap';
 import { createPlanetarySurface, type PlanetarySurfaceHandle } from './planetSurface';
 import { createTesseract } from './tesseract';
+import { createUnlitHall } from './unlitHall';
 import { canLand, createSpace, LEAVE_EARTH_AT, REJOIN_EARTH_AT, type BodyId, type SpaceSystem } from './space';
 import { detailBudget, QUALITY_STEPS, QualityGovernor } from './qualityGovernor';
 import { buildHeroCity, buildHeroCityInStages, type HeroCityHandle } from './heroCities';
@@ -220,7 +221,7 @@ const SPELL_SHARE: Partial<Record<ResolvedWeather, number>> = { rain: 0.38, stor
 const NEAR_PLANE = 0.6;
 
 /** Pull of each world's ground, Earth being 1. */
-const GRAVITY: Partial<Record<PlanetId, number>> = { moon: 0.166, mercury: 0.378, venus: 0.905, mars: 0.379, io: 0.183, europa: 0.134, titan: 0.138 };
+const GRAVITY: Partial<Record<PlanetId, number>> = { moon: 0.166, mercury: 0.378, venus: 0.905, mars: 0.379, io: 0.183, europa: 0.134, titan: 0.138, hall: 0.55 };
 
 /** Share of the sky under cloud on worlds that have any. */
 const CLOUDS: Record<string, number> = { mars: 0.08, venus: 0.35, forest: 0.4, ocean: 0.45, fungus: 0.3, mesa: 0.15, ruins: 0.35, toxic: 0.5, ice: 0.25, cloud: 0.12 };
@@ -1658,14 +1659,21 @@ export class TerraFlightEngine {
     };
     return {
       scene: this.scene, eye: this._worldPos, sound: this.audio, free,
+      wall: (x, y, z) => {
+        // shortcut: the map knows no heights, so every building counts as twelve metres tall; use the colliders if fights on roofs are wanted.
+        if (y - this.getOutdoorGroundHeight(x, z) > 12) return false;
+        if (this.landedPlanet !== 'earth') return Boolean(this.activePlanetSurface?.solids.some((b) => pushOut(b, x, z, 0)));
+        const [ox, oz] = this.loadedHubOrigin ?? [0, 0];
+        return Boolean(this.loadedHubOrigin && street.map && this.onCityPad(x, z) && street.map.solid(x - ox, z - oz));
+      },
       facing: () => { this.camera.getWorldDirection(this._forward); return Math.atan2(-this._forward.x, -this._forward.z); },
       ground: (x, z) => this.getOutdoorGroundHeight(x, z),
       where: () => {
-        const home = this.landedPlanet === 'earth', surface = this.activePlanetSurface, near = surface?.people?.near(this._worldPos), [x, z] = this.loadedHubOrigin ?? [0, 0];
+        const home = this.landedPlanet === 'earth', hall = this.landedPlanet === 'hall', surface = this.activePlanetSurface, near = surface?.people?.near(this._worldPos), [x, z] = this.loadedHubOrigin ?? [0, 0];
         return {
-          on: this.portalDissolve ? null : this.space.active ? 'space' : this.activeInterior !== 'none' ? 'inside' : home ? (this.incursion.running ? null : 'earth') : 'world',
-          place: home ? this.destination.name : surface?.name ?? '', hub: this.heroCity ? this.loadedHubId : null,
-          spot: home ? this.loadedHubId : this.landedPlanet, kind: surface?.kind ?? null, from: home ? { x, z } : surface?.spawn ?? { x: 0, z: 0 }, folk: near && Math.abs(near.y - this._worldPos.y) < 6 ? near : null,
+          on: this.portalDissolve ? null : this.space.active ? 'space' : this.activeInterior !== 'none' ? 'inside' : home ? (this.incursion.running ? null : 'earth') : hall ? 'earth' : 'world',
+          place: this.space.active ? this.space.nearest.name : home ? this.destination.name : surface?.name ?? '', hub: this.heroCity ? this.loadedHubId : null,
+          spot: this.space.active ? this.space.nearest.id : home ? this.loadedHubId : this.landedPlanet, kind: surface?.kind ?? null, from: home ? { x, z } : surface?.spawn ?? { x: 0, z: 0 }, folk: near && Math.abs(near.y - this._worldPos.y) < 6 ? near : null,
         };
       },
       show: (session) => {
@@ -1679,7 +1687,17 @@ export class TerraFlightEngine {
         else { if (this.vrMenu.isOpen) this.vrMenu.close(); this.vrDialoguePanel.open(this.camera, this.flightRig, session); }
       },
       fade: (label, change) => this.fadeTo(label, change),
-      wear: (dress) => {
+      wear: (dress, burns) => {
+        if (dress?.hall) {
+          if (this.landedPlanet === 'earth') this.beforeHall.copy(this.flightRig.position);
+          this.standOn(createUnlitHall(burns));
+          const { x, z, yaw } = this.activePlanetSurface!.spawn;
+          this.velocity.set(0, 0, 0);
+          this.placeRig(this._scratchVec.set(x, this.xrSession ? 0 : this.getEffectiveEyeHeight(false), z), yaw, 0);
+        } else if (this.landedPlanet === 'hall') {
+          this.leavePlanetSurface();
+          this.placeRig(this.beforeHall, this.yaw, 0);
+        }
         this.ownSky ??= { atmosphere: this.atmosphereConfig, look: this.shaderConfig.look };
         const { atmosphere, look } = this.ownSky, sun = dress && TIME_OF_DAY_PRESETS[dress.preset];
         this.updateAtmosphereConfig(dress && sun ? { ...atmosphere, ...sun, preset: dress.preset, weather: dress.weather, hazeDensity: dress.haze } : atmosphere);
@@ -1687,7 +1705,13 @@ export class TerraFlightEngine {
         if (!dress) this.ownSky = null;
       },
       put: (x, y, z) => this.placeRig(this._scratchVec.set(x, y + (this.xrSession ? 0 : this.getEffectiveEyeHeight(false)), z), this.yaw, 0),
-      go: (place) => this.jumpToCosmicRealm(place as CosmicRealm),
+      go: (place) => {
+        const at = place.indexOf(':'), kind = place.slice(0, at), id = place.slice(at + 1);
+        if (kind === 'great') this.flyToSpace(`${capital().id}.${id}` as BodyId, "To Hoag's Object");
+        else if (kind === 'world') this.landOnPlanet(id as Exclude<PlanetId, 'earth'>);
+        else if (kind === 'space') this.flyToSpace(id as BodyId, 'Back the way you came');
+        else this.jumpToCosmicRealm(place as CosmicRealm);
+      },
       corner: () => {
         if (!this.heroCity || !this.loadedHubOrigin || !street.map) return null;
         if (this.storyCorner?.hub === this.loadedHubId) return this.storyCorner;
@@ -1732,6 +1756,7 @@ export class TerraFlightEngine {
       buzz: (strength) => { this.godBridge.pulseHaptic?.(0, strength, 90); this.godBridge.pulseHaptic?.(1, strength, 90); },
     };
   }
+  private readonly beforeHall = new THREE.Vector3();
   private storyCorner: { hub: string | null; x: number; z: number } | null = null;
 
   private leaveSpace(): void {
@@ -1931,7 +1956,7 @@ export class TerraFlightEngine {
     const rig = this.flightRig.position;
     if (this.landedPlanet !== 'earth') {
       const left = this.landedPlanet;
-      if (this._worldPos.y > 2000 && !this.portalDissolve && left !== 'tesseract') this.flyToSpace(left, 'Leaving orbit', 1.7);
+      if (this._worldPos.y > 2000 && !this.portalDissolve && left !== 'tesseract' && left !== 'hall') this.flyToSpace(left, 'Leaving orbit', 1.7);
       return;
     }
     if (!this.space.active) {

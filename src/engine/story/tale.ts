@@ -23,7 +23,7 @@ export const WORLDS: Readonly<Record<string, Dress>> = {
   patchwork: { name: 'Patchwork Earth', preset: 'twilight', weather: 'fog', haze: 0.5, look: 'vivid', gravity: 0.3, people: 0.35, traffic: 0.2 },
   minute: { name: 'The Last Minute', preset: 'night', weather: 'storm', haze: 0.35, look: 'cinematic', gravity: 1, people: 0.7, traffic: 0.9 },
   hollow: { name: 'Hollow Earth', preset: 'twilight', weather: 'snow', haze: 0.6, look: 'natural', gravity: 0.8, people: 0, traffic: 0 },
-  dark: { name: 'The Unlit Hall', preset: 'night', weather: 'clear', haze: 0.7, look: 'cinematic', gravity: 0.55, people: 0, traffic: 0 },
+  dark: { name: 'The Unlit Hall', preset: 'night', weather: 'clear', haze: 0.7, look: 'cinematic', gravity: 0.55, people: 0, traffic: 0, hall: true },
 };
 
 export const RELIC_LORE: Readonly<Record<StoneKind, string>> = {
@@ -196,7 +196,7 @@ export const MAIN: readonly Quest[] = [
     { kind: 'talk', goal: 'Show Pell', who: 'pell', talk: seamEnd, far: 8 }) },
   { id: 'glass', title: 'The Slow Glass', summary: 'An Earth has one minute left, and keeps having it. Get to the end before it starts again.', needs: ['lamps'], steps: visit('minute', '#ffc46b',
     { kind: 'talk', goal: 'Listen to yourself', who: 'echo', talk: glassTalk },
-    { kind: 'race', goal: 'Reach every light before the minute ends', marks: 8, gap: 85, seconds: 60 },
+    { kind: 'race', goal: 'Reach every light before the minute ends', marks: 7, gap: 35, seconds: 60 },
     { kind: 'talk', goal: 'Take the Slow Glass', who: 'echo', talk: glassEnd }) },
   { id: 'breath', title: 'The Last Breath', summary: 'Everyone on Hollow Earth has gone. Their last breath cannot be taken, only given in exchange.', needs: ['lamps'], steps: visit('hollow', '#c9b4ff',
     { kind: 'reach', goal: 'Walk towards the light over the snow', far: 70 },
@@ -209,7 +209,7 @@ export const MAIN: readonly Quest[] = [
     { kind: 'talk', goal: 'Take counsel with Ishenne', who: 'ishenne', talk: quillBefore, far: 7 },
     { kind: 'door', goal: 'Return to the hall', to: 'dark', color: '#ff7a35' },
     { kind: 'fight', goal: 'Break the halo, then the Regent', foe: 'puppet', waves: [4], boss: 'regent' },
-    { kind: 'talk', goal: 'Decide what becomes of him', who: 'regent', talk: winTalk, far: 6 },
+    { kind: 'talk', goal: 'Decide what becomes of him', who: 'regent', talk: winTalk, far: 6, pose: 'down' },
     { kind: 'door', goal: 'Go home', to: 'home', color: '#ffd9a0' },
     { kind: 'talk', goal: 'Tell Ishenne', who: 'ishenne', talk: winAfter, far: 7 },
     { kind: 'event', goal: '', on: 'never', label: 'end' },

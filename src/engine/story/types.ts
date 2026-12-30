@@ -50,12 +50,14 @@ export interface Dress {
   look: 'natural' | 'cinematic' | 'vivid' | 'off';
   /** Pull of the ground, and share of the usual people and traffic. */
   gravity: number; people: number; traffic: number;
+  /** Not a city at all, but the hall of the Orrery. */
+  hall?: boolean;
 }
 
 interface Common { goal: string; /** For `step label`. */ label?: string; /** Another Earth to be in, or home; the last one lasts until changed. */ world?: string }
 export type Step = Common & (
   /** Someone stands ahead and speaks when the player comes near. */
-  | { kind: 'talk'; who: string; talk: Talk; far?: number }
+  | { kind: 'talk'; who: string; talk: Talk; far?: number; pose?: 'down' }
   /** A tear to walk through. */
   | { kind: 'door'; to: string; color: string }
   /** A place, or a relic lying there. */
@@ -90,6 +92,8 @@ export interface StoryWorld {
   ground(x: number, z: number): number;
   /** Room to stand: not in a wall, not under water. */
   free(x: number, z: number): boolean;
+  /** Whether a point is inside a building. */
+  wall(x: number, y: number, z: number): boolean;
   /**
    * Where the player is. `on` is null on the way somewhere. `spot` names the city or the world, `kind` the sort
    * of world, `from` the place where visitors arrive, and `folk` whoever of a town stands within a word's reach.
@@ -97,7 +101,8 @@ export interface StoryWorld {
   where(): { on: 'earth' | 'world' | 'space' | 'inside' | null; place: string; hub: string | null; spot: string | null; kind: string | null; from: { x: number; z: number }; folk: { kind: People; seed: number } | null };
   show(session: NpcDialogueSession | null): void;
   fade(label: string, change: () => void): void;
-  wear(dress: Dress | null): void;
+  /** `burns` says of each lamp in the hall of the Orrery whether it is lit. */
+  wear(dress: Dress | null, burns: (lamp: string) => boolean): void;
   /** Sets the player down, at the height they were above the ground. */
   put(x: number, y: number, z: number): void;
   go(place: string): void;
