@@ -82,6 +82,7 @@ import { createInteriorScene, DOORSTEP, type InteriorSceneHandle } from './inter
 import type { NearestNpcSnapshot, RoadLaneSpec } from './livingCity';
 import {
   advanceNpcDialogue,
+  Acquaintances,
   createNpcDialogueRuntime,
   getNpcPersona,
   type NpcDialogueRuntimeState,
@@ -350,6 +351,8 @@ export class TerraFlightEngine {
   private nearNpcSnapshot: NearestNpcSnapshot | null = null;
   private nearNpcInfo: NearNpcInfo | null = null;
   private activeDialogueRuntime: NpcDialogueRuntimeState | null = null;
+  private readonly kept = { get: (key) => this.readStored(key), set: (key, text) => { try { window.localStorage.setItem(key, text); } catch { /* A private window keeps nothing. */ } } } satisfies { get(key: string): string | null; set(key: string, text: string): void };
+  private readonly acquaintances = new Acquaintances(this.kept);
   private activeDialogueSession: NpcDialogueSession | null = null;
   private dialogueToggleCooldown = 0;
   private wristCtx: CanvasRenderingContext2D;
@@ -843,8 +846,8 @@ export class TerraFlightEngine {
     this.scene.add(this.incursion.group);
     this.driver = this.createDriver();
     this.items = this.createItems();
-    this.story = new Story(this.storyWorld(), { get: (key) => this.readStored(key), set: (key, text) => { try { window.localStorage.setItem(key, text); } catch { /* A private window keeps nothing. */ } } });
-    this.life = new Life(this.lifeWorld(), { get: (key) => this.readStored(key), set: (key, text) => { try { window.localStorage.setItem(key, text); } catch { /* A private window keeps nothing. */ } } });
+    this.story = new Story(this.storyWorld(), this.kept);
+    this.life = new Life(this.lifeWorld(), this.kept);
     this.camera.add(this.ticker.mesh);
     this.space.onWonder = (shape, fallen) => {
       const work = { swarm: 'dyson', ring: 'ringworld', station: 'battlestation', forge: 'forgeworld' }[shape as string];
@@ -1378,7 +1381,10 @@ export class TerraFlightEngine {
       timeOfDay: this.atmosphereConfig.preset,
       news: this.life.talkOfTheTown(),
       errand: this.life.jobless,
-    });
+      sight: this.oddity(),
+      along: this.life.companion?.npc === snap.npcId,
+    }, this.acquaintances);
+    this.audio.speak(session.line, session.voice ?? 0);
 
     this.activeDialogueRuntime = runtime;
     this.activeDialogueSession = session;
@@ -1393,13 +1399,34 @@ export class TerraFlightEngine {
     return true;
   }
 
+  /** What a passer-by would remark on first about the player as they are now. */
+  private oddity(): string | null {
+    const { playerScale } = this.vrConfig, height = this._worldPos.y - this.getOutdoorGroundHeight(this._worldPos.x, this._worldPos.z);
+    if (playerScale > 3) return 'giant';
+    if (playerScale < 0.5) return 'tiny';
+    if (this.life.view.fine > 0) return 'wanted';
+    if (this.buildingDestruction.getDamagedBuildingCount() > 2) return 'ruin';
+    if (this.gameMode === 'god-mode' && this.godPhysics.getStats().chaosScore > 0) return 'god';
+    if (height > 4.5 * playerScale && !this.driver.mine) return 'flying';
+    if (/thunder|storm/i.test(this.activeWeatherLabel)) return 'storm';
+    return this.atmosphereConfig.sunElevation < -3 ? 'night' : null;
+  }
+
   public selectDialogueChoice(choiceId: string): void {
     if (this.story.speaking) { this.story.choose(choiceId); return; }
     if (this.life.speaking) { this.life.choose(choiceId); return; }
     if (!this.activeDialogueRuntime || !this.activeDialogueSession) return;
     if (choiceId === 'errand') { this.life.offer(this.activeDialogueSession.name, this.activeDialogueSession.npcId); return; }
     const npcId = this.activeDialogueSession.npcId;
-    const { session, moodChange } = advanceNpcDialogue(this.activeDialogueRuntime, choiceId);
+    const { session, moodChange, doings } = advanceNpcDialogue(this.activeDialogueRuntime, choiceId, this.acquaintances);
+    for (const doing of doings) {
+      const [verb, n] = doing.split(' ');
+      if (verb === 'tip') this.life.gift(Number(n), `From ${this.activeDialogueSession.name.split(' ')[0]}, for listening.`);
+      else if (verb === 'rob') this.life.mug(Number(n));
+      else if (verb === 'walk' || verb === 'part') this.life.walkWith(this.activeDialogueSession.name.split(' ')[0], verb === 'walk' ? npcId : null);
+      else if (verb === 'show') this.life.show();
+    }
+    if (session) this.audio.speak(session.line, session.voice ?? 0);
 
     if (moodChange && this.heroCity) {
       this.heroCity.setNpcMood(npcId, moodChange);
@@ -1423,6 +1450,7 @@ export class TerraFlightEngine {
     }
     this.activeDialogueRuntime = null;
     this.activeDialogueSession = null;
+    this.audio.speak('', 0);
     this.heroCity?.setConversingNpc(null);
     this.vrDialoguePanel.close();
     this.telemetryAccum = 1.0;
@@ -1702,6 +1730,8 @@ export class TerraFlightEngine {
       show: (session) => {
         this.activeDialogueRuntime = null;
         this.activeDialogueSession = session;
+        // Without a voice of their own, a name always gets the same one.
+        this.audio.speak(session?.line ?? '', session?.voice ?? [...(session?.name ?? '')].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) % 9973, 7));
         this.heroCity?.setConversingNpc(null);
         this.telemetryAccum = 1;
         if (!this.xrSession) return;

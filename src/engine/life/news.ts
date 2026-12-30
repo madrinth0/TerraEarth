@@ -24,6 +24,8 @@ export function landmarkAt(hub: string, x: number, z: number, first?: string): s
   if (known) return known.find(([, lx, lz, reach]) => Math.hypot(x - lx, z - lz) < reach)?.[0] ?? null;
   return first && Math.hypot(x, z) < 34 ? (/^the /i.test(first) ? first : `the ${first}`) : null;
 }
+/** What there is to see in a city, from its middle. */
+export const sights = (hub: string, first?: string): ReadonlyArray<readonly [name: string, x: number, z: number, reach: number]> => LANDMARKS[hub] ?? (first ? [[/^the /i.test(first) ? first : `the ${first}`, 0, 0, 40]] : []);
 const capital = (s: string): string => s[0].toUpperCase() + s.slice(1);
 
 /** What the headline says. `what` is the thing it happened to. */

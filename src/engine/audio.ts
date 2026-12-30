@@ -49,6 +49,51 @@ export class FlightAudioEngine {
     this.volume = volume;
   }
 
+  private talking: { gain: GainNode; tone: OscillatorNode } | null = null;
+  /**
+   * Says a line aloud, or stops with an empty one. `who` keeps each to one voice; below nought they are not human.
+   * The device's own voices are used where it has any; otherwise a murmur that follows the words.
+   */
+  public speak(line: string, who: number): void {
+    const synth = typeof speechSynthesis === 'undefined' ? null : speechSynthesis, ctx = this.ctx;
+    synth?.cancel();
+    if (this.talking && ctx) { this.talking.gain.gain.cancelScheduledValues(ctx.currentTime); this.talking.gain.gain.setTargetAtTime(0, ctx.currentTime, 0.02); this.talking.tone.stop(ctx.currentTime + 0.1); this.talking = null; }
+    // What stands in brackets is done, not said.
+    const text = line.replace(/\([^)]*\)/g, '').trim();
+    if (!text || !this.enabled) return;
+    // Only voices that live on the device: the others send what is said to somebody's server.
+    const voices = who < 0 ? [] : synth?.getVoices().filter((v) => v.localService && v.lang.startsWith('en')) ?? [], turn = (Math.abs(who) * 0.618034) % 1;
+    if (synth && voices.length) {
+      const said = new SpeechSynthesisUtterance(text);
+      said.voice = voices[who % voices.length]; said.pitch = 0.75 + turn * 0.6; said.rate = 0.96 + ((who * 0.37) % 1) * 0.2; said.volume = Math.min(1, this.volume);
+      synth.speak(said);
+      return;
+    }
+    if (!ctx || !this.slowMoFilter) return;
+    const tone = ctx.createOscillator(), gain = ctx.createGain(), low = ctx.createBiquadFilter(), high = ctx.createBiquadFilter(), base = who < 0 ? [62, 540, 330, 180, 88][-1 - who] ?? 140 : 95 + turn * 135;
+    tone.type = who === -3 ? 'sine' : 'sawtooth';
+    low.type = high.type = 'bandpass'; low.Q.value = 5; high.Q.value = 8;
+    tone.connect(low).connect(gain); tone.connect(high).connect(gain); gain.connect(this.slowMoFilter);
+    gain.gain.value = 0;
+    // Two resonances wander from vowel to vowel, as those of a mouth do.
+    const vowels = [[730, 1090], [530, 1840], [270, 2290], [570, 840], [300, 870], [640, 1190]], wide = who < 0 ? 0.6 + turn : 0.9 + turn * 0.3;
+    let at = ctx.currentTime + 0.05;
+    for (const [i, word] of text.split(/\s+/).slice(0, 60).entries()) {
+      const beats = Math.max(1, Math.min(4, Math.round(word.replace(/[^aeiouy]/gi, '').length * 0.8)));
+      for (let k = 0; k < beats; k++) {
+        const v = vowels[(word.charCodeAt(k % word.length) + k * 5) % vowels.length], long = 0.085 + ((word.length * 7 + k * 3) % 5) * 0.012, lift = 1 + Math.sin(i * 1.7 + k) * 0.09 + (/\?$/.test(word) ? 0.18 : 0);
+        tone.frequency.setTargetAtTime(base * lift, at, 0.02);
+        low.frequency.setTargetAtTime(v[0] * wide, at, 0.018); high.frequency.setTargetAtTime(v[1] * wide, at, 0.018);
+        gain.gain.setTargetAtTime(0.5, at, 0.012); gain.gain.setTargetAtTime(0.06, at + long * 0.7, 0.014);
+        at += long;
+      }
+      gain.gain.setTargetAtTime(0, at, 0.012);
+      at += /[.!?]$/.test(word) ? 0.26 : /[,;:]$/.test(word) ? 0.14 : 0.035;
+    }
+    tone.start(); tone.stop(at + 0.2);
+    this.talking = { gain, tone };
+  }
+
   /** Under a menu button or a step of turning; never held back by busier sounds. */
   public playTick(): void {
     if (!this.enabled || !this.ctx || !this.slowMoFilter) return;

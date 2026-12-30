@@ -3,8 +3,9 @@ import type { ActiveInterior, NearNpcInfo, NpcDialogueSession } from '../../type
 import { Beacon, Glows } from '../story/stage';
 import type { QuestView, StoryWorld } from '../story/types';
 import { CARS, dollars, Garage, isHome, Ledger, MOST_CARS, type CarSpec, type Home, type NewsKind, type OwnedCar, type Spot } from './ledger';
-import { gossip, headline, landmarkAt, paintHoardings } from './news';
+import { gossip, headline, landmarkAt, paintHoardings, sights } from './news';
 import { ParkedCars } from './parked';
+import { REMARKS } from '../smallTalk';
 
 export interface Door extends Spot { type: ActiveInterior; label: string; seed: number }
 /** What the menus and both displays show. */
@@ -37,7 +38,7 @@ export interface LifeWorld extends Pick<StoryWorld, 'scene' | 'eye' | 'sound' | 
 }
 
 type Pick4 = readonly [label: string, act: () => void];
-interface Job { kind: 'parcel' | 'lost' | 'ride'; what: string; who: string; at: Spot; back: Spot | null; goal: string; pay: number; until: number; npc: number }
+interface Job { kind: 'parcel' | 'lost' | 'ride' | 'sight'; /** How near is near enough. */ reach?: number; what: string; who: string; at: Spot; back: Spot | null; goal: string; pay: number; until: number; npc: number }
 
 const STAFF: Partial<Record<ActiveInterior, string>> = { shop: 'Behind the till', cafe: 'Barista', 'tech-store': 'Shop floor', supermarket: 'On the tills', arcade: 'Prize counter', hotel: 'Reception', bank: 'Cashier', mall: 'Information desk', cinema: 'Box office', hospital: 'Reception', museum: 'Ticket desk', library: 'Librarian' };
 const NO_TILL = new Set<ActiveInterior>(['hospital', 'museum', 'library']);
@@ -85,6 +86,9 @@ export class Life {
   private wreckAt = 0;
   private hub: string | null = null;
   private officerRest = 0;
+  /** Whoever walks beside the player for the pleasure of it. */
+  companion: { name: string; npc: number; rest: number } | null = null;
+  walkWith(name: string, npc: number | null): void { this.world.bring(npc); this.companion = npc === null ? null : { name, npc, rest: 9 }; }
 
   constructor(private readonly world: LifeWorld, store: { get(key: string): string | null; set(key: string, text: string): void }) {
     this.ledger = new Ledger(store);
@@ -179,6 +183,23 @@ export class Life {
   /** What somebody in the street has to say about the news, if there is any here. */
   talkOfTheTown(): [string, string] | null { const n = this.ledger.recent(this.world.where().place); return n.length ? gossip(n[n.length - 1]) : null; }
   get jobless(): boolean { return this.job === null; }
+  /** Money pressed into the player's hand. */
+  gift(amount: number, why: string): void { this.pay(amount, why); }
+  /** Money taken from somebody in the street, who will not keep it to themselves. */
+  mug(amount: number): void {
+    const { x, z } = this.world.eye, seen = this.crime(x, z, 0.22, 90);
+    this.pay(amount, seen ? 'Somebody is already on the telephone.' : 'Nobody saw. You did, though.');
+    this.world.panic(x, z, 14);
+  }
+  /** A light over something worth seeing, for a player with nothing else to do. */
+  show(): void {
+    const { world } = this, { eye } = world, city = world.city();
+    if (!city || this.job) return;
+    const seen = sights(city.hub, city.known).map(([name, x, z, reach]) => ({ name, x: x + city.x, z: z + city.z, reach, far: Math.hypot(x + city.x - eye.x, z + city.z - eye.z) })).filter((s) => s.far > s.reach + 30);
+    if (!seen.length) return;
+    const { name, x, z, reach, far } = some(seen);
+    this.take({ kind: 'sight', what: name, who: 'yourself', at: { x, y: world.ground(x, z), z, yaw: 0 }, back: null, goal: `Go and see ${name}`, pay: 15, until: this.ledger.save.clock + far / 4, npc: -1, reach });
+  }
 
   // --- Crime --------------------------------------------------------------------------------
 
@@ -286,6 +307,13 @@ export class Life {
       // Given time and nothing new, the file ends up under other files.
       if (!looking) save.fine = Math.max(0, save.fine - dt * 0.4);
       if (near && out && !world.god() && !this.session && !world.busy() && this.officerRest <= 0) this.officer();
+    }
+    if (this.companion && !out) this.walkWith('', null);
+    if (this.companion && !this.session && !world.busy() && (this.companion.rest -= dt) <= 0) {
+      const line = some(REMARKS);
+      this.companion.rest = 24 + Math.random() * 20;
+      this.tell(`${this.companion.name}: ${line}`);
+      world.sound.speak(line, this.companion.npc);
     }
     this.view = this.look();
   }
@@ -469,7 +497,7 @@ export class Life {
     const doors = world.doors().filter((d) => { const r = Math.hypot(d.x - from.x, d.z - from.z); return r > 110 && r < 800 && d.y < from.y + 12; });
     if (!doors.length) { this.say(who, role, 'I did have something, but it is much too far from anywhere. Ask me again in town.', [['Another time', () => {}]]); return; }
     const to = some(doors), far = Math.hypot(to.x - from.x, to.z - from.z), pay = this.fee(far), until = this.ledger.save.clock + far / 4;
-    if (kind === 'ride') this.say(who, role, `I have to be at ${to.label} and I am hopeless with maps. Take me there and it is ${dollars(pay)}. I will keep up. I do step classes.`, [['Follow me', () => { this.world.bring(npc); this.take({ kind, what: 'a guide', who, at: to, back: null, goal: `Bring ${who.split(' ')[0]} to ${to.label}`, pay, npc, until }); }], ['I am lost myself', () => {}]]);
+    if (kind === 'ride') this.say(who, role, `I have to be at ${to.label} and I am hopeless with maps. Take me there and it is ${dollars(pay)}. I will keep up. I do step classes.`, [['Follow me', () => { this.walkWith('', null); this.world.bring(npc); this.take({ kind, what: 'a guide', who, at: to, back: null, goal: `Bring ${who.split(' ')[0]} to ${to.label}`, pay, npc, until }); }], ['I am lost myself', () => {}]]);
     else {
       const what = some(PARCELS);
       this.say(who, role, `Could you take ${what} to ${to.label}? ${dollars(pay)}, and a bit on top if you hurry. Do not shake it.`, [['Give it here', () => this.take({ kind: 'parcel', what, who, at: to, back: null, goal: `Take ${what} to ${to.label}`, pay, npc: -1, until })], ['Not today', () => {}]]);
@@ -483,9 +511,9 @@ export class Life {
     if (this.inside || where().on !== 'earth') { this.beacon.hide(); return; }
     const away = Math.hypot(at.x - eye.x, at.z - eye.z);
     this.beacon.show(`${job.goal.length > 34 ? `${job.goal.slice(0, 33)}…` : job.goal}\n${Math.max(25, Math.round(away / 25) * 25)} m`, at.x, at.y, at.z, eye, away > 12, 3);
-    if (away > (job.kind === 'lost' && job.back ? 2.6 : 5) || Math.abs(eye.y - at.y) > 9) return;
+    if (away > (job.reach ?? (job.kind === 'lost' && job.back ? 2.6 : 5)) || (!job.reach && Math.abs(eye.y - at.y) > 9)) return;
     if (job.back) { Object.assign(job, { at: job.back, back: null, goal: `Take ${job.what} back` }); this.world.sound.playFreezeChime(); this.tell(`Found ${job.what}. Now back to where you met.`); return; }
-    const quick = this.ledger.save.clock < job.until, line = job.kind === 'parcel' ? THANKS[PARCELS.indexOf(job.what)] : job.kind === 'lost' ? 'There were tears. Mostly theirs.' : '"I would never have found it." They were standing next to it.';
+    const quick = this.ledger.save.clock < job.until, line = job.kind === 'parcel' ? THANKS[PARCELS.indexOf(job.what)] : job.kind === 'lost' ? 'There were tears. Mostly theirs.' : job.kind === 'sight' ? 'It is even better from here. Somebody has dropped some change, too.' : '"I would never have found it." They were standing next to it.';
     this.ledger.save.jobs++;
     this.drop('');
     this.pay(Math.round(job.pay * (quick ? 1.25 : 1)), `${quick ? 'Quick, too. ' : ''}${line}`);

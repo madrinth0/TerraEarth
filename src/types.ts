@@ -273,6 +273,12 @@ export interface NpcDialogueSession {
   history: NpcDialogueMessage[];
   choices: NpcDialogueChoice[];
   canEnd: boolean;
+  /** What they think of the player, from -4 to 5, the same in words, and how they come across. */
+  like?: number;
+  standing?: string;
+  hint?: string;
+  /** Picks a voice that stays theirs. */
+  voice?: number;
 }
 
 export interface FlightTelemetry {
