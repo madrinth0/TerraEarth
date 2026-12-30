@@ -90,7 +90,9 @@ export interface HeroCityHandle {
   hijackNearestEntity: (
     localOrigin: THREE.Vector3,
     rayDir: THREE.Vector3 | null,
-    maxRange: number
+    maxRange: number,
+    /** Cars alone: driven off, or only looked at. */
+    cars?: 'take' | 'look'
   ) => GrabbableEntitySpec | null;
   triggerPanic: (localX: number, localZ: number, radius: number) => void;
   restoreAllHijacked: () => void;
@@ -1570,13 +1572,17 @@ function addDistrictPortals(portals: StreetPortal[], buildings: BuildingSpec[], 
     .filter((b) => b.style !== 'warehouse' && b.style !== 'house' && b.y < 0.5)
     .sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z));
   const step = Math.max(1, Math.floor((near.length * 0.6) / 40));
+  let dealer = false;
   for (let i = 0; i < near.length && portals.length < 40; i += step) {
     const b = near[i];
     const pool = b.height > 42 ? tall : low;
     const kind = pool[(seed + i) % pool.length];
     const door = streetEntrance(b);
     if (!door) continue;
-    portals.push(createLandmarkDoorPortal(kind, `${tag}${names[kind] ?? 'Building'} #${100 + i}`, door.x + Math.sin(b.rotation) * 0.2, 0.16, door.z + Math.cos(b.rotation) * 0.2, seed * 100 + i, b.rotation, true));
+    // Every city sells cars somewhere: one of its lower buildings, not far from the middle.
+    const cars: boolean = !dealer && b.height <= 42 && i > step;
+    dealer ||= cars;
+    portals.push(createLandmarkDoorPortal(cars ? 'shop' : kind, `${tag}${cars ? 'Car Dealership' : names[kind] ?? 'Building'} #${100 + i}`, door.x + Math.sin(b.rotation) * 0.2, 0.16, door.z + Math.cos(b.rotation) * 0.2, seed * 100 + i, b.rotation, true));
   }
 }
 
@@ -3116,8 +3122,8 @@ export function* buildHeroCityInStages(
     setConversingNpc: (npcId, pos) => livingCity?.setConversingNpc(npcId, pos),
     setNpcMood: (npcId, mood) => livingCity?.setNpcMood(npcId, mood),
     syncPedMoodVisual: (npcId, mood) => livingCity?.syncPedMoodVisual(npcId, mood),
-    hijackNearestEntity: (localOrigin, rayDir, maxRange) =>
-      livingCity?.hijackNearestEntity(localOrigin, rayDir, maxRange) ?? null,
+    hijackNearestEntity: (localOrigin, rayDir, maxRange, cars) =>
+      livingCity?.hijackNearestEntity(localOrigin, rayDir, maxRange, cars) ?? null,
     triggerPanic: (localX, localZ, radius) => livingCity?.triggerPanic(localX, localZ, radius),
     restoreAllHijacked: () => livingCity?.restoreAllHijacked(),
     standUp: (x, z) => livingCity?.standUp(x, z) ?? false,

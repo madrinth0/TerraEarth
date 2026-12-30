@@ -216,6 +216,35 @@ export class FlightAudioEngine {
     this.droneGain.gain.setTargetAtTime((0.02 + speedNorm * 0.055) * atmoDensity, now, 0.1);
   }
 
+  private engine: { low: OscillatorNode; high: OscillatorNode; tone: BiquadFilterNode; gain: GainNode } | null = null;
+  /** The note of whatever is being driven; null switches it off. */
+  public updateEngine(kind: string | null, effort: number, speed: number): void {
+    if (!this.ctx || !this.slowMoFilter || (!this.engine && !kind)) return;
+    if (!this.engine) {
+      const low = this.ctx.createOscillator(), high = this.ctx.createOscillator(), tone = this.ctx.createBiquadFilter(), gain = this.ctx.createGain();
+      low.type = 'sawtooth'; high.type = 'square'; tone.type = 'lowpass'; gain.gain.value = 0;
+      low.connect(tone); high.connect(tone); tone.connect(gain); gain.connect(this.slowMoFilter);
+      low.start(); high.start();
+      this.engine = { low, high, tone, gain };
+    }
+    const now = this.ctx.currentTime, { low, high, tone, gain } = this.engine, set = (p: AudioParam, v: number) => p.setTargetAtTime(v, now, 0.07);
+    // Five gears on the road: the note climbs, then drops back at each change.
+    const gear = kind === 'helicopter' || kind === 'plane' || kind === 'spaceship' ? 0 : Math.min(4, Math.floor(speed / 11));
+    const note = kind === 'helicopter' ? 21 + effort * 5 : kind === 'plane' ? 48 + effort * 52 : kind === 'spaceship' ? 52 + effort * 90 : (kind === 'truck' || kind === 'bus' ? 26 : 36) + (speed - gear * 11) * (5.2 - gear * 0.7) + effort * 10;
+    set(low.frequency, note); set(high.frequency, note * (kind === 'spaceship' ? 1.498 : 0.503));
+    set(tone.frequency, 150 + effort * 420 + Math.min(500, speed * 5));
+    set(gain.gain, kind && this.enabled ? 0.045 + effort * 0.06 : 0);
+  }
+
+  public playHorn(): void {
+    if (!this.canTriggerSfx('playHorn', 0.4) || !this.ctx || !this.slowMoFilter) return;
+    const now = this.ctx.currentTime, gain = this.ctx.createGain(), tone = this.ctx.createBiquadFilter();
+    tone.type = 'lowpass'; tone.frequency.value = 1900;
+    gain.gain.setValueAtTime(0, now); gain.gain.linearRampToValueAtTime(0.14, now + 0.02); gain.gain.setValueAtTime(0.14, now + 0.32); gain.gain.linearRampToValueAtTime(0, now + 0.4);
+    for (const f of [415, 498]) { const o = this.ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; o.connect(tone); o.start(now); o.stop(now + 0.42); }
+    tone.connect(gain); gain.connect(this.voice ?? this.slowMoFilter);
+  }
+
   public updateEnvironment(weatherLabel: string, altitudeMeters: number, isInside: boolean): void {
     if (
       !this.enabled ||
@@ -671,6 +700,51 @@ export class FlightAudioEngine {
     g.connect(this.voice ?? this.slowMoFilter);
     osc.start(now);
     osc.stop(now + 0.55);
+  }
+
+  /** Something small landing, knocking or being worked. */
+  public playItem(what: 'thud' | 'clang' | 'bounce' | 'smash' | 'splash' | 'click' | 'fizz' | 'spray' | 'boom', force: number): void {
+    if (what === 'smash') { this.playGlassShatter(); return; }
+    if (what === 'splash') { this.playSplash(force * 0.3); return; }
+    if (what === 'boom') { this.playFireworkBurst(force); return; }
+    if (!this.canTriggerSfx(`item-${what}`, what === 'spray' ? 0.16 : 0.07) || !this.ctx || !this.slowMoFilter) return;
+    const v = 0.05 + force * 0.25;
+    if (what === 'thud') this.playNoiseBurst('lowpass', 420, 90, 0.12, v, 0.8);
+    else if (what === 'click') this.playNoiseBurst('bandpass', 3400, 2600, 0.03, 0.14, 3);
+    else if (what === 'fizz') this.playNoiseBurst('highpass', 5200, 3000, 0.7, 0.08, 0.6);
+    else if (what === 'spray') this.playNoiseBurst('bandpass', 2600, 2200, 0.24, 0.12, 0.5);
+    else {
+      const now = this.ctx.currentTime, tones = what === 'bounce' ? [94] : [1310, 2143, 3370], long = what === 'bounce' ? 0.13 : 0.32;
+      for (const f of tones) {
+        const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+        o.frequency.setValueAtTime(f * (0.94 + Math.random() * 0.12), now);
+        if (what === 'bounce') o.frequency.exponentialRampToValueAtTime(f * 0.6, now + long);
+        g.gain.setValueAtTime(v / tones.length * (what === 'bounce' ? 1.6 : 0.7), now); g.gain.exponentialRampToValueAtTime(0.0008, now + long);
+        o.connect(g); g.connect(this.voice ?? this.slowMoFilter); o.start(now); o.stop(now + long);
+      }
+    }
+  }
+
+  private tune = { next: 0, step: 0 };
+  /** The radio: a slow four-chord loop, written a little ahead of the clock. Call it every frame while it plays. */
+  public playRadio(x: number, y: number, z: number): void {
+    if (!this.enabled || !this.ctx || !this.slowMoFilter) return;
+    const { ctx, tune } = this, m = this.ear?.elements, far = m ? Math.hypot(x - m[12], y - m[13], z - m[14]) : 0, level = 0.1 / (1 + (far / 6) ** 2);
+    if (tune.next < ctx.currentTime) tune.next = ctx.currentTime + 0.03;
+    while (tune.next < ctx.currentTime + 0.2) {
+      const at = tune.next, step = tune.step % 64, chord = [[45, 60, 64, 67], [41, 57, 60, 64], [48, 55, 60, 64], [43, 55, 59, 62]][Math.floor(step / 16)];
+      const note = (midi: number, long: number, gain: number, type: OscillatorType) => {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = type; o.frequency.value = 440 * 2 ** ((midi - 69) / 12);
+        g.gain.setValueAtTime(0.0001, at); g.gain.linearRampToValueAtTime(gain * level, at + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, at + long);
+        o.connect(g); g.connect(this.slowMoFilter!); o.start(at); o.stop(at + long + 0.02);
+      };
+      if ([0, 3, 6, 10].includes(step % 16)) note(chord[0] - 12, 0.3, 1.1, 'triangle');
+      if (step % 4 === 2) chord.slice(1).forEach((n) => note(n, 0.34, 0.3, 'triangle'));
+      if ([0, 3, 5, 8, 11, 14].includes((step * 5) % 16)) note(chord[1 + ((step * 7) % 3)] + 12, 0.24, 0.42, 'sine');
+      if (step % 8 === 0) note(28, 0.14, 1.6, 'sine');
+      tune.step++; tune.next += 0.145;
+    }
   }
 
   public playFireworkBurst(near = 1): void {

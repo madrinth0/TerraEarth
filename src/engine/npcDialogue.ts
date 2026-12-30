@@ -29,6 +29,10 @@ export interface NpcDialogueContext {
   wasBumped: boolean;
   weatherLabel: string;
   timeOfDay: TimeOfDayPreset;
+  /** What everybody is talking about: what they say first, and what they say when asked. */
+  news?: readonly [string, string] | null;
+  /** Whether they may have a small job to give away. */
+  errand?: boolean;
 }
 
 export interface NpcDialogueRuntimeState {
@@ -593,6 +597,8 @@ function buildOpeningLine(state: NpcDialogueRuntimeState): string {
     return angryOpeners[hashInt(context.npcId + 19) % angryOpeners.length];
   }
 
+  if (context.news && context.npcId % 3 !== 0) return context.news[0];
+
   if (state.mood === 'nervous') {
     return `Oh—hi! Sorry, I was lost in thought trying not to be late. ${persona.dailyNote} What’s up?`;
   }
@@ -618,6 +624,8 @@ function buildChoices(state: NpcDialogueRuntimeState): NpcDialogueChoice[] {
     return choices;
   }
 
+  if (state.context.news && !state.askedTopics.has('news')) choices.push({ id: 'news', label: 'Wait, what happened?', tone: 'curious' });
+  if (state.context.errand) choices.push({ id: 'errand', label: 'Need a hand with anything?', tone: 'friendly' });
   if (!state.askedTopics.has('landmarks')) {
     choices.push({ id: 'landmarks', label: 'What landmarks should I check out nearby?', tone: 'curious' });
   }
@@ -647,7 +655,7 @@ function buildChoices(state: NpcDialogueRuntimeState): NpcDialogueChoice[] {
     tone: 'goodbye',
   });
 
-  return choices.slice(0, 4);
+  return [...choices.slice(0, 3), ...choices.slice(-1)];
 }
 
 function toSessionSnapshot(state: NpcDialogueRuntimeState): NpcDialogueSession {
@@ -717,6 +725,9 @@ export function advanceNpcDialogue(
     runtime.mood = 'chatting';
     moodChange = 'chatting';
     reply = `Haha, alright, I’ll let you off the hook — hard not to stare up at ${runtime.context.cityLabel}. I’m ${runtime.persona.name.split(' ')[0]}, nice to meet you!`;
+  } else if (choiceId === 'news') {
+    runtime.askedTopics.add('news');
+    reply = runtime.context.news?.[1] ?? '';
   } else if (choiceId === 'landmarks') {
     runtime.askedTopics.add('landmarks');
     if (runtime.mood !== 'chatting') {

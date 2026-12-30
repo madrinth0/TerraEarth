@@ -110,7 +110,8 @@ export interface InfiniteWorldHandle {
   hijackNearestWorldProp: (
     worldOrigin: THREE.Vector3,
     rayDir: THREE.Vector3,
-    maxRange: number
+    maxRange: number,
+    cars?: 'take' | 'look'
   ) => GrabbableEntitySpec | null;
   restoreAllHijackedProps: () => void;
   dispose: () => void;
@@ -4139,7 +4140,8 @@ export function createInfiniteWorld(
   const hijackNearestWorldProp = (
     worldOrigin: THREE.Vector3,
     rayDir: THREE.Vector3,
-    maxRange: number
+    maxRange: number,
+    cars?: 'take' | 'look'
   ): GrabbableEntitySpec | null => {
     let bestScore = Infinity;
     let bestWildCarIdx = -1;
@@ -4174,7 +4176,7 @@ export function createInfiniteWorld(
       }
     }
 
-    for (const ch of chunks.values()) {
+    if (!cars) for (const ch of chunks.values()) {
       const cxWorld = ch.cx * CHUNK_SIZE;
       const czWorld = ch.cz * CHUNK_SIZE;
       if (
@@ -4197,7 +4199,7 @@ export function createInfiniteWorld(
 
     if (bestWildCarIdx >= 0) {
       const c = wildCars[bestWildCarIdx];
-      c.hijacked = true;
+      if (cars !== 'look') c.hijacked = true;
       return {
         kind: 'car',
         label: c.isSUV ? 'Highway SUV' : 'Highway Sedan',

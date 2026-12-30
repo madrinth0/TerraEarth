@@ -89,7 +89,8 @@ export interface GodModeWorldBridge {
   hijackNearestWorldEntity: (
     origin: THREE.Vector3,
     rayDir: THREE.Vector3 | null,
-    maxRange: number
+    maxRange: number,
+    cars?: 'take' | 'look'
   ) => GrabbableEntitySpec | null;
   carveAndGrabBuildingChunk?: (
     origin: THREE.Vector3,
@@ -987,6 +988,41 @@ export class GodModePhysicsSystem {
       part.setColorAt(at, b.color);
       part.instanceColor!.needsUpdate = true;
     }
+  }
+
+  /** Sets something loose already moving. */
+  public toss(spec: GrabbableEntitySpec, vx: number, vy: number, vz: number): void {
+    const b = this.bodies[this.spawnBodyFromSpec(spec)], tumble = Math.hypot(vx, vz) * 0.25;
+    b.vx = vx; b.vy = vy; b.vz = vz;
+    b.vrx = (Math.random() - 0.5) * tumble; b.vry = (Math.random() - 0.5) * tumble; b.vrz = (Math.random() - 0.5) * tumble;
+  }
+
+  /** Something heavy driven into whatever is there. */
+  public ram(at: THREE.Vector3, reach: number, v: THREE.Vector3, gore: GodModeConfig['goreLevel'], bridge: GodModeWorldBridge, light = false): boolean {
+    const pace = v.length();
+    let hit = 0;
+    for (const b of this.bodies) {
+      if (!b.active || b.heldByHand !== -1 || b.kind === 'planet' || Math.abs(b.y - at.y) > 2.5 || Math.hypot(b.x - at.x, b.z - at.z) > reach + b.radius * 0.5) continue;
+      const give = Math.min(1, 1.6 / Math.sqrt(b.mass + 0.6));
+      if (b.vx * v.x + b.vz * v.z > pace * pace * 0.5 * give) continue;
+      b.vx = v.x * give; b.vz = v.z * give; b.vy = Math.max(b.vy, pace * 0.12 * give);
+      b.sleeping = false; b.sleepTimer = 0; b.supported = false;
+      hit++;
+    }
+    for (let i = 0; i < (light ? 1 : 3); i++) {
+      const spec = bridge.hijackNearestWorldEntity(at, null, i ? 2.9 : reach + 0.4, i ? 'take' : undefined);
+      if (!spec) continue;
+      const give = Math.min(1, 1.5 / Math.sqrt(spec.mass + 0.5));
+      this.toss(spec, v.x * give, 1.2 + pace * 0.14 * give, v.z * give);
+      if (spec.organic) {
+        if (gore !== 'off') this.effects.spawnBloodBurst(spec.x, spec.y, spec.z, gore, Math.min(1.6, 0.5 + pace * 0.03), bridge.getGroundHeightAt(spec.x, spec.z), v.x * 0.4, 1, v.z * 0.4);
+        this.audio.playWetSplat(Math.min(1, pace / 25));
+      } else this.audio.playMetalCrunch(Math.min(1, pace / 28));
+      this.addChaos(spec.organic ? 120 : 80, spec.x, spec.z, 'seen');
+      bridge.triggerCityPanic(spec.x, spec.z, 26);
+      hit++;
+    }
+    return hit > 0;
   }
 
   /** Lets go of the people lying within reach, telling where each one was. */
@@ -2935,6 +2971,7 @@ export class GodModePhysicsSystem {
     });
   }
 
+  public get wrecks(): number { return this.vehiclesWrecked; }
   public getStats(): GodModeStats {
     let activeBodies = 0;
     for (let i = 0; i < BODY_POOL_MAX; i++) {

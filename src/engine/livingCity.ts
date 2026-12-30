@@ -47,7 +47,9 @@ export interface LivingCityHandle {
   hijackNearestEntity: (
     localOrigin: THREE.Vector3,
     rayDir: THREE.Vector3 | null,
-    maxRange: number
+    maxRange: number,
+    /** Cars alone: driven off, or only looked at. */
+    cars?: 'take' | 'look'
   ) => GrabbableEntitySpec | null;
   triggerPanic: (localX: number, localZ: number, radius: number) => void;
   restoreAllHijacked: () => void;
@@ -2396,7 +2398,8 @@ export function createLivingCity(
   const hijackNearestEntity = (
     localOrigin: THREE.Vector3,
     rayDir: THREE.Vector3 | null,
-    maxRange: number
+    maxRange: number,
+    cars?: 'take' | 'look'
   ): GrabbableEntitySpec | null => {
     let bestScore = maxRange;
     let bestKind: 'car' | 'ped' | null = null;
@@ -2431,7 +2434,7 @@ export function createLivingCity(
 
     for (let i = 0; i < pedN; i++) {
       const p = pedestrians[i];
-      if (p.hijacked || p.away || p.mode === 'in-car') continue;
+      if (cars || p.hijacked || p.away || p.mode === 'in-car') continue;
       const sc = scorePt(p.x, (p.y || PED_GROUND_Y) + 0.9, p.z, 1.3);
       if (sc < bestScore) {
         bestScore = sc;
@@ -2444,6 +2447,7 @@ export function createLivingCity(
 
     if (bestKind === 'car') {
       const v = vehicles[bestIdx];
+      if (cars !== 'look') {
       v.hijacked = true;
       chassisInst.setMatrixAt(bestIdx, zeroMat);
       cabinInst.setMatrixAt(bestIdx, zeroMat);
@@ -2455,6 +2459,7 @@ export function createLivingCity(
       headlightInst.instanceMatrix.needsUpdate = true;
       taillightInst.instanceMatrix.needsUpdate = true;
       wheelInst.instanceMatrix.needsUpdate = true;
+      }
       return {
         kind: 'car',
         label:

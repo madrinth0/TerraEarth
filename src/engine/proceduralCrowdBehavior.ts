@@ -437,6 +437,12 @@ export class ProceduralCrowdBehavior {
     this.agents.forEach((a, i) => { if (this.followers.size < 24 && a.mode === 'walk' && !a.away && !a.hijacked && Math.hypot(a.x - x, a.z - z) < 14) this.followers.add(i); });
     return this.followers.size;
   }
+  /** One person, by their number, walks after the player and nobody else does; null lets them go. */
+  public bring(npc: number | null): void {
+    this.followers.clear();
+    const i = npc === null ? -1 : this.agents.findIndex((a) => a.id === npc);
+    if (i >= 0) this.followers.add(i);
+  }
   /** Each keeps a place of their own in a loose crescent behind the player. */
   private trail(i: number, ag: CrowdAgentView, st: AgentPathState, player: { x: number; z: number }, dt: number): void {
     const a = i * 2.4, r = 2.6 + (i % 5) * 0.9, dx = player.x + Math.sin(a) * r - ag.x, dz = player.z + Math.cos(a) * r - ag.z, d = Math.hypot(dx, dz);
