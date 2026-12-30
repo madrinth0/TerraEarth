@@ -160,7 +160,9 @@ S surface( vec2 uv ) {
     float h = 0.35 + mid * 0.45 + fine * 0.22;
     s.c = mix( px( 74.0, 55.0, 37.0 ), px( 106.0, 83.0, 58.0 ), sat( h + broad * 0.8 ) );
     float st = max( a.x, b.x * 0.55 );
-    s.c = mix( s.c, mix( px( 104.0, 92.0, 78.0 ), px( 142.0, 128.0, 108.0 ), a.x > b.x * 0.55 ? a.y : b.y ), max( a.z, b.z * 0.7 ) * 0.75 );
+    s.c = mix( s.c, mix( px( 104.0, 92.0, 78.0 ), px( 142.0, 128.0, 108.0 ), a.x > b.x * 0.55 ? a.y : b.y ), max( a.z, b.z * 0.7 ) * 0.5 );
+    vec3 gap = cells( uv + vec2( mid, fine ) * 0.02, vec2( 15.0 ), 13.0, 1.0 ); float split_ = smoothstep( 0.05, 0.0, gap.y - gap.x ) * smoothstep( -0.1, 0.25, broad ) * ( 1.0 - max( a.z, b.z ) );
+    s.c *= 1.0 - split_ * 0.45; h -= split_ * 0.6;
     s.c *= 0.94 + grain * 0.14; s.h = h * 0.5 + st * 0.55; s.r = 0.62 - st * 0.2;
   } else if ( uKind == 2 ) { // hay: straws at odd angles
     float h = 0.0, t = 0.0;
