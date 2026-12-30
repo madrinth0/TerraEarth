@@ -84,6 +84,7 @@ export function buildLandform({ radius, rings, sectors, height, cover, focus = 1
     tint.multiplyScalar(1.7).toArray(color, i * 3); // the rock texture itself averages well under white
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(color, 3));
+  geometry.userData.landform = { radius, rings, sectors, focus };
   return geometry;
 }
 

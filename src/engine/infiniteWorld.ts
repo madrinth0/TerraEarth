@@ -35,6 +35,7 @@ import type { GrabbableEntityKind, GrabbableEntitySpec } from './godModeEffects'
 import { createWorldDetailKit } from './worldDetail';
 import { clearTerrainDamage, createTerrainCrater, getTerrainDamageOffset, type TerrainCrater } from './terrainDamage';
 import { DistantTerrain } from './distantTerrain';
+import { landHeightAt } from './standingGround';
 import { OutskirtsCrowd, type Walker } from './outskirtsCrowd';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CITY_TEMPLATE_RADIUS, cityPad, createUrbanRegionSample, isCityTerrainChunkOwned, riverDepth, sampleUrbanRegion } from './worldRegions';
@@ -4285,7 +4286,7 @@ export function createInfiniteWorld(
     setGrassEnabled: (enabled) => { if (enabled) grass.mesh.layers.enable(0); else grass.mesh.layers.disable(0); },
     update,
     updateTraffic,
-    getGroundHeightAt: sampleInfiniteGroundHeight,
+    getGroundHeightAt: (x, z) => Math.max(sampleInfiniteGroundHeight(x, z), landHeightAt(x, z)),
     damageTerrainAt,
     resetTerrainDamage,
     getActivePortals,

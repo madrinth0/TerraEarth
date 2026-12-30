@@ -30,7 +30,7 @@ function solid(parts: THREE.BufferGeometry[], material: THREE.Material): THREE.M
 }
 
 /** Pointed arch outline standing on y, `rise` being the height of the curved head. */
-function pointedArch(target: THREE.Path, x: number, y: number, width: number, height: number, rise = width * 0.62): void {
+export function pointedArch(target: THREE.Path, x: number, y: number, width: number, height: number, rise = width * 0.62): void {
   const h = width / 2, spring = y + height - rise;
   target.moveTo(x - h, y);
   target.lineTo(x + h, y);
@@ -43,7 +43,7 @@ function pointedArch(target: THREE.Path, x: number, y: number, width: number, he
 export interface ArchOpening { x: number; y: number; width: number; height: number }
 
 /** Wall centred on x with its foot at y = 0, front face at z = 0 and arched openings cut right through. */
-function archedWall(width: number, height: number, depth: number, openings: ArchOpening[]): THREE.BufferGeometry {
+export function archedWall(width: number, height: number, depth: number, openings: ArchOpening[]): THREE.BufferGeometry {
   const shape = new THREE.Shape([new THREE.Vector2(-width / 2, 0), new THREE.Vector2(width / 2, 0), new THREE.Vector2(width / 2, height), new THREE.Vector2(-width / 2, height)]);
   for (const o of openings) {
     const hole = new THREE.Path();
@@ -69,7 +69,7 @@ function archPanel(o: ArchOpening, z: number): THREE.BufferGeometry {
   return new THREE.ShapeGeometry(shape, 8).translate(0, 0, z);
 }
 
-function lathe(profile: ReadonlyArray<readonly [number, number]>, segments: number, samples = 0): THREE.BufferGeometry {
+export function lathe(profile: ReadonlyArray<readonly [number, number]>, segments: number, samples = 0): THREE.BufferGeometry {
   let points = profile.map(([r, y]) => new THREE.Vector2(r, y));
   if (samples) points = new THREE.SplineCurve(points).getPoints(samples).map((p) => p.setX(Math.max(0.001, p.x)));
   return new THREE.LatheGeometry(points, segments);

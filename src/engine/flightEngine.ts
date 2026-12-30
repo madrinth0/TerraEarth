@@ -77,6 +77,7 @@ import {
   type InfiniteWorldHandle,
 } from './infiniteWorld';
 import { stopAtWalls } from './grandVenue';
+import { landHeightAt } from './standingGround';
 import { createInteriorScene, DOORSTEP, type InteriorSceneHandle } from './interiors';
 import type { NearestNpcSnapshot, RoadLaneSpec } from './livingCity';
 import {
@@ -2382,8 +2383,9 @@ export class TerraFlightEngine {
     if (this.landedPlanet !== 'earth') {
       return this.activePlanetSurface?.getGroundHeightAt(worldX, worldZ) ?? 0;
     }
-    if (this.onCityPad(worldX, worldZ)) return 0.25;
-    const ground = this.infiniteWorld.getGroundHeightAt(worldX, worldZ);
+    const land = landHeightAt(worldX, worldZ, this.flightRig.position.y);
+    if (this.onCityPad(worldX, worldZ)) return Math.max(land, this.getBedHeight(worldX, worldZ) < -5 ? this._waterStateCache.waterLevel - 1 : 0.25);
+    const ground = Math.max(land, this.infiniteWorld.getGroundHeightAt(worldX, worldZ));
     return this.loadedHubOrigin && Math.hypot(worldX - this.loadedHubOrigin[0], worldZ - this.loadedHubOrigin[1]) < 1220
       ? ground
       : Math.max(0.25, ground);
@@ -2392,7 +2394,7 @@ export class TerraFlightEngine {
   /** The solid ground, under water too; `getOutdoorGroundHeight` keeps walkers on top of it. */
   private getBedHeight(worldX: number, worldZ: number): number {
     if (this.space.active || this.landedPlanet !== 'earth') return this.getOutdoorGroundHeight(worldX, worldZ);
-    if (this.onCityPad(worldX, worldZ)) return riverDepth(this.loadedHubId as DestinationId, worldX, worldZ) > 0.98 ? -9 : 0.25;
+    if (this.onCityPad(worldX, worldZ)) return riverDepth(this.loadedHubId as DestinationId, worldX, worldZ) > 0.98 ? -9 : Math.max(0.25, landHeightAt(worldX, worldZ));
     return this.infiniteWorld.getGroundHeightAt(worldX, worldZ);
   }
 
@@ -3260,15 +3262,17 @@ export class TerraFlightEngine {
     if (!blocks || !origin) return;
     this.camera.getWorldPosition(this._turnPivot);
     if (!this.xrSession) this._turnPivot.copy(this.flightRig.position);
-    const x = this._turnPivot.x - origin[0], z = this._turnPivot.z - origin[1];
+    let x = this._turnPivot.x - origin[0], z = this._turnPivot.z - origin[1];
     for (const block of blocks) {
       const push = pushOut(block, x, z, 0.35);
-      if (!push || this._turnPivot.y > block.height) continue;
+      if (!push || this._turnPivot.y > block.height || this._turnPivot.y < (block.floor ?? -1e9)) continue;
       // Deep inside means the player flew in and started walking there; do not throw them out.
       if (push.depth > 1.5 || this.buildingDestruction.hitTestVoxelizedCell(this._turnPivot.x, this._turnPivot.y - 0.6, this._turnPivot.z, 0.4) === false) continue;
       this.flightRig.position.x += push.x * push.depth;
       this.flightRig.position.z += push.z * push.depth;
-      return;
+      // A landmark is many blocks side by side, so the next one may still be in the way.
+      x += push.x * push.depth;
+      z += push.z * push.depth;
     }
   }
 

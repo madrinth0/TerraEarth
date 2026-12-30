@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildBlueLagoon, buildHallgrimskirkja } from './monuments';
 import { ALPS_ORIGIN, getAlpineMountainHeightAt, getGreatWallHeightAt, isNearGlobalHighway, sampleInfiniteGroundHeight } from './infiniteWorld';
 import {
   createOrganicTreeGeometries,
@@ -72,6 +73,7 @@ export function createRioLandmarks(textures: ProceduralTextureBundle): THREE.Gro
   terraceBase.position.y = 197.5;
   const terraceDeck = new THREE.Mesh(new THREE.CylinderGeometry(18.5, 19, 1.8, 20), soapstoneMat);
   terraceDeck.position.y = 200.9;
+  terraceDeck.userData.walkTop = true;
   const railingRing = new THREE.Mesh(new THREE.TorusGeometry(18.0, 0.38, 8, 28), soapstoneMat);
   railingRing.rotation.x = Math.PI / 2;
   railingRing.position.y = 202.1;
@@ -326,6 +328,7 @@ export function createAthensLandmarks(textures: ProceduralTextureBundle): THREE.
   step2.position.y = 2.7;
   const step3 = new THREE.Mesh(new THREE.BoxGeometry(57.2, 1.8, 97.2), marbleMat);
   step3.position.y = 4.5;
+  for (const step of [step1, step2, step3]) step.userData.walkTop = true;
   parthenon.add(step1, step2, step3);
 
   const addDoricColumn = (cx: number, cz: number, fracH: number) => {
@@ -564,6 +567,7 @@ export function createDubaiLandmarks(
     new THREE.MeshStandardMaterial({ map: textures.sand, normalMap: getProceduralNormalMap(textures.sand), normalScale: new THREE.Vector2(0.24, 0.24), color: '#e6c78c', roughness: 0.88 })
   );
   island.position.y = 1;
+  island.userData.walkTop = true;
   const seawallRing = new THREE.Mesh(new THREE.TorusGeometry(55, 2.2, 8, 28), silverMat);
   seawallRing.rotation.x = Math.PI / 2;
   seawallRing.position.y = 3.2;
@@ -605,6 +609,7 @@ export function createDubaiLandmarks(
   // Curved causeway bridge connecting the private island cleanly toward mainland Dubai
   const causeway = new THREE.Mesh(new THREE.BoxGeometry(110, 3.2, 12), new THREE.MeshStandardMaterial({ map: textures.roadLanes, normalMap: getProceduralNormalMap(textures.roadLanes), normalScale: new THREE.Vector2(0.24, 0.24), roughness: 0.78 }));
   causeway.position.set(-92, 3.2, 0);
+  causeway.userData.walkTop = true;
 
   sailGroup.add(island, seawallRing, sailMesh, skyRestaurant, mast, helipad, heliSupport, causeway);
   sailGroup.position.set(320, 0, 210);
@@ -637,6 +642,7 @@ export function createTajMahalLandmarks(textures: ProceduralTextureBundle): THRE
   // Elevated Marble Terrace Plinth
   const plinth = new THREE.Mesh(new THREE.BoxGeometry(108, 8, 108), marble);
   plinth.position.y = 4;
+  plinth.userData.walkTop = true;
   plinth.receiveShadow = true;
   g.add(plinth);
 
@@ -946,6 +952,7 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
   const opera = new THREE.Group();
   const base = new THREE.Mesh(new THREE.BoxGeometry(92, 11, 66), podiumMat);
   base.position.y = 4;
+  base.userData.walkTop = true;
   opera.add(base);
 
   // The opera shells sit on a working glass foyer, not a featureless concrete plinth.
@@ -994,6 +1001,7 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
   }
   const entryLanding = new THREE.Mesh(new THREE.BoxGeometry(29, 0.36, 3.0), podiumMat);
   entryLanding.position.set(0, 2.2, 43.0);
+  entryLanding.userData.walkTop = true;
   opera.add(entryLanding);
 
   const shellSpecs: Array<[number, number, number, number, number]> = [
@@ -1148,6 +1156,7 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
     );
   }
   bridge.position.set(-75, 0, -25);
+  bridge.userData.span = true;
   g.add(bridge);
   return g;
 }
@@ -1155,28 +1164,10 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
 /**
  * 9. REYKJAVIK & ARCTIC FJORDS — Stepped Basalt Hallgrimskirkja, Volcanic Cliffs, Blue Lagoon & Icebergs
  */
-export function createReykjavikLandmarks(textures: ProceduralTextureBundle): THREE.Group {
+export function createReykjavikLandmarks(textures: ProceduralTextureBundle, uniforms: UrbanShaderUniforms): THREE.Group {
   const g = new THREE.Group();
-  const concreteMat = new THREE.MeshStandardMaterial({ map: textures.concrete, normalMap: getProceduralNormalMap(textures.concrete), normalScale: new THREE.Vector2(0.24, 0.24), color: '#dce1e8', roughness: 0.72 });
-  const lagoonMat = new THREE.MeshPhysicalMaterial({
-    color: '#38bdf8',
-    emissive: '#0ea5e9',
-    emissiveIntensity: 0.45,
-    roughness: 0.14,
-    clearcoat: 1,
-  });
-
-
-  // Hallgrimskirkja — Stepped Organ-Pipe Basalt Concrete Church Spire!
-  const church = new THREE.Group();
-  for (let i = -5; i <= 5; i++) {
-    const stepH = 74 - Math.abs(i) * 10.5;
-    const colMesh = new THREE.Mesh(new THREE.BoxGeometry(3.4, stepH, 10 + (5 - Math.abs(i)) * 2.2), concreteMat);
-    colMesh.position.set(i * 3.5, stepH * 0.5, 0);
-    colMesh.castShadow = true;
-    church.add(colMesh);
-  }
-  church.position.set(0, 0, -30);
+  const church = buildHallgrimskirkja(textures);
+  church.position.set(0, 0, -18);
   g.add(church);
 
   // Basalt Glacial Cliff Ridge overlooking the Fjord!
@@ -1184,9 +1175,8 @@ export function createReykjavikLandmarks(textures: ProceduralTextureBundle): THR
   cliff.position.set(-250, 0, -220);
   g.add(cliff);
 
-  // Glowing Turquoise Geothermal Blue Lagoon!
-  const lagoon = new THREE.Mesh(new THREE.CylinderGeometry(72, 82, 1.2, 32), lagoonMat);
-  lagoon.position.set(210, 0.6, -180);
+  const lagoon = buildBlueLagoon(textures, uniforms);
+  lagoon.position.set(215, 0, -185);
   g.add(lagoon);
 
   return g;

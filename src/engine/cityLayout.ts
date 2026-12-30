@@ -20,8 +20,12 @@ export interface CityPlanInput {
   roads: RoadLaneSpec[];
   parkZones: ParkZoneRect[];
   clearCenters: ReadonlyArray<{ x: number; z: number; r: number; plaza?: boolean }>;
+  /** What already stands on the open ground round a landmark. */
+  occupied?: ReadonlyArray<Rect>;
   clearCorridors?: ReadonlyArray<{ xMin: number; xMax: number; zMin: number; zMax: number }>;
   farmPos?: { x: number; z: number };
+  /** Block size against the usual one. */
+  blockScale?: number;
   riverChannel?: { axis: 'x' | 'z'; center: number; halfWidth: number };
   /** 0..1 regional density at a local position. */
   density: (x: number, z: number) => number;
@@ -135,7 +139,7 @@ export function planCity(input: CityPlanInput): CityPlan {
   // 1. Street lines: authored centres plus infill streets at believable block sizes.
   const lines = (axis: 'x' | 'z'): Array<{ at: number; main: boolean }> => {
     const centers = [...new Set(mains.filter((r) => r.axis === axis).map((r) => r.center))].sort((a, b) => a - b);
-    const target = axis === 'z' ? 92 : 74;
+    const target = (axis === 'z' ? 92 : 74) * (input.blockScale ?? 1);
     const out: Array<{ at: number; main: boolean }> = [];
     const fill = (from: number, to: number) => {
       const count = Math.round((to - from) / target);
@@ -335,6 +339,7 @@ export function planCity(input: CityPlanInput): CityPlan {
       }
     }
   }
+  const lotTaken = (r: Rect) => plan.buildings.some((b) => Math.abs(b.x - (r.x0 + r.x1) / 2) < (r.x1 - r.x0 + Math.max(b.width, b.depth)) / 2 && Math.abs(b.z - (r.z0 + r.z1) / 2) < (r.z1 - r.z0 + Math.max(b.width, b.depth)) / 2);
   // 5. A line of trees round the open ground of each shop.
   for (const c of input.clearCenters) {
     if (!c.plaza || c.r < 34) continue;
@@ -344,6 +349,23 @@ export function planCity(input: CityPlanInput): CityPlan {
       const spot = { x0: x - 2.5, x1: x + 2.5, z0: z - 2.5, z1: z + 2.5 };
       if (rand() < 0.12 || hits(spot, holes) || onStreet(spot) || input.clearCenters.some((o) => o !== c && Math.abs(o.x - x) < o.r * 0.75 && Math.abs(o.z - z) < o.r * 0.75)) continue;
       plan.trees.push({ x, z, yaw: rand() * 6.28, scale: 0.7 + rand() * 0.3 });
+    }
+  }
+
+  // Forecourts: beds of grass with trees, a bench and a lamp each, leaving the way up to the door open.
+  const standing = input.occupied ?? [];
+  for (const c of input.clearCenters) {
+    if (c.plaza || c.r < 38) continue;
+    const reach = c.r * 0.86, across = Math.floor((reach * 2) / 25), down = Math.floor((reach * 2) / 21);
+    for (let i = 0; i < across; i++) for (let j = 0; j < down; j++) {
+      const x = c.x + ((i + 0.5) / across - 0.5) * reach * 2, z = c.z + ((j + 0.5) / down - 0.5) * reach * 2;
+      if (Math.abs(x - c.x) < 14 && z > c.z) continue;
+      const bed: Rect = { x0: x - 7.5, x1: x + 7.5, z0: z - 5.5, z1: z + 5.5 }, room: Rect = { x0: x - 11, x1: x + 11, z0: z - 9, z1: z + 9 };
+      if (hits(room, holes) || onStreet(room) || hits(room, standing) || hits(room, plan.gardens) || lotTaken(room) || input.clearCenters.some((o) => o !== c && Math.hypot(o.x - x, o.z - z) < o.r + 6)) continue;
+      plan.gardens.push(bed);
+      for (const s of [-1, 1]) plan.trees.push({ x: x + s * (3 + rand() * 2.4), z: z + (rand() - 0.5) * 5, yaw: rand() * 6.28, scale: 0.7 + rand() * 0.4 });
+      plan.furniture.push({ x, z: bed.z1 + 0.9, yaw: Math.PI, scale: 1 });
+      plan.lamps.push({ x: bed.x0 - 1.2, z: bed.z1 + 0.9, yaw: 0, scale: 1 });
     }
   }
 
