@@ -1451,7 +1451,7 @@ export class TerraFlightEngine {
     this.placeRig(new THREE.Vector3(handle.spawnPos.x, this.xrSession ? 0 : eyeH, handle.spawnPos.z), handle.spawnYaw, -0.04);
     this.targetVelocity.set(0, 0, 0);
     this.roll = 0;
-    this.life.entered(type, this.enteredBy?.door.label === label ? this.enteredBy!.door : null);
+    this.life.entered(type, this.enteredBy && this.enteredBy.door.label === label ? this.enteredBy.door : null);
     this.callbacks.onInteriorChange(type);
   }
 
