@@ -143,7 +143,7 @@ const WORLDS: Record<LandableWorld, World> = {
     pattern: `float bed = n2( vec2( vHeight * 0.16 + n2( w * 0.01 ) * 1.5, 3.0 ) );
       ground = mix( ground, mix( vec3( 0.20, 0.07, 0.035 ), vec3( 0.56, 0.30, 0.16 ), bed ), smoothstep( 0.95, 0.80, vUp ) );
       ground *= 0.92 + 0.16 * smoothstep( 0.3, 0.7, sin( w.x * 1.7 + n2( w * 0.13 ) * 9.0 ) * 0.5 + 0.5 ) * step( 0.9, vUp );`,
-    rocks: { perChunk: 46, size: 0.85, color: '#93563a' },
+    rocks: { perChunk: 46, size: 0.85, color: '#8d6a55' },
   },
   venus: {
     relief: 0.09, plates: true, fog: [0, 0.001, 0.0004, 3500], name: 'Venus · Lava Plains', airless: false, sky: ['#b07a34', '#d79a48', '#c98c3f', '#ffd38a'],
@@ -231,7 +231,7 @@ function groundMaterial(world: string, def: World, base: number, textures: Proce
       // The texture only supplies grain: its own tint and its repeat are both taken out.
       `const vec3 grey = vec3( 0.2126, 0.7152, 0.0722 );
       float mean = dot( textureLod( map, vMapUv, 8.0 ).rgb, grey ), fade = 1.0 - smoothstep( 14.0, 90.0, length( vViewPosition ) );
-      float fineGrain = dot( texture2D( map, vMapUv ).rgb, grey ) / mean, wideGrain = dot( texture2D( map, mat2( 0.139, 0.073, -0.073, 0.139 ) * vMapUv ).rgb, grey ) / mean;
+      float fineGrain = dot( texture2D( map, vMapUv ).rgb, grey ) / mean, wideGrain = 0.72 + 0.34 * n2( vMapUv * 4.1 ) + 0.22 * n2( vMapUv * 0.83 + 9.0 );
       ${def.deck ? '' : 'diffuseColor.rgb *= mix( 1.0, fineGrain, 0.3 + 0.6 * fade ) * mix( 1.0, wideGrain, 0.6 );'}
       vec2 w = vMapUv * ${TILE.toFixed(1)}; vec3 ground = vec3( 1.0 );`,
     ).replace('#include <color_fragment>', `ground = vColor.rgb;\n${def.pattern}\n${pits ? slopes : ''}\n${town ? STREET_GLSL : ''}\ndiffuseColor.rgb *= ground;`).replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += heat;');
@@ -244,10 +244,14 @@ function groundMaterial(world: string, def: World, base: number, textures: Proce
 function rockGeometry(seed: number, round: boolean, columns = 14): THREE.BufferGeometry {
   const g = new THREE.SphereGeometry(1, columns, Math.round(columns * 0.7)), at = g.attributes.position, p = new THREE.Vector3(), rand = rng(seed);
   const cuts = Array.from({ length: round ? 0 : 9 }, () => ({ n: new THREE.Vector3(rand() - 0.5, rand() - 0.4, rand() - 0.5).normalize(), d: 0.62 + rand() * 0.25 }));
+  const uv = g.attributes.uv;
   for (let i = 0; i < at.count; i++) {
     p.fromBufferAttribute(at, i);
     for (const { n, d } of cuts) { const over = p.dot(n) - d; if (over > 0) p.addScaledVector(n, -over * 0.85); }
+    // Bedding, chips and hollows; the seam of the sphere meets itself because only the place counts.
+    if (!round && columns > 8) p.multiplyScalar(1 + (noise2(p.x * 2.6 + p.y * 1.7, p.z * 2.6 - p.y * 1.3, seed) - 0.5) * 0.22 + (noise2(p.x * 7 + p.y * 9, p.z * 7 + p.y * 4, seed + 5) - 0.5) * 0.1 - 0.05 * smoothstep(Math.sin(p.y * 13 + p.x * 3), 0.6, 1));
     at.setXYZ(i, p.x * 1.2, p.y * (round ? 0.62 : 0.8), p.z);
+    uv.setXY(i, uv.getX(i) * 0.24, uv.getY(i) * 0.1);
   }
   g.computeVertexNormals();
   return g;
@@ -377,8 +381,8 @@ export function createPlanetarySurface(planetId: PlanetId, textures: ProceduralT
     geometry.computeBoundingSphere();
   }
 
-  const rock = rockGeometry(7, Boolean(def.rocks.round)), farRock = rockGeometry(7, Boolean(def.rocks.round), 7), pebble = rockGeometry(3, true, 6);
-  const rockMat = new THREE.MeshStandardMaterial({ color: def.rocks.color, normalMap: textures.planetRegolithNormal, roughness: def.roughness ?? 1 });
+  const rock = rockGeometry(7, Boolean(def.rocks.round), 16), stone = rockGeometry(19, Boolean(def.rocks.round), 11), farRock = rockGeometry(7, Boolean(def.rocks.round), 7), pebble = rockGeometry(3, true, 6);
+  const rockMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(def.rocks.color).multiplyScalar(2), map: textures.planetRegolith, normalMap: textures.mountainRockNormal, roughness: def.roughness ?? 1 });
   const dummy = new THREE.Object3D();
   // What is few stands on the land for good; what is many is strewn around the visitor and follows them.
   const FEW = 80, tall = (def.growth ?? []).filter((g) => g.count < FEW), tallMats = tall.map((g) => growthMaterial(uTime, g.sway, g.stone));
@@ -409,6 +413,8 @@ export function createPlanetarySurface(planetId: PlanetId, textures: ProceduralT
     let n = 0;
     for (let i = 0; i < count; i++) {
       const x = ox + (rand() - 0.5) * CHUNK, z = oz + (rand() - 0.5) * CHUNK, h = height(x, z);
+      // They lie in spreads, where something once threw them.
+      if (noise2(x * 0.016, z * 0.016, 401) < 0.42 - rand() * 0.2) continue;
       // Many pebbles, few boulders.
       const s = def.rocks.size * (0.3 + 0.7 / Math.sqrt(0.02 + rand()) * 0.55);
       if (Math.hypot(x, z) < 14 + s * 3 || inTown(x, z) || h < Math.max(level, planetId === 'titan' ? LAKE_LEVEL : -Infinity) - 1) continue;
@@ -454,6 +460,7 @@ export function createPlanetarySurface(planetId: PlanetId, textures: ProceduralT
   const ground = (x: number, z: number, above = -Infinity) => { const h = height(x, z); return getTerrainDamageOffset(x, z) < -0.2 || h < level + above || (town?.streets !== 'none' && inTown(x, z) && noise2(x * 0.2, z * 0.2, 8) < 0.72) ? null : h; };
   const strewn = def.deck ? [] : [
     strew({ geometry: pebble, material: rockMat.clone(), count: 1400, span: 64, seed: 91, size: (u) => 0.02 + 0.13 * u ** 4, squash: 0.7, sink: -0.2, ground: (x, z) => ground(x, z) }),
+    strew({ geometry: stone, material: rockMat.clone(), count: 620, span: 96, seed: 92, size: (u) => 0.07 + 0.42 * u ** 5, squash: def.rocks.flat ?? 0.8, sink: 0.05, ground: (x, z) => noise2(x * 0.06, z * 0.06, 402) < 0.4 ? null : ground(x, z) }),
     ...(def.growth ?? []).filter((g) => g.count >= FEW).map((g, i) => strew({ geometry: g.geometry, material: growthMaterial(uTime, g.sway), count: g.count, span: g.count > 400 ? 90 : 130, seed: 140 + i, size: (u) => g.size * (0.5 + u * 0.8), squash: 1, sink: 0.03, ground: (x, z) => ground(x, z, g.above) })),
   ];
   strewn.forEach((s) => group.add(s.mesh));
@@ -729,7 +736,7 @@ export function createPlanetarySurface(planetId: PlanetId, textures: ProceduralT
       def.growth?.forEach((g) => g.geometry.dispose());
       afar.forEach((g) => g.dispose());
       tallMats.forEach((m) => m.dispose());
-      relics.dispose(); material.dispose(); farMaterial.dispose(); rock.dispose(); farRock.dispose(); pebble.dispose(); rockMat.dispose();
+      relics.dispose(); material.dispose(); farMaterial.dispose(); rock.dispose(); farRock.dispose(); stone.dispose(); pebble.dispose(); rockMat.dispose();
     },
   };
 }

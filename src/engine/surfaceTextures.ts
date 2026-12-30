@@ -268,15 +268,19 @@ S surface( vec2 uv ) {
     s.c = mix( s.c, px( 150.0, 142.0, 118.0 ), smoothstep( 0.12, 0.34, fbm( uv, vec2( 7.0 ), 4, 49.0 ) ) * 0.35 );
     s.r = 0.62 - s.h * 0.25;
   } else if ( uKind == 14 ) { // regolith: dust strewn with angular rubble of every size
-    vec3 a = stones( uv, 7.0, 60.0, 0.55, 0.62 ), b = stones( uv, 17.0, 61.0, 0.6, 0.6 ), c = stones( uv, 43.0, 62.0, 0.65, 0.55 );
-    float dust = 0.2 + mid * 0.16 + fine * 0.08;
+    // Big stones are real ones; what is painted here is what a boot would turn over.
+    vec3 a = stones( uv, 19.0, 60.0, 0.24, 0.5 ), b = stones( uv, 47.0, 61.0, 0.4, 0.52 ), c = stones( uv, 110.0, 62.0, 0.55, 0.5 );
+    vec3 pit = cells( uv, vec2( 23.0 ), 59.0, 0.9 ), dent = cells( uv, vec2( 61.0 ), 58.0, 0.9 );
+    float bowl = smoothstep( 0.34, 0.0, pit.x ) * step( 0.7, pit.z ) - smoothstep( 0.1, 0.0, abs( pit.x - 0.38 ) ) * step( 0.7, pit.z ) * 0.4;
+    float small = smoothstep( 0.3, 0.0, dent.x ) * step( 0.6, dent.z );
+    float dust = 0.36 + mid * 0.3 + broad * 0.18 + fine * 0.13 - bowl * 0.2 - small * 0.09;
     float h = dust; float n = 0.5, on = 0.0;
-    if ( a.x * 0.8 > h ) { h = a.x * 0.8; n = a.y; on = 1.0; }
-    if ( b.x * 0.42 + dust * 0.4 > h ) { h = b.x * 0.42 + dust * 0.4; n = b.y; on = 1.0; }
-    if ( c.x * 0.22 + dust * 0.72 > h ) { h = c.x * 0.22 + dust * 0.72; n = c.y; on = 0.7; }
-    vec3 soil = px( 186.0, 183.0, 180.0 ) * ( 0.95 + mid * 0.2 + broad * 0.12 + grain * 0.1 );
-    s.c = mix( soil, mix( px( 128.0, 126.0, 124.0 ), px( 206.0, 202.0, 198.0 ), n ) * ( 0.88 + fine * 0.35 ), on * 0.85 );
-    s.h = h; s.r = 0.58 - on * 0.18;
+    if ( a.x * 0.45 + dust * 0.5 > h ) { h = a.x * 0.45 + dust * 0.5; n = a.y; on = a.z; }
+    if ( b.x * 0.3 + dust * 0.66 > h ) { h = b.x * 0.3 + dust * 0.66; n = b.y; on = b.z; }
+    if ( c.x * 0.16 + dust * 0.8 > h ) { h = c.x * 0.16 + dust * 0.8; n = c.y; on = c.z * 0.8; }
+    vec3 soil = px( 186.0, 183.0, 180.0 ) * ( 0.95 + mid * 0.34 + broad * 0.2 + fine * 0.25 + grain * 0.16 - bowl * 0.12 - small * 0.08 );
+    s.c = mix( soil, mix( px( 138.0, 136.0, 134.0 ), px( 214.0, 210.0, 206.0 ), n ) * ( 0.88 + fine * 0.5 ), on * 0.8 );
+    s.h = h; s.r = 0.6 - on * 0.16;
   } else if ( uKind == 15 ) { // bark: plates split by deep furrows
     vec2 w = uv + vec2( noise( uv * vec2( 4.0, 6.0 ), vec2( 4.0, 6.0 ), 63.0 ) * 0.05, 0.0 );
     vec3 p = cells( w, vec2( 9.0, 4.0 ), 64.0, 0.95 ); float plate = smoothstep( 0.02, 0.32, p.y - p.x );
@@ -316,8 +320,9 @@ S surface( vec2 uv ) {
     vec2 w = uv + vec2( mid, broad ) * 0.03;
     vec3 p = cells( w, vec2( 5.0 ), 85.0, 0.9 ), q = cells( w, vec2( 16.0 ), 86.0, 0.95 );
     float plate = smoothstep( 0.0, 0.09, p.y - p.x ), small = smoothstep( 0.0, 0.1, q.y - q.x );
-    s.h = plate * ( 0.62 + p.z * 0.26 ) * ( 0.88 + small * 0.12 ) + fine * 0.05;
-    s.c = px( 182.0, 179.0, 176.0 ) * ( 0.5 + 0.5 * plate ) * ( 0.84 + p.z * 0.24 + fine * 0.22 + small * 0.05 ); s.r = 0.62 - plate * 0.18;
+    vec3 chips = stones( uv, 70.0, 87.0, 0.35, 0.5 ), hole = cells( uv, vec2( 90.0 ), 88.0, 1.0 ); float pore = smoothstep( 0.3, 0.05, hole.x ) * step( 0.6, hole.z );
+    s.h = plate * ( 0.62 + p.z * 0.26 ) * ( 0.88 + small * 0.12 ) + fine * 0.1 + mid * 0.1 + chips.x * 0.12 - pore * 0.05;
+    s.c = px( 182.0, 179.0, 176.0 ) * ( 0.5 + 0.5 * plate ) * ( 0.84 + p.z * 0.24 + fine * 0.42 + mid * 0.22 + small * 0.05 - pore * 0.16 + chips.z * ( chips.y - 0.4 ) * 0.4 + grain * 0.08 ); s.r = 0.62 - plate * 0.18;
   }
   return s;
 }
