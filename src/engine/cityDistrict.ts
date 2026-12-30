@@ -166,7 +166,7 @@ function addStreetFurniture(group: THREE.Group, plan: CityPlan, textures: Proced
   applyFoliageShader(leaves, uniforms);
   instanced('StreetTreeTrunks', trees.trunk, bark, plan.trees, 260, 30);
   instanced('StreetTreeCanopies', trees.broadCanopy, leaves, plan.trees, 520, 38, (i, c) => c.setHSL(0.24 + ((i * 37) % 11) * 0.008, 0.36, 0.55 + ((i * 13) % 7) * 0.03));
-  for (const unused of [trees.pineCanopy, trees.acaciaCanopy, trees.palmTrunk, trees.palmFronds, trees.weepingWillowCanopy, trees.fernShrubCluster, trees.desertCactusAgave, trees.wildflowerPatch, trees.fungiMushroomCluster]) unused.dispose();
+  for (const unused of [trees.pineTrunk, trees.pineCanopy, trees.acaciaCanopy, trees.palmTrunk, trees.palmFronds, trees.weepingWillowCanopy, trees.fernShrubCluster, trees.desertCactusAgave, trees.wildflowerPatch, trees.fungiMushroomCluster]) unused.dispose();
 
   const iron = new THREE.MeshStandardMaterial({ color: '#2b3035', roughness: 0.5, metalness: 0.7 });
   const pole = safeMergeGeometries([

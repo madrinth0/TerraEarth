@@ -6,6 +6,7 @@ import {
   perturbGeometryWatertight,
   safeMergeGeometries,
 } from './organicGeometry';
+import { applyFoliageShader } from './foliage';
 import { buildColosseum, buildTajGate, buildTajMausoleum } from './landmarkForms';
 import { buildAcropolis, buildBasaltRidge, buildMatterhorn, buildRioPeak, landformMaterial, landformMesh } from './rockForms';
 import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
@@ -492,13 +493,13 @@ export function createSwissAlpsTerrainAndLandmarks(textures: ProceduralTextureBu
   const dummy = new THREE.Object3D();
   const pineCount = 220;
   const trunks = new THREE.InstancedMesh(
-    trees.trunk,
-    new THREE.MeshStandardMaterial({ color: '#4d3527', roughness: 0.92 }),
+    trees.pineTrunk,
+    new THREE.MeshStandardMaterial({ map: textures.bark, normalMap: textures.barkNormal, color: '#a08a78', roughness: 0.94 }),
     pineCount
   );
   const pines = new THREE.InstancedMesh(
     trees.pineCanopy,
-    new THREE.MeshStandardMaterial({ color: '#245234', roughness: 0.88 }),
+    applyFoliageShader(new THREE.MeshStandardMaterial({ color: '#4f7d52', roughness: 0.9 }), uniforms),
     pineCount
   );
   let placed = 0;

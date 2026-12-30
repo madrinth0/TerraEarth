@@ -242,7 +242,7 @@ export class PlanetCrash {
     const hold = b.star ? 1.1 : 0.42;
     strainA.stretch = Math.min(b.star ? 0.8 : 0.4, near * hold * (1 - share * 0.75));
     strainB.stretch = b.star ? 0 : near * 0.42 * (0.12 + share * 0.75);
-    strainA.veil = strainB.veil = 1 - smoothstep(near, 0.25, 1) * 0.55;
+    strainA.veil = strainB.veil = 1 - smoothstep(near, 0.1, 0.6);
     // Rock starts to boil off the near side just before they meet.
     if (near > 0.45 && this.made < 260 && Math.random() < dt * 90) this.throwDrop(_c.copy(_toward).multiplyScalar(-1), 0.12, 0.75);
     if (d > touch * 0.97) return;

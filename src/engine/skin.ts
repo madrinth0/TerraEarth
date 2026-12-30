@@ -7,6 +7,7 @@ type Shade = (row: number, column: number, x: number, y: number, z: number) => T
 
 const palette = new Map<THREE.ColorRepresentation, THREE.Color>();
 function tone(value: THREE.ColorRepresentation): THREE.Color {
+  if (value instanceof THREE.Color) return value;
   let color = palette.get(value);
   if (!color) palette.set(value, (color = new THREE.Color(value)));
   return color;
@@ -123,6 +124,10 @@ export const solid = {
     const a = Math.abs(x - c[0]) - half[0] + round, b = Math.abs(y - c[1]) - half[1] + round, d = Math.abs(z - c[2]) - half[2] + round;
     return Math.hypot(Math.max(a, 0), Math.max(b, 0), Math.max(d, 0)) + Math.min(Math.max(a, b, d), 0) - round;
   },
+  /** Ellipsoid; the distance is approximate but never too long. */
+  egg: (c: P3, r: P3): Solid => { const least = Math.min(...r); return (x, y, z) => (Math.hypot((x - c[0]) / r[0], (y - c[1]) / r[1], (z - c[2]) / r[2]) - 1) * least; },
+  /** Ring lying flat about the Y axis. */
+  hoop: (y0: number, R: number, r: number): Solid => (x, y, z) => Math.hypot(Math.hypot(x, z) - R, y - y0) - r,
   /** Bar that may taper from `ra` to `rb`. */
   limb: (a: P3, b: P3, ra: number, rb = ra): Solid => {
     const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], long = d[0] ** 2 + d[1] ** 2 + d[2] ** 2;
@@ -145,11 +150,25 @@ export function blend(soft: number, ...parts: Solid[]): Solid {
   };
 }
 
+/** Takes `tool` out of `from`, rounding the lip. */
+export const carve = (soft: number, from: Solid, tool: Solid): Solid => (x, y, z) => {
+  const d = from(x, y, z), e = -tool(x, y, z), h = Math.max(0, soft - Math.abs(d - e)) / soft;
+  return Math.max(d, e) + h * h * soft * 0.25;
+};
+
+/** Limb through several points, each with its own thickness. */
+export const sinew = (soft: number, ...at: Array<[...P3, number]>): Solid => blend(soft, ...at.slice(1).map((b, i) => solid.limb([at[i][0], at[i][1], at[i][2]], [b[0], b[1], b[2]], at[i][3], b[3])));
+
 /** Skins a solid with one closed mesh (surface nets): each cell the surface crosses holds one vertex. */
-export function mould(shape: Solid, min: P3, max: P3, cell: number, color: (x: number, y: number, z: number) => THREE.ColorRepresentation): THREE.BufferGeometry {
+export function mould(shape: Solid, min: P3, max: P3, cell: number, color: (x: number, y: number, z: number, up: number, hollow: number) => THREE.ColorRepresentation, shade = 0): THREE.BufferGeometry {
   const [nx, ny, nz] = [0, 1, 2].map((k) => Math.ceil((max[k] - min[k]) / cell) + 1);
   const field = new Float32Array(nx * ny * nz), at = (i: number, j: number, k: number) => i + nx * (j + ny * k);
-  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) field[at(i, j, k)] = shape(min[0] + i * cell, min[1] + j * cell, min[2] + k * cell);
+  // Whole blocks far from the surface are settled by one look at their middle.
+  const B = 5, reach = Math.sqrt(3) * (B / 2) * cell * 1.15;
+  for (let k0 = 0; k0 < nz; k0 += B) for (let j0 = 0; j0 < ny; j0 += B) for (let i0 = 0; i0 < nx; i0 += B) {
+    const mid = shape(min[0] + (i0 + (B - 1) / 2) * cell, min[1] + (j0 + (B - 1) / 2) * cell, min[2] + (k0 + (B - 1) / 2) * cell), clear = shade > 0 && mid > reach;
+    for (let k = k0; k < Math.min(nz, k0 + B); k++) for (let j = j0; j < Math.min(ny, j0 + B); j++) for (let i = i0; i < Math.min(nx, i0 + B); i++) field[at(i, j, k)] = clear ? mid : shape(min[0] + i * cell, min[1] + j * cell, min[2] + k * cell);
+  }
   const vertex = new Int32Array(field.length).fill(-1), position: number[] = [], normal: number[] = [], colors: number[] = [], index: number[] = [];
   for (let k = 0; k < nz - 1; k++) for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
     let sx = 0, sy = 0, sz = 0, n = 0;
@@ -166,8 +185,11 @@ export function mould(shape: Solid, min: P3, max: P3, cell: number, color: (x: n
     position.push(x, y, z);
     const gx = shape(x + e, y, z) - shape(x - e, y, z), gy = shape(x, y + e, z) - shape(x, y - e, z), gz = shape(x, y, z + e) - shape(x, y, z - e), l = Math.hypot(gx, gy, gz) || 1;
     normal.push(gx / l, gy / l, gz / l);
-    const c = tone(color(x, y, z));
-    colors.push(c.r, c.g, c.b);
+    // Folds and joints see less light: how much nearer the surface stays than it should, stepping out along the normal.
+    let hollow = 0;
+    if (shade) for (const h of [0.02, 0.05, 0.11]) hollow += Math.max(0, h - shape(x + (gx / l) * h, y + (gy / l) * h, z + (gz / l) * h)) / h / 3;
+    const c = tone(color(x, y, z, gy / l, hollow)), dim = 1 - shade * Math.min(1, hollow * 1.5);
+    colors.push(c.r * dim, c.g * dim, c.b * dim);
   }
   for (let k = 1; k < nz - 1; k++) for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) {
     const here = field[at(i, j, k)] < 0;

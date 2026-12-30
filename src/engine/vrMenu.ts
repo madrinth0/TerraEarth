@@ -424,8 +424,8 @@ export class VrInteractiveMenu {
     const speed = (y: number, x: number, w: number) => this.drawSlider('slider_speed', x, y, w, 60, 'Moving speed', `${vr.speedMultiplier.toFixed(1)}x`, Math.sqrt(vr.speedMultiplier), Math.sqrt(0.15), 5, '#f59e0b', (v) => cb.onChangeVrConfig({ ...vr, speedMultiplier: v * v, autopilotOrbit: false }));
 
     if (god) {
-      const y = this.grid('tools', TOP + 58, 402, 7, godTools().map((tool) => ({ id: `god_pow_${tool.id}`, label: tool.label, accent: tool.color, on: godConfig.power === tool.id, go: () => cb.onChangeGodConfig({ ...godConfig, power: tool.id }) })));
-      this.heading(godTools().find((t) => t.id === godConfig.power)?.about ?? '', y + 20, '#fca5a5');
+      const y = this.grid('tools', TOP + 58, 402, 7, godTools(snap.landedPlanet === 'earth' && ['city', 'ocean'].includes(snap.realm)).map((tool) => ({ id: `god_pow_${tool.id}`, label: tool.label, accent: tool.color, on: godConfig.power === tool.id, go: () => cb.onChangeGodConfig({ ...godConfig, power: tool.id }) })));
+      this.heading(godTools(snap.landedPlanet === 'earth' && ['city', 'ocean'].includes(snap.realm)).find((t) => t.id === godConfig.power)?.about ?? '', y + 20, '#fca5a5');
       this.drawSlider('god_timescale', 24, y + 32, 318, 60, 'Speed of time', `${godConfig.timeScale.toFixed(2)}x`, godConfig.timeScale, 0.15, 1, '#38bdf8', (v) => cb.onChangeGodConfig({ ...godConfig, timeScale: v }));
       this.drawSlider('god_throw', 353, y + 32, 318, 60, 'Throwing strength', `${godConfig.throwForce.toFixed(1)}x`, godConfig.throwForce, 1, 5, '#f59e0b', (v) => cb.onChangeGodConfig({ ...godConfig, throwForce: v }));
       speed(y + 32, 682, 318);

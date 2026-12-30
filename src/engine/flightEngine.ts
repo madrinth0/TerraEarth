@@ -661,12 +661,16 @@ export class TerraFlightEngine {
     this.buildingDestruction.setDestructibleRoots([this.heroRoot, this.infiniteWorld.group]);
     this.scene.add(this.buildingDestruction.group);
 
+    const wreck = () => this.activePlanetSurface?.wreck;
     this.godBridge = {
+      gravity: () => gravityOn(this.landedPlanet),
+      away: () => this.landedPlanet !== 'earth',
       getGroundHeightAt: (x: number, z: number) => this.getBedHeight(x, z),
       waves: this.atmosphere.waves,
       isUrban: () => this.urbanHere,
       getWaterState: () => this._waterStateCache,
       getBuildingBounds: () => {
+        if (this.landedPlanet !== 'earth') return { originX: 0, originZ: 0, obstacles: [], buildings: this.activePlanetSurface?.solids ?? [] };
         if (!this.heroCity || !this.loadedHubOrigin) return null;
         this._buildingBoundsCache.originX = this.loadedHubOrigin[0];
         this._buildingBoundsCache.originZ = this.loadedHubOrigin[1];
@@ -681,6 +685,7 @@ export class TerraFlightEngine {
         cars?: 'take' | 'look'
       ): GrabbableEntitySpec | null => {
         const dir = rayDir ?? this._forward;
+        if (this.landedPlanet !== 'earth') return cars ? null : wreck()?.take(origin, rayDir, maxRange) ?? null;
         if (this.heroCity && this.loadedHubOrigin) {
           this._localGrabOrigin.set(
             origin.x - this.loadedHubOrigin[0],
@@ -709,8 +714,9 @@ export class TerraFlightEngine {
         vy: number,
         vz: number,
         maxEjectChunks?: number
-      ) =>
-        this.buildingDestruction.carveAtImpact(
+      ) => {
+        for (const [px, py, pz] of wreck()?.fell(x, z, blastRadius * 0.9) ?? []) this.godPhysics.effects.spawnWoodSplinters(px, py + 1.5, pz, 7);
+        return this.buildingDestruction.carveAtImpact(
           x,
           y,
           z,
@@ -719,10 +725,16 @@ export class TerraFlightEngine {
           vy,
           vz,
           maxEjectChunks
-        ),
+        );
+      },
       hitTestVoxelizedBuilding: (x: number, y: number, z: number, radius: number) =>
         this.buildingDestruction.hitTestVoxelizedCell(x, y, z, radius),
       damageTerrainAt: (x: number, z: number, radius: number, depth: number) => {
+        if (this.landedPlanet !== 'earth') {
+          const was = wreck()?.dig(x, z, radius, depth);
+          if (was != null) this.godPhysics.effects.stampCrater(x, was, z, radius * 0.98, false, (px, pz) => this.getOutdoorGroundHeight(px, pz));
+          return;
+        }
         const y = this.getOutdoorGroundHeight(x, z);
         // A city stands on a flat pavement, so there only the broken slabs show; open country is dug out as well.
         const paved = this.onCityPad(x, z);
@@ -747,7 +759,8 @@ export class TerraFlightEngine {
       hidden: (x: number, z: number) => this.sightBlocked(this._worldPos.x, this._worldPos.y, this._worldPos.z, x, z),
       triggerCityPanic: (worldX: number, worldZ: number, radius: number) => {
         this.story.harm(worldX, worldZ, radius * 0.3);
-        if (this.heroCity && this.loadedHubOrigin) {
+        if (this.landedPlanet !== 'earth') this.activePlanetSurface?.people?.panic(worldX, worldZ, radius);
+        else if (this.heroCity && this.loadedHubOrigin) {
           this.heroCity.triggerPanic(
             worldX - this.loadedHubOrigin[0],
             worldZ - this.loadedHubOrigin[1],
@@ -767,6 +780,7 @@ export class TerraFlightEngine {
       restoreAllWorldEntities: () => {
         this.incursion.reset();
         this.buildingDestruction.resetAll();
+        wreck()?.restore();
         this.infiniteWorld.resetTerrainDamage();
         this.heroCity?.restoreAllHijacked();
         this.wildlife.restoreAllHijacked();
@@ -798,11 +812,19 @@ export class TerraFlightEngine {
       shake: (amount) => this.addCameraShake(amount),
       panic: this.godBridge.triggerCityPanic,
       sky: (red) => {
-        this.atmosphere.setPlanetOverride(red ? { skyZenith: '#140a10', skyHorizon: '#94492f', fogColor: '#4d2a24', sunColor: '#ffb28c', cloudCover: 0, fog: [0.00012, 0.004, 0.000012, 9000] } : null);
+        this.atmosphere.setPlanetOverride(red ? { skyZenith: '#140a10', skyHorizon: '#94492f', fogColor: '#4d2a24', sunColor: '#b05a38', cloudCover: 0, fog: [0.00012, 0.004, 0.000012, 9000] } : null);
         this.atmosphere.cloudGroup.visible = !red;
         // The streets overhead are lit from this side.
         if (red) this.atmosphere.hemiLight.groundColor.set('#b06a4c');
       },
+      strike: () => {
+        this.audio.playSonicBoom();
+        this.audio.playExplosion(1.6);
+        this.addCameraShake(1.4);
+        this.godPhysics.effects.flash(this._worldPos.x, this._worldPos.y + 60, this._worldPos.z, 9000, '#ffb072', 900);
+      },
+      skin: () => this.space.earthSkin(),
+      place: () => this.spacePlace,
       launch: () => {
         // Whoever got off the planet in time watches from where they are.
         if (this.space.active) { this.incursion.reset(); this.story.event('incursion-over'); this.space.meetTwin(0); return; }
@@ -1768,8 +1790,17 @@ export class TerraFlightEngine {
     this.shadowKey.age = 1e3;
   }
 
+  /** Which buildings can be broken, and the colour of the ground dug up. */
+  private setBreakable(roots: THREE.Object3D[], soil?: string): void {
+    this.buildingDestruction.setDestructibleRoots(roots);
+    this.godPhysics.effects.setSoil(soil);
+  }
+
   private leavePlanetSurface(): void {
     if (!this.activePlanetSurface) return;
+    // What was broken there stays there.
+    this.godPhysics.resetWorld(this.godBridge);
+    this.setBreakable([this.heroRoot, this.infiniteWorld.group, this.interiorRoot]);
     this.planetRoot.remove(this.activePlanetSurface.group);
     this.activePlanetSurface.dispose();
     this.activePlanetSurface = null;
@@ -1818,6 +1849,7 @@ export class TerraFlightEngine {
   public flyToSpace(target: BodyId | 'orbit' | 'asteroids' | 'galaxies' | 'andromeda', label: string, radii?: number): void {
     this.fadeTo(label, () => {
       const [x, z] = this.destination.worldOrigin;
+      this.incursion.reset();
       this.leavePlanetSurface();
       if (!this.space.active) {
         const { lat, lng } = this.destination;
@@ -1880,6 +1912,8 @@ export class TerraFlightEngine {
     if (!canLand(planetId)) return;
     const wasGoing = this._scratchVec.copy(this.velocity).clampLength(0, 260).clone(), { yaw: heading } = this;
     this.fadeTo('Landing', () => {
+      // The new ground must not start out with the craters of the old.
+      this.godPhysics.resetWorld(this.godBridge);
       const surface = createPlanetarySurface(planetId, this.textures);
       this.standOn(surface);
       this.story.event('land', planetId);
@@ -1892,8 +1926,15 @@ export class TerraFlightEngine {
 
   private standOn(surface: PlanetarySurfaceHandle): void {
     this.leavePlanetSurface();
+    this.incursion.reset();
     this.activePlanetSurface = surface;
     this.landedPlanet = surface.planetId;
+    if (surface.wreck) this.setBreakable(surface.wreck.roots, surface.wreck.soil);
+    if (this.godConfig.power === 'incursion') {
+      const next = { ...this.godConfig, power: 'meteor' as const };
+      this.updateGodConfig(next);
+      this.callbacks.onSyncConfigs?.({ godConfig: next });
+    }
     this.leaveSpace();
     this.shadowKey.age = 1e3;
     this.planetRoot.add(surface.group);
@@ -2426,7 +2467,7 @@ export class TerraFlightEngine {
 
   /** Anybody on foot within earshot, or, for quieter trouble, with a clear view of it. */
   private witnessed(x: number, z: number, heard: boolean): boolean {
-    if (!this.heroCity || !this.loadedHubOrigin) return false;
+    if (!this.heroCity || !this.loadedHubOrigin || this.landedPlanet !== 'earth') return false;
     // A street coming down is hundreds of impacts a second: one look round per place each half second answers for them all.
     const now = this.clock.getElapsed(), key = `${Math.floor(x / 40)},${Math.floor(z / 40)},${heard}`, known = this.witnesses.get(key);
     if (known && now - known.at < 0.5) return known.answer;
@@ -2527,7 +2568,7 @@ export class TerraFlightEngine {
     const at = this.heroCity && this.loadedHubOrigin;
     this.story.event('incursion');
     this.life.report('incursion', 'another Earth');
-    this.incursion.start(at ? this.heroCity : null, at || [this._worldPos.x, this._worldPos.z]);
+    this.incursion.start(at ? this.heroCity : null, at || [this._worldPos.x, this._worldPos.z], this.camera.getWorldDirection(this._scratchVec));
   }
 
   public rebuildWorld(): void {
@@ -4060,7 +4101,7 @@ export class TerraFlightEngine {
     const activeEarthGod =
       this.gameMode === 'god-mode' &&
       this.activeInterior === 'none' &&
-      this.landedPlanet === 'earth' &&
+      (this.landedPlanet === 'earth' || Boolean(this.activePlanetSurface?.wreck)) &&
       !this.space.active &&
       this._worldPos.y < 1850;
 
@@ -4398,8 +4439,15 @@ export class TerraFlightEngine {
         this.infiniteWorld.group.visible = false;
         this.ringsGroup.visible = false;
         this.worldEvents.group.visible = false;
-        this.godPhysics.group.visible = false;
-        this.buildingDestruction.group.visible = false;
+        const wreck = inSpace ? undefined : this.activePlanetSurface?.wreck;
+        this.godPhysics.group.visible = this.buildingDestruction.group.visible = Boolean(wreck);
+        if (wreck) {
+          this._waterStateCache.hasWater = wreck.water !== null;
+          this._waterStateCache.waterLevel = wreck.water ?? -100;
+          this.updateGodModeControls(dt, elapsed, menuPointing);
+          this.godPhysics.update(dt, elapsed, this._worldPos, this.gameMode === 'god-mode', this.godConfig, this.godBridge);
+          this.buildingDestruction.syncIfDirty();
+        }
         this.nearPortal = null;
         this.nearNpcSnapshot = null;
         this.nearNpcInfo = null;
@@ -4727,7 +4775,7 @@ export class TerraFlightEngine {
             this.godConfig,
             this.godBridge
           );
-          this.incursion.update(dt * this.godConfig.timeScale, elapsed, this._worldPos);
+          this.incursion.update(dt * this.godConfig.timeScale, elapsed, this._worldPos, this.renderer.xr.isPresenting ? 0.0009 : (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))) / this.renderer.domElement.height);
           this.buildingDestruction.syncIfDirty();
 
           this.updateSunShadow(dt);

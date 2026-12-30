@@ -1,5 +1,8 @@
 import { createInhabitants, type Inhabitants } from './inhabitants';
 import * as THREE from 'three';
+import { clearTerrainDamage, createTerrainCrater, getTerrainDamageOffset, type TerrainCrater } from './terrainDamage';
+import type { GrabbableEntitySpec } from './godModeEffects';
+import { reachScore } from './inhabitants';
 import { buildFlag, buildLunarModule, buildLunarRover, buildMarsRover, buildPrint, buildVenera, relicMaterial } from './spaceRelics';
 import { craterTile } from './craterTile';
 import { deepen } from './surfaceTextures';
@@ -16,6 +19,21 @@ import { createDrifters, createProminences, growthMaterial, strew, waterMaterial
 /** Seven worlds with ground made for them alone; every other gets its own from a kind and a seed. */
 type LandableWorld = 'moon' | 'mercury' | 'venus' | 'mars' | 'io' | 'europa' | 'titan';
 
+export interface PlanetWreck {
+  /** Holds the buildings. */
+  roots: THREE.Object3D[];
+  /** Level of the open water, if there is any. */
+  water: number | null;
+  /** Colour of what lies under the surface. */
+  soil: string;
+  /** Hands over the nearest person or loose rock, which is then gone from the world. */
+  take(origin: THREE.Vector3, dir: THREE.Vector3 | null, range: number): GrabbableEntitySpec | null;
+  /** Digs a crater; says how high the ground was, or null where it cannot be dug. */
+  dig(x: number, z: number, radius: number, depth: number): number | null;
+  /** Flattens what grows there and returns where a few of the plants stood. */
+  fell(x: number, z: number, radius: number): Array<[x: number, y: number, z: number]>;
+  restore(): void;
+}
 export interface PlanetarySurfaceHandle {
   planetId: PlanetId;
   /** What sort of world it is, for its weather and its clouds. */
@@ -36,6 +54,8 @@ export interface PlanetarySurfaceHandle {
   solids: BuildingFootprintMeta[];
   /** Who lives here. */
   people: Inhabitants | null;
+  /** What the powers of the sandbox may break here; places that are not worlds have none. */
+  wreck?: PlanetWreck;
   update: (elapsed: number, playerPos: THREE.Vector3) => void;
   dispose: () => void;
 }
@@ -316,7 +336,7 @@ export function createPlanetarySurface(planetId: PlanetId, textures: ProceduralT
   };
   const height = (x: number, z: number): number => {
     const d = Math.hypot(x, z), free = def.deck ? 1 : smoothstep(d, def.level * 0.4, def.level * 1.8);
-    return settle(x, z, free <= 0 ? 0 : (def.height(x + siteX, z + siteZ) - base) * free);
+    return settle(x, z, free <= 0 ? 0 : (def.height(x + siteX, z + siteZ) - base) * free) + getTerrainDamageOffset(x, z);
   };
   const broad = (x: number, z: number): number => {
     const d = Math.hypot(x, z), free = def.deck ? 1 : smoothstep(d, def.level * 0.4, def.level * 1.8);
@@ -365,7 +385,7 @@ export function createPlanetarySurface(planetId: PlanetId, textures: ProceduralT
   const afar = tall.map((g) => { g.geometry.computeBoundingSphere(); return coarsen(g.geometry, g.geometry.boundingSphere!.radius / 9); });
   interface Chunk { cx: number; cz: number; near: boolean; mesh: THREE.Mesh; rocks: THREE.InstancedMesh; plants: THREE.InstancedMesh[] }
   const chunks = new Map<string, Chunk>();
-  const drop = (chunk: Chunk) => { group.remove(chunk.mesh, chunk.rocks, ...chunk.plants); chunk.plants.forEach((p) => p.dispose()); chunk.mesh.geometry.dispose(); chunk.rocks.dispose(); };
+  const drop = (chunk: Chunk) => { [chunk.rocks, ...chunk.plants].forEach((m) => whole.delete(m)); group.remove(chunk.mesh, chunk.rocks, ...chunk.plants); chunk.plants.forEach((p) => p.dispose()); chunk.mesh.geometry.dispose(); chunk.rocks.dispose(); };
   function* buildChunk(cx: number, cz: number, near: boolean): Generator<void, Chunk> {
     const segments = near ? 96 : 40, ox = cx * CHUNK, oz = cz * CHUNK;
     const geometry = new THREE.PlaneGeometry(CHUNK, CHUNK, segments, segments).rotateX(-Math.PI / 2);
@@ -383,6 +403,7 @@ export function createPlanetarySurface(planetId: PlanetId, textures: ProceduralT
     mesh.position.set(ox, 0, oz);
     mesh.receiveShadow = true;
     mesh.castShadow = near;
+    mesh.userData.nonDestructibleBuilding = true;
     const rand = rng(Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663) ^ 77), count = near ? def.rocks.perChunk * 4 : def.rocks.perChunk;
     const rocks = new THREE.InstancedMesh(near ? rock : farRock, rockMat, count);
     let n = 0;
@@ -430,7 +451,7 @@ export function createPlanetarySurface(planetId: PlanetId, textures: ProceduralT
     return { cx, cz, near, mesh, rocks, plants };
   }
 
-  const ground = (x: number, z: number, above = -Infinity) => { const h = height(x, z); return h < level + above || (town?.streets !== 'none' && inTown(x, z) && noise2(x * 0.2, z * 0.2, 8) < 0.72) ? null : h; };
+  const ground = (x: number, z: number, above = -Infinity) => { const h = height(x, z); return getTerrainDamageOffset(x, z) < -0.2 || h < level + above || (town?.streets !== 'none' && inTown(x, z) && noise2(x * 0.2, z * 0.2, 8) < 0.72) ? null : h; };
   const strewn = def.deck ? [] : [
     strew({ geometry: pebble, material: rockMat.clone(), count: 1400, span: 64, seed: 91, size: (u) => 0.02 + 0.13 * u ** 4, squash: 0.7, sink: -0.2, ground: (x, z) => ground(x, z) }),
     ...(def.growth ?? []).filter((g) => g.count >= FEW).map((g, i) => strew({ geometry: g.geometry, material: growthMaterial(uTime, g.sway), count: g.count, span: g.count > 400 ? 90 : 130, seed: 140 + i, size: (u) => g.size * (0.5 + u * 0.8), squash: 1, sink: 0.03, ground: (x, z) => ground(x, z, g.above) })),
@@ -483,6 +504,81 @@ export function createPlanetarySurface(planetId: PlanetId, textures: ProceduralT
     chunks.forEach((chunk, key) => { if (Math.max(Math.abs(chunk.cx - cx), Math.abs(chunk.cz - cz)) > REACH + 1) { drop(chunk); chunks.delete(key); } });
   };
   let farDue = true;
+
+  const whole = new Set<THREE.InstancedMesh>(), nothing = new THREE.Matrix4().makeScale(0, 0, 0);
+  const remove = (mesh: THREE.InstancedMesh, i: number) => {
+    mesh.userData.whole ??= (mesh.instanceMatrix.array as Float32Array).slice();
+    whole.add(mesh);
+    mesh.setMatrixAt(i, nothing);
+    mesh.instanceMatrix.needsUpdate = true;
+  };
+  /** Redraws the ground of the chunks some craters touch. */
+  const reshape = (pits: TerrainCrater[]) => {
+    for (const { mesh, cx, cz } of chunks.values()) {
+      const near = pits.filter((p) => Math.max(Math.abs(cx * CHUNK - p.x), Math.abs(cz * CHUNK - p.z)) < CHUNK / 2 + p.radius * 1.3);
+      if (!near.length) continue;
+      const at = mesh.geometry.attributes.position, n = mesh.geometry.attributes.normal;
+      for (let i = 0; i < at.count; i++) {
+        const x = cx * CHUNK + at.getX(i), z = cz * CHUNK + at.getZ(i);
+        if (!near.some((p) => Math.hypot(x - p.x, z - p.z) < p.radius * 1.3 + 4)) continue;
+        at.setY(i, height(x, z));
+        normal.set(height(x - 1, z) - height(x + 1, z), 2, height(x, z - 1) - height(x, z + 1)).normalize();
+        n.setXYZ(i, normal.x, normal.y, normal.z);
+      }
+      at.needsUpdate = n.needsUpdate = true;
+    }
+  };
+  // shortcut: a rock or plant taken away is back once its chunk has been left and built again.
+  const wreck: PlanetWreck = {
+    roots: [], water: def.water ? level : planetId === 'titan' ? LAKE_LEVEL : null, soil: def.ground[0],
+    take(origin, dir, range) {
+      const person = people?.take(origin, dir, range);
+      if (person) return person;
+      let best: { mesh: THREE.InstancedMesh; i: number; size: number; x: number; y: number; z: number } | null = null, least = Infinity;
+      for (const chunk of chunks.values()) {
+        if (Math.max(Math.abs(chunk.cx * CHUNK - origin.x), Math.abs(chunk.cz * CHUNK - origin.z)) > CHUNK / 2 + range) continue;
+        const m = chunk.rocks.instanceMatrix.array;
+        for (let i = 0, o = 0; i < chunk.rocks.count; i++, o += 16) {
+          const size = Math.hypot(m[o], m[o + 1], m[o + 2]);
+          if (size < 0.35 || size > 6) continue;
+          const score = reachScore(origin, dir, range, m[o + 12], m[o + 13], m[o + 14], size);
+          if (score < least) { least = score; best = { mesh: chunk.rocks, i, size, x: m[o + 12], y: m[o + 13], z: m[o + 14] }; }
+        }
+      }
+      if (!best) return null;
+      remove(best.mesh, best.i);
+      const s = best.size * 1.7;
+      return { kind: 'boulder', label: 'Rock', x: best.x, y: best.y + best.size * 0.4, z: best.z, yaw: 0, scaleX: s, scaleY: s * 0.8, scaleZ: s, colorHex: def.rocks.color, mass: Math.max(0.5, best.size * 2.6), organic: false };
+    },
+    dig(x, z, radius, depth) {
+      const was = height(x, z), deepest = Math.min(inTown(x, z) ? 2.5 : 7.5, depth, was - (this.water ?? -Infinity) - 0.4);
+      if (def.deck || deepest < 0.3) return null;
+      reshape(createTerrainCrater(x, z, radius, deepest));
+      for (const chunk of chunks.values()) {
+        const m = chunk.rocks.instanceMatrix.array;
+        for (let i = 0, o = 0; i < chunk.rocks.count; i++, o += 16) if (Math.hypot(m[o + 12] - x, m[o + 14] - z) < radius && m[o]) remove(chunk.rocks, i);
+      }
+      return was;
+    },
+    fell(x, z, radius) {
+      const stood: Array<[number, number, number]> = [];
+      for (const chunk of chunks.values()) for (const stand of chunk.plants) {
+        const m = stand.instanceMatrix.array;
+        for (let i = 0, o = 0; i < stand.count; i++, o += 16) {
+          if (!m[o + 5] || Math.hypot(m[o + 12] - x, m[o + 14] - z) > radius) continue;
+          if (stood.length < 6) stood.push([m[o + 12], m[o + 13], m[o + 14]]);
+          remove(stand, i);
+        }
+      }
+      return stood;
+    },
+    restore() {
+      reshape(clearTerrainDamage());
+      for (const mesh of whole) { (mesh.instanceMatrix.array as Float32Array).set(mesh.userData.whole); mesh.instanceMatrix.needsUpdate = true; }
+      whole.clear();
+      people?.restore();
+    },
+  };
   function* buildInto(cx: number, cz: number, near: boolean): Generator<void, void> {
     const key = `${cx},${cz}`, chunk = yield* buildChunk(cx, cz, near), had = chunks.get(key);
     chunks.set(key, chunk);
@@ -587,7 +683,7 @@ export function createPlanetarySurface(planetId: PlanetId, textures: ProceduralT
     }
   }
   const home = town ? buildSettlement(town, { kind: def.kind as AlienWorld['kind'], seed: town.seed }, townAt, height, level, uTime) : null;
-  if (home) { group.add(home.group); animated.push((t) => home.update(t, here)); }
+  if (home) { wreck.roots.push(home.group); group.add(home.group); animated.push((t) => home.update(t, here)); }
   const floor = (x: number, z: number) => home?.decks.find((d) => Math.hypot(x - d.x, z - d.z) < d.r)?.y ?? height(x, z);
   const people = home && town!.rank !== 'ruin' ? createInhabitants(town!.people, home.spots, home.solids, floor, town!.seed) : null;
   let last = 0;
@@ -609,7 +705,7 @@ export function createPlanetarySurface(planetId: PlanetId, textures: ProceduralT
       const deck = home?.decks.find((d) => Math.hypot(x - d.x, z - d.z) < d.r);
       return deck ? deck.y : Math.max(planetId === 'titan' ? LAKE_LEVEL : level, height(x, z));
     },
-    solids: home?.solids ?? [], people,
+    solids: home?.solids ?? [], people, wreck,
     update: (elapsed, playerPos) => {
       sync(playerPos.x, playerPos.z);
       strewn.forEach((s) => s.follow(playerPos.x, playerPos.z));

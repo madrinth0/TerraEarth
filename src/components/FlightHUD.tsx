@@ -670,7 +670,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
           </div>
         )}
 
-        {activeInterior === 'none' && gameMode === 'god-mode' && telemetry.landedPlanet === 'earth' && (
+        {activeInterior === 'none' && gameMode === 'god-mode' && (
           <div className="font-mono-tabular pointer-events-auto flex flex-wrap items-center gap-3.5 rounded-lg border border-red-500/45 bg-[#120709]/92 px-4 py-1.5 text-xs text-slate-100 shadow-lg">
             <span className="flex items-center gap-1.5 font-sans font-semibold text-red-400">
               <Flame className="h-3.5 w-3.5" />
@@ -953,7 +953,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                     <div className="flex flex-col gap-2.5 rounded-lg border border-red-500/35 bg-[#160a0d]/90 p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          {godTools().map((pow, i) => {
+                          {godTools(telemetry.landedPlanet === 'earth' && ['city', 'ocean'].includes(telemetry.realm)).map((pow, i) => {
                             const Icon = TOOL_ICON[pow.id];
                             const active = godConfig.power === pow.id;
                             return (

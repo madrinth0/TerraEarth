@@ -280,6 +280,8 @@ export interface SpaceSystem {
   readonly earthAt: THREE.Vector3;
   /** Paints the far sky a little at a time, ahead of a trip. */
   prepare: () => void;
+  /** Colour and cloud maps of Earth, once they are painted. */
+  earthSkin: () => { map: THREE.WebGLRenderTarget; aux: THREE.WebGLRenderTarget } | undefined;
   /** Every globe whole again and back in its place. */
   restore: () => void;
   wrecked: (id: BodyId) => boolean;
@@ -649,7 +651,8 @@ export function createSpace(renderer: THREE.WebGLRenderer): SpaceSystem {
     get active() { return active; },
     get clearance() { return clearance; },
     get realm() { return realm; },
-    prepare: paintSkies,
+    prepare() { paintSkies(); baker.earth(); },
+    earthSkin: () => baker.earth(),
     enter(eye, sunDir, place) { layOut(eye.x, eye.z, sunDir, place); active = true; },
     leave() { active = false; clearance = 1e6; heal(); closeSystem(); held.fill(null); },
     mapPosition(eye) {
