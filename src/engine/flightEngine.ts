@@ -1073,7 +1073,7 @@ export class TerraFlightEngine {
             ? this.vehicleHint()!
           : this.nearPortal && this.doorInReach()
             ? `A: ENTER ${this.nearPortal.label}`
-            : `$${this.life.view.money.toLocaleString('en-US')} · HDG ${Math.round(hdg)}°`,
+            : this.story.goal ?? `$${this.life.view.money.toLocaleString('en-US')} · HDG ${Math.round(hdg)}°`,
       20,
       110,
       360
@@ -3035,7 +3035,7 @@ export class TerraFlightEngine {
       totalFloors: 1,
       floorLabel: '',
       nearPortal: this.nearPortal,
-      vehicleHint: this.vehicleHint(),
+      vehicleHint: this.vehicleHint() ?? this.story?.goal ?? null,
       nearNpc: this.nearNpcInfo,
       activeDialogue: this.activeDialogueSession,
       life: this.life.view,
@@ -4936,7 +4936,7 @@ export class TerraFlightEngine {
         totalFloors: this.activeInteriorHandle?.floorHeights.length ?? 1,
         floorLabel,
         nearPortal: this.nearPortal,
-        vehicleHint: this.vehicleHint(),
+        vehicleHint: this.vehicleHint() ?? this.story?.goal ?? null,
         nearNpc: this.nearNpcInfo,
         activeDialogue: this.activeDialogueSession,
         life: this.life.view,

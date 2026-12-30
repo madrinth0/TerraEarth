@@ -98,7 +98,10 @@ export function createUnlitHall(burns: (lamp: string) => boolean): PlanetarySurf
   ].map((g) => dye(g, '#ffffff'))), brass);
   const frame = new THREE.Mesh(join([[-2.1, 4, 0.7, 8], [2.1, 4, 0.7, 8], [0, 8.3, 5.6, 0.8]].map(([x, y, w, h]) => dye(new THREE.BoxGeometry(w, h, 0.9).translate(x, y, 24), '#ffffff'))), stone);
   own.push(wick.geometry, wick.material as THREE.Material, stand.geometry, frame.geometry);
-  group.add(floor, columns, rings, lamps, base, below, stand, wick, frame);
+  // The outdoor sky, with the glow round its sun, must not show between the columns.
+  const night = new THREE.Mesh(new THREE.SphereGeometry(900, 16, 10), new THREE.MeshBasicMaterial({ color: '#000000', side: THREE.BackSide, fog: false }));
+  own.push(night.geometry, night.material);
+  group.add(night, floor, columns, rings, lamps, base, below, stand, wick, frame);
   const plates = NAMED.map(([, name]) => { const p = plate(name); group.add(p); own.push(p.material.map!, p.material); return p; });
 
   const dummy = new THREE.Object3D(), color = new THREE.Color(), at = new THREE.Vector3(), tilt = Array.from({ length: 7 }, (_, i) => new THREE.Euler(Math.PI / 2 + Math.sin(i * 2.4) * 0.5, 0, i * 0.9)), turn = tilt.map(() => new THREE.Quaternion());
@@ -161,6 +164,7 @@ export function createUnlitHall(burns: (lamp: string) => boolean): PlanetarySurf
       uniforms.uEye.value.copy(here);
       uniforms.uTime.value = elapsed % 3600;
       floor.position.set(here.x, 0, here.z);
+      night.position.copy(here);
       sync(here.x, here.z);
       if (elapsed - polled > 0.7 || elapsed < polled) { polled = elapsed; poll(); }
       move(elapsed % 36000);
