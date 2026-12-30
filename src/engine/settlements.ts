@@ -1,5 +1,7 @@
 import type { AlienKind } from './alienModels';
 import * as THREE from 'three';
+import { createBuildingProxies } from './cityArchitecture';
+import type { SkinPart } from './ruins';
 import { coarsen, limb, merge, paint } from './alienWorlds';
 import { palette, stream, type AlienWorld, type WorldKind } from './galaxyMap';
 import type { BuildingFootprintMeta } from './proceduralCrowdBehavior';
@@ -392,7 +394,9 @@ export function buildSettlement(plan: SettlementPlan, world: Pick<AlienWorld, 'k
   }
   const kinds = rank === 'city' ? 7 : rank === 'camp' ? 3 : 5, dummy = new THREE.Object3D(), tint = new THREE.Color();
   /** Every group of like buildings is drawn twice over: in full near the visitor, plainly further off. */
-  const crowds: Array<{ full: THREE.InstancedMesh; plain: THREE.InstancedMesh; at: THREE.Matrix4[]; tint: Float32Array }> = [];
+  const crowds: Array<{ full: THREE.InstancedMesh; plain: THREE.InstancedMesh; at: THREE.Matrix4[]; tint: Float32Array; gone: Set<number> }> = [];
+  /** Which building of which crowd each unseen stand-in belongs to. */
+  const stood: Array<{ crowd: number; i: number }> = [], boxes: THREE.Matrix4[] = [];
   const stand = (made: Made, places: Array<[number, number, number, number]>) => {
     const mesh = new THREE.InstancedMesh(made.geometry, material, places.length), plain = new THREE.InstancedMesh(made.plain, material, places.length);
     places.forEach(([x, z, yaw, k], i) => {
@@ -404,13 +408,20 @@ export function buildSettlement(plan: SettlementPlan, world: Pick<AlienWorld, 'k
       if (made.solid) solids.push({ x: gx, z: gz, width: made.solid * 2 * k, depth: made.solid * 2 * k, height: y + made.tall * k, rotation: yaw, kind: 'residential' });
       if (style === 'raft') { made.geometry.computeBoundingBox(); decks.push({ x: gx, z: gz, r: made.geometry.boundingBox!.max.x * k * 0.9, y: y + 0.1 * k }); }
     });
+    mesh.userData.nonDestructibleBuilding = plain.userData.nonDestructibleBuilding = true;
     mesh.castShadow = mesh.receiveShadow = plain.castShadow = plain.receiveShadow = true;
     // Bounds cover all of them, whichever mesh each is in at the moment.
     mesh.computeBoundingSphere();
     plain.boundingSphere = mesh.boundingSphere;
     const at = places.map((_, i) => { const m = new THREE.Matrix4(); mesh.getMatrixAt(i, m); return m; });
     plain.setColorAt(0, tint);
-    crowds.push({ full: mesh, plain, at, tint: (mesh.instanceColor!.array as Float32Array).slice() });
+    if (made.solid && !made.geometry.boundingBox) made.geometry.computeBoundingBox();
+    if (made.solid) at.forEach((m, i) => {
+      const { min, max } = made.geometry.boundingBox!;
+      stood.push({ crowd: crowds.length, i });
+      boxes.push(m.clone().multiply(new THREE.Matrix4().makeTranslation((min.x + max.x) / 2, 0, (min.z + max.z) / 2)).multiply(new THREE.Matrix4().makeScale(max.x - min.x, max.y, max.z - min.z)));
+    });
+    crowds.push({ full: mesh, plain, at, tint: (mesh.instanceColor!.array as Float32Array).slice(), gone: new Set() });
     group.add(mesh, plain);
   };
   const towers: Array<[number, number, number, number]> = [];
@@ -433,13 +444,35 @@ export function buildSettlement(plan: SettlementPlan, world: Pick<AlienWorld, 'k
     stand(heart, around);
   }
 
+  // Rays and blasts meet these boxes; whichever is hit is redrawn on its own, so that holes can be cut in it.
+  const proxies = createBuildingProxies([]);
+  if (boxes.length) {
+    proxies.instanceMatrix = new THREE.InstancedBufferAttribute(new Float32Array(boxes.length * 16), 16);
+    boxes.forEach((m, i) => proxies.setMatrixAt(i, m));
+    proxies.count = boxes.length;
+  }
+  proxies.name = 'Building';
+  proxies.userData.skinOf = (n: number): SkinPart[] => {
+    const { crowd, i } = stood[n], { full, at, tint: own } = crowds[crowd];
+    return [{ geometry: full.geometry, material, matrix: at[i].clone(), tint: new THREE.Color().fromArray(own, i * 3) }];
+  };
+  group.add(proxies);
+  let seen = proxies.instanceMatrix.version;
+  const syncRuins = () => {
+    if (seen === proxies.instanceMatrix.version) return;
+    seen = proxies.instanceMatrix.version;
+    crowds.forEach(({ gone }) => gone.clear());
+    stood.forEach(({ crowd, i }, n) => { if (Math.abs(proxies.instanceMatrix.array[n * 16 + 5]) < 1e-3) crowds[crowd].gone.add(i); });
+    sorted.set(NaN, NaN);
+  };
   const sorted = new THREE.Vector2(NaN, NaN);
   const sort = (here: THREE.Vector3) => {
     if (Math.hypot(here.x - sorted.x, here.z - sorted.y) < 12) return;
     sorted.set(here.x, here.z);
-    for (const { full, plain, at, tint: own } of crowds) {
+    for (const { full, plain, at, tint: own, gone } of crowds) {
       let a = 0, b = 0;
       at.forEach((m, i) => {
+        if (gone.has(i)) return;
         const near = Math.hypot(m.elements[12] - here.x, m.elements[14] - here.z) < 105, into = near ? full : plain, k = near ? a++ : b++;
         into.setMatrixAt(k, m);
         into.instanceColor!.setXYZ(k, own[i * 3], own[i * 3 + 1], own[i * 3 + 2]);
@@ -460,6 +493,7 @@ export function buildSettlement(plan: SettlementPlan, world: Pick<AlienWorld, 'k
   return {
     group, solids, spots, decks,
     update(t, here) {
+      syncRuins();
       sort(here);
       if (!skiffs) return;
       for (let i = 0; i < skiffs.count; i++) {

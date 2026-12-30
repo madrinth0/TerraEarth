@@ -29,4 +29,5 @@ const RELIC_TOOLS: ReadonlyArray<(typeof GOD_TOOLS)[number] & { relic: StoneKind
   { id: 'relic-breath', relic: 'breath', label: 'Last Breath', about: 'Raise everyone lying where you point', color: '#6d56b8' },
   { id: 'relic-quiet', relic: 'quiet', label: 'Turn the Wick', about: 'Each turn sends a third of the world up in lanterns; the fourth brings everyone home', color: '#8a6a2a' },
 ];
-export const godTools = (): ReadonlyArray<(typeof GOD_TOOLS)[number]> => [...GOD_TOOLS, ...RELIC_TOOLS.filter(({ relic }) => (relic === 'quiet' ? heldRelics.size === STONES.length : heldRelics.has(relic)))];
+/** `home`: standing on Earth, the only place another Earth could fall on. */
+export const godTools = (home: boolean): ReadonlyArray<(typeof GOD_TOOLS)[number]> => [...GOD_TOOLS.filter((t) => home || t.id !== 'incursion'), ...RELIC_TOOLS.filter(({ relic }) => (relic === 'quiet' ? heldRelics.size === STONES.length : heldRelics.has(relic)))];

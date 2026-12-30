@@ -374,6 +374,7 @@ export class GodModeEffectsSystem {
   private craterInst: THREE.InstancedMesh;
   private craterCursor = 0;
   private readonly pits: THREE.Mesh[] = [];
+  private readonly pitSoil: THREE.MeshStandardMaterial;
   private pitCursor = 0;
   private scorchDecalCursor = 0;
   private scorchDecalCount = 0;
@@ -562,6 +563,7 @@ export class GodModeEffectsSystem {
       soft.set([tone.getX(i), tone.getY(i), tone.getZ(i), 1 - THREE.MathUtils.smoothstep(Math.hypot(shape.getX(i), shape.getZ(i)), 0.98, 1.28)], i * 4);
     }
     this.disposables.push(earth);
+    this.pitSoil = earth;
     for (let i = 0; i < 12; i++) {
       const pit = new THREE.Mesh(this.craterInst.geometry.clone(), earth);
       pit.geometry.setAttribute('color', new THREE.BufferAttribute(soft, 4));
@@ -1150,6 +1152,13 @@ export class GodModeEffectsSystem {
   }
 
   /** Heaved, broken ground round a hit: paving slabs in town, earth and stones outside. */
+  /** Colour of dug ground: Earth's own when nothing is given. */
+  public setSoil(color?: string): void {
+    // The pit's own shading is dark and warm, so the ground's colour is lifted to match what lies around it.
+    this.pitSoil.color.set(color ?? '#a88a66');
+    if (color) this.pitSoil.color.multiplyScalar(1.7);
+  }
+
   public stampCrater(x: number, y: number, z: number, radius: number, paved: boolean, ground: (x: number, z: number) => number): void {
     if (!paved) {
       // Open ground is dug out for real; this lines the pit with a skin fine enough to show its shape.

@@ -1,5 +1,6 @@
 import { buildRagdollParts } from './people';
 import * as THREE from 'three';
+import { alienDoll, type AlienKind } from './alienModels';
 import { aircraftMaterial, buildHelicopter, buildLightPlane, buildRotor } from './aircraft';
 import { buildHarbourBoat } from './boats';
 import type { GodModeConfig, GodModeStats } from '../types';
@@ -34,7 +35,9 @@ const TORNADO_SECONDS = 9;
 /** Broken masonry never takes more slots than this; the rest are for cars and people. */
 const CHUNK_MAX = 90;
 /** Large pieces fall at close to their true rate, or they look like toys. */
-const gravityOf = (b: DynamicBody): number => (b.kind === 'building-chunk' && Math.max(b.sx, b.sy, b.sz) > 3 ? 11 : 21.5);
+/** Pull of the world stood on, Earth being 1. */
+let pull = 1;
+const gravityOf = (b: DynamicBody): number => (b.kind === 'building-chunk' && Math.max(b.sx, b.sy, b.sz) > 3 ? 11 : 21.5) * pull;
 
 interface Blast { x: number; y: number; z: number; radius: number; impulse: number; age: number; reached: number }
 
@@ -74,6 +77,10 @@ export function pushOut(block: BuildingFootprintMeta, x: number, z: number, radi
 }
 
 export interface GodModeWorldBridge {
+  /** Pull of the world stood on, Earth being 1. */
+  gravity: () => number;
+  /** On a world with no planes, boats or police. */
+  away: () => boolean;
   getGroundHeightAt: (x: number, z: number) => number;
   isUrban: () => boolean;
   getWaterState: () => { hasWater: boolean; waterLevel: number };
@@ -770,8 +777,10 @@ export class GodModePhysicsSystem {
     geometry: THREE.BufferGeometry;
     halfHeight: number;
     boundingRadius: number;
+    material?: THREE.Material;
   } {
     const key = species || 'deer';
+    if (key.startsWith('alien-')) return alienDoll(key.slice(6) as AlienKind);
     let cached = this.animalGeoCache.get(key);
     if (!cached) {
       cached = buildCompleteAnimalGrabGeometry(key);
@@ -809,6 +818,7 @@ export class GodModePhysicsSystem {
     const entry = this.getOrCreateAnimalGeo(species);
     const mesh = this.animalPoolMeshes[slot];
     mesh.geometry = entry.geometry;
+    mesh.material = entry.material ?? this.animalSharedMat;
     mesh.visible = true;
     this.animalPoolOwner[slot] = bodyIdx;
     return slot;
@@ -2914,6 +2924,7 @@ export class GodModePhysicsSystem {
   ): void {
     this.viewer.copy(playerPos);
     this.bridge = bridge;
+    pull = THREE.MathUtils.clamp(bridge.gravity(), 0.12, 2.5);
     this.witnessed = bridge.witnessed;
     this.hitch = Math.max(0, this.hitch - rawDt);
     const scaledDt = rawDt * (isGodMode ? config.timeScale : 1.0) * (this.hitch > 0 && !bridge.inHeadset() ? 0.4 : 1);
@@ -2981,6 +2992,8 @@ export class GodModePhysicsSystem {
       waterLevel: water.waterLevel,
       hasWater: water.hasWater,
       waves: bridge.waves,
+      gravityScale: pull,
+      isAlienPlanet: bridge.away(),
       goreLevel: config.goreLevel,
       hidden: bridge.hidden,
       urban: bridge.isUrban(),
