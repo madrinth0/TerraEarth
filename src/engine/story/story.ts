@@ -78,6 +78,8 @@ export class Story {
   private glove: { model: ReturnType<typeof buildOrreryGlove>; left: number } | null = null;
   private scan = 0;
   private worn = 'home';
+  /** Left the hall by some other way than its door. */
+  private strayed = false;
   /** The last thing said in each place where there is a choice, so that it is not said twice running. */
   private readonly lastSaid = new Map<string, number>();
   private asked = 0;
@@ -131,6 +133,7 @@ export class Story {
   private elsewhere(): { goal: string; place: string } | null {
     const step = this.quest()?.steps[this.save.step], here = this.world.where(), { begun, world } = this.save;
     if (!step || here.on === null || here.on === 'inside') return null;
+    if (this.strayed && world === 'dark') return { goal: 'Go back to the Unlit Hall', place: 'hall' };
     if (begun && (begun.on !== here.on || (begun.on === 'world' && begun.spot !== here.spot))) return { goal: `Go back to ${begun.place}`, place: `${begun.on}:${begun.spot}` };
     const voice = step.kind === 'talk' && PEOPLE[step.who].figure === 'voice', event = step.kind === 'event';
     if (here.on !== 'earth' && (step.kind === 'door' || (event ? step.on === 'incursion-over' : world !== 'home') || (here.on === 'space' && !voice && !event))) return { goal: 'Go back to Earth', place: 'city' };
@@ -173,7 +176,8 @@ export class Story {
     if (this.session) { this.pick(id); return; }
     const step = this.quest()?.steps[this.save.step];
     const back = this.elsewhere();
-    if (id === 'offer' && back) this.world.go(back.place);
+    if (id === 'offer' && back?.place === 'hall') { this.strayed = false; this.lay(); }
+    else if (id === 'offer' && back) this.world.go(back.place);
     else if (id === 'offer' && step?.kind === 'event' && step.offer) this.world.go(step.offer[1]);
   }
 
@@ -291,6 +295,8 @@ export class Story {
   private to(step: number): void {
     const q = this.quest();
     if (!q) return;
+    // Standing still in the glove's circle puts out the lamp of that Earth.
+    if (q.id === 'regent' && q.steps[this.save.step].kind === 'still' && step === this.save.step + 1) this.act(`set out-${this.worn}`);
     this.clearStage();
     let at = q.steps[step];
     while (at?.kind === 'event' && this.save.flags.includes(event(at.on, at.detail) ?? '')) at = q.steps[++step];
@@ -333,7 +339,17 @@ export class Story {
     this.lanterns.clear();
     this.quieted = 0;
     this.count();
-    this.world.wear(dress);
+    this.strayed = false;
+    this.world.wear(dress, (lamp) => this.burns(lamp));
+  }
+  /** Which lamps on the Orrery are lit. The Regent has put out half of those nobody has asked after. */
+  private burns(lamp: string): boolean {
+    const { flags, kept, done } = this.save, mended = flags.includes('peace') || flags.includes('spared');
+    if (lamp === 'home') return true;
+    if (lamp === 'small') return flags.includes('peace');
+    if (!(lamp in WORLDS)) return mended || Number(lamp) % 2 === 0;
+    const tool = ({ ember: 'coal', chorus: 'knot', patchwork: 'seam', minute: 'glass', hollow: 'breath' } as Record<string, string>)[lamp];
+    return kept[lamp] !== 'end' && !flags.includes(`out-${lamp}`) && done.includes(tool);
   }
   private count(): void {
     const dress = WORLDS[this.worn];
@@ -439,6 +455,7 @@ export class Story {
     this.lookDown(here);
     this.company = this.nearest();
     if (this.worn !== 'home' && here.on !== 'earth' && !this.save.active) this.wear('home');
+    if (WORLDS[this.worn]?.hall && here.on !== null && here.spot !== 'hall') { this.wear('home'); this.strayed = true; }
     if (this.save.active && settled) {
       const s = this.scene;
       if (this.elsewhere()) this.clearStage();

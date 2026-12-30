@@ -23,7 +23,7 @@ export const WORLDS: Readonly<Record<string, Dress>> = {
   patchwork: { name: 'Patchwork Earth', preset: 'twilight', weather: 'fog', haze: 0.5, look: 'vivid', gravity: 0.3, people: 0.35, traffic: 0.2 },
   minute: { name: 'The Last Minute', preset: 'night', weather: 'storm', haze: 0.35, look: 'cinematic', gravity: 1, people: 0.7, traffic: 0.9 },
   hollow: { name: 'Hollow Earth', preset: 'twilight', weather: 'snow', haze: 0.6, look: 'natural', gravity: 0.8, people: 0, traffic: 0 },
-  dark: { name: 'The Unlit Hall', preset: 'night', weather: 'clear', haze: 0.7, look: 'cinematic', gravity: 0.55, people: 0, traffic: 0 },
+  dark: { name: 'The Unlit Hall', preset: 'night', weather: 'clear', haze: 0.7, look: 'cinematic', gravity: 0.55, people: 0, traffic: 0, hall: true },
 };
 
 export const RELIC_LORE: Readonly<Record<StoneKind, string>> = {

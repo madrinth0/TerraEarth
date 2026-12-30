@@ -91,6 +91,8 @@ export type PlanetId =
   | 'sun'
   /** Inside the black hole. */
   | 'tesseract'
+  /** The hall of the Orrery, reached only through the story. */
+  | 'hall'
   /** A world of another star, found again from its place in the galaxy. */
   | `x:${string}`;
 

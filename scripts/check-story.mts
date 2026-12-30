@@ -62,10 +62,10 @@ const still = (): never => new Proxy({}, { get: (_, k) => (k === 'near' ? still 
 
 function play(choose: (labels: string[], turn: number) => number, kept: Record<string, string> = {}): { story: Story; run(id: string): void; kept: Record<string, string> } {
   const eye = new THREE.Vector3(0, 1.7, 0);
-  let incursions = 0;
+  let incursions = 0, hall = false;
   const world: StoryWorld = {
-    scene: { add() {}, remove() {} }, eye, sound: still(), facing: () => 0, ground: () => 0, free: () => true, wall: () => false, buzz() {}, burst() {}, blast() {}, show() {}, wear() {}, mend() {},
-    where: () => ({ on: 'earth', place: 'Nowhere', hub: 'x', spot: 'new-york', kind: null, from: { x: 0, z: 0 }, folk: null }), fade: (_l, change) => change(), put: (x, y, z) => { eye.set(x, y + 1.7, z); }, go() {}, corner: () => null, crowd: () => [],
+    scene: { add() {}, remove() {} }, eye, sound: still(), facing: () => 0, ground: () => 0, free: () => true, wall: () => false, buzz() {}, burst() {}, blast() {}, show() {}, wear(dress) { hall = Boolean(dress?.hall); }, mend() {},
+    where: () => ({ on: 'earth', place: 'Nowhere', hub: 'x', spot: hall ? 'hall' : 'new-york', kind: null, from: { x: 0, z: 0 }, folk: null }), fade: (_l, change) => change(), put: (x, y, z) => { eye.set(x, y + 1.7, z); }, go() {}, corner: () => null, crowd: () => [],
     incursion: () => { incursions++; }, still: () => true, swap: () => null, follow: () => 0, raise: () => 0,
   };
   const story = new Story(world, { get: (k) => kept[k] ?? null, set: (k, v) => { kept[k] = v; } });
