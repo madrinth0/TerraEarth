@@ -233,7 +233,7 @@ export class Story {
     const t = this.talk!, node = t.talk[t.node], who: Person = this.person(node.by ?? t.who), line = typeof node.say === 'string' ? node.say : this.vary(`${t.who === 'stranger' ? who.figure : t.who}/${t.node}`, node.say);
     const history = [...before, { speaker: 'npc' as const, text: line }].slice(-6);
     this.session = {
-      npcId: -1, name: who.name, occupation: who.role, mood: 'chatting', cityLabel: this.worn === 'home' ? this.world.where().place : WORLDS[this.worn].name, line, history, canEnd: true,
+      npcId: -1, name: who.name, occupation: who.role, mood: 'chatting', ...(who.figure in FOLK ? { voice: -1 - Object.keys(FOLK).indexOf(who.figure) } : {}), cityLabel: this.worn === 'home' ? this.world.where().place : WORLDS[this.worn].name, line, history, canEnd: true,
       choices: node.picks.flatMap(([label, to, ...doings], i) => (doings.every((d) => (d.startsWith('if ') ? this.meets([d.slice(3)]) : d.startsWith('not ') ? !this.meets([d.slice(4)]) : true)) ? [{ id: String(i), label, tone: to === null && !doings.length ? ('goodbye' as const) : ('curious' as const) }] : [])),
     };
     this.world.show(this.session);

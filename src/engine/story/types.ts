@@ -129,6 +129,8 @@ export interface StoryWorld {
 }
 export interface StorySound {
   near(x: number, y: number, z: number): StorySound;
+  /** Says a line in the voice of `who`; an empty line stops it. */
+  speak(line: string, who: number): void;
   playRingChime(combo: number): void; playFreezeChime(): void; playLaserPulse(): void; playShockwaveSlam(): void;
   playMetalCrunch(intensity?: number): void; playTeleportWhoosh(): void; playExplosion(intensity?: number): void;
 }

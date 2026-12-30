@@ -444,7 +444,14 @@ export function fitFacadeUVs(root: THREE.Object3D): void {
 /** The material's own map covers level ground; `rock` shows on slopes, and `soil` (if given) wherever no grass is painted. */
 export interface GroundLayers { rock: THREE.Texture; rockRelief: THREE.Texture; soil?: THREE.Texture; soilRelief?: THREE.Texture }
 
-const GROUND_GLSL = /* glsl */ `
+/** Painted greens are purer than living ones: grass is yellower, greyer and lighter. Shared by the ground and the blades on it. */
+export const MEADOW_GLSL = /* glsl */ `
+vec3 tfMeadow( vec3 c ) {
+  float green = smoothstep( 0.02, 0.16, ( c.g - max( c.r, c.b ) ) / max( c.g, 0.02 ) );
+  return mix( c * 0.62, mix( c, c.g * vec3( 0.74, 0.86, 0.32 ), 0.72 ) * 0.95, green );
+}`;
+
+const GROUND_GLSL = /* glsl */ `${MEADOW_GLSL}
 uniform sampler2D tfRock, tfRockRelief;
 #ifdef TF_SOIL
 uniform sampler2D tfSoil, tfSoilRelief;
@@ -453,6 +460,7 @@ float tfGreen( vec3 c ) { return smoothstep( 0.02, 0.16, ( c.g - max( c.r, c.b )
 float tfGreen( vec3 c ) { return 1.0; }
 #endif
 vec3 tfGroundMix;
+float tfSand = 0.0;
 uniform mat3 mapTransform;
 /** Beds of a red-rock wall by height, in linear colour. */
 vec3 tfBeds( float y ) {
@@ -532,12 +540,19 @@ export function applyWeatherSurfaceShader(
           vec2 tfRockDx = dFdx( vTfPos.xz ) * mapTransform[ 0 ][ 0 ] * 0.01 * ( 1.0 + tfUpright ), tfRockDy = dFdy( vTfPos.xz ) * mapTransform[ 0 ][ 0 ] * 0.01 * ( 1.0 + tfUpright );
           tfRockUv = mix( tfRockUv, tfWallUv, tfUpright );
           // Every texture is divided by its own average, so the painted ground colour stays in charge.
-          vec3 tfLayer = tfGroundMix.x * mix( sampledDiffuseColor.rgb, texture2D( map, tfTurn * vMapUv + 0.37 ).rgb, 0.25 + 0.5 * tfFar ) / textureLod( map, vMapUv, 9.0 ).rgb;
+          vec3 tfLayer = tfGroundMix.x * mix( sampledDiffuseColor.rgb, texture2D( map, tfTurn * vMapUv + 0.37 ).rgb, 0.12 + 0.6 * tfFar ) / textureLod( map, vMapUv, 9.0 ).rgb;
           tfLayer += tfGroundMix.y * mix( textureGrad( tfRock, tfRockUv, tfRockDx, tfRockDy ).rgb, textureGrad( tfRock, tfTurn * tfRockUv + 0.37, tfTurn * tfRockDx, tfTurn * tfRockDy ).rgb, 0.3 + 0.5 * tfFar ) / textureLod( tfRock, tfRockUv, 9.0 ).rgb;
           #ifdef TF_SOIL
-            tfLayer += tfGroundMix.z * mix( texture2D( tfSoil, vMapUv ).rgb, texture2D( tfSoil, tfTurn * vMapUv + 0.37 ).rgb, 0.3 + 0.5 * tfFar ) / textureLod( tfSoil, vMapUv, 9.0 ).rgb;
+            tfLayer += tfGroundMix.z * mix( texture2D( tfSoil, vMapUv ).rgb, texture2D( tfSoil, tfTurn * vMapUv + 0.37 ).rgb, 0.08 + 0.7 * tfFar ) / textureLod( tfSoil, vMapUv, 9.0 ).rgb;
+            // Pale, warm ground is sand: few stones, and ripples the wind has laid across it.
+            tfSand = smoothstep( 0.50, 0.66, vColor.r ) * smoothstep( 0.12, 0.3, ( vColor.r - vColor.b ) / max( vColor.r, 0.02 ) ) * tfGroundMix.z;
+            tfLayer = mix( tfLayer, vec3( 1.0 ) * ( 0.94 + 0.12 * tfMid.b ), tfSand * 0.8 );
           #endif
-          diffuseColor.rgb = diffuse * 0.29 * tfLayer;
+          // Meadows are never one green: straw where it is dry, deeper where water lies.
+          vec3 tfRaw = max( vColor.rgb, 0.004 ), tfPaint = tfMeadow( tfRaw );
+          tfPaint = mix( tfPaint, tfPaint.g * vec3( 1.12, 0.92, 0.42 ), tfGroundMix.x * smoothstep( 0.5, 0.78, tfMid.b * 0.6 + tfLow.b * 0.5 ) * 0.6 );
+          diffuseColor.rgb = diffuse * mix( vec3( 0.29 ), tfPaint / tfRaw * 0.68, tfGroundMix.x ) * tfLayer; // the painted colour itself is multiplied in further down
+          diffuseColor.rgb = mix( diffuseColor.rgb, diffuse * 0.5 * tfLayer, tfSand );
         #elif defined( USE_MAP ) && defined( TF_TERRAIN )
           // Second, rotated read at an unrelated scale removes the visible texture grid.
           vec3 tfAlt = texture2D( map, mat2( 0.79, 0.61, -0.61, 0.79 ) * vMapUv * 0.231 + 0.37 ).rgb;
@@ -611,6 +626,16 @@ export function applyWeatherSurfaceShader(
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
+        #ifdef TF_GROUND
+          float tfWind = tfSand * smoothstep( 70.0, 12.0, tfDist ) * smoothstep( 0.86, 0.97, tfN.y );
+          if ( tfWind > 0.01 ) {
+            vec2 along = vec2( 0.86, 0.51 );
+            float phase = dot( vTfPos.xz, along ) * 26.0 + ( texture2D( tfNoise, vTfPos.xz * 0.011 ).r * 40.0 + texture2D( tfNoise, vTfPos.zx * 0.05 ).g * 9.0 );
+            // Steep on the lee side, gentle to the wind.
+            float slope = cos( phase ) + 0.4 * cos( phase * 2.0 + 0.8 );
+            normal = normalize( normal - mat3( viewMatrix ) * vec3( along.x, 0.0, along.y ) * slope * 0.24 * tfWind * smoothstep( 0.35, 0.7, tfMid.r * 0.6 + texture2D( tfNoise, vTfPos.zx * 0.017 ).b * 0.6 ) );
+          }
+        #endif
         vec2 tfRipple = vec2( 0.0 );
         if ( tfPool > 0.02 ) {
           vec3 up = mat3( viewMatrix )[ 1 ];

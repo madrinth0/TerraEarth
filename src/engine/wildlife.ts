@@ -1,5 +1,7 @@
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
-import { buildAnimalBody, buildAnimalLeg, buildBirdBody } from './animals';
+import { animalMaterial, strideLength, withCoat } from './animalRig';
+import { buildAnimalBody, buildBirdBody, rigOf, SPECIES_RIG_SPEC } from './animals';
+import { forge } from './bodyForge';
 import { GroundShadows } from './moverGround';
 import { biomesOf, continentOf, isSleepy, resolveCommunitySpecies } from './placement';
 import * as THREE from 'three';
@@ -8,7 +10,6 @@ import type { DestinationConfig, DestinationId } from '../types';
 import type { InfiniteBiomeKind } from './infiniteWorld';
 import { perturbGeometryWatertight, safeMergeGeometries } from './organicGeometry';
 import type { GrabbableEntitySpec } from './godModeEffects';
-import type { ProceduralTextureBundle } from './proceduralTextures';
 
 export type LandSpecies =
   | 'deer'
@@ -427,6 +428,8 @@ export interface WildlifeStats {
 }
 
 export interface WildlifeUpdateContext {
+  /** Where the camera is and which way it faces; without them everything is drawn. */
+  eye?: THREE.Vector3; facing?: THREE.Vector3;
   elapsed: number;
   dt: number;
   playerPos: THREE.Vector3;
@@ -544,7 +547,8 @@ interface LandAnimalAgent {
   huntTimer: number;
   scale: number;
   coatTint: THREE.Color;
-  legTint: THREE.Color;
+  /** Eased 0..1: striding, running, head down, lying; and which way it looks. */
+  stride: number; run: number; bow: number; lie: number; look: number; pitch: number;
   active: boolean;
   lastY?: number;
   herd: LandAnimalAgent[];
@@ -960,50 +964,17 @@ function wrapAngleDiff(target: number, current: number): number {
   return d;
 }
 
-/** Legs that differ from the rest of the coat; other species use a shade of their own coat. */
-const LEG_COLORS: Partial<Record<LandSpecies, string>> = {
-  panda: '#17171a', fox: '#2b211c', giraffe: '#ecd9b2', zebra: '#c4c1ba', tiger: '#d98a3c', cow: '#e4dfd6', flamingo: '#f08aa5',
-};
-function legColorOf(species: LandSpecies, coat: THREE.Color, out: THREE.Color): THREE.Color {
-  const own = LEG_COLORS[species];
-  return own ? out.set(own) : out.copy(coat).multiplyScalar(0.86);
-}
+/** The moulded body of a land animal, centred like the plain one it replaces. */
+export const nearAnimalGeometry = (species: LandSpecies): Promise<THREE.BufferGeometry | null> => (ALL_LAND_SPECIES as readonly string[]).includes(species) ? forge(species).then(({ whole }) => whole ? centred(whole.clone()) : null) : Promise.resolve(null);
 
-const SPECIES_RIG_SPEC: Record<
-  LandSpecies,
-  { hipY: number; legScaleY: number; legThickness: number; legXOff: number; frontZOff: number; rearZOff: number; hasLegs: boolean }
-> = {
-  deer: { hipY: 1.0, legScaleY: 0.98, legThickness: 0.95, legXOff: 0.202, frontZOff: 0.5, rearZOff: -0.52, hasLegs: true },
-  camel: { hipY: 1.35, legScaleY: 1.34, legThickness: 1.05, legXOff: 0.202, frontZOff: 0.6, rearZOff: -0.62, hasLegs: true },
-  giraffe: { hipY: 1.9, legScaleY: 1.88, legThickness: 1.05, legXOff: 0.235, frontZOff: 0.56, rearZOff: -0.64, hasLegs: true },
-  bear: { hipY: 1.02, legScaleY: 1.0, legThickness: 1.55, legXOff: 0.319, frontZOff: 0.6, rearZOff: -0.6, hasLegs: true },
-  elephant: { hipY: 1.65, legScaleY: 1.64, legThickness: 2.35, legXOff: 0.521, frontZOff: 0.88, rearZOff: -0.92, hasLegs: true },
-  rhino: { hipY: 1.15, legScaleY: 1.14, legThickness: 1.85, legXOff: 0.386, frontZOff: 0.78, rearZOff: -0.82, hasLegs: true },
-  lion: { hipY: 0.92, legScaleY: 0.9, legThickness: 1.15, legXOff: 0.21, frontZOff: 0.54, rearZOff: -0.58, hasLegs: true },
-  zebra: { hipY: 1.24, legScaleY: 1.22, legThickness: 1.0, legXOff: 0.202, frontZOff: 0.58, rearZOff: -0.6, hasLegs: true },
-  horse: { hipY: 1.26, legScaleY: 1.24, legThickness: 1.04, legXOff: 0.21, frontZOff: 0.6, rearZOff: -0.62, hasLegs: true },
-  wolf: { hipY: 0.7, legScaleY: 0.68, legThickness: 0.85, legXOff: 0.151, frontZOff: 0.42, rearZOff: -0.44, hasLegs: true },
-  cow: { hipY: 1.12, legScaleY: 1.1, legThickness: 1.28, legXOff: 0.286, frontZOff: 0.64, rearZOff: -0.64, hasLegs: true },
-  gorilla: { hipY: 0.96, legScaleY: 0.96, legThickness: 1.48, legXOff: 0.33, frontZOff: 0.42, rearZOff: -0.34, hasLegs: true },
-  crocodile: { hipY: 0.2, legScaleY: 0.2, legThickness: 1.0, legXOff: 0.3, frontZOff: 0.4, rearZOff: -0.4, hasLegs: false },
-  penguin: { hipY: 0.2, legScaleY: 0.2, legThickness: 1.0, legXOff: 0.15, frontZOff: 0, rearZOff: 0, hasLegs: false },
-  flamingo: { hipY: 0.98, legScaleY: 0.98, legThickness: 0.42, legXOff: 0.1, frontZOff: 0.04, rearZOff: -0.04, hasLegs: false },
-  kangaroo: { hipY: 0.88, legScaleY: 0.88, legThickness: 0.92, legXOff: 0.22, frontZOff: 0.26, rearZOff: -0.32, hasLegs: false },
-  panda: { hipY: 0.86, legScaleY: 0.84, legThickness: 1.52, legXOff: 0.302, frontZOff: 0.52, rearZOff: -0.52, hasLegs: true },
-  moose: { hipY: 1.42, legScaleY: 1.4, legThickness: 1.12, legXOff: 0.235, frontZOff: 0.62, rearZOff: -0.64, hasLegs: true },
-  fox: { hipY: 0.52, legScaleY: 0.52, legThickness: 0.68, legXOff: 0.118, frontZOff: 0.34, rearZOff: -0.36, hasLegs: true },
-  tiger: { hipY: 0.9, legScaleY: 0.88, legThickness: 1.18, legXOff: 0.21, frontZOff: 0.54, rearZOff: -0.58, hasLegs: true },
-  bison: { hipY: 1.18, legScaleY: 1.16, legThickness: 1.42, legXOff: 0.302, frontZOff: 0.64, rearZOff: -0.64, hasLegs: true },
-  seal: { hipY: 0.15, legScaleY: 0.15, legThickness: 1.0, legXOff: 0.2, frontZOff: 0, rearZOff: 0, hasLegs: false },
-  rabbit: { hipY: 0.38, legScaleY: 0.36, legThickness: 0.52, legXOff: 0.101, frontZOff: 0.24, rearZOff: -0.25, hasLegs: true },
-  otter: { hipY: 0.34, legScaleY: 0.3, legThickness: 0.65, legXOff: 0.134, frontZOff: 0.32, rearZOff: -0.34, hasLegs: true },
-  squirrel: { hipY: 0.28, legScaleY: 0.27, legThickness: 0.42, legXOff: 0.084, frontZOff: 0.18, rearZOff: -0.2, hasLegs: true },
-  boar: { hipY: 0.78, legScaleY: 0.76, legThickness: 0.92, legXOff: 0.185, frontZOff: 0.4, rearZOff: -0.42, hasLegs: true },
-  lynx: { hipY: 0.7, legScaleY: 0.68, legThickness: 0.76, legXOff: 0.151, frontZOff: 0.4, rearZOff: -0.42, hasLegs: true },
-  raccoon: { hipY: 0.38, legScaleY: 0.36, legThickness: 0.55, legXOff: 0.109, frontZOff: 0.26, rearZOff: -0.28, hasLegs: true },
-  'bighorn-sheep': { hipY: 0.86, legScaleY: 0.84, legThickness: 0.82, legXOff: 0.185, frontZOff: 0.44, rearZOff: -0.45, hasLegs: true },
-  meerkat: { hipY: 0.42, legScaleY: 0.4, legThickness: 0.42, legXOff: 0.1, frontZOff: 0.22, rearZOff: -0.22, hasLegs: false },
-};
+function centred(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  g.computeBoundingBox();
+  const middle = g.boundingBox!.getCenter(new THREE.Vector3());
+  g.translate(-middle.x, -middle.y, -middle.z);
+  g.userData.shift = middle;
+  g.computeBoundingSphere();
+  return g;
+}
 
 /**
  * Builds an exact 1:1 anatomically sculpted complete animal geometry (body + legs or wings)
@@ -1053,29 +1024,7 @@ export function buildCompleteAnimalGrabGeometry(species: string): {
     const landSpecies = (
       (ALL_LAND_SPECIES as readonly string[]).includes(species) ? species : 'deer'
     ) as LandSpecies;
-    const body = buildAnimalBody(landSpecies);
-    const rig = SPECIES_RIG_SPEC[landSpecies];
-    if (rig.hasLegs) {
-      const legs = [buildAnimalLeg(false), buildAnimalLeg(true)];
-      const legTint = legColorOf(landSpecies, new THREE.Color('#ffffff'), new THREE.Color());
-      const legParts: THREE.BufferGeometry[] = [body];
-      for (let li = 0; li < 4; li++) {
-        const lx = li === 0 || li === 2 ? -rig.legXOff : rig.legXOff;
-        const lz = li < 2 ? rig.frontZOff : rig.rearZOff;
-        const leg = legs[li < 2 ? 0 : 1].clone();
-        leg.scale(rig.legThickness, rig.legScaleY, rig.legThickness);
-        leg.translate(lx, rig.hipY, lz);
-        const paint = leg.attributes.color;
-        for (let i = 0; i < paint.count; i++) paint.setXYZ(i, paint.getX(i) * legTint.r, paint.getY(i) * legTint.g, paint.getZ(i) * legTint.b);
-        legParts.push(leg);
-      }
-      legs.forEach((leg) => leg.dispose());
-      // Smooth sculpted skins share one layout; only the older faceted bodies need normalising first.
-      geo = body.index ? mergeGeometries(legParts)! : safeMergeGeometries(legParts);
-      for (const p of legParts) p.dispose();
-    } else {
-      geo = body;
-    }
+    geo = buildAnimalBody(landSpecies);
   }
 
   geo.computeBoundingBox();
@@ -1084,6 +1033,7 @@ export function buildCompleteAnimalGrabGeometry(species: string): {
   const cy = (bb.min.y + bb.max.y) * 0.5;
   const cz = (bb.min.z + bb.max.z) * 0.5;
   geo.translate(-cx, -cy, -cz);
+  geo.userData.shift = new THREE.Vector3(cx, cy, cz);
   geo.computeBoundingBox();
   geo.computeBoundingSphere();
 
@@ -1132,6 +1082,11 @@ function cellRandom(x: number, z: number): () => number {
 function gaussian(random: () => number): number {
   return Math.sqrt(-2 * Math.log(1 - random() * 0.999)) * Math.cos(random() * Math.PI * 2);
 }
+
+const TAME: ReadonlySet<string> = new Set(['cow', 'horse', 'camel', 'elephant', 'panda', 'penguin', 'seal', 'flamingo', 'lion', 'tiger', 'bear', 'rhino', 'gorilla']);
+const MAX_PER_SPECIES = 130; // Compact GPU buffer per species, packed dynamically via mesh.count!
+/** Moulded animals shown at once, all kinds together, and how near they have to be. */
+const NEAR_MAX = 7, NEAR_REACH = 26;
 
 export class WildlifeManager implements WildlifeSystemHandle {
   public readonly group: THREE.Group;
@@ -1198,11 +1153,11 @@ export class WildlifeManager implements WildlifeSystemHandle {
   private landGeos: Record<LandSpecies, THREE.BufferGeometry>;
   private landMeshes: Record<LandSpecies, THREE.InstancedMesh>;
   private speciesActiveWriteIdx: Record<LandSpecies, number>;
-  private landMat: THREE.MeshStandardMaterial;
-  private legMat: THREE.MeshStandardMaterial;
+  /** Moulded bodies for the few animals close by; empty until the body worker has made them. */
+  private readonly nearMeshes: Partial<Record<LandSpecies, THREE.InstancedMesh>> = {};
   /** Front legs, then hind legs. */
-  private legMeshes: [THREE.InstancedMesh, THREE.InstancedMesh];
   private landAnimals: LandAnimalAgent[] = [];
+  private readonly lastPlayer = new THREE.Vector2();
   private predatorScanTimer = 0;
   private readonly herds = new Map<string, { x: number; z: number; members: LandAnimalAgent[]; night: boolean }>();
   private herdScanTimer = 0;
@@ -1211,7 +1166,6 @@ export class WildlifeManager implements WildlifeSystemHandle {
   // Reusable zero-GC math helpers
   private readonly _dummy = new THREE.Object3D();
   private readonly _wingDummy = new THREE.Object3D();
-  private readonly _legDummy = new THREE.Object3D();
   private readonly _zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
   private readonly _tmpColor = new THREE.Color();
 
@@ -1228,7 +1182,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
     birds: 0,
   };
 
-  constructor(textures?: ProceduralTextureBundle) {
+  constructor() {
     this.group = new THREE.Group();
     this.group.name = 'TerraWildlifeManagementSystem';
     this.totalCount =
@@ -1243,17 +1197,10 @@ export class WildlifeManager implements WildlifeSystemHandle {
       this.LAND_COUNT;
 
     this.group.add(this.shadows.mesh);
-    const hideMap = textures?.animalHide ?? null;
 
     // 1. Sky Birds (148 biome-adapted birds)
     this.birdGeos = buildBirdGeometries();
-    this.birdMat = new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      vertexColors: true,
-      map: hideMap,
-      roughness: 0.72,
-      metalness: 0.05,
-    });
+    this.birdMat = withCoat(new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.05 }), 'bird');
     this.birdBodies = new THREE.InstancedMesh(this.birdGeos.body, this.birdMat, this.BIRD_COUNT);
     this.birdWingsL = new THREE.InstancedMesh(this.birdGeos.leftWing, this.birdMat, this.BIRD_COUNT);
     this.birdWingsR = new THREE.InstancedMesh(this.birdGeos.rightWing, this.birdMat, this.BIRD_COUNT);
@@ -1310,13 +1257,13 @@ export class WildlifeManager implements WildlifeSystemHandle {
     this.spoutGeo = new THREE.ConeGeometry(0.85, 6.2, 6);
     this.spoutGeo.translate(0, 3.1, 0);
 
-    this.sharkMat = new THREE.MeshStandardMaterial({ color: '#ffffff', map: hideMap, roughness: 0.32, metalness: 0.2 });
-    this.orcaMat = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.24, metalness: 0.18 });
-    this.dolphinMat = new THREE.MeshStandardMaterial({ color: '#64748b', map: hideMap, roughness: 0.24, metalness: 0.26 });
-    this.whaleMat = new THREE.MeshStandardMaterial({ color: '#334155', map: hideMap, roughness: 0.34, metalness: 0.18 });
-    this.mantaMat = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.28, metalness: 0.22 });
-    this.turtleMat = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, map: hideMap, roughness: 0.56, metalness: 0.08 });
-    this.fishMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.22, metalness: 0.62 });
+    this.sharkMat = withCoat(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.32, metalness: 0.2 }), 'whale');
+    this.orcaMat = withCoat(new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.24, metalness: 0.18 }), 'whale');
+    this.dolphinMat = withCoat(new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.24, metalness: 0.26 }), 'whale');
+    this.whaleMat = withCoat(new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.34, metalness: 0.18 }), 'whale');
+    this.mantaMat = withCoat(new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.28, metalness: 0.22 }), 'whale');
+    this.turtleMat = withCoat(new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.56, metalness: 0.08 }), 'turtle');
+    this.fishMat = withCoat(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.22, metalness: 0.62 }), 'fish');
     this.spoutMat = new THREE.MeshBasicMaterial({
       color: '#e0f2fe',
       transparent: true,
@@ -1498,52 +1445,15 @@ export class WildlifeManager implements WildlifeSystemHandle {
     if (this.fishInst.instanceColor) this.fishInst.instanceColor.needsUpdate = true;
 
     // 3. Multi-Biome Terrestrial Wildlife (220 simultaneous animals across 14 sculpted textured species!)
-    this.landMat = new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      map: hideMap,
-      vertexColors: true,
-      roughness: 0.84,
-      metalness: 0.03,
-    });
-    this.legMat = new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      map: hideMap,
-      vertexColors: true,
-      roughness: 0.86,
-      metalness: 0.02,
-    });
-
     this.landGeos = {} as Record<LandSpecies, THREE.BufferGeometry>;
     this.landMeshes = {} as Record<LandSpecies, THREE.InstancedMesh>;
     this.speciesActiveWriteIdx = {} as Record<LandSpecies, number>;
 
-    const maxPerSpecies = 130; // Compact GPU buffer per species, packed dynamically via mesh.count!
     for (const sp of ALL_LAND_SPECIES) {
-      const geo = buildAnimalBody(sp);
-      const im = new THREE.InstancedMesh(geo, this.landMat, maxPerSpecies);
-      im.frustumCulled = false;
-      im.count = 0;
-      this._tmpColor.set('#ffffff');
-      for (let k = 0; k < maxPerSpecies; k++) {
-        im.setColorAt(k, this._tmpColor);
-      }
-      if (im.instanceColor) im.instanceColor.needsUpdate = true;
-      this.group.add(im);
-      this.landGeos[sp] = geo;
-      this.landMeshes[sp] = im;
+      this.landGeos[sp] = buildAnimalBody(sp);
+      this.landMeshes[sp] = this.herdMesh(sp, this.landGeos[sp], MAX_PER_SPECIES);
       this.speciesActiveWriteIdx[sp] = 0;
     }
-
-    const makeLegs = (hind: boolean) => {
-      const mesh = new THREE.InstancedMesh(buildAnimalLeg(hind), this.legMat, this.LAND_COUNT * 2);
-      mesh.frustumCulled = false;
-      mesh.count = 0;
-      const brown = new THREE.Color('#704c2f');
-      for (let l = 0; l < this.LAND_COUNT * 2; l++) mesh.setColorAt(l, brown);
-      this.group.add(mesh);
-      return mesh;
-    };
-    this.legMeshes = [makeLegs(false), makeLegs(true)];
 
     for (let i = 0; i < this.LAND_COUNT; i++) {
       this.landAnimals.push({
@@ -1566,7 +1476,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
         huntTimer: 0,
         scale: 0.84 + (i % 6) * 0.065,
         coatTint: new THREE.Color('#9c6b43'),
-        legTint: new THREE.Color('#704c2f'),
+        stride: 0, run: 0, bow: 0, lie: 0, look: 0, pitch: 0,
         active: false,
         herd: [],
       });
@@ -1574,6 +1484,26 @@ export class WildlifeManager implements WildlifeSystemHandle {
     [this.birdBodies, this.birdWingsL, this.birdWingsR].forEach((mesh) => {
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     });
+  }
+
+  private readonly sculpting = new Set<LandSpecies>();
+  private sculptNear(species: LandSpecies): void {
+    if (this.sculpting.has(species)) return;
+    this.sculpting.add(species);
+    void forge(species).then(({ whole }) => { if (whole && !this.gone) this.nearMeshes[species] = this.herdMesh(species, whole, NEAR_MAX); });
+  }
+  private gone = false;
+
+  private herdMesh(species: LandSpecies, geometry: THREE.BufferGeometry, max: number): THREE.InstancedMesh {
+    const own = geometry.clone(); // the moulded one is shared and must not carry this herd's instances
+    for (const name of ['aGait', 'aPose']) own.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4).setUsage(THREE.DynamicDrawUsage));
+    const mesh = new THREE.InstancedMesh(own, animalMaterial(species), max);
+    mesh.frustumCulled = false;
+    mesh.count = 0;
+    mesh.userData.placesItself = true;
+    mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(max * 3).fill(1), 3);
+    this.group.add(mesh);
+    return mesh;
   }
 
   public getStats(): WildlifeStats {
@@ -1726,7 +1656,6 @@ export class WildlifeManager implements WildlifeSystemHandle {
         a.active = true;
         a.herd = herd.members;
         a.coatTint.set(resolveCoatColor(species, biome, Math.floor(random() * 97))).multiplyScalar(1.08 + random() * 0.26);
-        legColorOf(species, a.coatTint, a.legTint);
         herd.members.push(a);
       }
     }
@@ -2167,12 +2096,15 @@ export class WildlifeManager implements WildlifeSystemHandle {
     const showLand = playerPos.y < 680;
     for (const sp of ALL_LAND_SPECIES) {
       this.landMeshes[sp].visible = showLand;
+      const close = this.nearMeshes[sp];
+      if (close) { close.visible = showLand; close.count = 0; }
       this.speciesActiveWriteIdx[sp] = 0;
     }
-    this.legMeshes.forEach((mesh) => { mesh.visible = showLand; });
 
     if (showLand) {
-      let legIdx = 0;
+      let nearShown = 0;
+      const haste = Math.hypot(px - this.lastPlayer.x, pz - this.lastPlayer.y) / Math.max(dt, 1e-3);
+      this.lastPlayer.set(px, pz);
 
       this.herdScanTimer -= dt;
       if (this.herdScanTimer <= 0) {
@@ -2276,7 +2208,9 @@ export class WildlifeManager implements WildlifeSystemHandle {
         const playerDx = a.x - px;
         const playerDz = a.z - pz;
         const playerDistSq = playerDx * playerDx + playerDz * playerDz;
-        if (playerPos.y < 24 && playerDistSq < 18 * 18 && a.species !== 'crocodile') {
+        // Walk up slowly and they let you come close; rush or fly at them and they bolt from further off.
+        const nerve = TAME.has(a.species) ? 1.6 : 4.5, scare = haste > 7 ? 18 : nerve;
+        if (playerPos.y < 24 && playerDistSq < scare * scare && a.species !== 'crocodile') {
           a.fleeTimer = Math.max(a.fleeTimer, 1.65);
           a.targetHeading = Math.atan2(playerDx, playerDz);
         }
@@ -2391,7 +2325,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
           if (this.isPointInsideHabitat(a.species, nx, nz, ctx, true)) {
             a.x = nx;
             a.z = nz;
-            a.walkPhase += a.speed * speedMult * dt * 3.0;
+            a.walkPhase = (a.walkPhase + a.speed * speedMult * dt / (strideLength(a.species, a.run) * a.scale)) % 64;
           } else {
             a.targetHeading = Math.atan2(a.homeX - a.x, a.homeZ - a.z);
             a.heading = a.targetHeading;
@@ -2403,26 +2337,51 @@ export class WildlifeManager implements WildlifeSystemHandle {
           continue;
         }
 
-        const mesh = this.landMeshes[a.species];
-        const wIdx = this.speciesActiveWriteIdx[a.species];
-        if (wIdx >= mesh.instanceMatrix.count) continue;
-
         const gy = ctx.getGroundHeightAt(a.x, a.z);
         a.lastY = gy;
-        const bob = resting || drinking ? -0.075 : grazing ? -0.02 : Math.abs(Math.sin(a.walkPhase)) * (a.species === 'kangaroo' ? 0.42 : a.species === 'rabbit' ? 0.14 : 0.055);
-        const waddle = a.species === 'penguin' && !stationary ? Math.sin(a.walkPhase * 1.4) * 0.16 : 0;
+        const sinH = Math.sin(a.heading), cosH = Math.cos(a.heading), body = rigOf(a.species), ease = 1 - Math.exp(-dt * 5), slow = 1 - Math.exp(-dt * 1.8);
+        // Long enough at rest, and it lies down with its legs under it.
+        const lying = resting && a.restDuration > 1.2 && body.style !== 2 && SPECIES_RIG_SPEC[a.species].hasLegs && playerDistSq > 9;
+        a.stride += ((stationary ? 0 : 1) - a.stride) * ease;
+        a.run += ((fleeing && body.style !== 3 ? 1 : 0) - a.run) * ease;
+        a.bow += ((grazing || drinking ? 1 : 0) - a.bow) * slow;
+        a.lie += ((lying ? 1 : 0) - a.lie) * slow;
+        // Someone near is worth a look.
+        const watch = playerDistSq < 30 * 30 && !fleeing ? THREE.MathUtils.clamp(wrapAngleDiff(Math.atan2(-playerDx, -playerDz), a.heading), -1.1, 1.1) : 0;
+        a.look += (watch - a.look) * slow;
+        const half = body.length * 0.6 * a.scale, rise = ctx.getGroundHeightAt(a.x + sinH * half, a.z + cosH * half) - ctx.getGroundHeightAt(a.x - sinH * half, a.z - cosH * half);
+        a.pitch += (THREE.MathUtils.clamp(Math.atan2(rise, half * 2), -0.5, 0.5) - a.pitch) * ease;
+
+        const cycle = a.walkPhase * Math.PI * 2, hops = body.style === 1;
+        const bob = body.length * (a.stride * (hops ? Math.max(0, Math.sin(cycle - 0.9)) * (0.16 + a.run * 0.34) : Math.sin(cycle * 2) * 0.018 + a.run * Math.sin(cycle + 0.6) * 0.09) - a.lie * 0.52);
+        const waddle = a.species === 'penguin' ? Math.sin(cycle) * 0.14 * a.stride : a.species === 'seal' ? Math.sin(cycle) * 0.05 * a.stride : 0;
+        const rock = a.stride * (hops ? Math.sin(cycle + 0.5) * 0.14 : a.run * Math.sin(cycle + 2) * 0.09);
 
         this._dummy.position.set(a.x, gy + bob * a.scale, a.z);
-        this._dummy.rotation.set(0, a.heading, waddle, 'YXZ');
+        this._dummy.rotation.set(-a.pitch + rock, a.heading, waddle, 'YXZ');
         this._dummy.scale.setScalar(a.scale);
         this._dummy.updateMatrix();
 
-        mesh.setMatrixAt(wIdx, this._dummy.matrix);
-        mesh.setColorAt(wIdx, a.coatTint);
+        // Nothing behind the eye is written, and only the nearest few get the moulded body.
+        const seen = !ctx.eye || (a.x - ctx.eye.x) * ctx.facing!.x + (gy - ctx.eye.y) * ctx.facing!.y + (a.z - ctx.eye.z) * ctx.facing!.z > -3 * a.scale;
+        if (seen) {
+          let close: THREE.InstancedMesh | undefined;
+          if (playerDistSq < NEAR_REACH * NEAR_REACH && Math.abs(playerPos.y - gy) < NEAR_REACH && nearShown < NEAR_MAX) {
+            close = this.nearMeshes[a.species];
+            if (!close) this.sculptNear(a.species);
+            else if (close.count < NEAR_MAX) nearShown++; else close = undefined;
+          }
+          const mesh = close ?? this.landMeshes[a.species], slot = close ? close.count++ : this.speciesActiveWriteIdx[a.species];
+          if (slot >= mesh.instanceMatrix.count) continue;
+          if (!close) this.speciesActiveWriteIdx[a.species] = slot + 1;
+          mesh.setMatrixAt(slot, this._dummy.matrix);
+          mesh.setColorAt(slot, a.coatTint);
+          (mesh.geometry.attributes.aGait as THREE.InstancedBufferAttribute).setXYZW(slot, a.walkPhase, a.stride, a.run, a.bow * (1 - a.lie));
+          (mesh.geometry.attributes.aPose as THREE.InstancedBufferAttribute).setXYZW(slot, a.lie, a.pitch - rock, a.look, (i * 0.618034) % 1);
+        }
         const build = SPECIES_RIG_SPEC[a.species];
         const length = Math.max(0.3, (Math.abs(build.frontZOff) + Math.abs(build.rearZOff)) * 0.62) * a.scale;
         this.shadows.add(a.x, gy, a.z, a.heading, Math.max(0.16, build.legXOff * 1.5) * a.scale, length, Math.max(0.5, build.hipY * 1.35) * a.scale);
-        this.speciesActiveWriteIdx[a.species] = wIdx + 1;
 
         if (a.species === 'deer') deerCount++;
         else if (a.species === 'camel') camelCount++;
@@ -2430,47 +2389,14 @@ export class WildlifeManager implements WildlifeSystemHandle {
         else if (a.species === 'bear') bearCount++;
         else otherLandCount++;
 
-        const rig = SPECIES_RIG_SPEC[a.species];
-        if (rig.hasLegs && legIdx + 4 <= this.LAND_COUNT * 4) {
-          const sinH = Math.sin(a.heading);
-          const cosH = Math.cos(a.heading);
-          for (let li = 0; li < 4; li++) {
-            const lx = li === 0 || li === 2 ? -rig.legXOff : rig.legXOff;
-            const lz = li < 2 ? rig.frontZOff : rig.rearZOff;
-            const ph = li === 0 || li === 3 ? 0 : Math.PI;
-            const gaitPhase = a.walkPhase + ph;
-            const swing = stationary ? 0 : Math.sin(gaitPhase) * 0.36;
-            const wx = a.x + (lx * cosH + lz * sinH) * a.scale;
-            const wz = a.z + (-lx * sinH + lz * cosH) * a.scale;
-            const hipY = gy + (rig.hipY + bob) * a.scale;
-            // Each leg hangs from its hip and stretches or tucks so the foot meets the ground beneath it.
-            const natural = rig.legScaleY * a.scale;
-            const reach = THREE.MathUtils.clamp(hipY - ctx.getGroundHeightAt(wx, wz), natural * 0.72, natural * 1.22);
-            const tuck = stationary ? 1 : 1 - Math.max(0, Math.cos(gaitPhase)) * 0.14;
-            this._legDummy.position.set(wx, hipY, wz);
-            this._legDummy.rotation.set(swing, a.heading, 0, 'YXZ');
-            this._legDummy.scale.set(rig.legThickness * a.scale, reach * tuck, rig.legThickness * a.scale);
-            this._legDummy.updateMatrix();
-            const legs = this.legMeshes[li < 2 ? 0 : 1];
-            const slot = (legIdx >> 2) * 2 + (li & 1);
-            legs.setMatrixAt(slot, this._legDummy.matrix);
-            legs.setColorAt(slot, a.legTint);
-            legIdx++;
-          }
-        }
       }
 
       this.shadows.end();
       for (const sp of ALL_LAND_SPECIES) {
-        const mesh = this.landMeshes[sp];
-        mesh.count = this.speciesActiveWriteIdx[sp];
-        mesh.instanceMatrix.needsUpdate = true;
-        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-      }
-      for (const legs of this.legMeshes) {
-        legs.count = legIdx >> 1;
-        legs.instanceMatrix.needsUpdate = true;
-        if (legs.instanceColor) legs.instanceColor.needsUpdate = true;
+        this.landMeshes[sp].count = this.speciesActiveWriteIdx[sp];
+        for (const mesh of [this.landMeshes[sp], this.nearMeshes[sp]]) if (mesh?.count) {
+          mesh.instanceMatrix.needsUpdate = mesh.instanceColor!.needsUpdate = mesh.geometry.attributes.aGait.needsUpdate = mesh.geometry.attributes.aPose.needsUpdate = true;
+        }
       }
     }
 
@@ -2687,6 +2613,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
   }
 
   public dispose(): void {
+    this.gone = true;
     this.shadows.dispose();
     this.birdGeos.body.dispose();
     this.birdGeos.leftWing.dispose();
@@ -2713,12 +2640,10 @@ export class WildlifeManager implements WildlifeSystemHandle {
     for (const sp of ALL_LAND_SPECIES) {
       this.landGeos[sp].dispose();
     }
-    this.legMeshes.forEach((mesh) => mesh.geometry.dispose());
-    this.landMat.dispose();
-    this.legMat.dispose();
+    for (const mesh of [...Object.values(this.landMeshes), ...Object.values(this.nearMeshes)]) { mesh.geometry.dispose(); mesh.dispose(); }
   }
 }
 
-export function createWildlifeSystem(textures?: ProceduralTextureBundle): WildlifeSystemHandle {
-  return new WildlifeManager(textures);
+export function createWildlifeSystem(): WildlifeSystemHandle {
+  return new WildlifeManager();
 }

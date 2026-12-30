@@ -2,74 +2,21 @@ import type { QuestView } from '../engine/story/types';
 import { ITEMS, ITEM_KINDS, type ItemKind } from '../engine/items';
 import { MAKES, VEHICLE_KINDS, type VehicleKind } from '../engine/vehicles';
 import { QuestList, type QuestAct } from './QuestList';
+import { DialogueCard } from './DialogueCard';
+import { Chip, Group, Segments, Slider, Switch } from './controls';
 import { godTools } from '../data/godTools';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle,
-  Bookmark,
-  Building2,
-  Camera,
-  ChevronDown,
-  ChevronUp,
-  CloudRain,
-  Compass,
-  DoorOpen,
-  Flame,
-  Footprints,
-  Gamepad2,
-  Glasses,
-  Globe,
-  Hand,
-  HelpCircle,
-  MapPin,
-  MessageCircle,
-  Orbit,
-  Pause,
-  Plane,
-  Play,
-  RefreshCw,
-  RotateCcw,
-  Shuffle,
-  Skull,
-  Sparkles,
-  Star,
-  Store,
-  Sun,
-  Trophy,
-  Volume2,
-  VolumeX,
-  Snowflake,
-  Waves,
-  Wind,
-  X,
-  Zap,
-  Bomb,
-  Mountain,
-  Rocket,
-  Wallet,
+  Bomb, Bookmark, Camera, Car, CloudSun, Compass, DoorOpen, Flame, Footprints, Glasses, Globe, Hand, HelpCircle, MapPin, MessageCircle, Mountain, Orbit,
+  Pause, Plane, Play, RefreshCw, RotateCcw, Rocket, Search, Shuffle, Snowflake, Sparkles, Star, Sun, Swords, Volume2, VolumeX, Wallet, Waves, Wind, X, Zap,
 } from 'lucide-react';
 import { DESTINATIONS } from '../data/destinations';
 import { TIME_OF_DAY_PRESETS } from '../engine/atmosphere';
 import { SMASH_INTO, SMASH_THROW, SPACE_VIEWS, SPACE_WORLDS } from '../data/spacePlaces';
 import { formatAltitude, formatSpeed } from '../engine/units';
 import type {
-  ActiveInterior,
-  AtmosphereConfig,
-  CosmicRealm,
-  DestinationConfig,
-  FlightBookmark,
-  FlightTelemetry,
-  GameMode,
-  GodModeConfig,
-  GodPowerMode,
-  GoreLevel,
-  PerformanceProfile,
-  PlanetId,
-  ShaderEnhancementConfig,
-  TimeOfDayPreset,
-  VrPerformanceConfig,
-  WeatherPreset,
-  WorldContinent,
+  ActiveInterior, AtmosphereConfig, CosmicRealm, DestinationConfig, FlightBookmark, FlightTelemetry, GameMode, GodModeConfig, GodPowerMode, GoreLevel,
+  PerformanceProfile, PlanetId, ShaderEnhancementConfig, VrPerformanceConfig, WeatherPreset, WorldContinent,
 } from '../types';
 
 const TOOL_ICON: Record<GodPowerMode, React.ComponentType<{ className?: string }>> = {
@@ -83,23 +30,40 @@ const GRAPHICS_SLIDERS = [
   { key: 'microDetailBlend', label: 'Close-up grain' },
   { key: 'glassReflectivity', label: 'Glass reflectivity' },
   { key: 'windowGlow', label: 'Lit rooms' },
-  { key: 'reflections', label: 'Water & wet streets' },
+  { key: 'reflections', label: 'Water and wet streets' },
   { key: 'bloom', label: 'Bloom (screen)' },
 ] as const;
 
-type DockTab = 'controls' | 'quests' | 'life' | 'cosmos' | 'shader' | 'atmosphere';
+const PAGES = [
+  ['play', 'Play', Swords], ['cities', 'Cities', MapPin], ['things', 'Things', Car], ['quests', 'Quests', Compass],
+  ['life', 'Money', Wallet], ['cosmos', 'Space', Orbit], ['atmosphere', 'Sky', CloudSun], ['shader', 'Graphics', Sparkles],
+] as const;
+type Page = (typeof PAGES)[number][0];
 type ContinentFilter = 'featured' | 'favorites' | 'all' | WorldContinent;
 
-const CARDINAL_TICKS: Array<{ deg: number; label: string }> = [
-  { deg: 0, label: 'N' },
-  { deg: 45, label: 'NE' },
-  { deg: 90, label: 'E' },
-  { deg: 135, label: 'SE' },
-  { deg: 180, label: 'S' },
-  { deg: 225, label: 'SW' },
-  { deg: 270, label: 'W' },
-  { deg: 315, label: 'NW' },
+const WEATHERS: ReadonlyArray<readonly [WeatherPreset, string]> = [
+  ['auto', 'Local weather'], ['clear', 'Clear'], ['partly-cloudy', 'Some cloud'], ['overcast', 'Overcast'], ['fog', 'Fog'], ['rain', 'Rain'], ['storm', 'Storm'], ['snow', 'Snow'], ['sandstorm', 'Sandstorm'],
 ];
+
+const KEYS: ReadonlyArray<readonly [string, ReadonlyArray<readonly [string, string]>]> = [
+  ['Moving', [['W A S D', 'Move'], ['Drag / arrows', 'Look'], ['E / Q', 'Up and down'], ['Shift / scroll', 'Faster'], ['Space', 'Brake, or jump on foot'], ['F', 'Door or car'], ['T', 'Talk'], ['1 to 5', 'Answer']]],
+  ['God mode', [['G', 'On and off'], ['1 to 6', 'Pick a power'], ['Click', 'Use it'], ['Right-drag', 'Look'], ['Scroll / E', 'Reel in / crush'], ['T / R', 'Slow time / rebuild'], ['F1 to F5', 'Make a person, tree, car, rock, aircraft']]],
+  ['Headset', [['Left stick', 'Move'], ['Right stick', 'Turn and climb'], ['Right trigger', 'Fly there / use a power'], ['Grips', 'Grab with either hand'], ['X / Y or wrist', 'Menu']]],
+  ['Gamepad and the rest', [['Sticks', 'Move and look'], ['RB / LB', 'Up and down'], ['RT / LT', 'Faster / brake'], ['K', 'Pause'], ['P', 'Photo'], ['H', 'Menu'], ['?', 'This page']]],
+];
+
+const FEATURED_HERO_IDS = new Set<string>([
+  'new-york', 'san-francisco', 'grand-canyon', 'london', 'paris', 'swiss-alps', 'rome', 'athens', 'giza', 'dubai', 'taj-mahal', 'great-wall', 'tokyo', 'sydney', 'rio', 'reykjavik',
+]);
+
+/** Where the player is, in a line, and what more there is to say about it. */
+function placeOf(t: FlightTelemetry, destination: DestinationConfig, inside: boolean): readonly [string, string] {
+  if (inside) return [t.activeBuildingLabel ?? destination.name, t.floorLabel ?? ''];
+  if (t.landedPlanet !== 'earth') return [t.landedPlanetName, 'Climb past 2,200 m to leave'];
+  if (t.realm === 'ocean') return [t.infiniteBiome, `Towards ${t.oceanHeadingCountry ?? 'open water'}`];
+  if (t.realm !== 'city') return [t.infiniteBiome, 'Space'];
+  return [destination.name, t.infiniteBiome && t.infiniteBiome !== destination.name ? t.infiniteBiome : destination.country];
+}
 
 function parseCoordinateSearch(input: string): { lat: number; lng: number } | null {
   const match = input.trim().match(/^(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)$/);
@@ -114,25 +78,6 @@ function parseCoordinateSearch(input: string): { lat: number; lng: number } | nu
 function formatCoord(value: number, posHem: string, negHem: string): string {
   return `${Math.abs(value).toFixed(2)}°${value >= 0 ? posHem : negHem}`;
 }
-
-const FEATURED_HERO_IDS = new Set<string>([
-  'new-york',
-  'san-francisco',
-  'grand-canyon',
-  'london',
-  'paris',
-  'swiss-alps',
-  'rome',
-  'athens',
-  'giza',
-  'dubai',
-  'taj-mahal',
-  'great-wall',
-  'tokyo',
-  'sydney',
-  'rio',
-  'reykjavik',
-]);
 
 interface FlightHUDProps {
   destination: DestinationConfig;
@@ -183,1633 +128,344 @@ interface FlightHUDProps {
   onCloseDialogue: () => void;
 }
 
-export const FlightHUD: React.FC<FlightHUDProps> = ({
-  destination,
-  telemetry,
-  gameMode,
-  godConfig,
-  activeInterior,
-  shaderConfig,
-  atmosphereConfig,
-  vrConfig,
-  vrNotice,
-  photoNotice,
-  favoriteIds,
-  bookmarks,
-  onSelectDestination,
-  onRandomCity,
-  onToggleFavorite,
-  onJumpCoordinates,
-  onCapturePhoto,
-  onTogglePause,
-  onSaveBookmark,
-  onDeleteBookmark,
-  onWarpBookmark,
-  onChangeGameMode,
-  onChangeGodConfig,
-  onRebuildWorld,
-  onFlyToDoor,
-  onExitInterior,
-  onSelectFloor,
-  onJumpCosmicRealm,
-  onLandPlanet,
-  onSmashPlanets,
-  onRestorePlanets,
-  onReturnEarth,
-  readQuests,
-  readLife,
-  onQuest,
-  onDrive,
-  onItem,
-  onChangeShaderConfig,
-  onChangeAtmosphereConfig,
-  onChangeVrConfig,
-  onToggleVR,
-  onResetCamera,
-  onDismissVrNotice,
-  onTalkToNearestNpc,
-  onSelectDialogueChoice,
-  onCloseDialogue,
-}) => {
-  const [dockOpen, setDockOpen] = useState(true);
+export const FlightHUD: React.FC<FlightHUDProps> = (props) => {
+  const { destination, telemetry, gameMode, godConfig, activeInterior, shaderConfig, atmosphereConfig, vrConfig, onChangeGodConfig, onChangeShaderConfig, onChangeAtmosphereConfig, onChangeVrConfig, onCapturePhoto } = props;
+  const [page, setPage] = useState<Page | null>(null);
+  const [lastPage, setLastPage] = useState<Page>('play');
   const [helpOpen, setHelpOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<DockTab>('controls');
-  const [refused, setRefused] = useState<string | null>(null);
-  const [continentFilter, setContinentFilter] = useState<ContinentFilter>('featured');
-  const [citySearch, setCitySearch] = useState('');
-  const [smash, setSmash] = useState<[PlanetId | 'blackhole', PlanetId | 'blackhole']>(['jupiter', 'neptune']);
-
-  const favoriteSet = React.useMemo(() => new Set(favoriteIds), [favoriteIds]);
-  const parsedCoords = React.useMemo(() => parseCoordinateSearch(citySearch), [citySearch]);
-
-  const filteredDestinations = React.useMemo(() => {
-    const q = citySearch.trim().toLowerCase();
-    return DESTINATIONS.filter((d) => {
-      if (q.length > 0) {
-        const matchName = d.name.toLowerCase().includes(q);
-        const matchCountry = d.country.toLowerCase().includes(q);
-        const matchLandmark = d.heroLandmarks?.some((l) => l.toLowerCase().includes(q)) ?? false;
-        return matchName || matchCountry || matchLandmark;
-      }
-      if (continentFilter === 'favorites') return favoriteSet.has(d.id);
-      if (continentFilter === 'featured') return FEATURED_HERO_IDS.has(d.id) || d.id === destination.id;
-      if (continentFilter === 'all') return true;
-      return d.continent === continentFilter;
-    });
-  }, [citySearch, continentFilter, destination.id, favoriteSet]);
+  const { life, godStats } = telemetry, inside = activeInterior !== 'none', god = gameMode === 'god-mode', home = telemetry.landedPlanet === 'earth' && ['city', 'ocean'].includes(telemetry.realm);
+  const open = (next: Page | null) => { if (next) setLastPage(next); setPage(next); };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-      if (e.code === 'KeyH') setDockOpen((prev) => !prev);
+      if (e.code === 'KeyH') setPage((prev) => (prev ? null : lastPage));
       if (e.code === 'KeyP') onCapturePhoto();
       if (e.key === '?' || (e.code === 'Slash' && e.shiftKey)) setHelpOpen((prev) => !prev);
-      if (e.code === 'Escape' && helpOpen) setHelpOpen(false);
+      if (e.code === 'Escape') { setHelpOpen(false); setPage(null); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onCapturePhoto, helpOpen]);
+  }, [onCapturePhoto, lastPage]);
 
-
-  const applyTimePreset = useCallback(
-    (preset: TimeOfDayPreset) => {
-      const p = TIME_OF_DAY_PRESETS[preset];
-      onChangeAtmosphereConfig({
-        ...atmosphereConfig,
-        preset,
-        sunElevation: p.sunElevation,
-        sunAzimuth: p.sunAzimuth,
-        hazeDensity: p.hazeDensity,
-      });
-    },
-    [atmosphereConfig, onChangeAtmosphereConfig]
-  );
-
-  const locationLabel =
-    activeInterior !== 'none'
-      ? (() => {
-          const bLabel = telemetry.activeBuildingLabel ?? destination.name;
-          const fLabel = telemetry.floorLabel ?? '';
-          if (!fLabel) return bLabel;
-          if (fLabel.toLowerCase().includes(bLabel.toLowerCase())) return fLabel;
-          return `${bLabel} · ${fLabel}`;
-        })()
-      : telemetry.landedPlanet !== 'earth'
-        ? `Landed: ${telemetry.landedPlanetName}`
-        : telemetry.realm !== 'city' && telemetry.realm !== 'ocean'
-          ? telemetry.infiniteBiome
-                    : telemetry.realm === 'ocean'
-                      ? `${telemetry.infiniteBiome} → ${telemetry.oceanHeadingCountry ?? 'Endless Frontier'}`
-                      : telemetry.infiniteBiome && telemetry.infiniteBiome !== destination.name
-                        ? `${destination.name} · ${telemetry.infiniteBiome}`
-                        : destination.name;
+  const [place, detail] = placeOf(telemetry, destination, inside);
+  const quest = props.readQuests().find((q) => q.state === 'active');
+  const held = [godStats.grabbedLeftLabel, godStats.grabbedRightLabel].filter(Boolean).join(' and ');
+  const near = telemetry.nearNpc, cross = near && (near.wasBumped || near.mood === 'angry');
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between">
-      {/* Live A/B Shader Split Comparison Overlay */}
-      {vrConfig.showPerfOverlay && (
-        <div className="pointer-events-none fixed bottom-14 right-3 z-30 rounded-lg border border-emerald-400/30 bg-[#0b1222]/90 px-3 py-2 font-mono text-[11px] leading-relaxed text-emerald-100 shadow-lg backdrop-blur-sm">
-          <div className="font-semibold text-emerald-300">WebGL Telemetry</div>
-          <div>
-            {telemetry.fps} FPS · {(telemetry.frameTimeMs ?? 0).toFixed(1)} ms (P95{' '}
-            {(telemetry.frameTimeP95Ms ?? 0).toFixed(1)} ms)
-          </div>
-          <div>
-            Draws: {telemetry.drawCalls ?? 0} · Tris:{' '}
-            {((telemetry.triangles ?? 0) / 1000).toFixed(1)}k
-          </div>
-          <div>
-            Geos: {telemetry.geometries ?? 0} · Tex: {telemetry.textures ?? 0}
-          </div>
-        </div>
-      )}
-
-      {/* Minimal Top Bar */}
-      <header className="pointer-events-auto flex flex-wrap items-center justify-between gap-4 border-b border-white/10 bg-[#070b14]/88 px-5 py-2.5">
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1">
-          <h1 className="font-display text-base font-semibold tracking-tight text-slate-50 whitespace-nowrap shrink-0">
-            TerraEarth
-          </h1>
-          <div className="font-mono-tabular flex flex-wrap items-center gap-2 text-xs text-slate-300">
-            <span className="font-sans font-medium text-amber-300">{locationLabel}</span>
-            {telemetry.life && (
-              <button type="button" onClick={() => { setActiveTab('life'); setDockOpen(true); }} title="Money, home and cars" className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-semibold text-emerald-300 hover:bg-emerald-500/30">
-                ${telemetry.life.money.toLocaleString('en-US')}
-              </button>
-            )}
-            {telemetry.life && telemetry.life.fine > 0 && <span className="text-red-300">Wanted: ${telemetry.life.fine.toLocaleString('en-US')}</span>}
-            <span className="text-slate-600" aria-hidden="true">·</span>
-            <span>ALT {formatAltitude(telemetry.altitudeMeters)}</span>
-            <span className="text-slate-600" aria-hidden="true">·</span>
-            <span>
-              {activeInterior !== 'none' || vrConfig.movementMode === 'walk'
-                ? `Walk (${vrConfig.playerScale.toFixed(1)}x)`
-                : `${formatSpeed(telemetry.speedKmh)} · Size ${vrConfig.playerScale.toFixed(1)}x`}
-            </span>
-            {activeInterior === 'none' && telemetry.realm === 'city' && telemetry.landedPlanet === 'earth' && (
-              <>
-                <span className="hidden text-slate-600 lg:inline" aria-hidden="true">·</span>
-                <span className="hidden text-sky-300 lg:inline">
-                  {telemetry.activeWeather}
-                  {telemetry.surfaceWetnessPct >= 20 ? ` · ${telemetry.surfaceWetnessPct}% Wet` : ''}
-                </span>
-                <span className="hidden text-slate-600 xl:inline" aria-hidden="true">·</span>
-                <span className="hidden text-slate-400 xl:inline">
-                  {telemetry.carCount} Cars · {telemetry.pedestrianCount} People · {telemetry.wildlifeCount} Wildlife
-                </span>
-              </>
-            )}
-            <span className="hidden text-slate-600 lg:inline" aria-hidden="true">·</span>
-            <span className="hidden text-slate-400 lg:inline">{telemetry.fps} FPS</span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          {telemetry.gamepadConnected && (
-            <span
-              title="Gamepad controller active"
-              className="hidden items-center gap-1 rounded-md border border-emerald-400/35 bg-emerald-500/15 px-2 py-1 text-[11px] font-medium text-emerald-200 sm:flex"
-            >
-              <Gamepad2 className="h-3.5 w-3.5" />
-              <span>Pad</span>
-            </span>
+    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-4 text-[#f4f2ee]">
+      <div className="grid grid-cols-[1fr_auto] items-start gap-3 lg:grid-cols-[1fr_minmax(0,560px)_1fr]">
+        <div className="flex max-w-[340px] flex-col gap-2">
+          <header className="glass rounded-3xl px-5 py-4">
+            <h1 className="font-display truncate text-2xl font-semibold leading-tight tracking-tight">{place}</h1>
+            <p className="truncate text-[13px] text-white/60">{detail}</p>
+            <div className="font-mono-tabular mt-3 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[13px]">
+              {!inside && <span>{formatAltitude(telemetry.altitudeMeters)}</span>}
+              {!inside && vrConfig.movementMode === 'fly' && <span>{formatSpeed(telemetry.speedKmh)}</span>}
+              {!inside && home && <span className="text-white/60">{telemetry.activeWeather}</span>}
+              {vrConfig.playerScale !== 1 && <span className="text-white/60">{vrConfig.playerScale.toFixed(1)}x size</span>}
+              {life && <button type="button" onClick={() => open('life')} title="Money, home and cars" className="pointer-events-auto font-semibold text-[#6fe0a5] hover:underline">${life.money.toLocaleString('en-US')}</button>}
+            </div>
+            {life && life.fine > 0 && <p className="mt-2 text-[13px] font-semibold text-[#ff8a7d]">Wanted: ${life.fine.toLocaleString('en-US')}</p>}
+          </header>
+          {quest?.objective && (
+            <button type="button" onClick={() => open('quests')} className="glass page-in pointer-events-auto rounded-3xl px-5 py-3.5 text-left">
+              <span className="flex items-baseline justify-between gap-3 text-xs text-white/55"><span className="truncate">{quest.title}</span>{quest.progress && <span className="font-mono-tabular shrink-0">{quest.progress[0]}/{quest.progress[1]}</span>}</span>
+              <span className="mt-0.5 block text-sm font-medium leading-snug">{quest.objective}</span>
+              {quest.progress && <span className="mt-2.5 block h-1 overflow-hidden rounded-full bg-white/15"><i className="block h-full rounded-full bg-[#ffc27a] transition-all" style={{ width: `${(quest.progress[0] / quest.progress[1]) * 100}%` }} /></span>}
+            </button>
           )}
-
-          <button
-            type="button"
-            onClick={onCapturePhoto}
-            aria-label="Capture PNG screenshot"
-            title="Capture Snapshot (P)"
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-[#0e1526] text-slate-200 transition-colors hover:border-amber-400/50 hover:text-amber-300"
-          >
-            <Camera className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setHelpOpen((prev) => !prev)}
-            aria-label="Toggle controls reference"
-            title="Controls & Shortcuts (?)"
-            className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
-              helpOpen
-                ? 'border-sky-400 bg-sky-500/20 text-sky-200'
-                : 'border-white/15 bg-[#0e1526] text-slate-200 hover:border-white/30'
-            }`}
-          >
-            <HelpCircle className="h-4 w-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              onChangeVrConfig({ ...vrConfig, audioEnabled: !vrConfig.audioEnabled })
-            }
-            aria-label={vrConfig.audioEnabled ? 'Mute flight audio' : 'Enable flight audio'}
-            title={vrConfig.audioEnabled ? 'Mute Audio' : 'Enable Audio'}
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-[#0e1526] text-slate-200 transition-colors hover:border-white/30"
-          >
-            {vrConfig.audioEnabled ? (
-              <Volume2 className="h-4 w-4 text-amber-400" />
-            ) : (
-              <VolumeX className="h-4 w-4 text-slate-400" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              onChangeVrConfig({ ...vrConfig, showPerfOverlay: !vrConfig.showPerfOverlay })
-            }
-            aria-label="Toggle performance overlay"
-            title="WebGL Performance Stats"
-            className={`rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition-colors ${
-              vrConfig.showPerfOverlay
-                ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
-                : 'border-white/15 bg-[#0e1526] text-slate-300 hover:border-white/30'
-            }`}
-          >
-            {telemetry.fps} FPS
-          </button>
-
-          <button
-            type="button"
-            onClick={onTogglePause}
-            aria-label={telemetry.paused ? 'Resume simulation' : 'Pause simulation'}
-            title={telemetry.paused ? 'Resume (K)' : 'Pause / Freeze (K)'}
-            className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
-              telemetry.paused
-                ? 'border-amber-400 bg-amber-500/20 text-amber-300'
-                : 'border-white/15 bg-[#0e1526] text-slate-200 hover:border-white/30'
-            }`}
-          >
-            {telemetry.paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-          </button>
-
-          <button
-            type="button"
-            onClick={onResetCamera}
-            aria-label="Reset camera"
-            title="Reset Viewpoint"
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-[#0e1526] text-slate-200 transition-colors hover:border-white/30"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleVR}
-            className="flex items-center gap-2 rounded-lg bg-amber-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-amber-400 whitespace-nowrap shrink-0"
-          >
-            <Glasses className="h-4 w-4" />
-            <span>
-              {telemetry.xrActive
-                ? 'Exit VR'
-                : telemetry.xrSupported
-                  ? 'Enter VR (Quest 3)'
-                  : 'Enter VR'}
-            </span>
-          </button>
         </div>
-      </header>
 
-      {/* Contextual Center-Top Prompts (Compass Tape / Smooth Planet Entry / Ocean Crossing / Inside Building Floors / Auto-Door) */}
-      <div className="pointer-events-none flex flex-col items-center gap-2 pt-2.5">
-        {activeInterior === 'none' && !telemetry.planetTransitionText && (
-          <div className="font-mono-tabular flex items-center gap-3 rounded-lg border border-white/10 bg-[#070b14]/86 px-3.5 py-1 text-[11px] text-slate-300">
-            <div className="relative h-4 w-44 overflow-hidden">
-              {CARDINAL_TICKS.map((tick) => {
-                let delta = ((tick.deg - telemetry.headingDeg + 540) % 360) - 180;
-                if (delta < -90 || delta > 90) return null;
-                const pct = 50 + (delta / 90) * 50;
-                const isMajor = tick.label.length === 1;
-                return (
-                  <span
-                    key={tick.label}
-                    style={{ left: `${pct}%` }}
-                    className={`absolute top-0 -translate-x-1/2 leading-4 ${
-                      tick.label === 'N'
-                        ? 'font-bold text-amber-400'
-                        : isMajor
-                          ? 'font-semibold text-slate-200'
-                          : 'text-[10px] text-slate-500'
-                    }`}
-                  >
-                    {tick.label}
-                  </span>
-                );
-              })}
-              <div className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-amber-400/70" />
+        <div className="order-3 col-span-2 flex flex-col items-center gap-2 lg:order-none lg:col-span-1">
+          {!inside && !telemetry.planetTransitionText && <CompassTape heading={telemetry.headingDeg} />}
+          {life?.breaking && (
+            <div role="status" className="glass page-in flex w-full items-stretch overflow-hidden rounded-2xl">
+              <span className="font-display flex shrink-0 items-center bg-[#e0342c] px-4 text-sm font-bold text-white">Breaking</span>
+              <span className="px-4 py-2.5 text-sm font-medium">{life.breaking}</span>
             </div>
-            <span className="font-semibold text-amber-300">
-              {String(telemetry.headingDeg).padStart(3, '0')}°
-            </span>
-            {telemetry.landedPlanet === 'earth' && telemetry.altitudeMeters < 8500 && (
-              <span className="hidden text-slate-400 sm:inline">
-                {formatCoord(telemetry.lat, 'N', 'S')} {formatCoord(telemetry.lng, 'E', 'W')}
-              </span>
-            )}
-          </div>
-        )}
-
-        {telemetry.paused && (
-          <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-amber-400/55 bg-[#120e05]/94 px-3.5 py-1 text-xs font-semibold text-amber-200 shadow-lg">
-            <Pause className="h-3.5 w-3.5 text-amber-400" />
-            <span>Simulation Paused · Press K to Resume (Free Look Active)</span>
-          </div>
-        )}
-
-        {telemetry.life?.breaking && (
-          <div role="status" className="flex w-full max-w-[680px] items-stretch overflow-hidden rounded-lg bg-[#0a0d16]/95 shadow-2xl">
-            <span className="flex shrink-0 items-center bg-[#c8102e] px-3 text-xs font-extrabold uppercase tracking-wide text-white">Breaking news</span>
-            <span className="px-3.5 py-2 text-sm font-semibold text-white">{telemetry.life.breaking}</span>
-          </div>
-        )}
-        {telemetry.life?.note && (
-          <div role="status" className="rounded-lg border border-emerald-400/50 bg-[#071510]/94 px-3.5 py-1.5 text-xs font-medium text-emerald-100 shadow-lg">{telemetry.life.note}</div>
-        )}
-
-        {photoNotice && (
-          <div className="flex items-center gap-2 rounded-lg border border-emerald-400/50 bg-[#071510]/94 px-3.5 py-1.5 text-xs font-medium text-emerald-200 shadow-lg">
-            <Camera className="h-3.5 w-3.5 text-emerald-400" />
-            <span>{photoNotice}</span>
-          </div>
-        )}
-
-        {telemetry.planetTransitionText && (
-          <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-sky-400/65 bg-[#070b14]/94 px-4 py-2 text-xs font-medium text-sky-200 shadow-xl">
-            <Orbit className="h-4 w-4 text-sky-400" />
-            <span>{telemetry.planetTransitionText}</span>
-          </div>
-        )}
-
-        {activeInterior !== 'none' && (
-          <div className="pointer-events-auto flex flex-wrap items-center gap-3 rounded-lg border border-amber-400/45 bg-[#070b14]/94 px-4 py-2 text-xs text-slate-100 shadow-lg">
-            <span className="font-medium text-amber-300">{telemetry.floorLabel}</span>
-            <div className="flex items-center gap-1">
-              {Array.from({ length: telemetry.totalFloors }, (_, i) => i + 1).map((fl) => (
-                <button
-                  key={fl}
-                  type="button"
-                  onClick={() => onSelectFloor(fl)}
-                  className={`rounded px-2 py-0.5 text-xs font-semibold transition-colors ${
-                    telemetry.currentFloor === fl
-                      ? 'bg-sky-400 text-slate-950'
-                      : 'bg-white/10 text-slate-200 hover:bg-white/20'
-                  }`}
-                >
-                  Fl {fl}
-                </button>
-              ))}
+          )}
+          {telemetry.paused && <Toast><Pause className="h-3.5 w-3.5" />Paused. Look around, or press K to go on.</Toast>}
+          {telemetry.planetTransitionText && <Toast><Orbit className="h-4 w-4" />{telemetry.planetTransitionText}</Toast>}
+          {life?.note && <Toast>{life.note}</Toast>}
+          {props.photoNotice && <Toast><Camera className="h-3.5 w-3.5" />{props.photoNotice}</Toast>}
+          {props.vrNotice && <Toast>{props.vrNotice}<button type="button" onClick={props.onDismissVrNotice} aria-label="Dismiss" className="pointer-events-auto -mr-1.5"><X className="h-4 w-4" /></button></Toast>}
+          {inside && (
+            <div className="glass pointer-events-auto flex items-center gap-1.5 rounded-full p-1.5 text-[13px]">
+              {telemetry.totalFloors > 1 && Array.from({ length: telemetry.totalFloors }, (_, i) => i + 1).map((floor) => <Chip key={floor} on={telemetry.currentFloor === floor} onClick={() => props.onSelectFloor(floor)}>{floor}</Chip>)}
+              <Chip onClick={props.onExitInterior}><DoorOpen className="h-4 w-4" />Leave</Chip>
             </div>
-            <span className="hidden text-slate-400 md:inline">
-              Walk up the East stairs or walk through the green Exit Door
-            </span>
-            <button
-              type="button"
-              onClick={onExitInterior}
-              className="flex items-center gap-1 rounded-md bg-amber-500 px-2.5 py-1 text-xs font-semibold text-slate-950 hover:bg-amber-400"
-            >
-              <DoorOpen className="h-3.5 w-3.5" />
-              <span>Exit Outside</span>
+          )}
+          {!inside && telemetry.landedPlanet !== 'earth' && <button type="button" onClick={props.onReturnEarth} className="glass toast pointer-events-auto hover:bg-white/20">Return to Earth</button>}
+          {!inside && telemetry.realm === 'ocean' && telemetry.oceanHeadingCountry && <Toast><Globe className="h-4 w-4" />{telemetry.oceanHeadingCountry}: {Math.round(telemetry.oceanProgress * 100)}% of the way</Toast>}
+          {!inside && telemetry.nearPlanetName && telemetry.landedPlanet === 'earth' && <Toast><Orbit className="h-4 w-4" />Fly on into {telemetry.nearPlanetName} to land</Toast>}
+          {!inside && gameMode === 'ring-run' && telemetry.realm === 'city' && (
+            <div className="glass toast font-mono-tabular flex gap-4">
+              <span>Ring {telemetry.ringsCollected}/{telemetry.totalRings}</span><span>{telemetry.ringTime.toFixed(1)} s</span>
+              {telemetry.ringBest > 0 && <span className="text-[#ffc27a]">Best {telemetry.ringBest.toFixed(1)} s</span>}
+              {telemetry.combo > 1 && <span>x{telemetry.combo}</span>}
+              {telemetry.nextRingDist !== null && <span className="text-white/60">{telemetry.nextRingDist} m</span>}
+            </div>
+          )}
+          {!inside && telemetry.nearPortal && <Toast><DoorOpen className="h-4 w-4" />{telemetry.nearPortal.label}{telemetry.nearPortal.sign ? `, ${telemetry.nearPortal.sign}` : ''}<Key>F</Key></Toast>}
+          {telemetry.vehicleHint && <Toast>{telemetry.vehicleHint}</Toast>}
+          {near && !telemetry.activeDialogue && (
+            <button type="button" onClick={props.onTalkToNearestNpc} className={`glass toast pointer-events-auto flex items-center gap-2 hover:bg-white/20 ${cross ? 'text-[#ffb4a8]' : ''}`}>
+              <MessageCircle className="h-4 w-4" /><span>{near.name}, {near.occupation}</span><Key>T</Key>
             </button>
+          )}
+        </div>
+
+        <div className="flex flex-col items-end gap-2">
+          <div className="glass pointer-events-auto flex items-center gap-0.5 rounded-full p-1.5">
+            <Tool label={telemetry.paused ? 'Resume (K)' : 'Pause (K)'} on={telemetry.paused} onClick={props.onTogglePause}>{telemetry.paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}</Tool>
+            <Tool label="Take a photo (P)" onClick={onCapturePhoto}><Camera className="h-4 w-4" /></Tool>
+            <Tool label={vrConfig.audioEnabled ? 'Sound off' : 'Sound on'} onClick={() => onChangeVrConfig({ ...vrConfig, audioEnabled: !vrConfig.audioEnabled })}>{vrConfig.audioEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}</Tool>
+            <Tool label="Back to the start" onClick={props.onResetCamera}><RotateCcw className="h-4 w-4" /></Tool>
+            <Tool label="Controls (?)" on={helpOpen} onClick={() => setHelpOpen(!helpOpen)}><HelpCircle className="h-4 w-4" /></Tool>
+            <button type="button" onClick={props.onToggleVR} className="ml-1 flex h-9 items-center gap-2 whitespace-nowrap rounded-full bg-[#ffc27a] px-4 text-[13px] font-semibold text-[#1b1409] transition-colors hover:bg-[#ffd4a1]"><Glasses className="h-4 w-4" />{telemetry.xrActive ? 'Exit VR' : 'Enter VR'}</button>
           </div>
-        )}
-
-        {activeInterior === 'none' && telemetry.nearPortal && (
-          <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-amber-400/70 bg-[#070b14]/92 px-4 py-1.5 text-xs font-medium text-amber-200 shadow-xl">
-            <DoorOpen className="h-4 w-4 text-amber-400" />
-            <span>
-              <strong className="text-white">{telemetry.nearPortal.label}</strong> · {telemetry.nearPortal.distance} m · {telemetry.nearPortal.sign ? `${telemetry.nearPortal.sign} · ` : ''}walk in or press F
-            </span>
-          </div>
-        )}
-
-        {telemetry.vehicleHint && (
-          <div className="pointer-events-none rounded-lg border border-sky-400/60 bg-[#070b14]/92 px-4 py-1.5 text-xs font-medium text-sky-100 shadow-xl">{telemetry.vehicleHint}</div>
-        )}
-
-        {telemetry.nearNpc && !telemetry.activeDialogue && (
-          <button
-            type="button"
-            onClick={onTalkToNearestNpc}
-            className={`pointer-events-auto flex items-center gap-2.5 rounded-lg border px-4 py-2 text-xs font-medium shadow-xl transition-colors ${
-              telemetry.nearNpc.wasBumped || telemetry.nearNpc.mood === 'angry'
-                ? 'border-orange-400/80 bg-[#1a0d07]/95 text-orange-100 hover:bg-orange-500/20'
-                : 'border-sky-400/75 bg-[#070d18]/94 text-sky-100 hover:bg-sky-500/20'
-            }`}
-          >
-            <MessageCircle
-              className={`h-4 w-4 shrink-0 ${
-                telemetry.nearNpc.wasBumped || telemetry.nearNpc.mood === 'angry'
-                  ? 'text-orange-400'
-                  : 'text-sky-400'
-              }`}
-            />
-            <span>
-              Talk to <strong className="text-white">{telemetry.nearNpc.name}</strong> ·{' '}
-              <span className="text-slate-300">{telemetry.nearNpc.occupation}</span> ({telemetry.nearNpc.distance}m)
-            </span>
-            <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-300">
-              {vrConfig.movementMode === 'walk' ? 'Press T / E' : 'Press T'}
-            </span>
-          </button>
-        )}
-
-        {activeInterior === 'none' && telemetry.oceanHeadingCountry && (
-          <div className="pointer-events-auto flex items-center gap-3 rounded-lg border border-sky-400/50 bg-[#070b14]/92 px-4 py-1.5 text-xs text-sky-100">
-            <Globe className="h-4 w-4 text-sky-400" />
-            <span>
-              Seamless Flight across <strong className="text-white">{telemetry.infiniteBiome}</strong> toward{' '}
-              <strong className="text-sky-300">{telemetry.oceanHeadingCountry}</strong> — {Math.round(telemetry.oceanProgress * 100)}%
-            </span>
-          </div>
-        )}
-
-        {activeInterior === 'none' && telemetry.nearPlanetName && telemetry.landedPlanet === 'earth' && (
-          <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-emerald-400/55 bg-[#070b14]/92 px-4 py-1.5 text-xs text-emerald-200">
-            <Orbit className="h-4 w-4 text-emerald-400" />
-            <span>
-              Approaching <strong>{telemetry.nearPlanetName}</strong> — keep flying into its atmosphere to land on the surface
-            </span>
-          </div>
-        )}
-
-        {activeInterior === 'none' && telemetry.landedPlanet !== 'earth' && (
-          <div className="pointer-events-auto flex flex-wrap items-center gap-3 rounded-lg border border-sky-400/50 bg-[#070b14]/94 px-4 py-1.5 text-xs text-slate-100">
-            <span>
-              Exploring <strong className="text-sky-300">{telemetry.landedPlanetName}</strong> — infinite procedural terrain · ascend above 2,200m to launch back into space
-            </span>
-            <button
-              type="button"
-              onClick={onReturnEarth}
-              className="rounded bg-amber-500 px-2.5 py-0.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
-            >
-              Return to Earth
-            </button>
-          </div>
-        )}
-
-        {activeInterior === 'none' && gameMode === 'ring-run' && telemetry.realm === 'city' && (
-          <div className="font-mono-tabular flex items-center gap-4 rounded-lg border border-amber-400/35 bg-[#070b14]/88 px-4 py-1.5 text-xs text-slate-100">
-            <span className="flex items-center gap-1.5 font-sans font-semibold text-amber-400">
-              <Trophy className="h-3.5 w-3.5" />
-              Skyline Ring Run
-            </span>
-            <span>Score {telemetry.score}</span>
-            <span>
-              Rings {telemetry.ringsCollected}/{telemetry.totalRings}
-            </span>
-            <span>{telemetry.ringTime.toFixed(1)} s</span>
-            {telemetry.ringBest > 0 && <span className="text-amber-300">Best {telemetry.ringBest.toFixed(1)} s</span>}
-            <span>Combo x{telemetry.combo}</span>
-            {telemetry.nextRingDist !== null && (
-              <span className="text-sky-300">Next Gate {telemetry.nextRingDist} m</span>
-            )}
-          </div>
-        )}
-
-        {activeInterior === 'none' && gameMode === 'god-mode' && (
-          <div className="font-mono-tabular pointer-events-auto flex flex-wrap items-center gap-3.5 rounded-lg border border-red-500/45 bg-[#120709]/92 px-4 py-1.5 text-xs text-slate-100 shadow-lg">
-            <span className="flex items-center gap-1.5 font-sans font-semibold text-red-400">
-              <Flame className="h-3.5 w-3.5" />
-              God Mode Sandbox
-            </span>
-            <span className="text-amber-300">
-              Chaos {telemetry.godStats.chaosScore.toLocaleString()}
-              {telemetry.godStats.chaosCombo > 1 ? ` (x${telemetry.godStats.chaosCombo})` : ''}
-            </span>
-            <span className="text-slate-400">
-              Wrecked {telemetry.godStats.vehiclesWrecked} · Thrown {telemetry.godStats.objectsThrown}
-            </span>
-            {(telemetry.godStats.grabbedLeftLabel || telemetry.godStats.grabbedRightLabel) && (
-              <span className="rounded bg-red-500/20 px-2 py-0.5 font-sans font-medium text-red-200">
-                Holding: {[telemetry.godStats.grabbedLeftLabel, telemetry.godStats.grabbedRightLabel].filter(Boolean).join(' + ')}
-              </span>
-            )}
-            {godConfig.timeScale < 0.95 && (
-              <span className="rounded bg-sky-500/20 px-2 py-0.5 font-semibold text-sky-300">
-                Slow-Mo {godConfig.timeScale.toFixed(2)}x
-              </span>
-            )}
-            {telemetry.godStats.activeResponders > 0 && (
-              <span className="hidden text-red-300 md:inline">
-                Responders: {telemetry.godStats.activeResponders}
-              </span>
-            )}
-          </div>
-        )}
-
-        {vrNotice && (
-          <div className="pointer-events-auto flex items-center gap-3 rounded-lg border border-amber-400/35 bg-[#0b1120]/95 px-4 py-2 text-xs text-amber-100 shadow-lg">
-            <span>{vrNotice}</span>
-            <button
-              type="button"
-              onClick={onDismissVrNotice}
-              className="font-medium text-amber-400 hover:text-amber-300 whitespace-nowrap"
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
+          {vrConfig.showPerfOverlay && (
+            <div className="glass font-mono-tabular rounded-2xl px-4 py-3 text-right text-[11px] leading-relaxed text-white/75">
+              <div className="text-base font-medium text-white">{telemetry.fps} fps</div>
+              <div>{(telemetry.frameTimeMs ?? 0).toFixed(1)} ms, worst 5% {(telemetry.frameTimeP95Ms ?? 0).toFixed(1)} ms</div>
+              <div>{telemetry.drawCalls ?? 0} draws, {((telemetry.triangles ?? 0) / 1000).toFixed(0)}k triangles</div>
+              <div>{telemetry.geometries ?? 0} shapes, {telemetry.textures ?? 0} textures</div>
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* Unified Collapsible Bottom Control Dock + Active NPC Dialogue Card */}
-      <div className="pointer-events-none mt-auto flex flex-col items-center px-3 pb-3">
-        {telemetry.activeDialogue && (
-          <section
-            aria-label={`Conversation with ${telemetry.activeDialogue.name}`}
-            className="pointer-events-auto mb-2.5 w-full max-w-[680px] rounded-xl border border-sky-400/45 bg-[#070b14]/96 p-4 shadow-2xl"
-          >
-            <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-2.5">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-sky-400/40 bg-sky-500/15 text-sky-300">
-                  <MessageCircle className="h-4 w-4" />
+      <div className="flex min-h-0 flex-col items-center">
+        {telemetry.activeDialogue ? <DialogueCard talk={telemetry.activeDialogue} onChoose={props.onSelectDialogueChoice} onClose={props.onCloseDialogue} /> : page && (
+          <section aria-label={PAGES.find(([id]) => id === page)![1]} key={page} className="glass page-in pointer-events-auto mb-3 max-h-[52vh] w-full max-w-[880px] overflow-y-auto rounded-3xl p-6">
+            {page === 'play' && <PlayPage {...props} home={home} />}
+            {page === 'cities' && <CitiesPage {...props} />}
+            {page === 'things' && <ThingsPage {...props} onDone={() => open(null)} />}
+            {page === 'quests' && <QuestList read={props.readQuests} onAct={props.onQuest} />}
+            {page === 'life' && <QuestList key="life" read={props.readLife} onAct={props.onQuest} />}
+            {page === 'cosmos' && <SpacePage {...props} />}
+            {page === 'shader' && (
+              <div className="grid gap-6">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <Segments label="Colour" value={shaderConfig.look} onPick={(look) => onChangeShaderConfig({ ...shaderConfig, look })} options={[['cinematic', 'Cinematic'], ['natural', 'Natural'], ['vivid', 'Vivid'], ['off', 'Off']]} />
+                  <Switch on={shaderConfig.enabled} onChange={(enabled) => onChangeShaderConfig({ ...shaderConfig, enabled })}>Rooms behind windows</Switch>
+                  <Switch on={vrConfig.showPerfOverlay} onChange={(showPerfOverlay) => onChangeVrConfig({ ...vrConfig, showPerfOverlay })}>Frame rate</Switch>
                 </div>
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="font-display text-sm font-semibold text-white">
-                      {telemetry.activeDialogue.name}
-                    </h2>
-                    <span
-                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
-                        telemetry.activeDialogue.mood === 'angry'
-                          ? 'bg-orange-500/20 text-orange-300'
-                          : telemetry.activeDialogue.mood === 'chatting'
-                            ? 'bg-sky-500/20 text-sky-300'
-                            : telemetry.activeDialogue.mood === 'nervous'
-                              ? 'bg-amber-500/20 text-amber-300'
-                              : 'bg-emerald-500/15 text-emerald-300'
-                      }`}
-                    >
-                      {telemetry.activeDialogue.mood === 'angry'
-                        ? 'Irritated'
-                        : telemetry.activeDialogue.mood === 'chatting'
-                          ? 'Friendly'
-                          : telemetry.activeDialogue.mood === 'nervous'
-                            ? 'Hurried'
-                            : 'Relaxed'}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-400">
-                    {telemetry.activeDialogue.occupation} · {telemetry.activeDialogue.cityLabel}
-                  </p>
+                <div className="grid grid-cols-2 gap-x-7 gap-y-5 sm:grid-cols-3">
+                  {GRAPHICS_SLIDERS.map(({ key, label }) => <Slider key={key} label={label} shown={`${Math.round(shaderConfig[key] * 100)}%`} value={shaderConfig[key]} min={0} max={1} step={0.02} onChange={(v) => onChangeShaderConfig({ ...shaderConfig, [key]: v })} />)}
+                </div>
+                <Group title="Quality in the headset"><Segments<PerformanceProfile> label="Quality" value={vrConfig.profile} onPick={(profile) => onChangeVrConfig({ ...vrConfig, profile })} options={[['quest3-90hz', 'Quest 3, 90 Hz'], ['balanced', 'Balanced'], ['ultra', 'Ultra']]} /></Group>
+              </div>
+            )}
+            {page === 'atmosphere' && (
+              <div className="grid gap-6">
+                <div className="flex flex-wrap items-end gap-6">
+                  <Segments label="Time of day" value={atmosphereConfig.preset as string} onPick={(preset) => { const { sunElevation, sunAzimuth, hazeDensity } = TIME_OF_DAY_PRESETS[preset as keyof typeof TIME_OF_DAY_PRESETS]; onChangeAtmosphereConfig({ ...atmosphereConfig, preset: preset as AtmosphereConfig['preset'], sunElevation, sunAzimuth, hazeDensity }); }}
+                    options={[['crisp-noon', 'Noon'], ['golden-hour', 'Golden hour'], ['twilight', 'Twilight'], ['night', 'Night']]} />
+                  <div className="min-w-40 flex-1"><Slider label="Height of the sun" shown={`${Math.round(atmosphereConfig.sunElevation)}°`} value={atmosphereConfig.sunElevation} min={-8} max={75} step={1} onChange={(sunElevation) => onChangeAtmosphereConfig({ ...atmosphereConfig, sunElevation })} /></div>
+                  <div className="min-w-40 flex-1"><Slider label="Haze" shown={`${Math.round((atmosphereConfig.scatteringIntensity ?? 0.78) * 100)}%`} value={atmosphereConfig.scatteringIntensity ?? 0.78} min={0} max={1} step={0.02} onChange={(scatteringIntensity) => onChangeAtmosphereConfig({ ...atmosphereConfig, scatteringIntensity })} /></div>
+                </div>
+                <Group title="Weather" note={`Now: ${telemetry.activeWeather}, streets ${telemetry.surfaceWetnessPct}% wet`}>
+                  <div className="flex flex-wrap gap-2">{WEATHERS.map(([weather, label]) => <Chip key={weather} on={atmosphereConfig.weather === weather} onClick={() => onChangeAtmosphereConfig({ ...atmosphereConfig, weather })}>{label}</Chip>)}</div>
+                </Group>
+                <div className="flex flex-wrap gap-6">
+                  <Switch on={atmosphereConfig.cloudsEnabled} onChange={(cloudsEnabled) => onChangeAtmosphereConfig({ ...atmosphereConfig, cloudsEnabled })}>Clouds</Switch>
+                  <Switch on={vrConfig.autopilotOrbit} onChange={(autopilotOrbit) => onChangeVrConfig({ ...vrConfig, autopilotOrbit })}>Circle the view slowly</Switch>
+                  <Switch on={vrConfig.snapTurn} onChange={(snapTurn) => onChangeVrConfig({ ...vrConfig, snapTurn })}>Turn in steps of 30° in the headset</Switch>
                 </div>
               </div>
-
-              <button
-                type="button"
-                onClick={onCloseDialogue}
-                className="flex items-center gap-1 rounded-md border border-white/15 bg-white/5 px-2 py-1 text-[11px] font-medium text-slate-300 transition-colors hover:border-white/30 hover:text-white"
-              >
-                <X className="h-3.5 w-3.5" />
-                <span>End (Esc)</span>
-              </button>
-            </div>
-
-            <div className="my-3 rounded-lg border border-white/10 bg-[#0d1424] px-3.5 py-2.5 text-sm leading-relaxed text-slate-100">
-              “{telemetry.activeDialogue.line}”
-            </div>
-
-            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-              {telemetry.activeDialogue.choices.map((choice, idx) => (
-                <button
-                  key={choice.id}
-                  type="button"
-                  onClick={() => onSelectDialogueChoice(choice.id)}
-                  className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-xs font-medium transition-colors ${
-                    choice.tone === 'apologize'
-                      ? 'border-amber-400/55 bg-amber-500/12 text-amber-100 hover:bg-amber-500/25'
-                      : choice.tone === 'goodbye'
-                        ? 'border-white/12 bg-white/5 text-slate-300 hover:border-white/25 hover:text-white'
-                        : 'border-sky-400/30 bg-sky-500/10 text-slate-100 hover:border-sky-400/65 hover:bg-sky-500/20'
-                  }`}
-                >
-                  <span className="font-mono text-[10px] font-bold text-amber-300">[{idx + 1}]</span>
-                  <span>{choice.label}</span>
-                </button>
-              ))}
-            </div>
+            )}
           </section>
         )}
 
-        <button
-          type="button"
-          onClick={() => setDockOpen((prev) => !prev)}
-          className="pointer-events-auto mb-1.5 flex items-center gap-1.5 rounded-t-lg border border-b-0 border-white/15 bg-[#090d16]/92 px-3.5 py-1 text-[11px] font-medium text-slate-300 transition-colors hover:text-white"
-        >
-          {dockOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
-          <span>{dockOpen ? 'Hide Menu (H)' : 'Show Interactive Menu (H)'}</span>
-        </button>
-
-        {dockOpen && (
-          <section
-            aria-label="Interactive Flight, Scale, and Cosmos Controls"
-            className="pointer-events-auto w-full max-w-[980px] rounded-xl border border-white/15 bg-[#090d16]/94 shadow-2xl"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-2">
-              <div className="flex items-center gap-1 rounded-lg bg-white/5 p-1">
-                {(
-                  [
-                    { id: 'controls', label: 'Move, Size & World', icon: Globe },
-                    { id: 'quests', label: 'Quests', icon: Compass },
-                    { id: 'life', label: 'Money & Home', icon: Wallet },
-                    { id: 'cosmos', label: 'Space & Planets', icon: Orbit },
-                    { id: 'shader', label: 'Graphics', icon: Sparkles },
-                    { id: 'atmosphere', label: 'Sky & Quest 3 VR', icon: Sun },
-                  ] as const
-                ).map((tab) => {
-                  const Icon = tab.icon;
-                  const active = activeTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setActiveTab(tab.id)}
-                      className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                        active
-                          ? 'bg-amber-500 text-slate-950'
-                          : 'text-slate-300 hover:bg-white/5 hover:text-white'
-                      }`}
-                    >
-                      <Icon className="h-3.5 w-3.5" />
-                      <span>{tab.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="hidden items-center gap-2.5 text-[11px] text-slate-400 lg:flex">
-                {gameMode === 'god-mode' ? (
-                  <>
-                    <span>Click Grab/Power</span>
-                    <span aria-hidden="true">·</span>
-                    <span>Scroll Reel</span>
-                    <span aria-hidden="true">·</span>
-                    <span>E Crush</span>
-                    <span aria-hidden="true">·</span>
-                    <span>T Slow-Mo</span>
-                    <span aria-hidden="true">·</span>
-                    <span>Right-Drag Look</span>
-                    <span aria-hidden="true">·</span>
-                    <span>R Rebuild</span>
-                  </>
-                ) : (
-                  <>
-                    <span>WASD Move</span>
-                    <span aria-hidden="true">·</span>
-                    <span>G God Mode</span>
-                    <span aria-hidden="true">·</span>
-                    <span>T Talk to NPC</span>
-                    <span aria-hidden="true">·</span>
-                    <span>E/Q Ascend</span>
-                    <span aria-hidden="true">·</span>
-                    <span>VR X/Y: 3D Menu</span>
-                  </>
-                )}
-              </div>
+        {god && !inside && page !== 'play' && !telemetry.activeDialogue && (
+          <div className="mb-3 flex flex-col items-center gap-2">
+            <div className="font-mono-tabular text-[13px] [text-shadow:0_1px_6px_rgb(0_0_0/0.8)]">
+              {godTools(home).find((t) => t.id === godConfig.power)?.about}
+              {godStats.chaosScore > 0 && <strong className="ml-3 text-[#ffc27a]">{godStats.chaosScore.toLocaleString('en-US')}{godStats.chaosCombo > 1 ? ` x${godStats.chaosCombo}` : ''}</strong>}
+              {held && <span className="ml-3">Holding {held}</span>}
+              {godConfig.timeScale < 0.95 && <span className="ml-3">Time x{godConfig.timeScale.toFixed(2)}</span>}
             </div>
-
-            <div className="px-4 py-3">
-              {/* TAB 1: GAME MODE SELECTOR, GOD MODE SANDBOX, SPEED, SIZE & 124 REAL CITIES */}
-              {activeTab === 'controls' && (
-                <div className="flex flex-col gap-3">
-                  <div>
-                    <div className="mb-1.5 text-[11px] text-slate-400">{refused ?? 'Drive something, or walk up to any car on the street and press F.'}</div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {VEHICLE_KINDS.map((kind) => (
-                        <button key={kind} type="button" onClick={() => { const why = onDrive(kind); setRefused(why); if (!why) setDockOpen(false); }}
-                          className="rounded-md border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-sky-400 hover:bg-sky-500/18">
-                          {MAKES[kind].label}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="mb-1.5 mt-2.5 text-[11px] text-slate-400">Hold something. X uses it, Q throws, E puts it down.</div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {ITEM_KINDS.map((kind) => (
-                        <button key={kind} type="button" onClick={() => { onItem(kind); setDockOpen(false); }}
-                          className="rounded-md border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-amber-400 hover:bg-amber-500/18">
-                          {ITEMS[kind].label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  {/* Prominent Primary Game Mode Selector Bar */}
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    <button
-                      type="button"
-                      onClick={() => onChangeGameMode('free-flight')}
-                      className={`flex items-center justify-between rounded-lg border px-3.5 py-2 text-left transition-colors ${
-                        gameMode !== 'god-mode'
-                          ? 'border-sky-400 bg-sky-500/18 text-white'
-                          : 'border-white/10 bg-white/5 text-slate-300 hover:border-white/25 hover:text-white'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5">
-                        <Compass className={`h-4 w-4 ${gameMode !== 'god-mode' ? 'text-sky-300' : 'text-slate-400'}`} />
-                        <div>
-                          <div className="text-xs font-semibold">Mode 1 · Exploration & Flight</div>
-                          <div className="text-[10px] text-slate-400">
-                            Fly, Walk, Interiors, NPC Dialogue, Ring Run & Multiverse
-                          </div>
-                        </div>
-                      </div>
-                      {gameMode !== 'god-mode' && (
-                        <span className="rounded bg-sky-400 px-1.5 py-0.5 text-[10px] font-bold text-slate-950">
-                          ACTIVE
-                        </span>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => onChangeGameMode('god-mode')}
-                      className={`flex items-center justify-between rounded-lg border px-3.5 py-2 text-left transition-colors ${
-                        gameMode === 'god-mode'
-                          ? 'border-red-500 bg-red-500/20 text-white'
-                          : 'border-white/10 bg-white/5 text-slate-300 hover:border-red-400/50 hover:text-white'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5">
-                        <Flame className={`h-4 w-4 ${gameMode === 'god-mode' ? 'text-red-400' : 'text-slate-400'}`} />
-                        <div>
-                          <div className="text-xs font-semibold">Mode 2 · God Mode (VR Sandbox & Destruction)</div>
-                          <div className="text-[10px] text-slate-400">
-                            Dual-Hand Grab, Ragdolls, Meteors, Lightning, Slow-Mo & Chaos (G)
-                          </div>
-                        </div>
-                      </div>
-                      {gameMode === 'god-mode' && (
-                        <span className="rounded bg-red-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                          ACTIVE
-                        </span>
-                      )}
-                    </button>
-                  </div>
-
-                  {/* Dedicated God Mode Controls Panel when God Mode is active */}
-                  {gameMode === 'god-mode' && (
-                    <div className="flex flex-col gap-2.5 rounded-lg border border-red-500/35 bg-[#160a0d]/90 p-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {godTools(telemetry.landedPlanet === 'earth' && ['city', 'ocean'].includes(telemetry.realm)).map((pow, i) => {
-                            const Icon = TOOL_ICON[pow.id];
-                            const active = godConfig.power === pow.id;
-                            return (
-                              <button
-                                key={pow.id}
-                                title={pow.about}
-                                type="button"
-                                onClick={() => onChangeGodConfig({ ...godConfig, power: pow.id })}
-                                className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
-                                  active
-                                    ? 'border-red-400 bg-red-500 text-white'
-                                    : 'border-white/12 bg-white/5 text-slate-200 hover:border-red-400/50'
-                                }`}
-                              >
-                                <Icon className="h-3.5 w-3.5" />
-                                <span>{i < 6 ? `${i + 1} · ${pow.label}` : pow.label}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={onRebuildWorld}
-                          className="flex items-center gap-1.5 rounded-md border border-emerald-400/55 bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-500/25 whitespace-nowrap"
-                        >
-                          <RefreshCw className="h-3.5 w-3.5" />
-                          <span>Reset / Rebuild City (R)</span>
-                        </button>
-                      </div>
-
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:grid-cols-12 lg:items-center">
-                        <label className="flex flex-col gap-1 lg:col-span-4">
-                          <div className="flex items-center justify-between text-[11px]">
-                            <span className="text-slate-300">Time Scale (Bullet Time · T)</span>
-                            <span className="font-mono-tabular text-sky-300">
-                              {godConfig.timeScale.toFixed(2)}x
-                            </span>
-                          </div>
-                          <input
-                            type="range"
-                            min={0.15}
-                            max={1.0}
-                            step={0.05}
-                            value={godConfig.timeScale}
-                            onChange={(e) =>
-                              onChangeGodConfig({ ...godConfig, timeScale: parseFloat(e.target.value) })
-                            }
-                            className="flight-slider w-full"
-                          />
-                        </label>
-
-                        <label className="flex flex-col gap-1 lg:col-span-4">
-                          <div className="flex items-center justify-between text-[11px]">
-                            <span className="text-slate-300">Throw Force Multiplier</span>
-                            <span className="font-mono-tabular text-amber-300">
-                              {godConfig.throwForce.toFixed(1)}x
-                            </span>
-                          </div>
-                          <input
-                            type="range"
-                            min={1.0}
-                            max={5.0}
-                            step={0.2}
-                            value={godConfig.throwForce}
-                            onChange={(e) =>
-                              onChangeGodConfig({ ...godConfig, throwForce: parseFloat(e.target.value) })
-                            }
-                            className="flight-slider w-full"
-                          />
-                        </label>
-
-                        <div className="flex items-center justify-between gap-1.5 lg:col-span-4">
-                          <span className="flex items-center gap-1 text-[11px] text-slate-300 whitespace-nowrap">
-                            <Skull className="h-3.5 w-3.5 text-red-400" />
-                            Gore:
-                          </span>
-                          <div className="flex flex-1 items-center gap-1 rounded-md bg-white/5 p-0.5">
-                            {(
-                              [
-                                { id: 'off', label: 'Off' },
-                                { id: 'arcade', label: 'Arcade' },
-                                { id: 'max', label: 'Max' },
-                              ] as Array<{ id: GoreLevel; label: string }>
-                            ).map((g) => (
-                              <button
-                                key={g.id}
-                                type="button"
-                                onClick={() => onChangeGodConfig({ ...godConfig, goreLevel: g.id })}
-                                className={`flex-1 rounded px-2 py-1 text-[11px] font-semibold transition-colors ${
-                                  godConfig.goreLevel === g.id
-                                    ? 'bg-red-500 text-white'
-                                    : 'text-slate-300 hover:text-white'
-                                }`}
-                              >
-                                {g.label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Interactive Speed, Player Size, and Fly vs Walk Controls */}
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 lg:grid-cols-12 lg:items-center">
-                    {/* Fly vs Walk Toggle */}
-                    <div className="flex items-center gap-1 rounded-lg bg-white/5 p-1 lg:col-span-3">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onChangeVrConfig({ ...vrConfig, movementMode: 'fly' })
-                        }
-                        className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors ${
-                          vrConfig.movementMode === 'fly'
-                            ? 'bg-amber-500 text-slate-950'
-                            : 'text-slate-300 hover:text-white'
-                        }`}
-                      >
-                        <Plane className="h-3.5 w-3.5" />
-                        <span>Fly Mode</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onChangeVrConfig({
-                            ...vrConfig,
-                            movementMode: 'walk',
-                            autopilotOrbit: false,
-                          })
-                        }
-                        className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors ${
-                          vrConfig.movementMode === 'walk'
-                            ? 'bg-sky-400 text-slate-950'
-                            : 'text-slate-300 hover:text-white'
-                        }`}
-                      >
-                        <Footprints className="h-3.5 w-3.5" />
-                        <span>Walk Mode</span>
-                      </button>
-                    </div>
-
-                    {/* Speed Slider (Slow Stroll -> Hypersonic Warp) */}
-                    <label className="flex flex-col gap-1 lg:col-span-4">
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="text-slate-300">Movement Speed</span>
-                        <span className="font-mono-tabular text-amber-300">
-                          {vrConfig.speedMultiplier < 0.6
-                            ? `${vrConfig.speedMultiplier.toFixed(2)}x Slow`
-                            : vrConfig.speedMultiplier > 8
-                              ? `${vrConfig.speedMultiplier.toFixed(1)}x Warp`
-                              : `${vrConfig.speedMultiplier.toFixed(1)}x`}
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0.15}
-                        max={25}
-                        step={0.15}
-                        value={vrConfig.speedMultiplier}
-                        onChange={(e) =>
-                          onChangeVrConfig({
-                            ...vrConfig,
-                            speedMultiplier: parseFloat(e.target.value),
-                            autopilotOrbit: false,
-                          })
-                        }
-                        className="flight-slider w-full"
-                      />
-                    </label>
-
-                    {/* Player Size / God Scale Slider (Tiny Ant -> Human -> 35x Titan God!) */}
-                    <label className="flex flex-col gap-1 lg:col-span-5">
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="text-slate-300">Your size</span>
-                        <span className="font-mono-tabular text-sky-300">
-                          {vrConfig.playerScale < 0.5
-                            ? `${vrConfig.playerScale.toFixed(2)}x Tiny`
-                            : vrConfig.playerScale <= 1.5
-                              ? `${vrConfig.playerScale.toFixed(1)}x Human`
-                              : `${vrConfig.playerScale.toFixed(0)}x Giant`}
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0.15}
-                        max={35}
-                        step={0.15}
-                        value={vrConfig.playerScale}
-                        onChange={(e) =>
-                          onChangeVrConfig({
-                            ...vrConfig,
-                            playerScale: parseFloat(e.target.value),
-                          })
-                        }
-                        className="flight-slider w-full"
-                      />
-                    </label>
-                  </div>
-
-                  {/* 124 Real-World Cities Across 6 Continents + Search & Continent Filter */}
-                  <div className="flex flex-col gap-2 border-t border-white/10 pt-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1">
-                        {(
-                          [
-                            { id: 'featured', label: 'Iconic 16' },
-                            { id: 'favorites', label: `Saved (${favoriteIds.length})` },
-                            { id: 'all', label: `All (${DESTINATIONS.length})` },
-                            { id: 'North America', label: 'N. America' },
-                            { id: 'South America', label: 'S. America' },
-                            { id: 'Europe', label: 'Europe' },
-                            { id: 'Middle East & Africa', label: 'ME & Africa' },
-                            { id: 'Asia', label: 'Asia' },
-                            { id: 'Oceania', label: 'Oceania' },
-                          ] as { id: ContinentFilter; label: string }[]
-                        ).map((tab) => {
-                          const active = continentFilter === tab.id && citySearch.trim().length === 0;
-                          return (
-                            <button
-                              key={tab.id}
-                              type="button"
-                              onClick={() => {
-                                setContinentFilter(tab.id);
-                                setCitySearch('');
-                              }}
-                              className={`rounded border px-2 py-0.5 text-[10px] font-semibold transition-colors whitespace-nowrap ${
-                                active
-                                  ? 'border-sky-400/70 bg-sky-500/20 text-sky-200'
-                                  : 'border-white/10 bg-white/5 text-slate-400 hover:border-white/20 hover:text-slate-200'
-                              }`}
-                            >
-                              {tab.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={onRandomCity}
-                          title="Fly to a random world city"
-                          className="flex items-center gap-1 rounded-md border border-white/15 bg-white/5 px-2 py-1 text-[11px] font-medium text-slate-200 transition-colors hover:border-amber-400/60 hover:text-amber-200 whitespace-nowrap"
-                        >
-                          <Shuffle className="h-3 w-3" />
-                          <span>Random</span>
-                        </button>
-                        <input
-                          type="text"
-                          value={citySearch}
-                          onChange={(e) => setCitySearch(e.target.value)}
-                          placeholder={`Search ${DESTINATIONS.length} cities or lat, lng...`}
-                          aria-label={`Search ${DESTINATIONS.length} global cities or enter latitude, longitude`}
-                          className="w-52 rounded-md border border-white/15 bg-slate-900/90 px-2.5 py-1 text-[11px] text-slate-100 placeholder-slate-500 focus:border-sky-400 focus:outline-none"
-                        />
-                        {citySearch.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setCitySearch('')}
-                            className="rounded border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-300 hover:text-white"
-                          >
-                            Clear
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {parsedCoords && (
-                      <div className="flex items-center justify-between rounded-md border border-sky-400/40 bg-sky-500/12 px-2.5 py-1.5 text-xs text-sky-100">
-                        <span className="flex items-center gap-1.5 font-mono-tabular">
-                          <MapPin className="h-3.5 w-3.5 text-sky-400" />
-                          Coordinates: {formatCoord(parsedCoords.lat, 'N', 'S')}, {formatCoord(parsedCoords.lng, 'E', 'W')}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onJumpCoordinates(parsedCoords.lat, parsedCoords.lng);
-                            setCitySearch('');
-                          }}
-                          className="rounded bg-sky-400 px-2.5 py-0.5 text-[11px] font-semibold text-slate-950 hover:bg-sky-300"
-                        >
-                          Fly Here
-                        </button>
-                      </div>
-                    )}
-
-                    <div className="flex max-h-24 flex-wrap items-center gap-1.5 overflow-y-auto pr-1">
-                      {filteredDestinations.length === 0 ? (
-                        <span className="text-[11px] text-slate-500">
-                          {continentFilter === 'favorites'
-                            ? 'No saved cities yet. Click the star on any city to save it.'
-                            : 'No matching cities found. Try a city name, country, or lat, lng coordinates.'}
-                        </span>
-                      ) : (
-                        filteredDestinations.map((d) => {
-                          const selected =
-                            destination.id === d.id &&
-                            activeInterior === 'none' &&
-                            telemetry.landedPlanet === 'earth' &&
-                            telemetry.realm === 'city';
-                          const isFav = favoriteSet.has(d.id);
-                          return (
-                            <div
-                              key={d.id}
-                              className={`flex items-center rounded-md border transition-colors whitespace-nowrap shrink-0 ${
-                                selected
-                                  ? 'border-amber-400 bg-amber-500/15 text-amber-200'
-                                  : 'border-white/10 bg-white/5 text-slate-300 hover:border-white/25 hover:text-white'
-                              }`}
-                            >
-                              <button
-                                type="button"
-                                title={`${d.name} · ${d.country}${d.heroLandmarks ? ` (${d.heroLandmarks.join(', ')})` : ''}`}
-                                onClick={() => onSelectDestination(d)}
-                                className="px-2 py-1 text-[11px] font-medium"
-                              >
-                                {d.name}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onToggleFavorite(d.id);
-                                }}
-                                aria-label={isFav ? `Remove ${d.name} from favorites` : `Save ${d.name} to favorites`}
-                                title={isFav ? 'Remove from Saved' : 'Save City'}
-                                className="pr-1.5 text-slate-500 transition-colors hover:text-amber-300"
-                              >
-                                <Star
-                                  className={`h-3 w-3 ${isFav ? 'fill-amber-400 text-amber-400' : ''}`}
-                                />
-                              </button>
-                            </div>
-                          );
-                        })
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => onSaveBookmark()}
-                          disabled={activeInterior !== 'none' || telemetry.landedPlanet !== 'earth'}
-                          title="Pin your exact current world coordinates & heading"
-                          className="flex items-center gap-1 rounded-md border border-sky-400/40 bg-sky-500/12 px-2 py-1 text-[11px] font-medium text-sky-200 transition-colors hover:bg-sky-500/25 disabled:cursor-not-allowed disabled:opacity-40"
-                        >
-                          <Bookmark className="h-3 w-3" />
-                          <span>Pin Current Spot</span>
-                        </button>
-                        {bookmarks.map((bm) => (
-                          <div
-                            key={bm.id}
-                            className="flex items-center rounded-md border border-sky-400/25 bg-sky-500/8 text-sky-100"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => onWarpBookmark(bm)}
-                              title={`Warp to ${bm.name}`}
-                              className="px-2 py-1 text-[11px] font-medium hover:text-white"
-                            >
-                              {bm.name}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onDeleteBookmark(bm.id)}
-                              aria-label={`Delete bookmark ${bm.name}`}
-                              className="pr-1.5 text-sky-300/60 hover:text-red-300"
-                            >
-                              <X className="h-3 w-3" />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                      <span className="text-[11px] text-slate-400">
-                        124 real-world cities · 24 biomes · 38 wildlife species · 22 real-life brands & social meetups across 1 continuous globe
-                      </span>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => onFlyToDoor('shop')}
-                          className="flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-200 hover:bg-amber-500/20 whitespace-nowrap"
-                        >
-                          <Store className="h-3.5 w-3.5" />
-                          <span>Swoop to Shop Door</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onFlyToDoor('office')}
-                          className="flex items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-sky-200 hover:bg-sky-500/20 whitespace-nowrap"
-                        >
-                          <Building2 className="h-3.5 w-3.5" />
-                          <span>Swoop to Office Door</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onChangeGameMode(gameMode === 'ring-run' ? 'free-flight' : 'ring-run')
-                          }
-                          className={`rounded-lg border px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
-                            gameMode === 'ring-run'
-                              ? 'border-amber-400 bg-amber-500 text-slate-950'
-                              : 'border-white/15 bg-white/5 text-slate-300 hover:text-white'
-                          }`}
-                        >
-                          {gameMode === 'ring-run' ? 'Rings: On' : 'Ring Run'}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {activeTab === 'quests' && <QuestList read={readQuests} onAct={onQuest} />}
-              {activeTab === 'life' && <QuestList key="life" read={readLife} onAct={onQuest} />}
-
-              {/* TAB 2: SPACE & PLANETS */}
-              {activeTab === 'cosmos' && (
-                <div className="flex flex-col gap-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {SPACE_VIEWS.map((r) => (
-                        <button
-                          key={r.id}
-                          type="button"
-                          onClick={() => onJumpCosmicRealm(r.id)}
-                          className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                            telemetry.realm === r.id && telemetry.landedPlanet === 'earth'
-                              ? 'border-amber-400 bg-amber-500 text-slate-950'
-                              : 'border-white/12 bg-white/5 text-slate-200 hover:border-white/30'
-                          }`}
-                        >
-                          {r.label}
-                        </button>
-                      ))}
-                    </div>
-
-                    <span className="text-[11px] text-slate-400">
-                      Hold <strong className="text-slate-200">E</strong> to climb out of the sky and on into space. Speed follows how far away things are.
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs text-slate-400">Visit:</span>
-                      {SPACE_WORLDS.map((p) => (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => onLandPlanet(p.id)}
-                          className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
-                            telemetry.landedPlanet === p.id
-                              ? 'border-emerald-400 bg-emerald-500 text-slate-950'
-                              : 'border-white/15 bg-white/5 text-slate-200 hover:border-emerald-400/50'
-                          }`}
-                        >
-                          {p.land ? `${p.label} · land` : p.label}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
-                      <span className="text-slate-400">Smash</span>
-                      {([SMASH_THROW, SMASH_INTO] as const).map((worlds, side) => (
-                        <React.Fragment key={side}>
-                          {side === 1 && <span className="text-slate-400">into</span>}
-                          <select
-                            aria-label={side === 0 ? 'Planet to throw' : 'What it hits'}
-                            value={smash[side]}
-                            onChange={(e) => setSmash(side === 0 ? [e.target.value as PlanetId, smash[1]] : [smash[0], e.target.value as PlanetId])}
-                            className="rounded-lg border border-white/15 bg-slate-900 px-2 py-1 text-slate-100"
-                          >
-                            {worlds.map((w) => <option key={w.id} value={w.id}>{w.label}</option>)}
-                          </select>
-                        </React.Fragment>
-                      ))}
-                      <button type="button" disabled={smash[0] === smash[1]} onClick={() => onSmashPlanets(...smash)} className="rounded-lg border border-rose-400 bg-rose-500 px-2.5 py-1 font-medium text-white disabled:opacity-40">
-                        Collide
-                      </button>
-                      <button type="button" onClick={onRestorePlanets} className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 font-medium text-slate-200 hover:border-white/30">
-                        Put planets back
-                      </button>
-                      <span className="text-[11px] text-slate-400">or drag one onto another with the Grab tool</span>
-                    </div>
-
-                  </div>
-                </div>
-              )}
-
-              {/* TAB 3: GRAPHICS */}
-              {activeTab === 'shader' && (
-                <div className="flex flex-col gap-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2.5">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] text-slate-400">Colour grade:</span>
-                      {(['cinematic', 'natural', 'vivid', 'off'] as const).map((look) => (
-                        <button
-                          key={look}
-                          type="button"
-                          aria-pressed={shaderConfig.look === look}
-                          onClick={() => onChangeShaderConfig({ ...shaderConfig, look })}
-                          className={`rounded-md border px-2.5 py-1 text-[11px] font-medium capitalize whitespace-nowrap ${
-                            shaderConfig.look === look
-                              ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                              : 'border-white/12 bg-white/5 text-slate-200 hover:border-amber-400/60'
-                          }`}
-                        >
-                          {look}
-                        </button>
-                      ))}
-                    </div>
-                    <button
-                      type="button"
-                      aria-pressed={shaderConfig.enabled}
-                      onClick={() => onChangeShaderConfig({ ...shaderConfig, enabled: !shaderConfig.enabled })}
-                      className={`rounded-md border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap ${
-                        shaderConfig.enabled
-                          ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                          : 'border-white/12 bg-white/5 text-slate-200'
-                      }`}
-                    >
-                      Room interiors: {shaderConfig.enabled ? 'on' : 'off'}
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-x-5 gap-y-2 sm:grid-cols-3 lg:grid-cols-7">
-                    {GRAPHICS_SLIDERS.map(({ key, label }) => (
-                      <label key={key} className="flex flex-col gap-1">
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className="text-slate-300">{label}</span>
-                          <span className="font-mono-tabular text-amber-300">
-                            {Math.round(shaderConfig[key] * 100)}%
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={1}
-                          step={0.02}
-                          value={shaderConfig[key]}
-                          onChange={(e) => onChangeShaderConfig({ ...shaderConfig, [key]: parseFloat(e.target.value) })}
-                          className="flight-slider w-full"
-                        />
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* TAB 4: SKY, ATMOSPHERE & QUEST 3 VR */}
-              {activeTab === 'atmosphere' && (
-                <div className="flex flex-col gap-3">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {(
-                        [
-                          { id: 'golden-hour', label: 'Golden Hour' },
-                          { id: 'crisp-noon', label: 'Crisp Noon' },
-                          { id: 'twilight', label: 'Blue Twilight' },
-                          { id: 'night', label: 'Night Skyline' },
-                        ] as const
-                      ).map((p) => (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => applyTimePreset(p.id)}
-                          className={`rounded-lg border px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
-                            atmosphereConfig.preset === p.id
-                              ? 'border-amber-400 bg-amber-500/15 text-amber-200'
-                              : 'border-white/10 bg-white/5 text-slate-300'
-                          }`}
-                        >
-                          {p.label}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-3">
-                      <label className="flex w-32 flex-col gap-1">
-                        <div className="flex justify-between text-[11px]">
-                          <span className="text-slate-300">Sun Angle</span>
-                          <span className="font-mono-tabular text-amber-300">
-                            {Math.round(atmosphereConfig.sunElevation)}°
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={-8}
-                          max={75}
-                          step={1}
-                          value={atmosphereConfig.sunElevation}
-                          onChange={(e) =>
-                            onChangeAtmosphereConfig({
-                              ...atmosphereConfig,
-                              sunElevation: parseFloat(e.target.value),
-                            })
-                          }
-                          className="flight-slider"
-                        />
-                      </label>
-
-                      <label className="flex w-36 flex-col gap-1">
-                        <div className="flex justify-between text-[11px]">
-                          <span className="text-slate-300">Scattering</span>
-                          <span className="font-mono-tabular text-sky-300">
-                            {Math.round((atmosphereConfig.scatteringIntensity ?? 0.78) * 100)}%
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={1}
-                          step={0.02}
-                          value={atmosphereConfig.scatteringIntensity ?? 0.78}
-                          onChange={(e) =>
-                            onChangeAtmosphereConfig({
-                              ...atmosphereConfig,
-                              scatteringIntensity: parseFloat(e.target.value),
-                            })
-                          }
-                          className="flight-slider"
-                        />
-                      </label>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onChangeAtmosphereConfig({
-                            ...atmosphereConfig,
-                            cloudsEnabled: !atmosphereConfig.cloudsEnabled,
-                          })
-                        }
-                        className={`rounded-lg border px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
-                          atmosphereConfig.cloudsEnabled
-                            ? 'border-sky-400/50 bg-sky-500/15 text-sky-200'
-                            : 'border-white/10 bg-white/5 text-slate-400'
-                        }`}
-                      >
-                        Clouds: {atmosphereConfig.cloudsEnabled ? 'On' : 'Off'}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onChangeVrConfig({
-                            ...vrConfig,
-                            autopilotOrbit: !vrConfig.autopilotOrbit,
-                          })
-                        }
-                        className={`rounded-lg border px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
-                          vrConfig.autopilotOrbit
-                            ? 'border-sky-400/50 bg-sky-500/15 text-sky-200'
-                            : 'border-white/10 bg-white/5 text-slate-400'
-                        }`}
-                      >
-                        Scenic Orbit: {vrConfig.autopilotOrbit ? 'On' : 'Off'}
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Dynamic Biome-Reactive Particle Weather & Wet Surface Reflections */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <CloudRain className="h-3.5 w-3.5 text-sky-400" />
-                      <span className="text-xs text-slate-400">Weather:</span>
-                      {(
-                        [
-                          { id: 'auto', label: 'Auto (Biome)' },
-                          { id: 'clear', label: 'Clear' },
-                          { id: 'partly-cloudy', label: 'Partly Cloudy' },
-                          { id: 'overcast', label: 'Overcast' },
-                          { id: 'fog', label: 'Fog & Mist' },
-                          { id: 'rain', label: 'Rain' },
-                          { id: 'storm', label: 'Storm' },
-                          { id: 'snow', label: 'Snow' },
-                          { id: 'sandstorm', label: 'Sandstorm' },
-                        ] as Array<{ id: WeatherPreset; label: string }>
-                      ).map((w) => (
-                        <button
-                          key={w.id}
-                          type="button"
-                          onClick={() =>
-                            onChangeAtmosphereConfig({ ...atmosphereConfig, weather: w.id })
-                          }
-                          className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
-                            atmosphereConfig.weather === w.id
-                              ? 'bg-sky-400 text-slate-950'
-                              : 'bg-white/5 text-slate-300 hover:text-white'
-                          }`}
-                        >
-                          {w.label}
-                        </button>
-                      ))}
-                    </div>
-                    <span className="font-mono-tabular text-[11px] text-sky-300">
-                      {telemetry.activeWeather} · Wet {telemetry.surfaceWetnessPct}%
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2.5">
-                    <div className="flex items-center gap-1.5">
-                      <Compass className="h-3.5 w-3.5 text-amber-400" />
-                      <span className="text-xs text-slate-400">Quest 3 Quality:</span>
-                      {(
-                        [
-                          { id: 'quest3-90hz', label: 'Quest 3 90Hz' },
-                          { id: 'balanced', label: 'Balanced' },
-                          { id: 'ultra', label: 'Ultra' },
-                        ] as Array<{ id: PerformanceProfile; label: string }>
-                      ).map((p) => (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => onChangeVrConfig({ ...vrConfig, profile: p.id })}
-                          className={`rounded-md px-2 py-1 text-xs font-medium ${
-                            vrConfig.profile === p.id
-                              ? 'bg-amber-500 text-slate-950'
-                              : 'bg-white/5 text-slate-300 hover:text-white'
-                          }`}
-                        >
-                          {p.label}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onChangeVrConfig({ ...vrConfig, snapTurn: !vrConfig.snapTurn })
-                        }
-                        className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
-                          vrConfig.snapTurn
-                            ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
-                            : 'border-white/10 bg-white/5 text-slate-400'
-                        }`}
-                      >
-                        VR Turn: {vrConfig.snapTurn ? '30° Snap' : 'Smooth'}
-                      </button>
-                      <span className="hidden text-[11px] text-slate-400 xl:inline">
-                        In VR: Press X/Y, Grip, or click Wrist Menu for full 3D UI
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              )}
+            <div className="glass pointer-events-auto flex max-w-full gap-0.5 overflow-x-auto rounded-full p-1.5">
+              {godTools(home).map((tool, i) => { const Icon = TOOL_ICON[tool.id]; return <Tool key={tool.id} label={i < 6 ? `${tool.label} (${i + 1})` : tool.label} on={godConfig.power === tool.id} onClick={() => onChangeGodConfig({ ...godConfig, power: tool.id })}><Icon className="h-4 w-4" /></Tool>; })}
             </div>
-          </section>
+          </div>
         )}
+
+        <nav aria-label="Menu" className="glass pointer-events-auto flex max-w-full gap-1 overflow-x-auto rounded-full p-1.5">
+          {PAGES.map(([id, label, Icon]) => (
+            <button key={id} type="button" aria-pressed={page === id} onClick={() => open(page === id ? null : id)}
+              className={`flex h-10 items-center gap-2 whitespace-nowrap rounded-full px-4 text-[13px] font-medium transition-colors ${page === id ? 'bg-[#f4f2ee] text-[#121316]' : 'text-white/75 hover:bg-white/12 hover:text-white'}`}>
+              <Icon className="h-4 w-4" />{label}
+            </button>
+          ))}
+        </nav>
       </div>
 
-      {/* Controls & Shortcuts Modal (?) */}
       {helpOpen && (
-        <div
-          role="dialog"
-          aria-label="Controls and Keyboard Shortcuts"
-          className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#04070e]/80 p-4"
-          onClick={() => setHelpOpen(false)}
-        >
-          <div
-            className="w-full max-w-2xl rounded-xl border border-white/15 bg-[#090d16] p-5 text-slate-100 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <div>
-                <h2 className="font-display text-base font-semibold text-white">
-                  TerraEarth Controls
-                </h2>
-                <p className="text-xs text-slate-400">
-                  Desktop keyboard/mouse, Gamepad controller, God Mode, and Meta Quest 3 WebXR
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setHelpOpen(false)}
-                className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-slate-300 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="mt-4 grid grid-cols-1 gap-4 text-xs sm:grid-cols-2">
-              <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3">
-                <h3 className="mb-2 font-semibold text-amber-300">Flight & Walk (Desktop)</h3>
-                <ul className="space-y-1 text-slate-300">
-                  <li><strong className="text-white">WASD</strong>: Move / Strafe</li>
-                  <li><strong className="text-white">Mouse Drag / Arrows</strong>: Look & Steer</li>
-                  <li><strong className="text-white">E / Q</strong>: Ascend / Descend (Fly Mode)</li>
-                  <li><strong className="text-white">Shift / Scroll</strong>: Boost / Throttle Speed</li>
-                  <li><strong className="text-white">Space</strong>: Air Brake (Fly) / Jump (Walk)</li>
-                  <li><strong className="text-white">T / F</strong>: Talk to NPC / Enter Door</li>
-                  <li><strong className="text-white">K / H / P / ?</strong>: Pause / Hide HUD / Snapshot / Help</li>
-                </ul>
-              </div>
-
-              <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3">
-                <h3 className="mb-2 font-semibold text-red-400">God Mode Sandbox</h3>
-                <ul className="space-y-1 text-slate-300">
-                  <li><strong className="text-white">G</strong>: Toggle God Mode Sandbox</li>
-                  <li><strong className="text-white">1 - 6</strong>: Grab, Meteor, Lightning, Well, Slam, Black Hole</li>
-                  <li><strong className="text-white">Left Click</strong>: Grab / Trigger Power</li>
-                  <li><strong className="text-white">Right Drag</strong>: Look Around</li>
-                  <li><strong className="text-white">Scroll / E</strong>: Reel Object / Crush</li>
-                  <li><strong className="text-white">T / R</strong>: Bullet Time Slow-Mo / Rebuild City</li>
-                  <li><strong className="text-white">F1-F5</strong>: Spawn Human, Tree, Car, Meteorite, Aircraft</li>
-                </ul>
-              </div>
-
-              <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3">
-                <h3 className="mb-2 font-semibold text-emerald-300">Gamepad Controller</h3>
-                <ul className="space-y-1 text-slate-300">
-                  <li><strong className="text-white">Left Stick</strong>: Fly / Walk Movement</li>
-                  <li><strong className="text-white">Right Stick</strong>: Camera Look</li>
-                  <li><strong className="text-white">RB / LB</strong>: Ascend / Descend</li>
-                  <li><strong className="text-white">RT / LT</strong>: Speed Boost / Air Brake</li>
-                  <li><strong className="text-white">A Button</strong>: Jump (Walk Mode)</li>
-                </ul>
-              </div>
-
-              <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3">
-                <h3 className="mb-2 font-semibold text-sky-300">Meta Quest 3 WebXR</h3>
-                <ul className="space-y-1 text-slate-300">
-                  <li><strong className="text-white">Left Stick</strong>: Move / Strafe</li>
-                  <li><strong className="text-white">Right Stick</strong>: Turn & Altitude</li>
-                  <li><strong className="text-white">Right Trigger</strong>: Point-and-Fly / Power</li>
-                  <li><strong className="text-white">Grip Buttons</strong>: Dual-Hand Grab (God Mode)</li>
-                  <li><strong className="text-white">X / Y or Wrist</strong>: Toggle 3D In-VR Menu</li>
-                </ul>
-              </div>
+        <div role="dialog" aria-label="Controls" onClick={() => setHelpOpen(false)} className="pointer-events-auto fixed inset-0 z-40 grid place-items-center overflow-y-auto bg-black/45 p-4">
+          <div onClick={(e) => e.stopPropagation()} className="glass page-in w-full max-w-3xl rounded-3xl p-7">
+            <div className="mb-5 flex items-center justify-between"><h2 className="font-display text-2xl font-semibold tracking-tight">Controls</h2><Tool label="Close" onClick={() => setHelpOpen(false)}><X className="h-4 w-4" /></Tool></div>
+            <div className="grid gap-x-10 gap-y-6 sm:grid-cols-2">
+              {KEYS.map(([title, rows]) => (
+                <section key={title}>
+                  <h3 className="font-display mb-2 text-[15px] font-semibold text-[#ffc27a]">{title}</h3>
+                  <dl className="grid grid-cols-[8.5rem_1fr] gap-y-1.5 text-[13px]">{rows.map(([key, what]) => <React.Fragment key={key}><dt className="font-medium">{key}</dt><dd className="text-white/65">{what}</dd></React.Fragment>)}</dl>
+                </section>
+              ))}
             </div>
           </div>
         </div>
       )}
 
-      {/* WebGL Context Lost Recovery Overlay */}
       {telemetry.contextLost && (
-        <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-[#070b14]/95 p-6">
-          <div className="flex max-w-md flex-col items-center gap-3 rounded-xl border border-amber-400/40 bg-[#0d1424] p-6 text-center shadow-2xl">
-            <AlertTriangle className="h-8 w-8 text-amber-400" />
-            <h2 className="font-display text-base font-semibold text-white">
-              Graphics Context Paused
-            </h2>
-            <p className="text-xs leading-relaxed text-slate-300">
-              WebGL lost GPU context while switching tabs or under heavy load. Wait a moment for automatic recovery or reload the viewport.
-            </p>
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="mt-1 rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400"
-            >
-              Reload Simulator
-            </button>
+        <div className="pointer-events-auto fixed inset-0 z-50 grid place-items-center bg-[#0e0f11]/90 p-6">
+          <div className="glass flex max-w-md flex-col items-center gap-3 rounded-3xl p-8 text-center">
+            <h2 className="font-display text-xl font-semibold">The graphics card let go</h2>
+            <p className="text-sm leading-relaxed text-white/70">It usually comes back by itself in a moment. If it does not, load the page again.</p>
+            <button type="button" onClick={() => window.location.reload()} className="mt-2 rounded-full bg-[#ffc27a] px-5 py-2 text-sm font-semibold text-[#1b1409]">Load again</button>
           </div>
         </div>
       )}
     </div>
   );
 };
+
+const Toast = ({ children }: { children: React.ReactNode }) => <div role="status" className="glass toast page-in flex max-w-full items-center gap-2.5">{children}</div>;
+const Key = ({ children }: { children: React.ReactNode }) => <kbd className="font-mono-tabular -mr-1.5 grid h-5 min-w-5 place-items-center rounded-md bg-white/20 px-1.5 text-[11px]">{children}</kbd>;
+const Tool = ({ label, on, onClick, children }: { label: string; on?: boolean; onClick: () => void; children: React.ReactNode }) => <button type="button" aria-label={label} title={label} aria-pressed={on} onClick={onClick} className="icon-button shrink-0">{children}</button>;
+
+function CompassTape({ heading }: { heading: number }) {
+  return (
+    <div className="glass font-mono-tabular relative h-9 w-64 overflow-hidden rounded-full text-[12px]" aria-label={`Heading ${heading} degrees`}>
+      {Array.from({ length: 24 }, (_, i) => i * 15).map((deg) => {
+        const off = ((deg - heading + 540) % 360) - 180, name = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][deg / 45];
+        return Math.abs(off) > 80 ? null : <span key={deg} style={{ left: `${50 + (off / 90) * 50}%` }} className={`absolute top-2.5 leading-none -translate-x-1/2 ${name ? 'font-semibold' : 'text-white/30'} ${name === 'N' ? 'text-[#ffc27a]' : ''}`}>{name ?? '·'}</span>;
+      })}
+      <i className="absolute left-1/2 top-1 h-1 w-1 -translate-x-1/2 rounded-full bg-white" />
+    </div>
+  );
+}
+
+function PlayPage({ gameMode, godConfig, vrConfig, home, onChangeGameMode, onChangeGodConfig, onChangeVrConfig, onRebuildWorld, onFlyToDoor }: FlightHUDProps & { home: boolean }) {
+  const god = gameMode === 'god-mode', { speedMultiplier: speed, playerScale: size } = vrConfig;
+  return (
+    <div className="grid gap-6">
+      <div className="flex flex-wrap items-center gap-3">
+        <Segments<GameMode> label="Mode" value={gameMode} onPick={onChangeGameMode} options={[['free-flight', 'Explore'], ['god-mode', <><Flame className="h-4 w-4" />God mode</>], ['ring-run', 'Ring race']]} />
+        <Segments label="Movement" value={vrConfig.movementMode} onPick={(movementMode) => onChangeVrConfig({ ...vrConfig, movementMode, ...(movementMode === 'walk' ? { autopilotOrbit: false } : {}) })} options={[['fly', <><Plane className="h-4 w-4" />Fly</>], ['walk', <><Footprints className="h-4 w-4" />Walk</>]]} />
+        <Chip onClick={() => onFlyToDoor('shop')}>To a shop</Chip>
+        <Chip onClick={() => onFlyToDoor('office')}>To an office</Chip>
+      </div>
+      <div className="grid gap-x-7 gap-y-5 sm:grid-cols-2">
+        <Slider label="Speed" shown={`${speed.toFixed(speed < 0.6 ? 2 : 1)}x`} value={speed} min={0.15} max={25} step={0.15} onChange={(speedMultiplier) => onChangeVrConfig({ ...vrConfig, speedMultiplier, autopilotOrbit: false })} />
+        <Slider label="Your size" shown={size < 0.5 ? `${size.toFixed(2)}x, tiny` : size <= 1.5 ? `${size.toFixed(1)}x, human` : `${size.toFixed(0)}x, giant`} value={size} min={0.15} max={35} step={0.15} onChange={(playerScale) => onChangeVrConfig({ ...vrConfig, playerScale })} />
+      </div>
+      {god && (
+        <Group title="Powers" note="Click to use the one you hold. G puts them away.">
+          <div className="flex flex-wrap gap-2">
+            {godTools(home).map((tool) => { const Icon = TOOL_ICON[tool.id]; return <Chip key={tool.id} title={tool.about} tone={tool.color} on={godConfig.power === tool.id} onClick={() => onChangeGodConfig({ ...godConfig, power: tool.id })}><Icon className="h-4 w-4" />{tool.label}</Chip>; })}
+          </div>
+          <div className="mt-5 grid items-end gap-x-7 gap-y-5 sm:grid-cols-3">
+            <Slider label="Time" shown={`${godConfig.timeScale.toFixed(2)}x`} value={godConfig.timeScale} min={0.15} max={1} step={0.05} onChange={(timeScale) => onChangeGodConfig({ ...godConfig, timeScale })} />
+            <Slider label="Throwing arm" shown={`${godConfig.throwForce.toFixed(1)}x`} value={godConfig.throwForce} min={1} max={5} step={0.2} onChange={(throwForce) => onChangeGodConfig({ ...godConfig, throwForce })} />
+            <Segments<GoreLevel> label="Gore" value={godConfig.goreLevel} onPick={(goreLevel) => onChangeGodConfig({ ...godConfig, goreLevel })} options={[['off', 'No gore'], ['arcade', 'Some'], ['max', 'All of it']]} />
+          </div>
+          <div className="mt-5"><Chip onClick={onRebuildWorld}><RefreshCw className="h-4 w-4" />Put everything back (R)</Chip></div>
+        </Group>
+      )}
+    </div>
+  );
+}
+
+function ThingsPage({ onDrive, onItem, onDone }: FlightHUDProps & { onDone: () => void }) {
+  const [refused, setRefused] = useState<string | null>(null);
+  return (
+    <div className="grid gap-6">
+      <Group title="Drive or fly" note={refused ?? 'Or walk up to any car in the street and press F.'}>
+        <div className="flex flex-wrap gap-2">{VEHICLE_KINDS.map((kind) => <Chip key={kind} onClick={() => { const why = onDrive(kind); setRefused(why); if (!why) onDone(); }}>{MAKES[kind].label}</Chip>)}</div>
+      </Group>
+      <Group title="Hold" note="X uses it, Q throws it, E puts it down.">
+        <div className="flex flex-wrap gap-2">{ITEM_KINDS.map((kind) => <Chip key={kind} onClick={() => { onItem(kind); onDone(); }}>{ITEMS[kind].label}</Chip>)}</div>
+      </Group>
+    </div>
+  );
+}
+
+function CitiesPage({ destination, telemetry, activeInterior, favoriteIds, bookmarks, onSelectDestination, onRandomCity, onToggleFavorite, onJumpCoordinates, onSaveBookmark, onDeleteBookmark, onWarpBookmark }: FlightHUDProps) {
+  const [filter, setFilter] = useState<ContinentFilter>('featured');
+  const [search, setSearch] = useState('');
+  const saved = useMemo(() => new Set(favoriteIds), [favoriteIds]), coords = parseCoordinateSearch(search), here = activeInterior === 'none' && telemetry.landedPlanet === 'earth';
+  const found = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return DESTINATIONS.filter((d) => (q ? [d.name, d.country, ...(d.heroLandmarks ?? [])].some((text) => text.toLowerCase().includes(q))
+      : filter === 'favorites' ? saved.has(d.id) : filter === 'featured' ? FEATURED_HERO_IDS.has(d.id) || d.id === destination.id : filter === 'all' || d.continent === filter));
+  }, [search, filter, destination.id, saved]);
+  const filters: ReadonlyArray<readonly [ContinentFilter, string]> = [['featured', 'Famous'], ['favorites', `Saved ${favoriteIds.length}`], ['all', `All ${DESTINATIONS.length}`], ['North America', 'North America'], ['South America', 'South America'], ['Europe', 'Europe'], ['Middle East & Africa', 'Middle East, Africa'], ['Asia', 'Asia'], ['Oceania', 'Oceania']];
+  return (
+    <div className="grid gap-4">
+      <div className="flex gap-2">
+        <label className="flex flex-1 items-center gap-3 rounded-full bg-white/8 px-4 focus-within:bg-white/14">
+          <Search className="h-4 w-4 text-white/55" />
+          <input type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="City, country, landmark, or 48.86, 2.29" aria-label="Search cities or enter latitude, longitude" className="h-10 w-full bg-transparent text-sm outline-none placeholder:text-white/40" />
+        </label>
+        <Chip onClick={onRandomCity}><Shuffle className="h-4 w-4" />Anywhere</Chip>
+      </div>
+      {coords
+        ? <Chip on onClick={() => { onJumpCoordinates(coords.lat, coords.lng); setSearch(''); }}><MapPin className="h-4 w-4" />Go to {formatCoord(coords.lat, 'N', 'S')}, {formatCoord(coords.lng, 'E', 'W')}</Chip>
+        : !search && <div className="-mx-1 flex gap-1 overflow-x-auto text-[13px]">{filters.map(([id, label]) => <button key={id} type="button" aria-pressed={filter === id} onClick={() => setFilter(id)} className={`whitespace-nowrap rounded-full px-3 py-1 ${filter === id ? 'font-semibold text-[#ffc27a]' : 'text-white/60 hover:text-white'}`}>{label}</button>)}</div>}
+      {!coords && (
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+          {found.map((d) => {
+            const on = here && telemetry.realm === 'city' && destination.id === d.id;
+            return (
+              <div key={d.id} className={`group relative rounded-2xl transition-colors ${on ? 'bg-[#f4f2ee] text-[#121316]' : 'bg-white/8 hover:bg-white/16'}`}>
+                <button type="button" title={d.heroLandmarks?.join(', ')} onClick={() => onSelectDestination(d)} className="block w-full rounded-2xl py-2.5 pl-4 pr-9 text-left">
+                  <span className="block truncate text-sm font-medium">{d.name}</span><span className="block truncate text-xs opacity-55">{d.country}</span>
+                </button>
+                <button type="button" onClick={() => onToggleFavorite(d.id)} aria-label={saved.has(d.id) ? `Forget ${d.name}` : `Save ${d.name}`} className={`absolute right-2.5 top-3 ${saved.has(d.id) ? 'text-[#ffc27a]' : 'opacity-0 focus-visible:opacity-60 group-hover:opacity-60'}`}><Star className={`h-4 w-4 ${saved.has(d.id) ? 'fill-current' : ''}`} /></button>
+              </div>
+            );
+          })}
+          {!found.length && <p className="col-span-full text-sm text-white/55">{filter === 'favorites' && !search ? 'Nothing saved yet. Point at a city and press its star.' : 'No city by that name. A country or a landmark works too.'}</p>}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <Chip disabled={!here} onClick={() => onSaveBookmark()}><Bookmark className="h-4 w-4" />Remember this spot</Chip>
+        {bookmarks.map((mark) => <span key={mark.id} className="chip !pr-2"><button type="button" onClick={() => onWarpBookmark(mark)}>{mark.name}</button><button type="button" onClick={() => onDeleteBookmark(mark.id)} aria-label={`Forget ${mark.name}`} className="opacity-60 hover:opacity-100"><X className="h-3.5 w-3.5" /></button></span>)}
+      </div>
+    </div>
+  );
+}
+
+function SpacePage({ telemetry, onJumpCosmicRealm, onLandPlanet, onSmashPlanets, onRestorePlanets }: FlightHUDProps) {
+  const [smash, setSmash] = useState<[PlanetId | 'blackhole', PlanetId | 'blackhole']>(['jupiter', 'neptune']), earth = telemetry.landedPlanet === 'earth';
+  return (
+    <div className="grid gap-6">
+      <Group title="Go and look" note="Or hold E and climb until the sky goes black.">
+        <div className="flex flex-wrap gap-2">{SPACE_VIEWS.map((v) => <Chip key={v.id} on={earth && telemetry.realm === v.id} onClick={() => onJumpCosmicRealm(v.id)}>{v.label}</Chip>)}</div>
+      </Group>
+      <Group title="Land on">
+        <div className="flex flex-wrap gap-2">{SPACE_WORLDS.map((w) => <Chip key={w.id} on={telemetry.landedPlanet === w.id} onClick={() => onLandPlanet(w.id)}>{w.label}</Chip>)}</div>
+      </Group>
+      <Group title="Break something large" note="Or drag one planet onto another with the grab power.">
+        <div className="flex flex-wrap items-center gap-2 text-[13px]">
+          {([SMASH_THROW, SMASH_INTO] as const).map((worlds, side) => (
+            <React.Fragment key={side}>
+              <span className="text-white/60">{side ? 'into' : 'Throw'}</span>
+              <select aria-label={side ? 'What it hits' : 'Planet to throw'} value={smash[side]} onChange={(e) => setSmash(side === 0 ? [e.target.value as PlanetId, smash[1]] : [smash[0], e.target.value as PlanetId])} className="chip appearance-none [&>option]:bg-[#141518]">
+                {worlds.map((w) => <option key={w.id} value={w.id}>{w.label}</option>)}
+              </select>
+            </React.Fragment>
+          ))}
+          <button type="button" disabled={smash[0] === smash[1]} onClick={() => onSmashPlanets(...smash)} className="rounded-full bg-[#ff6a5c] px-4 py-1.5 font-semibold text-[#200b08] hover:bg-[#ff8a7d] disabled:opacity-40">Collide</button>
+          <Chip onClick={onRestorePlanets}>Put the planets back</Chip>
+        </div>
+      </Group>
+    </div>
+  );
+}

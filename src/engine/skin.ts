@@ -189,7 +189,9 @@ export function mould(shape: Solid, min: P3, max: P3, cell: number, color: (x: n
     let hollow = 0;
     if (shade) for (const h of [0.02, 0.05, 0.11]) hollow += Math.max(0, h - shape(x + (gx / l) * h, y + (gy / l) * h, z + (gz / l) * h)) / h / 3;
     const c = tone(color(x, y, z, gy / l, hollow)), dim = 1 - shade * Math.min(1, hollow * 1.5);
-    colors.push(c.r * dim, c.g * dim, c.b * dim);
+    // Colours above 3 stand for themselves, less 4 (humanForms.ts); only what is over is shaded.
+    const base = c.r > 3 ? 4 : 0;
+    colors.push((c.r - base) * dim + base, (c.g - base) * dim + base, (c.b - base) * dim + base);
   }
   for (let k = 1; k < nz - 1; k++) for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) {
     const here = field[at(i, j, k)] < 0;

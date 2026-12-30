@@ -1,3 +1,4 @@
+import { bodyUniforms } from './bodySurface';
 import { setMoverLight } from './moverGround';
 import { streetLifeAt, type StreetLife } from './placement';
 import * as THREE from 'three';
@@ -82,6 +83,7 @@ import { createInteriorScene, DOORSTEP, type InteriorSceneHandle } from './inter
 import type { NearestNpcSnapshot, RoadLaneSpec } from './livingCity';
 import {
   advanceNpcDialogue,
+  Acquaintances,
   createNpcDialogueRuntime,
   getNpcPersona,
   type NpcDialogueRuntimeState,
@@ -103,7 +105,8 @@ import {
 } from './urbanShader';
 import { formatAltitude, formatSpeed } from './units';
 import { VrDialoguePanel } from './vrDialoguePanel';
-import { drawOverWorld, VrInteractiveMenu } from './vrMenu';
+import { drawOverWorld, FONT, GO, HEAD, INK, PAPER, VrInteractiveMenu } from './vrMenu';
+import { godTools } from '../data/godTools';
 import {
   createWildlifeSystem,
   type WildlifeStats,
@@ -295,6 +298,8 @@ export class TerraFlightEngine {
   private readonly wildlifeCtx: WildlifeUpdateContext = ((engine: TerraFlightEngine) => ({
     get nightFactor() { return engine.urbanUniforms.uUfNightFactor.value; },
     get share() { return engine.story.people; },
+    eye: new THREE.Vector3(),
+    facing: new THREE.Vector3(),
     elapsed: 0,
     dt: 0,
     playerPos: new THREE.Vector3(),
@@ -350,6 +355,8 @@ export class TerraFlightEngine {
   private nearNpcSnapshot: NearestNpcSnapshot | null = null;
   private nearNpcInfo: NearNpcInfo | null = null;
   private activeDialogueRuntime: NpcDialogueRuntimeState | null = null;
+  private readonly kept = { get: (key) => this.readStored(key), set: (key, text) => { try { window.localStorage.setItem(key, text); } catch { /* A private window keeps nothing. */ } } } satisfies { get(key: string): string | null; set(key: string, text: string): void };
+  private readonly acquaintances = new Acquaintances(this.kept);
   private activeDialogueSession: NpcDialogueSession | null = null;
   private dialogueToggleCooldown = 0;
   private wristCtx: CanvasRenderingContext2D;
@@ -600,6 +607,7 @@ export class TerraFlightEngine {
     this.textures = createProceduralTextureBundle(this.renderer, this.isSoftwareGl ? 256 : 512);
 
     this.urbanUniforms = createUrbanShaderUniforms(this.shaderConfig);
+    Object.assign(bodyUniforms, { tfNoise: this.urbanUniforms.tfNoise, uUfTime: this.urbanUniforms.uUfTime });
     const profileSettings = PROFILE_SETTINGS[initialVr.profile];
     this.facadeAtlas = bakeFacadeAtlas(this.renderer, this.isSoftwareGl ? 256 : profileSettings.facadeResolution);
     this.urbanUniforms.tfFacadeAlbedo.value = this.facadeAtlas.albedo;
@@ -648,7 +656,7 @@ export class TerraFlightEngine {
       for (const hand of [0, 1] as const) this.godBridge.pulseHaptic?.(hand, near, what === 'touch' ? 700 : 400);
     };
 
-    this.wildlife = createWildlifeSystem(this.textures);
+    this.wildlife = createWildlifeSystem();
     this.scene.add(this.wildlife.group);
 
     this.worldEvents = createWorldEventsSystem((distance) => { if (distance < 1200) this.audio.playFireworkBurst(1 - distance / 1300); });
@@ -843,8 +851,8 @@ export class TerraFlightEngine {
     this.scene.add(this.incursion.group);
     this.driver = this.createDriver();
     this.items = this.createItems();
-    this.story = new Story(this.storyWorld(), { get: (key) => this.readStored(key), set: (key, text) => { try { window.localStorage.setItem(key, text); } catch { /* A private window keeps nothing. */ } } });
-    this.life = new Life(this.lifeWorld(), { get: (key) => this.readStored(key), set: (key, text) => { try { window.localStorage.setItem(key, text); } catch { /* A private window keeps nothing. */ } } });
+    this.story = new Story(this.storyWorld(), this.kept);
+    this.life = new Life(this.lifeWorld(), this.kept);
     this.camera.add(this.ticker.mesh);
     this.space.onWonder = (shape, fallen) => {
       const work = { swarm: 'dyson', ring: 'ringworld', station: 'battlestation', forge: 'forgeworld' }[shape as string];
@@ -1043,78 +1051,43 @@ export class TerraFlightEngine {
     const isGod = this.gameMode === 'god-mode';
     const godStats = this.godPhysics.getStats();
 
+    const place = this.activeInterior !== 'none' ? `Floor ${this.activeInteriorHandle?.getFloorIndex(this.flightRig.position.y) ?? 1}`
+      : this.landedPlanet !== 'earth' ? this.activePlanetSurface?.name ?? '' : this.space?.active ? this.space.nearest.name : this.destination.name;
+    const held = [godStats.grabbedLeftLabel, godStats.grabbedRightLabel].filter(Boolean).join(' and ');
+    const now = this.nearNpcInfo && !this.activeDialogueSession ? `A: talk to ${this.nearNpcInfo.name.split(' ')[0]}`
+      : this.vehicleHint() ?? (this.nearPortal && this.doorInReach() ? `A: into ${this.nearPortal.label}` : held ? `Holding ${held}` : this.story.goal ?? (isGod ? 'Grip grabs, trigger uses the power' : `Heading ${Math.round(hdg)}°`));
+
     ctx.clearRect(0, 0, 400, 200);
-    ctx.fillStyle = 'rgba(7, 11, 20, 0.94)';
-    ctx.strokeStyle = isGod ? 'rgba(239, 68, 68, 0.85)' : 'rgba(245, 158, 11, 0.72)';
-    ctx.lineWidth = 3;
+    ctx.fillStyle = 'rgba(19, 20, 23, 0.94)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.roundRect(6, 6, 388, 188, 14);
+    ctx.roundRect(4, 4, 392, 192, 30);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = isGod ? '#f87171' : '#f59e0b';
-    ctx.font = '700 17px sans-serif';
-    const title = isGod
-      ? `GOD MODE · ${this.godConfig.power.toUpperCase()} (${this.godConfig.timeScale.toFixed(2)}x)`
-      : this.activeInterior !== 'none'
-        ? `INSIDE · FLOOR ${this.activeInteriorHandle?.getFloorIndex(this.flightRig.position.y) ?? 1}`
-        : this.landedPlanet !== 'earth'
-          ? `PLANET · ${this.activePlanetSurface?.name.toUpperCase() ?? ''}`
-          : this.space?.active
-            ? `SPACE · ${this.space.nearest.name.toUpperCase()}`
-            : `EXPLORE · ${this.destination.name.toUpperCase()}`;
-    ctx.fillText(title, 20, 34, 360);
+    ctx.fillStyle = PAPER;
+    ctx.font = `600 27px ${HEAD}`;
+    ctx.fillText(place, 24, 44, 230);
+    ctx.textAlign = 'right';
+    ctx.font = `600 20px ${FONT}`;
+    ctx.fillStyle = isGod ? GO : '#6fe0a5';
+    ctx.fillText(isGod ? godStats.chaosScore.toLocaleString('en-US') : `$${this.life.view.money.toLocaleString('en-US')}`, 376, 42, 120);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = 'rgba(244, 242, 238, 0.7)';
+    ctx.font = `500 19px ${FONT}`;
+    ctx.fillText(isGod ? `${godTools(true).find((t) => t.id === this.godConfig.power)?.label ?? ''}${this.godConfig.timeScale < 0.95 ? `, time ${this.godConfig.timeScale.toFixed(2)}x` : ''}` : `${formatAltitude(alt)}   ${formatSpeed(spd)}`, 24, 76, 352);
+    ctx.fillStyle = PAPER;
+    ctx.fillText(now, 24, 110, 352);
 
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = '600 22px monospace';
-    if (isGod) {
-      ctx.fillText(`CHAOS ${godStats.chaosScore.toLocaleString()}`, 20, 72);
-      ctx.fillStyle = '#fbbf24';
-      ctx.fillText(`x${godStats.chaosCombo}`, 296, 72);
-    } else {
-      ctx.fillText(`ALT ${formatAltitude(alt)}`, 20, 72, 176);
-      ctx.fillText(`SPD ${formatSpeed(spd)}`, 204, 72, 176);
-    }
-
-    ctx.fillStyle = isGod
-      ? '#fca5a5'
-      : (this.nearNpcInfo || this.nearPortal) && !this.activeDialogueSession
-        ? '#38bdf8'
-        : '#94a3b8';
-    ctx.font = '500 16px monospace';
-    const heldTxt =
-      godStats.grabbedLeftLabel || godStats.grabbedRightLabel
-        ? `HELD: ${godStats.grabbedLeftLabel ?? godStats.grabbedRightLabel}`
-        : (this.xrSession ? 'GRIP: GRAB · TRIGGER: POWER' : 'GRIP: GRAB · TRIG: POWER · F1-F6 SPAWN');
-    ctx.fillText(
-      isGod && !this.nearNpcInfo && !this.vehicleHint() && !this.doorInReach()
-        ? heldTxt
-        : this.nearNpcInfo && !this.activeDialogueSession
-          ? `A-BTN: TALK TO ${this.nearNpcInfo.name.split(' ')[0].toUpperCase()}`
-          : this.vehicleHint()
-            ? this.vehicleHint()!
-          : this.nearPortal && this.doorInReach()
-            ? `A: ENTER ${this.nearPortal.label}`
-            : this.story.goal ?? `$${this.life.view.money.toLocaleString('en-US')} · HDG ${Math.round(hdg)}°`,
-      20,
-      110,
-      360
-    );
-
-    // Interactive Clickable Wrist Button Badge ("OPEN VR MENU" — tap with Right laser or press Left X/Y!)
-    ctx.fillStyle = this.vrMenu.isOpen ? '#38bdf8' : isGod ? '#ef4444' : '#f59e0b';
+    ctx.fillStyle = this.vrMenu.isOpen ? 'rgba(255, 255, 255, 0.14)' : GO;
     ctx.beginPath();
-    ctx.roundRect(20, 132, 360, 48, 10);
+    ctx.roundRect(18, 130, 364, 50, 25);
     ctx.fill();
-    ctx.fillStyle = '#070b14';
-    ctx.font = '700 18px sans-serif';
+    ctx.fillStyle = this.vrMenu.isOpen ? PAPER : INK;
+    ctx.font = `600 20px ${FONT}`;
     ctx.textAlign = 'center';
-    ctx.fillText(
-      this.vrMenu.isOpen ? 'CLOSE VR MENU (X / Y / Tap)' : 'OPEN VR MENU (X / Y / Tap)',
-      200,
-      163,
-      344
-    );
+    ctx.fillText(this.vrMenu.isOpen ? 'Close menu' : 'Menu (X or Y)', 200, 162, 330);
     ctx.textAlign = 'left';
 
     this.wristTexture.needsUpdate = true;
@@ -1378,7 +1351,10 @@ export class TerraFlightEngine {
       timeOfDay: this.atmosphereConfig.preset,
       news: this.life.talkOfTheTown(),
       errand: this.life.jobless,
-    });
+      sight: this.oddity(),
+      along: this.life.companion?.npc === snap.npcId,
+    }, this.acquaintances);
+    this.audio.speak(session.line, session.voice ?? 0);
 
     this.activeDialogueRuntime = runtime;
     this.activeDialogueSession = session;
@@ -1393,13 +1369,34 @@ export class TerraFlightEngine {
     return true;
   }
 
+  /** What a passer-by would remark on first about the player as they are now. */
+  private oddity(): string | null {
+    const { playerScale } = this.vrConfig, height = this._worldPos.y - this.getOutdoorGroundHeight(this._worldPos.x, this._worldPos.z);
+    if (playerScale > 3) return 'giant';
+    if (playerScale < 0.5) return 'tiny';
+    if (this.life.view.fine > 0) return 'wanted';
+    if (this.buildingDestruction.getDamagedBuildingCount() > 2) return 'ruin';
+    if (this.gameMode === 'god-mode' && this.godPhysics.getStats().chaosScore > 0) return 'god';
+    if (height > 4.5 * playerScale && !this.driver.mine) return 'flying';
+    if (/thunder|storm/i.test(this.activeWeatherLabel)) return 'storm';
+    return this.atmosphereConfig.sunElevation < -3 ? 'night' : null;
+  }
+
   public selectDialogueChoice(choiceId: string): void {
     if (this.story.speaking) { this.story.choose(choiceId); return; }
     if (this.life.speaking) { this.life.choose(choiceId); return; }
     if (!this.activeDialogueRuntime || !this.activeDialogueSession) return;
     if (choiceId === 'errand') { this.life.offer(this.activeDialogueSession.name, this.activeDialogueSession.npcId); return; }
     const npcId = this.activeDialogueSession.npcId;
-    const { session, moodChange } = advanceNpcDialogue(this.activeDialogueRuntime, choiceId);
+    const { session, moodChange, doings } = advanceNpcDialogue(this.activeDialogueRuntime, choiceId, this.acquaintances);
+    for (const doing of doings) {
+      const [verb, n] = doing.split(' ');
+      if (verb === 'tip') this.life.gift(Number(n), `From ${this.activeDialogueSession.name.split(' ')[0]}, for listening.`);
+      else if (verb === 'rob') this.life.mug(Number(n));
+      else if (verb === 'walk' || verb === 'part') this.life.walkWith(this.activeDialogueSession.name.split(' ')[0], verb === 'walk' ? npcId : null, this.activeDialogueSession.voice);
+      else if (verb === 'show') this.life.show();
+    }
+    if (session) this.audio.speak(session.line, session.voice ?? 0);
 
     if (moodChange && this.heroCity) {
       this.heroCity.setNpcMood(npcId, moodChange);
@@ -1423,6 +1420,7 @@ export class TerraFlightEngine {
     }
     this.activeDialogueRuntime = null;
     this.activeDialogueSession = null;
+    this.audio.speak('', 0);
     this.heroCity?.setConversingNpc(null);
     this.vrDialoguePanel.close();
     this.telemetryAccum = 1.0;
@@ -1702,6 +1700,8 @@ export class TerraFlightEngine {
       show: (session) => {
         this.activeDialogueRuntime = null;
         this.activeDialogueSession = session;
+        // Without a voice of their own, a name always gets the same one.
+        this.audio.speak(session?.line ?? '', session?.voice ?? [...(session?.name ?? '')].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) % 9973, 7));
         this.heroCity?.setConversingNpc(null);
         this.telemetryAccum = 1;
         if (!this.xrSession) return;
@@ -2647,7 +2647,7 @@ export class TerraFlightEngine {
       await this.renderer.xr.setSession(session);
       this.quality.reset();
       this.applyQualityLevel();
-      this.renderer.setAnimationLoop(() => this.tick());
+      this.renderer.setAnimationLoop(() => { this.shrinkEyes(); this.tick(); });
       return null;
     } catch (err) {
       if (this.xrSession) void this.xrSession.end().catch(() => {}); // its 'end' handler brings the desktop view back
@@ -2793,6 +2793,10 @@ export class TerraFlightEngine {
       return;
     }
 
+    // An answer comes before a power of the same number.
+    const answer = code.startsWith('Digit') ? this.activeDialogueSession?.choices[Number(code.slice(5)) - 1] : undefined;
+    if (answer) { this.selectDialogueChoice(answer.id); return; }
+
     if (this.gameMode === 'god-mode') {
       if (code === 'KeyR') {
         this.rebuildWorld();
@@ -2879,14 +2883,6 @@ export class TerraFlightEngine {
       if (code === 'Escape' || code === 'KeyT') {
         this.closeDialogue();
         return;
-      }
-      if (code === 'Digit1' || code === 'Digit2' || code === 'Digit3' || code === 'Digit4') {
-        const idx = Number(code.slice(5)) - 1;
-        const choice = this.activeDialogueSession.choices[idx];
-        if (choice) {
-          this.selectDialogueChoice(choice.id);
-          return;
-        }
       }
     }
 
@@ -3113,14 +3109,15 @@ export class TerraFlightEngine {
     });
   }
 
-  /** Resolution is fixed for the life of an XR session, so headsets shed detail, foveation and refresh rate instead. */
+  /** A headset's buffer is fixed for the life of its session, so it sheds detail, foveation and refresh rate, and draws into less of the buffer (see `shrinkEyes`). */
   private applyQualityLevel(): void {
     const step = QUALITY_STEPS[this.quality.level];
     const profile = PROFILE_SETTINGS[this.vrConfig.profile];
     detailBudget.scale = step.detail;
     this.reflection.interval = step.reflectionInterval;
     this.infiniteWorld.setGrassEnabled(step.grass);
-    this.post.glow.allowed = this.quality.level < 3;
+    // The glow reads each eye as a full half of the buffer.
+    this.post.glow.allowed = step.viewport === 1;
     if (this.xrSession) {
       this.renderer.xr.setFoveation(THREE.MathUtils.lerp(this.vrConfig.foveationLevel, 1, step.foveation));
       const refreshRate = step.lowRefresh ? 72 : profile.refreshRate;
@@ -3134,6 +3131,13 @@ export class TerraFlightEngine {
     const full = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, profile.pixelRatioCap);
     const ratio = full * step.pixelRatio;
     if (Math.abs(this.renderer.getPixelRatio() - ratio) > 1e-3) this.renderer.setPixelRatio(ratio);
+  }
+
+  /** The request lasts one frame, and browsers without it ignore it. */
+  private shrinkEyes(): void {
+    const space = this.renderer.xr.getReferenceSpace(), frame = this.renderer.xr.getFrame();
+    const pose = space && frame?.getViewerPose(space);
+    for (const view of pose?.views ?? []) (view as XRView & { requestViewportScale?: (scale: number) => void }).requestViewportScale?.(QUALITY_STEPS[this.quality.level].viewport);
   }
 
   private startDesktopLoop(): void {
@@ -4726,6 +4730,8 @@ export class TerraFlightEngine {
           if (this.wildlifeUpdateAccumulator >= 1 / 45) {
             this.wildlifeCtx.dt = Math.min(this.wildlifeUpdateAccumulator, 0.05);
             this.wildlifeUpdateAccumulator = 0;
+            this.camera.getWorldPosition(this.wildlifeCtx.eye!);
+            this.camera.getWorldDirection(this.wildlifeCtx.facing!);
             this.wildlife.update(this.wildlifeCtx);
           }
 
@@ -4832,7 +4838,8 @@ export class TerraFlightEngine {
     const nextRingDist = this.updateRings(elapsed);
     this.updateSkyEnvironment(dt, isInside);
     this.heroBatcher?.update(dt);
-    updateManagedInstances(this.camera);
+    const eyes = this.renderer.xr.isPresenting ? this.renderer.xr.getCamera() : null;
+    updateManagedInstances(eyes?.cameras.length ? eyes : this.camera, this.renderer.shadowMap.needsUpdate);
     if (this.portalDissolve?.city && this.portalDissolve.progress === 0.5) this.heroRoot.visible = this.infiniteWorld.group.visible = this.planetRoot.visible = this.space.group.visible = false;
     if (this.warming) return;
     const mirrorHeight = this._waterStateCache.hasWater ? this._waterStateCache.waterLevel : 0.06;

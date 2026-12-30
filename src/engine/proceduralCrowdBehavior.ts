@@ -118,6 +118,8 @@ interface NavNode {
 }
 
 interface AgentPathState {
+  /** Seconds until the next look for a pavement near the player. */
+  rejoinWait?: number;
   enabled: boolean;
   path: number[];
   pathCursor: number;
@@ -1569,8 +1571,12 @@ export class ProceduralCrowdBehavior {
 
       // The pavements around the player stay busy: walkers who are far away rejoin one nearby.
       if (playerLocalPos && st.groupId < 0 && (ag.panicTimer ?? 0) <= 0 && Math.hypot(ag.x - playerLocalPos.x, ag.z - playerLocalPos.z) > STRAY) {
-        this.leaveSpot(i, ag, st);
-        this.rejoinNearby(i, ag, st, playerLocalPos);
+        // From high up or out at sea there is none to be found, and looking is dear.
+        if ((st.rejoinWait = (st.rejoinWait ?? 0) - safeDt) <= 0) {
+          st.rejoinWait = 0.3 + (i % 11) * 0.05;
+          this.leaveSpot(i, ag, st);
+          this.rejoinNearby(i, ag, st, playerLocalPos);
+        }
       }
 
       if (st.spot) {

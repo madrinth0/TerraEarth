@@ -93,8 +93,18 @@ const REGIONS: ReadonlyArray<[WorldContinent | null, string]> = [
   [null, 'All'], ['North America', 'N. America'], ['South America', 'S. America'], ['Europe', 'Europe'], ['Middle East & Africa', 'Africa, M. East'], ['Asia', 'Asia'], ['Oceania', 'Oceania'],
 ];
 
-const CANVAS_W = 1024;
-const CANVAS_H = 640;
+const CANVAS_W = 1236;
+const CANVAS_H = 604;
+/** The pages lie beside the list of them, and this much higher than they are written down. */
+const RAIL = 212;
+const LIFT = 48;
+export const FONT = '"Plus Jakarta Sans", system-ui, sans-serif';
+export const HEAD = 'Outfit, system-ui, sans-serif';
+export const PAPER = '#f4f2ee';
+export const INK = '#121316';
+/** Colours that a button keeps when it is lit; anything else lights up like paper. */
+export const GO = '#ffc27a';
+const DANGER = '#ff6a5c';
 /** Texture pixels per layout unit: text is drawn sharper than the grid it is laid out on. */
 const SHARPNESS = 2;
 /** Where the pages begin and end, clear of the tabs and the footer; the height of a row of buttons and the gap in it. */
@@ -102,8 +112,8 @@ const TOP = 146;
 const BOTTOM = 586;
 const ROW = 52;
 const ROW_GAP = 8;
-const PANEL_W = 1.38;
-const PANEL_H = 0.86;
+const PANEL_W = 1.66;
+const PANEL_H = (PANEL_W * CANVAS_H) / CANVAS_W;
 
 /**
  * Full Interactive 3D In-VR Control Menu mirroring 100% of the Pre-VR Interactive UI!
@@ -150,6 +160,9 @@ export class VrInteractiveMenu {
   private sliding: { id: string; hand: number } | null = null;
   private dirty = true;
   private lastDrawTime = 0;
+  /** Where on the panel the page being drawn starts. */
+  private ox = 0;
+  private oy = 0;
 
   private readonly _raycaster = new THREE.Raycaster();
   private readonly _rayOrigin = new THREE.Vector3();
@@ -178,19 +191,6 @@ export class VrInteractiveMenu {
     this.texture.generateMipmaps = false;
     this.texture.minFilter = THREE.LinearFilter;
 
-    const frame = new THREE.Mesh(
-      new THREE.BoxGeometry(PANEL_W + 0.04, PANEL_H + 0.04, 0.018),
-      new THREE.MeshStandardMaterial({
-        color: '#1e293b',
-        emissive: '#0f172a',
-        emissiveIntensity: 0.45,
-        roughness: 0.42,
-        metalness: 0.52,
-        fog: false,
-      })
-    );
-    frame.position.z = -0.012;
-
     this.panelMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(PANEL_W, PANEL_H),
       new THREE.MeshBasicMaterial({ map: this.texture, side: THREE.FrontSide, fog: false, toneMapped: false })
@@ -198,13 +198,13 @@ export class VrInteractiveMenu {
     this.panelMesh.name = 'VrMenuScreen';
 
     this.hitDot = new THREE.Mesh(
-      new THREE.SphereGeometry(0.012, 10, 10),
-      new THREE.MeshBasicMaterial({ color: '#38bdf8', fog: false })
+      new THREE.SphereGeometry(0.009, 12, 10),
+      new THREE.MeshBasicMaterial({ color: '#ffc27a', fog: false })
     );
     this.hitDot.visible = false;
 
-    drawOverWorld(frame, this.panelMesh, new THREE.Object3D(), this.hitDot);
-    this.group.add(frame, this.panelMesh, this.hitDot);
+    drawOverWorld(this.panelMesh, new THREE.Object3D(), this.hitDot);
+    this.group.add(this.panelMesh, this.hitDot);
   }
 
   public toggle(camera: THREE.Camera, flightRig: THREE.Group): void {
@@ -331,28 +331,47 @@ export class VrInteractiveMenu {
     const ctx = this.ctx;
     this.regions = [];
 
-    ctx.fillStyle = '#070b14';
+    ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(0, 0, CANVAS_W, CANVAS_H, 34);
+    ctx.clip();
+    ctx.fillStyle = 'rgba(19, 20, 23, 0.95)';
     ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-    ctx.strokeStyle = 'rgba(245, 158, 11, 0.55)';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(4, 4, CANVAS_W - 8, CANVAS_H - 8);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
+    ctx.fillRect(0, 0, RAIL - 12, CANVAS_H);
+    ctx.restore();
+    // A hair of light along the edge, as glass has.
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(1, 1, CANVAS_W - 2, CANVAS_H - 2, 33);
+    ctx.stroke();
 
-    ctx.fillStyle = '#0d1424';
-    ctx.fillRect(8, 8, CANVAS_W - 16, 68);
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = '700 26px sans-serif';
-    ctx.fillText('TerraEarth', 26, 48);
-    ctx.fillStyle = '#fbbf24';
-    ctx.font = '600 24px sans-serif';
-    ctx.fillText(snap.realm === 'city' || snap.realm === 'ocean' ? (snap.biomeName === snap.destination.name ? snap.biomeName : `${snap.destination.name} · ${snap.biomeName}`) : snap.biomeName, 210, 48, 670);
-    this.drawButton('close_vr_menu', CANVAS_W - 122, 18, 100, 46, 'Close', false, '#ef4444', () => this.close());
-
-    const tabs: Array<[VrMenuTab, string, string]> = [
-      ['controls', 'Play', '#f59e0b'], ['cities', 'Cities', '#f59e0b'], ['spawner', 'Things', '#fb923c'], ['cosmos', 'Space', '#a78bfa'], ['atmosphere', 'Sky', '#38bdf8'],
-      ['shader', 'Looks', '#38bdf8'], ['settings', 'Settings', '#38bdf8'], ['quests', 'Quests', '#f59e0b'], ['life', `$${snap.money.toLocaleString('en-US')}`, '#34d399'],
+    const tabs: Array<[VrMenuTab, string]> = [
+      ['controls', 'Play'], ['cities', 'Cities'], ['spawner', 'Things'], ['quests', 'Quests'], ['life', `$${snap.money.toLocaleString('en-US')}`], ['cosmos', 'Space'], ['atmosphere', 'Sky'], ['shader', 'Looks'], ['settings', 'Settings'],
     ];
-    this.row(84, 48, tabs.map(([id, label, accent]) => ({ id: `tab_${id}`, label, accent, on: this.activeTab === id, go: () => { this.activeTab = id; } })), 18, 1006, 6);
+    tabs.forEach(([id, label], i) => {
+      const on = this.activeTab === id, x = 16, y = 26 + i * 62, w = RAIL - 44, h = 54;
+      if (on || this.hoveredId === `tab_${id}`) {
+        ctx.fillStyle = on ? PAPER : 'rgba(255, 255, 255, 0.12)';
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, 27);
+        ctx.fill();
+      }
+      ctx.fillStyle = on ? INK : id === 'life' ? '#6fe0a5' : PAPER;
+      ctx.font = `600 22px ${FONT}`;
+      ctx.fillText(label, x + 22, y + 35, w - 34);
+      this.regions.push({ id: `tab_${id}`, x, y, w, h, onClick: () => { this.activeTab = id; } });
+    });
 
+    ctx.fillStyle = PAPER;
+    ctx.font = `600 32px ${HEAD}`;
+    ctx.fillText(snap.realm === 'city' || snap.realm === 'ocean' ? (snap.biomeName === snap.destination.name ? snap.biomeName : `${snap.destination.name}, ${snap.biomeName}`) : snap.biomeName, RAIL + 24, 62, 800);
+    this.drawButton('close_vr_menu', CANVAS_W - 146, 24, 110, 50, 'Close', false, DANGER, () => this.close());
+
+    ctx.save();
+    ctx.translate(this.ox = RAIL, this.oy = -LIFT);
     if (this.activeTab === 'quests') this.drawQuests(snap.quests(), TOP);
     else if (this.activeTab === 'life') this.drawQuests(snap.life(), TOP);
     else if (this.activeTab === 'controls') this.drawPlay(snap);
@@ -363,26 +382,26 @@ export class VrInteractiveMenu {
     else if (this.activeTab === 'settings') this.drawSettings(snap);
     else this.drawThings();
 
-    ctx.fillStyle = '#0c1322';
-    ctx.fillRect(8, CANVAS_H - 48, CANVAS_W - 16, 40);
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '500 20px sans-serif';
+    ctx.restore();
+    this.ox = this.oy = 0;
+    ctx.fillStyle = 'rgba(244, 242, 238, 0.55)';
+    ctx.font = `500 18px ${FONT}`;
     ctx.fillText(
       snap.gameMode === 'god-mode'
-        ? 'Grip grabs and throws · Trigger uses the power · Left stick moves · X or Y closes this'
+        ? 'Grip grabs and throws. Trigger uses the power. X or Y closes this.'
         : snap.vrConfig.movementMode === 'walk'
-          ? 'Left stick walks · Right stick turns · A jumps, opens doors, talks, drives · X or Y closes this'
-          : 'Right trigger flies where you point · Right stick turns and climbs · X or Y closes this',
-      24, CANVAS_H - 21, 976
+          ? 'Left stick walks, right stick turns. A opens doors, talks and drives. X or Y closes this.'
+          : 'Right trigger flies where you point. Right stick turns and climbs. X or Y closes this.',
+      RAIL + 24, CANVAS_H - 22, 976
     );
     this.texture.needsUpdate = true;
   }
 
   // ---- layout helpers: everything between TOP and BOTTOM, 24 to 1000 across
 
-  private heading(text: string, y: number, color = '#cbd5e1'): void {
+  private heading(text: string, y: number, color = PAPER): void {
     this.ctx.fillStyle = color;
-    this.ctx.font = '600 22px sans-serif';
+    this.ctx.font = `600 21px ${HEAD}`;
     this.ctx.fillText(text, 24, y, 976);
   }
 
@@ -415,19 +434,19 @@ export class VrInteractiveMenu {
     this.row(TOP, 48, [
       { id: 'gamemode_explore', label: 'Explore', accent: '#38bdf8', on: snap.gameMode === 'free-flight', go: () => cb.onChangeGameMode('free-flight') },
       { id: 'toggle_rings', label: 'Ring race', on: snap.gameMode === 'ring-run', go: () => cb.onChangeGameMode('ring-run') },
-      { id: 'gamemode_god', label: god ? `God mode · chaos ${snap.godStats.chaosScore.toLocaleString('en-US')}` : 'God mode', accent: '#ef4444', on: god, go: () => cb.onChangeGameMode('god-mode') },
+      { id: 'gamemode_god', label: god ? `God mode, chaos ${snap.godStats.chaosScore.toLocaleString('en-US')}` : 'God mode', accent: '#ef4444', on: god, go: () => cb.onChangeGameMode('god-mode') },
     ]);
     const move: Choice[] = [
       { id: 'mode_fly', label: 'Fly', on: vr.movementMode === 'fly', go: () => cb.onChangeVrConfig({ ...vr, movementMode: 'fly' }) },
       { id: 'mode_walk', label: 'Walk', accent: '#38bdf8', on: vr.movementMode === 'walk', go: () => cb.onChangeVrConfig({ ...vr, movementMode: 'walk', autopilotOrbit: false }) },
     ];
-    const speed = (y: number, x: number, w: number) => this.drawSlider('slider_speed', x, y, w, 60, 'Moving speed', `${vr.speedMultiplier.toFixed(1)}x`, Math.sqrt(vr.speedMultiplier), Math.sqrt(0.15), 5, '#f59e0b', (v) => cb.onChangeVrConfig({ ...vr, speedMultiplier: v * v, autopilotOrbit: false }));
+    const speed = (y: number, x: number, w: number) => this.drawSlider('slider_speed', x, y, w, 60, 'Moving speed', `${vr.speedMultiplier.toFixed(1)}x`, Math.sqrt(vr.speedMultiplier), Math.sqrt(0.15), 5, (v) => cb.onChangeVrConfig({ ...vr, speedMultiplier: v * v, autopilotOrbit: false }));
 
     if (god) {
       const y = this.grid('tools', TOP + 58, 402, 7, godTools(snap.landedPlanet === 'earth' && ['city', 'ocean'].includes(snap.realm)).map((tool) => ({ id: `god_pow_${tool.id}`, label: tool.label, accent: tool.color, on: godConfig.power === tool.id, go: () => cb.onChangeGodConfig({ ...godConfig, power: tool.id }) })));
-      this.heading(godTools(snap.landedPlanet === 'earth' && ['city', 'ocean'].includes(snap.realm)).find((t) => t.id === godConfig.power)?.about ?? '', y + 20, '#fca5a5');
-      this.drawSlider('god_timescale', 24, y + 32, 318, 60, 'Speed of time', `${godConfig.timeScale.toFixed(2)}x`, godConfig.timeScale, 0.15, 1, '#38bdf8', (v) => cb.onChangeGodConfig({ ...godConfig, timeScale: v }));
-      this.drawSlider('god_throw', 353, y + 32, 318, 60, 'Throwing strength', `${godConfig.throwForce.toFixed(1)}x`, godConfig.throwForce, 1, 5, '#f59e0b', (v) => cb.onChangeGodConfig({ ...godConfig, throwForce: v }));
+      this.heading(godTools(snap.landedPlanet === 'earth' && ['city', 'ocean'].includes(snap.realm)).find((t) => t.id === godConfig.power)?.about ?? '', y + 20, GO);
+      this.drawSlider('god_timescale', 24, y + 32, 318, 60, 'Speed of time', `${godConfig.timeScale.toFixed(2)}x`, godConfig.timeScale, 0.15, 1, (v) => cb.onChangeGodConfig({ ...godConfig, timeScale: v }));
+      this.drawSlider('god_throw', 353, y + 32, 318, 60, 'Throwing strength', `${godConfig.throwForce.toFixed(1)}x`, godConfig.throwForce, 1, 5, (v) => cb.onChangeGodConfig({ ...godConfig, throwForce: v }));
       speed(y + 32, 682, 318);
       const gores: Array<[GoreLevel, string]> = [['off', 'No blood'], ['arcade', 'Some blood'], ['max', 'Much blood']];
       this.row(y + 102, 46, [...move, ...gores.map(([id, label]) => ({ id: `god_gore_${id}`, label, accent: '#dc2626', on: godConfig.goreLevel === id, go: () => cb.onChangeGodConfig({ ...godConfig, goreLevel: id }) })),
@@ -467,7 +486,7 @@ export class VrInteractiveMenu {
       this.heading('Into', y);
       y = this.grid('into', y + 10, y + 108, 6, SMASH_INTO.map((w) => ({ id: `into_${w.id}`, label: w.label, accent: '#38bdf8', on: this.smash[1] === w.id, go: () => { this.smash[1] = w.id; } }))) + 14;
       const undo: Choice = { id: 'smash_undo', label: 'Put every planet back', accent: '#10b981', go: () => cb.onRestorePlanets() };
-      this.row(y, 56, this.smash[0] === this.smash[1] ? [undo] : [{ id: 'smash_go', label: 'Smash them together', accent: '#f43f5e', on: true, go: leave(() => cb.onSmashPlanets(...this.smash)) }, undo]);
+      this.row(y, 56, this.smash[0] === this.smash[1] ? [undo] : [{ id: 'smash_go', label: 'Smash them together', accent: DANGER, on: true, go: leave(() => cb.onSmashPlanets(...this.smash)) }, undo]);
       return;
     }
     this.heading('Views', y);
@@ -483,7 +502,7 @@ export class VrInteractiveMenu {
     ([
       ['parallaxDepth', 'Depth of windows'], ['facadeRelief', 'Roughness of walls'], ['microDetailBlend', 'Fine grain close up'],
       ['glassReflectivity', 'Shine of glass'], ['windowGlow', 'Lit windows at night'], ['reflections', 'Reflections in water'],
-    ] as const).forEach(([key, label], i) => this.drawSlider(`gfx_${key}`, 24 + (i % 2) * 493, TOP + 96 + Math.floor(i / 2) * 76, 483, 62, label, `${Math.round(gfx[key] * 100)}%`, gfx[key], 0, 1, '#f59e0b', (v) => cb.onChangeShaderConfig({ ...gfx, [key]: v })));
+    ] as const).forEach(([key, label], i) => this.drawSlider(`gfx_${key}`, 24 + (i % 2) * 493, TOP + 96 + Math.floor(i / 2) * 76, 483, 62, label, `${Math.round(gfx[key] * 100)}%`, gfx[key], 0, 1, (v) => cb.onChangeShaderConfig({ ...gfx, [key]: v })));
     this.row(TOP + 332, 48, [{ id: 'gfx_interiors', label: `Rooms behind windows: ${gfx.enabled ? 'on' : 'off'}`, accent: '#38bdf8', on: gfx.enabled, go: () => cb.onChangeShaderConfig({ ...gfx, enabled: !gfx.enabled }) }]);
   }
 
@@ -499,9 +518,9 @@ export class VrInteractiveMenu {
     this.heading('Weather', TOP + 112);
     this.row(TOP + 124, 48, weathers.map(([weather, label]) => ({ id: `wx_${weather}`, label, accent: '#38bdf8', on: sky.weather === weather, go: () => change({ weather }) })));
     const haze = sky.scatteringIntensity ?? 0.78, light = sky.exposure ?? 1.05;
-    this.drawSlider('slider_sun', 24, TOP + 192, 483, 62, 'Height of the sun', `${Math.round(sky.sunElevation)}°`, sky.sunElevation, -8, 75, '#f59e0b', (v) => change({ sunElevation: v }));
-    this.drawSlider('slider_scatter', 517, TOP + 192, 483, 62, 'Haze in the air', `${Math.round(haze * 100)}%`, haze, 0, 1, '#38bdf8', (v) => change({ scatteringIntensity: v }));
-    this.drawSlider('slider_exposure', 24, TOP + 268, 976, 62, 'Brightness', sky.dynamicExposure ? 'automatic' : `${Math.round(light * 100)}%`, light, 0.55, 1.75, '#f59e0b', (v) => change({ dynamicExposure: false, exposure: v }));
+    this.drawSlider('slider_sun', 24, TOP + 192, 483, 62, 'Height of the sun', `${Math.round(sky.sunElevation)}°`, sky.sunElevation, -8, 75, (v) => change({ sunElevation: v }));
+    this.drawSlider('slider_scatter', 517, TOP + 192, 483, 62, 'Haze in the air', `${Math.round(haze * 100)}%`, haze, 0, 1, (v) => change({ scatteringIntensity: v }));
+    this.drawSlider('slider_exposure', 24, TOP + 268, 976, 62, 'Brightness', sky.dynamicExposure ? 'automatic' : `${Math.round(light * 100)}%`, light, 0.55, 1.75, (v) => change({ dynamicExposure: false, exposure: v }));
     this.row(TOP + 346, 48, [
       { id: 'toggle_dyn_exposure', label: `Automatic brightness: ${sky.dynamicExposure ? 'on' : 'off'}`, on: Boolean(sky.dynamicExposure), go: () => change({ dynamicExposure: !sky.dynamicExposure }) },
       { id: 'toggle_clouds', label: `Clouds: ${sky.cloudsEnabled ? 'on' : 'off'}`, accent: '#38bdf8', on: sky.cloudsEnabled, go: () => change({ cloudsEnabled: !sky.cloudsEnabled }) },
@@ -517,13 +536,13 @@ export class VrInteractiveMenu {
       { id: 'set_vignette', label: `Dark edges when moving: ${vr.comfortVignette ? 'on' : 'off'}`, accent: '#10b981', on: vr.comfortVignette, go: () => change({ comfortVignette: !vr.comfortVignette }) },
     ]);
     const volume = vr.volume ?? 1, half = 483;
-    this.drawSlider('set_volume', 24, TOP + 110, half, 60, 'Volume', vr.audioEnabled ? `${Math.round(volume * 100)}%` : 'off', vr.audioEnabled ? volume : 0, 0, 1, '#38bdf8', (v) => change({ volume: v, audioEnabled: v > 0.02 }));
-    this.drawSlider('set_turnspd', 517, TOP + 110, half, 60, 'Turning speed', `${vr.turnSpeed.toFixed(1)}x`, vr.turnSpeed, 0.5, 2.5, '#f59e0b', (v) => change({ turnSpeed: v }));
+    this.drawSlider('set_volume', 24, TOP + 110, half, 60, 'Volume', vr.audioEnabled ? `${Math.round(volume * 100)}%` : 'off', vr.audioEnabled ? volume : 0, 0, 1, (v) => change({ volume: v, audioEnabled: v > 0.02 }));
+    this.drawSlider('set_turnspd', 517, TOP + 110, half, 60, 'Turning speed', `${vr.turnSpeed.toFixed(1)}x`, vr.turnSpeed, 0.5, 2.5, (v) => change({ turnSpeed: v }));
     // Sizes run over two powers of ten, so the slider is logarithmic, with a notch at life size.
     const size = vr.playerScale;
-    this.drawSlider('set_size', 24, TOP + 180, 976, 60, 'Your size', size > 0.9 && size < 1.1 ? 'life size' : size < 1 ? `${(size * 1.7).toFixed(1)} m tall` : `${Math.round(size * 1.7)} m tall`, Math.log(size), Math.log(0.15), Math.log(35), '#a78bfa', (v) => change({ playerScale: Math.abs(v) < 0.12 ? 1 : Math.exp(v) }));
-    this.drawSlider('set_foveation', 24, TOP + 250, half, 60, 'Sharpness at the edges', `${Math.round((1 - vr.foveationLevel) * 100)}%`, 1 - vr.foveationLevel, 0, 1, '#38bdf8', (v) => change({ foveationLevel: 1 - v }));
-    this.drawSlider('set_xrscale', 517, TOP + 250, half, 60, 'Sharpness, from the next start', `${Math.round(vr.xrFramebufferScale * 100)}%`, vr.xrFramebufferScale, 0.7, 1.3, '#f59e0b', (v) => change({ xrFramebufferScale: v }));
+    this.drawSlider('set_size', 24, TOP + 180, 976, 60, 'Your size', size > 0.9 && size < 1.1 ? 'life size' : size < 1 ? `${(size * 1.7).toFixed(1)} m tall` : `${Math.round(size * 1.7)} m tall`, Math.log(size), Math.log(0.15), Math.log(35), (v) => change({ playerScale: Math.abs(v) < 0.12 ? 1 : Math.exp(v) }));
+    this.drawSlider('set_foveation', 24, TOP + 250, half, 60, 'Sharpness at the edges', `${Math.round((1 - vr.foveationLevel) * 100)}%`, 1 - vr.foveationLevel, 0, 1, (v) => change({ foveationLevel: 1 - v }));
+    this.drawSlider('set_xrscale', 517, TOP + 250, half, 60, 'Sharpness, from the next start', `${Math.round(vr.xrFramebufferScale * 100)}%`, vr.xrFramebufferScale, 0.7, 1.3, (v) => change({ xrFramebufferScale: v }));
     this.row(TOP + 320, 46, [pick('profile', 'quest3-90hz', 'Smoothest'), pick('profile', 'balanced', 'Balanced'), pick('profile', 'ultra', 'Best picture')]);
     this.row(TOP + 380, 50, [
       { id: 'set_reset', label: 'Back to the start of this city', accent: '#38bdf8', go: () => { cb.onResetCamera(); this.close(); } },
@@ -534,12 +553,12 @@ export class VrInteractiveMenu {
   private drawThings(): void {
     const cb = this._callbacks;
     const spawns: Array<[SandboxSpawnPreset, string]> = [['human', 'Person'], ['tree', 'Tree'], ['car', 'Car'], ['helicopter', 'Helicopter'], ['meteor', 'Meteorite'], ['planet', 'Planet']];
-    this.heading('Put in front of you', TOP + 18, '#fb923c');
+    this.heading('Put in front of you', TOP + 18);
     let y = this.grid('spawn', TOP + 28, TOP + 80, 6, spawns.map(([id, label]) => ({ id: `spawn_${id}`, label, accent: '#fb923c', go: () => { cb.onSpawnPreset(id); this.close(); } })));
-    this.heading(this.refused ?? 'Drive, sail or fly (A gets out again)', y + 18, this.refused ? '#fca5a5' : '#7dd3fc');
+    this.heading(this.refused ?? 'Drive, sail or fly (A gets out again)', y + 18, this.refused ? '#ff8a7d' : PAPER);
     y = this.grid('drive', y + 28, y + 130, 5, VEHICLE_KINDS.map((kind) => ({ id: `drive_${kind}`, label: MAKES[kind].label, accent: '#38bdf8', go: () => { this.refused = cb.onDrive(kind); if (!this.refused) this.close(); } })));
-    this.heading('Take in your hand (grip holds, trigger uses)', y + 18, '#fcd34d');
-    this.grid('item', y + 28, BOTTOM - 54, 8, ITEM_KINDS.map((kind) => ({ id: `item_${kind}`, label: ITEMS[kind].label, accent: '#fcd34d', go: () => { cb.onItem(kind); this.close(); } })));
+    this.heading('Take in your hand (grip holds, trigger uses)', y + 18);
+    this.grid('item', y + 28, BOTTOM - 54, 6, ITEM_KINDS.map((kind) => ({ id: `item_${kind}`, label: ITEMS[kind].label, accent: '#fcd34d', go: () => { cb.onItem(kind); this.close(); } })));
     this.row(BOTTOM - 46, 46, [{ id: 'spawner_rebuild', label: 'Mend the city and clear everything away', accent: '#10b981', go: () => { cb.onRebuildWorld(); this.close(); } }]);
   }
 
@@ -563,23 +582,28 @@ export class VrInteractiveMenu {
     };
     let y = top;
     if (active) {
-      ctx.fillStyle = '#2a1f0a';
-      ctx.fillRect(18, y, 988, 148);
-      say(`${active.title}${active.progress ? `  ·  ${active.progress[0]} of ${active.progress[1]}` : ''}`, 34, y + 30, 760, 1, '#fde68a', '700 21px sans-serif');
-      say(active.objective ?? active.summary, 34, y + 58, 780, 2, '#f8fafc', '500 20px sans-serif');
-      this.drawButton('quest_drop', 836, y + 14, 154, 44, 'Set aside', false, '#ef4444', () => onQuest('drop', active.id));
-      active.choices?.slice(0, 3).forEach((c, i) => this.drawButton(`quest_pick_${c.id}`, 34 + i * 320, y + 98, 308, 44, c.label, false, '#f59e0b', () => onQuest('choose', c.id)));
-      y += 158;
+      ctx.fillStyle = PAPER;
+      ctx.beginPath(); ctx.roundRect(18, y, 988, 152, 22); ctx.fill();
+      say(active.title, 42, y + 32, 740, 1, 'rgba(18, 19, 22, 0.62)', `600 19px ${FONT}`);
+      if (active.progress?.[1]) {
+        const [done, all] = active.progress, w = 740;
+        ctx.fillStyle = 'rgba(18, 19, 22, 0.14)'; ctx.beginPath(); ctx.roundRect(42, y + 140, w, 5, 2.5); ctx.fill();
+        ctx.fillStyle = '#d88a34'; ctx.beginPath(); ctx.roundRect(42, y + 140, Math.max(5, (w * done) / all), 5, 2.5); ctx.fill();
+      }
+      say(active.objective ?? active.summary, 42, y + 64, 780, 2, INK, `600 22px ${HEAD}`);
+      this.drawButton('quest_drop', 836, y + 16, 150, 46, 'Set aside', true, INK, () => onQuest('drop', active.id));
+      active.choices?.slice(0, 3).forEach((c, i) => this.drawButton(`quest_pick_${c.id}`, 42 + i * 316, y + 92, 304, 42, c.label, true, GO, () => onQuest('choose', c.id)));
+      y += 162;
     }
     const fit = active ? 2 : 4, pages = Math.max(1, Math.ceil(rest.length / fit));
     this.questPage %= pages;
     for (const q of rest.slice(this.questPage * fit, (this.questPage + 1) * fit)) {
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(18, y, 988, 88);
-      say(q.title, 34, y + 26, 760, 1, q.state === 'locked' ? '#94a3b8' : '#f8fafc', '700 21px sans-serif');
-      say(q.summary, 34, y + 54, 780, 2, q.state === 'locked' ? '#7c8aa0' : '#cbd5e1', '400 20px sans-serif');
-      if (q.state === 'open') this.drawButton(`quest_${q.id}`, 846, y + 21, 144, 46, q.verb ?? 'Start', true, '#f59e0b', () => onQuest('start', q.id));
-      else say(q.state === 'done' ? q.verb ?? 'Done' : 'Not yet', 850, y + 51, 150, 1, q.state === 'done' ? '#6ee7b7' : '#64748b', '600 20px sans-serif');
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
+      ctx.beginPath(); ctx.roundRect(18, y, 988, 87, 20); ctx.fill();
+      say(q.title, 42, y + 28, 760, 1, q.state === 'locked' ? 'rgba(244, 242, 238, 0.55)' : PAPER, `600 21px ${HEAD}`);
+      say(q.summary, 42, y + 53, 780, 2, `rgba(244, 242, 238, ${q.state === 'locked' ? 0.42 : 0.72})`, `400 18px ${FONT}`);
+      if (q.state === 'open') this.drawButton(`quest_${q.id}`, 846, y + 21, 144, 46, q.verb ?? 'Start', true, GO, () => onQuest('start', q.id));
+      else say(q.state === 'done' ? q.verb ?? 'Done' : 'Not yet', 850, y + 51, 150, 1, q.state === 'done' ? '#6fe0a5' : 'rgba(244, 242, 238, 0.45)', `600 19px ${FONT}`);
       y += 95;
     }
     if (pages > 1) this.drawButton('quest_page', 402, 538, 220, 46, `More (${this.questPage + 1} of ${pages})`, false, '#38bdf8', () => { this.questPage++; });
@@ -599,23 +623,22 @@ export class VrInteractiveMenu {
     const ctx = this.ctx;
     const hovered = this.hoveredId === id;
 
-    ctx.fillStyle = active ? accent : hovered ? '#1e293b' : '#11192c';
-    ctx.strokeStyle = active ? '#ffffff' : hovered ? accent : 'rgba(255,255,255,0.18)';
-    ctx.lineWidth = hovered ? 3 : 2;
+    ctx.fillStyle = active ? (accent === GO || accent === DANGER || accent === INK ? accent : PAPER) : hovered ? 'rgba(255, 255, 255, 0.24)' : 'rgba(255, 255, 255, 0.09)';
     ctx.beginPath();
-    ctx.roundRect(x, y, w, h, 10);
+    ctx.roundRect(x, y, w, h, Math.min(22, h * 0.5));
     ctx.fill();
-    ctx.stroke();
+    // Lit and pointed at as well, it needs another sign.
+    if (hovered && active) { ctx.strokeStyle = accent === GO ? PAPER : GO; ctx.lineWidth = 3; ctx.stroke(); }
 
-    ctx.fillStyle = active ? '#070b14' : '#f1f5f9';
-    ctx.font = active ? '700 20px sans-serif' : '600 20px sans-serif';
+    ctx.fillStyle = active && accent !== INK ? INK : PAPER;
+    ctx.font = `600 19px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(label, x + w * 0.5, y + h * 0.5, w - 10);
+    ctx.fillText(label, x + w * 0.5, y + h * 0.5 + 1, w - 18);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
 
-    this.regions.push({ id, x, y, w, h, onClick });
+    this.regions.push({ id, x: x + this.ox, y: y + this.oy, w, h, onClick });
   }
 
   private drawSlider(
@@ -629,42 +652,38 @@ export class VrInteractiveMenu {
     value: number,
     min: number,
     max: number,
-    accent: string,
     onSlide: (val: number) => void
   ): void {
     const ctx = this.ctx;
     const hovered = this.hoveredId === id || this.sliding?.id === id;
 
-    ctx.fillStyle = hovered ? '#152036' : '#0f172a';
-    ctx.strokeStyle = hovered ? accent : 'rgba(255,255,255,0.15)';
-    ctx.lineWidth = 2;
+    ctx.fillStyle = hovered ? 'rgba(255, 255, 255, 0.15)' : 'rgba(255, 255, 255, 0.06)';
     ctx.beginPath();
-    ctx.roundRect(x, y, w, h, 10);
+    ctx.roundRect(x, y, w, h, 20);
     ctx.fill();
-    ctx.stroke();
 
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = '600 20px sans-serif';
-    ctx.fillText(label, x + 14, y + 26);
-    ctx.fillStyle = accent;
-    ctx.font = '700 20px sans-serif';
+    ctx.fillStyle = 'rgba(244, 242, 238, 0.75)';
+    ctx.font = `500 19px ${FONT}`;
+    ctx.fillText(label, x + 18, y + 27);
+    ctx.fillStyle = PAPER;
+    ctx.font = `600 19px ${FONT}`;
     ctx.textAlign = 'right';
-    ctx.fillText(valueText, x + w - 14, y + 26);
+    ctx.fillText(valueText, x + w - 18, y + 27);
     ctx.textAlign = 'left';
 
-    const trackX = x + 14;
+    const trackX = x + 18;
     const trackY = y + h - 19;
-    const trackW = w - 28;
+    const trackW = w - 36;
     const t = THREE.MathUtils.clamp((value - min) / Math.max(0.0001, max - min), 0, 1);
 
-    ctx.fillStyle = '#1e293b';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
     ctx.beginPath();
-    ctx.roundRect(trackX, trackY, trackW, 10, 5);
+    ctx.roundRect(trackX, trackY + 2, trackW, 6, 3);
     ctx.fill();
 
-    ctx.fillStyle = accent;
+    ctx.fillStyle = PAPER;
     ctx.beginPath();
-    ctx.roundRect(trackX, trackY, Math.max(8, trackW * t), 10, 5);
+    ctx.roundRect(trackX, trackY + 2, Math.max(6, trackW * t), 6, 3);
     ctx.fill();
 
     ctx.fillStyle = '#ffffff';
@@ -672,7 +691,7 @@ export class VrInteractiveMenu {
     ctx.arc(trackX + trackW * t, trackY + 5, 9, 0, Math.PI * 2);
     ctx.fill();
 
-    this.regions.push({ id, x: trackX - 10, y, w: trackW + 20, h, min, max, onSlide });
+    this.regions.push({ id, x: trackX - 10 + this.ox, y: y + this.oy, w: trackW + 20, h, min, max, onSlide });
   }
 
   public dispose(): void {

@@ -36,12 +36,17 @@ uniform vec3 uLight;
 uniform sampler2D tfNoise, uMap, uAux;
 ${FIRE_GLSL}
 const float R = ${EARTH.toFixed(1)};
+vec2 toss( vec2 cell ) { return fract( sin( vec2( dot( cell, vec2( 127.1, 311.7 ) ), dot( cell, vec2( 269.5, 183.3 ) ) ) ) * 43758.5453 ); }
 // Noise whose grains are a fixed size in metres; mip levels let each size appear only once it can be seen.
-// Two copies turned against each other never line up, which hides that the picture repeats.
+// Every corner of a net of triangles takes its own piece of the picture, so nothing ever comes round again.
 vec4 grain( vec2 q, float size, float foot ) {
+  if ( foot > size * 0.25 ) return vec4( 0.5 );
   float lod = max( log2( foot * 256.0 / size ), 0.0 );
-  vec2 p = q / size;
-  return mix( textureLod( tfNoise, p, lod ), textureLod( tfNoise, mat2( 0.62, 0.79, -0.79, 0.62 ) * p * 0.37 + 0.19, max( lod - 1.4, 0.0 ) ), 0.5 );
+  vec2 p = q / size, s = mat2( 1.0, 0.0, -0.57735, 1.1547 ) * p * 1.7, base = floor( s ), f = s - base;
+  float z = 1.0 - f.x - f.y, far = step( z, 0.0 );
+  vec3 w = mix( vec3( z, f.y, f.x ), vec3( -z, 1.0 - f.y, 1.0 - f.x ), far );
+  w *= w * w; w /= w.x + w.y + w.z;
+  return textureLod( tfNoise, p + toss( base + far ), lod ) * w.x + textureLod( tfNoise, p + toss( base + vec2( far, 1.0 - far ) ), lod ) * w.y + textureLod( tfNoise, p + toss( base + vec2( 1.0 - far, far ) ), lod ) * w.z;
 }
 // One size of rift: only here and there, and only once it is wide enough to see.
 float rift( float line, float where, float size, float foot, float open ) {
@@ -64,47 +69,68 @@ void main() {
     n = normalize( n );
     float facing = max( -dot( n, dir ), 0.0 ), foot = far * uPixel / max( facing, 0.12 );
     vec2 q = cameraPosition.xz + dir.xz * far, uv = globe( n );
-    float lod = log2( max( foot * 4096.0 / ( 6.2831853 * R ), 1.0 ) );
-    vec3 map = textureLod( uMap, uv, lod ).rgb; map *= map;
-    vec4 aux = textureLod( uAux, uv, max( lod - 1.0, 0.0 ) );
     vec4 g1 = grain( q, 420000.0, foot ), g2 = grain( q, 91000.0, foot ), g3 = grain( q, 19000.0, foot ), g4 = grain( q, 4100.0, foot ), g5 = grain( q, 760.0, foot );
-    float fine = ( g1.g - 0.5 ) + ( g2.r - 0.5 ) + ( g3.g - 0.5 );
-    float r = length( q );
-    float near = smoothstep( 60000.0, 9000.0, r );
-    // The photograph is soft at this range; the grains cut its coasts, rivers and valleys back into shape.
-    float land = smoothstep( 0.42, 0.58, 1.0 - aux.g + fine * 0.45 );
-    float river = smoothstep( 0.02, 0.012, abs( g3.b - 0.5 + ( g4.r - 0.5 ) * 0.1 ) ) * smoothstep( 0.0, 0.3, land );
-    land = max( land, near ) * ( 1.0 - river * 0.9 );
-    vec3 soil = mix( map, mix( vec3( 0.028, 0.052, 0.018 ), vec3( 0.16, 0.125, 0.07 ), smoothstep( 0.35, 0.7, g4.b ) ), near * 0.8 );
-    soil *= clamp( 1.0 + fine * 1.1 + ( g4.g - 0.5 ) * 0.9 + ( g5.r - 0.5 ) * 0.7, 0.25, 2.2 );
+    // The photograph has ten kilometres to a dot. Looking it up a little to one side, by smaller and smaller
+    // amounts, breaks its soft edges into bays, capes and valleys where the real ones are, and nowhere else.
+    vec2 bend = ( g2.rg - 0.5 ) * 34000.0 + ( g3.rg - 0.5 ) * 15000.0 + ( g4.rg - 0.5 ) * 5000.0 + ( g5.rg - 0.5 ) * 1400.0;
+    vec2 metre = vec2( 1.0 / max( cos( ( uv.y - 0.5 ) * 3.14159 ), 0.1 ), 2.0 ) / ( 6.2831853 * R ), at = uv + bend * metre;
+    float lod = log2( max( foot * 4096.0 / ( 6.2831853 * R ), 1.0 ) );
+    vec4 photo = textureLod( uMap, at, lod );
+    vec3 map = photo.rgb * photo.rgb;
+    vec4 aux = textureLod( uAux, at, max( lod - 1.0, 0.0 ) );
+    float r = length( q ), near = smoothstep( 32000.0, 9000.0, r + ( g3.b - 0.5 ) * 26000.0 );
+    float soft = clamp( foot / 30000.0, 0.03, 0.3 );
+    float land = max( smoothstep( 0.5 - soft, 0.5 + soft, 1.0 - aux.g ), near );
+    // Valleys drain to one line, which is only drawn where it is wide enough to be water.
+    float river = smoothstep( 0.012, 0.004, abs( g2.b - 0.5 + ( g3.r - 0.5 ) * 0.14 + ( g4.r - 0.5 ) * 0.03 ) ) * smoothstep( 1500.0, 500.0, foot ) * land;
+    // The lie of the land, from the measured heights and then from finer noise.
+    vec2 rise = vec2( textureLod( uMap, at + vec2( 0.00045, 0.0 ), lod ).a, textureLod( uMap, at + vec2( 0.0, 0.0009 ), lod ).a ) - photo.a;
+    float rough = smoothstep( 0.02, 0.2, photo.a - 0.42 );
+    // Forest, field and bare ground keep to the colour of the country around them.
+    float wood = smoothstep( 0.44, 0.6, g3.g * 0.5 + g4.b * 0.35 + g5.g * 0.15 );
+    vec3 soil = mix( map, mix( vec3( 0.10, 0.085, 0.05 ), vec3( 0.022, 0.042, 0.015 ), wood ), near * 0.8 );
+    soil *= mix( vec3( 1.22, 1.16, 1.05 ), vec3( 0.62, 0.72, 0.58 ), wood );
+    soil *= 1.0 + ( g2.a - 0.5 ) * 0.5 + ( g5.b - 0.5 ) * 0.4;
+    float plot = smoothstep( 260.0, 60.0, foot ) * ( 1.0 - rough ) * ( 1.0 - wood );
+    if ( plot > 0.0 ) { vec2 cell = floor( mat2( 0.96, 0.28, -0.28, 0.96 ) * ( q + ( g3.rg - 0.5 ) * 1500.0 ) / vec2( 640.0, 410.0 ) ); vec2 t = toss( cell ); soil *= 1.0 + plot * ( vec3( t.x, t.y, t.x ) - 0.5 ) * vec3( 0.7, 0.55, 0.5 ); }
+    soil = mix( soil, map * 0.35 + vec3( 0.004, 0.018, 0.026 ), river * 0.85 );
     // Fields, then streets and roofs around the city that is coming down.
     float town = land * smoothstep( 21000.0, 5000.0, r + ( g3.g - 0.5 ) * 30000.0 );
-    town = max( town, land * smoothstep( 0.05, 0.4, aux.b + ( g2.g - 0.5 ) * 0.3 ) * smoothstep( 0.5, 0.62, g3.r + aux.b * 0.3 ) );
+    // Elsewhere they gather where the lamps are at night: thickest in the middle, frayed to villages.
+    float lamps = clamp( aux.b * 1.4, 0.0, 1.0 ), spread = g3.r * 0.45 + g4.g * 0.35 + g5.r * 0.2;
+    town = max( town, land * smoothstep( 0.62 - lamps * 0.3, 0.74 - lamps * 0.25, spread ) * smoothstep( 0.04, 0.3, lamps ) );
     float seen = smoothstep( 60.0, 8.0, foot );
     vec2 block = abs( fract( q / vec2( 92.0, 68.0 ) ) - 0.5 );
     vec4 lot = textureLod( tfNoise, floor( q / vec2( 23.0, 22.6 ) ) * 0.137, 0.0 );
     vec3 roofs = mix( vec3( 0.15, 0.14, 0.13 ) * ( 0.7 + g4.r * 0.6 ), vec3( 0.07, 0.065, 0.065 ) + lot.rgb * vec3( 0.10, 0.075, 0.06 ) * lot.a * 1.6, seen );
     // Parks and yards break up the grid, and avenues are wider than streets.
     vec4 ward = textureLod( tfNoise, floor( q / vec2( 276.0, 340.0 ) ) * 0.071, 0.0 );
-    roofs = mix( roofs * ( 0.45 + ward.r ), vec3( 0.03, 0.055, 0.02 ) * ( 0.6 + g5.g ), smoothstep( 0.6, 0.64, ward.b ) * seen );
+    roofs = mix( roofs * ( 0.8 + ward.r * 0.4 ), vec3( 0.03, 0.055, 0.02 ) * ( 0.6 + g5.g ), smoothstep( 0.68, 0.72, ward.b ) * seen );
     roofs = mix( roofs, vec3( 0.03 ), smoothstep( 0.4, 0.43, max( block.x, block.y ) ) * seen );
-    soil = mix( soil, roofs, town * 0.9 );
-    vec3 sea = mix( map, vec3( 0.006, 0.026, 0.05 ), near ) * ( 1.0 + ( g4.r - 0.5 ) * 0.3 );
+    soil = mix( soil, mix( mix( soil, roofs, 0.45 ), roofs, max( seen, smoothstep( 30000.0, 9000.0, r ) ) ), town * 0.9 );
+    // Shallow water shows its bed along every coast.
+    vec3 sea = mix( map, vec3( 0.006, 0.026, 0.05 ), near ) * ( 1.0 + ( g2.r - 0.5 ) * 0.25 + ( g4.r - 0.5 ) * 0.2 );
+    sea += vec3( 0.004, 0.035, 0.036 ) * smoothstep( 0.2, 0.48, 1.0 - aux.g ) * ( 1.0 - land );
     colour = mix( sea, soil, clamp( land, 0.0, 1.0 ) );
     day = dot( n, uLight );
     // Slopes catch the light.
-    float slope = ( g2.r - grain( q + uLight.xz * 5000.0, 91000.0, foot ).r ) * 2.0 * land;
-    float lit = max( day + slope * 0.22, 0.0 ) * smoothstep( -0.05, 0.12, day );
+    vec4 toward = grain( q + uLight.xz * 900.0, 19000.0, foot );
+    float slope = ( -dot( rise, uLight.xz ) * 7.0 + ( g3.a - toward.a ) * ( 0.5 + rough * 3.0 ) ) * land;
+    float lit = max( day + clamp( slope, -0.5, 0.6 ), 0.0 ) * smoothstep( -0.05, 0.12, day );
     vec3 warm = mix( vec3( 1.0, 0.42, 0.18 ), vec3( 1.0 ), smoothstep( -0.02, 0.3, day ) );
     // Clouds stand kilometres clear of the ground, so they slide over it as it comes.
     vec2 high = meet( max( k - 9000.0 / R, 1e-7 ), dir.y );
     vec2 qc = cameraPosition.xz + dir.xz * max( high.x, 0.0 ) * R;
     float over = gap > 9000.0 ? 1.0 : 0.0, wind = uTime * 6.0;
-    vec4 c1 = grain( qc + wind, 260000.0, foot ), c2 = grain( qc - wind, 47000.0, foot ), c3 = grain( qc + wind * 2.0, 9000.0, foot );
-    float thick = aux.r * 1.1 + ( ( c1.r - 0.5 ) * 0.7 + ( c2.g - 0.5 ) * 0.8 + ( c3.r - 0.5 ) * 0.5 ) * ( 0.1 + aux.r * 1.3 ) + near * 0.16 * smoothstep( 0.45, 0.7, c2.r );
-    float cloud = smoothstep( 0.12, 0.75, thick ) * over;
-    vec4 a2 = grain( qc - wind + uLight.xz * 2600.0, 47000.0, foot );
-    float lean = clamp( 1.0 + ( c2.g - a2.g ) * 2.4, 0.4, 1.5 );
+    vec4 c1 = grain( qc + wind, 150000.0, foot ), c2 = grain( qc - wind, 37000.0, foot ), c3 = grain( qc + wind * 2.0, 8000.0, foot );
+    // The real weather, frayed at its edges the same way as the coasts; a little fair-weather cloud over the city.
+    vec2 fray = ( ( c1.rg - 0.5 ) * 52000.0 + ( c2.rg - 0.5 ) * 21000.0 + ( c3.rg - 0.5 ) * 5000.0 ) * metre;
+    vec2 over_ = uv + fray;
+    float raw = textureLod( uAux, over_, max( lod - 1.0, 0.0 ) ).r, puff = c1.b * 0.4 + c2.g * 0.4 + c3.r * 0.2;
+    float cloud = smoothstep( 0.16, 0.62, raw * ( 0.45 + puff * 1.25 ) + near * smoothstep( 0.55, 0.75, puff ) * 0.5 ) * over;
+    float ahead = textureLod( uAux, over_ + uLight.xz * 9000.0 * metre, max( lod - 1.0, 0.0 ) ).r;
+    vec4 a2 = grain( qc - wind + uLight.xz * 2600.0, 37000.0, foot );
+    float lean = clamp( 1.0 + ( c2.g - a2.g ) * 2.4 + ( raw - ahead ) * 0.8, 0.4, 1.4 );
     colour *= ( lit * 2.4 + 0.02 ) * ( 1.0 - cloud * 0.5 );
     colour += vec3( 1.0, 0.8, 0.55 ) * pow( max( dot( n, normalize( uLight - dir ) ), 0.0 ), 60.0 ) * ( 1.0 - land ) * ( 1.0 - cloud ) * 0.10 * smoothstep( 14000.0, 60000.0, gap );
     float dark = smoothstep( 0.10, -0.12, day );
@@ -117,9 +143,9 @@ void main() {
     float open = smoothstep( 420000.0, 6000.0, gap );
     float crack = max( rift( g1.a + ( g2.b - 0.5 ) * 0.10 + ( g3.b - 0.5 ) * 0.04, g1.b + 0.05, 420000.0, foot, open ),
       max( rift( g2.a + ( g3.b - 0.5 ) * 0.12, g1.r + 0.02, 91000.0, foot, open ), max( rift( g3.a + ( g4.b - 0.5 ) * 0.12, g2.b + 0.02, 19000.0, foot, open ), rift( g4.a + ( g5.b - 0.5 ) * 0.14, g3.b + 0.04, 4100.0, foot, open ) ) ) );
-    colour *= 1.0 - smoothstep( 0.0, 0.35, crack ) * 0.7;
+    colour *= 1.0 - smoothstep( 0.0, 0.35, crack ) * 0.7 * open;
     colour += fire( crack * open * ( 0.62 + 0.2 * sin( uTime * 1.7 + r * 0.0004 ) ) + 0.18 * crack ) * ( 1.0 - cloud * 0.6 ) * open;
-    colour *= mix( vec3( 1.0 ), vec3( 1.2, 0.86, 0.72 ), uHeat ) * mix( vec3( 0.62, 0.36, 0.26 ), vec3( 1.0 ), smoothstep( 7000.0, 40000.0, gap ) );
+    colour *= mix( vec3( 1.0 ), vec3( 1.2, 0.86, 0.72 ), uHeat ) * mix( vec3( 0.62, 0.36, 0.26 ), vec3( 1.0 ), smoothstep( 7000.0, 40000.0, gap ) ) * mix( 0.62, 1.0, smoothstep( 2000.0, 9000.0, gap ) );
     cover = smoothstep( 0.0, 0.0012, ground.y );
   }
   // Light held in the thin shell of air past the edge.
@@ -155,6 +181,23 @@ void main() {
   gl_FragColor = vec4( gl_FragColor.rgb * uSeen, alpha * uSeen );
 }`;
 
+/** The rest of the city, past the streets that really exist: how far it reaches, and its blocks, which are those the ground is painted with. */
+const SPRAWL = 5200, BLOCK = [92, 68] as const, HOUSES = 11000;
+
+function houseSkin(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d')!;
+  canvas.width = 128; canvas.height = 256;
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 128, 256);
+  for (let y = 0; y < 14; y++) for (let x = 0; x < 8; x++) {
+    ctx.fillStyle = Math.random() < 0.12 ? '#e8b878' : ['#4a4a50', '#5b5a5e', '#3d3f47'][Math.floor(Math.random() * 3)];
+    ctx.fillRect(4 + x * 16, 8 + y * 18, 8, 10);
+    ctx.fillStyle = 'rgba(0,0,0,0.18)'; ctx.fillRect(3 + x * 16, 18 + y * 18, 10, 2);
+  }
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  return map;
+}
+
 const _down = new THREE.Vector3(), _turn = new THREE.Quaternion();
 
 interface Slab { x: number; y: number; z: number; vx: number; vy: number; vz: number; size: number; turn: number; on: boolean }
@@ -188,6 +231,7 @@ export class Incursion {
   /** The way to the other Earth: across the sky at first, straight up by the time it is near. */
   private readonly toward = new THREE.Vector3();
   private readonly slabs: THREE.InstancedMesh;
+  private readonly houses: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   private readonly loose: Slab[] = [];
   private readonly dummy = new THREE.Object3D();
   private readonly pending: THREE.Mesh[][] = [];
@@ -232,6 +276,11 @@ export class Incursion {
       this.slabs.setMatrixAt(i, this.dummy.matrix);
       this.loose.push({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, size: 1, turn: 0, on: false });
     }
+    // Roofs take a corner of the picture where there is no window.
+    const house = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), uv = house.attributes.uv;
+    for (let i = 8; i < 16; i++) uv.setXY(i, 0.01, 0.99);
+    this.houses = new THREE.InstancedMesh(house, new THREE.MeshStandardMaterial({ map: houseSkin(), roughness: 0.9 }), HOUSES);
+    this.houses.frustumCulled = false;
     this.twin.scale.y = -1;
     this.twin.visible = false;
     this.group.add(this.dome, this.twin, this.slabs);
@@ -250,6 +299,7 @@ export class Incursion {
     this.group.position.set(origin[0], 0, origin[1]);
     this.towers = city?.crowdMetadata.buildings.filter((b) => b.height > 14) ?? [];
     if (city) this.gather(city.group);
+    this.spread();
     // It is first seen where the player is looking, well up the sky.
     this.toward.set(ahead.x, 0, ahead.z);
     if (this.toward.lengthSq() < 0.01) this.toward.set(0, 0, -1);
@@ -258,6 +308,36 @@ export class Incursion {
     uniforms.uTurn.value.setFromMatrix4(this.dummy.matrix.makeRotationFromQuaternion(turnToPlace(lat, lng, new THREE.Quaternion()).invert()));
     this.world.skin();
     this.world.shake(0.3);
+  }
+
+  /** Builds on where the real streets stop, thinner and lower the further out, so that the city has no edge. */
+  private spread(): void {
+    const { houses, dummy, towers } = this, [ox, oz] = this.origin, tint = new THREE.Color(), paints = ['#d8d0c6', '#cbbfb2', '#b7b4b2', '#e2dcd2', '#b08a78', '#c4bcb2'];
+    const taken = new Set(towers.map((b) => `${Math.floor((b.x + ox) / BLOCK[0])},${Math.floor((b.z + oz) / BLOCK[1])}`));
+    let n = 0;
+    const cells: Array<[number, number, number]> = [];
+    for (let i = -Math.ceil(SPRAWL / BLOCK[0]); i * BLOCK[0] < SPRAWL; i++) for (let k = -Math.ceil(SPRAWL / BLOCK[1]); k * BLOCK[1] < SPRAWL; k++) {
+      const a = i + Math.floor(ox / BLOCK[0]), b = k + Math.floor(oz / BLOCK[1]), far = Math.hypot(i * BLOCK[0], k * BLOCK[1]);
+      if (far < SPRAWL && !taken.has(`${a},${b}`)) cells.push([a, b, far]);
+    }
+    cells.sort((a, b) => a[2] - b[2]);
+    for (const [a, b, far] of cells) {
+      const rows = far < 1200 ? 4 : far < 2400 ? 2 : 1, high = 14 + 46 * Math.exp(-far / 1500);
+      for (let j = 0; j < rows && n < HOUSES; j++) {
+        if (Math.random() < 0.1 + 0.9 * THREE.MathUtils.smoothstep(far, SPRAWL * 0.35, SPRAWL)) continue;
+        const w = rows > 1 ? 30 + Math.random() * 8 : 40 + Math.random() * 28, d = rows > 2 ? 22 + Math.random() * 5 : 34 + Math.random() * 20;
+        dummy.position.set((a + (rows > 1 ? 0.3 + 0.4 * (j & 1) : 0.5)) * BLOCK[0] - ox, 0, (b + (rows > 2 ? 0.3 + 0.4 * (j >> 1) : 0.5)) * BLOCK[1] - oz);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(w, high * (0.4 + Math.random() ** 3 * 2.2), d);
+        dummy.updateMatrix();
+        houses.setMatrixAt(n, dummy.matrix);
+        houses.setColorAt(n++, tint.set(paints[Math.floor(Math.random() * paints.length)]).multiplyScalar(0.7 + Math.random() * 0.5));
+      }
+    }
+    houses.count = n;
+    houses.instanceMatrix.needsUpdate = true;
+    if (houses.instanceColor) houses.instanceColor.needsUpdate = true;
+    this.twin.add(houses);
   }
 
   /** Sorts the city's own walls, streets and ground into a few large pieces, merged one a frame. */
@@ -419,7 +499,7 @@ export class Incursion {
     this.parts = [];
     for (const child of [...this.twin.children]) {
       this.twin.remove(child);
-      (child as THREE.Mesh).geometry.dispose();
+      if (child !== this.houses) (child as THREE.Mesh).geometry.dispose();
     }
   }
 
@@ -442,5 +522,9 @@ export class Incursion {
     this.dome.material.dispose();
     this.slabs.geometry.dispose();
     (this.slabs.material as THREE.Material).dispose();
+    this.houses.geometry.dispose();
+    this.houses.material.map?.dispose();
+    this.houses.material.dispose();
+    this.houses.dispose();
   }
 }

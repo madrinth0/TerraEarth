@@ -1,4 +1,5 @@
 import { getDestinationById } from '../data/destinations';
+import { BLUNT, JOKES, KINDNESS, SECRETS, SIGHTS, TASTES, THREADS, TRADES, type Thread } from './smallTalk';
 import type {
   DestinationId,
   HeroDestinationId,
@@ -17,7 +18,6 @@ export interface NpcPersona {
   temperament: 'warm' | 'witty' | 'busy' | 'observant';
   favoriteSpot: string;
   localFoodTip: string;
-  dailyNote: string;
 }
 
 export interface NpcDialogueContext {
@@ -33,16 +33,24 @@ export interface NpcDialogueContext {
   news?: readonly [string, string] | null;
   /** Whether they may have a small job to give away. */
   errand?: boolean;
+  /** What is odd about the player just now; one of the keys of SIGHTS. */
+  sight?: string | null;
+  /** They are walking with the player already. */
+  along?: boolean;
 }
 
 export interface NpcDialogueRuntimeState {
   context: NpcDialogueContext;
   persona: NpcPersona;
+  friend: Acquaintance;
   mood: NpcMood;
   calmedDown: boolean;
-  askedTopics: Set<string>;
+  asked: Set<string>;
   history: NpcDialogueMessage[];
   turnCount: number;
+  /** Where in their own story the talk now is. */
+  beat: string | null;
+  picks: NpcDialogueChoice[];
 }
 
 interface CityCulturePack {
@@ -463,14 +471,6 @@ const LEISURE_OCCUPATIONS = [
   'Dog Walker',
 ];
 
-const DAILY_NOTES = [
-  'Just taking a quick breather between errands and enjoying the view.',
-  'Trying to beat the afternoon rush before the traffic stacks up on the bridge.',
-  'Out stretching my legs — I work indoors most of the week so fresh air feels great.',
-  'Meeting an old friend near the plaza in ten minutes.',
-  'Scouted a few new shops along the avenue earlier; the neighborhood feels lively today.',
-  'Just wrapped up a busy shift and heading toward the park to unwind.',
-];
 
 function hashInt(seed: number): number {
   let x = (seed ^ 0x9e3779b9) >>> 0;
@@ -552,225 +552,164 @@ export function getNpcPersona(
     temperament,
     favoriteSpot: pack.landmarks[h4 % pack.landmarks.length],
     localFoodTip: pack.foodSpots[h5 % pack.foodSpots.length],
-    dailyNote: DAILY_NOTES[hashInt(base + 307) % DAILY_NOTES.length],
   };
 }
 
-function describeWeatherReaction(weatherLabel: string): string {
-  const w = weatherLabel.toLowerCase();
-  if (w.includes('thunder') || w.includes('storm')) {
-    return 'Wild storm rolling overhead — the wet asphalt looks like glass right now.';
+const WEATHERS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/thunder|storm/i, 'Count the seconds after the flash. I got to two. Then I stopped counting.'],
+  [/rain/i, 'It is not raining, it is only the sky being thorough. The street looks twice as good, though. There are two of it.'],
+  [/snow/i, 'Snow. For an hour everybody is seven years old, and then they remember their shoes.'],
+  [/sand/i, 'I had a sandwich. It lived up to the name.'],
+  [/fog|mist/i, 'They have only loaded the first four floors today. I like it. It is less to dust.'],
+];
+const HOURS: Record<string, string> = {
+  night: 'This is when the city lets go of its stomach.', twilight: 'Ten more minutes of this light, and then it is just dark. Do not waste it on me.',
+  'golden-hour': 'Everybody is good-looking for the next half hour. Even the bins.',
+};
+
+const first = (persona: NpcPersona): string => persona.name.split(' ')[0];
+const oneOf = <T,>(list: readonly T[], seed: number): T => list[hashInt(seed) % list.length];
+const threadOf = (npcId: number): Thread => oneOf(THREADS, npcId * 13 + 5);
+
+/** What somebody remembers of the player. Kept from -4 to 5. */
+export interface Acquaintance { like: number; met: number; told: string[] }
+const KEY = 'terraearth:people', MOST = 80;
+type Store = { get(key: string): string | null; set(key: string, text: string): void };
+
+/** Everybody who has been spoken to, so that they know the player again. */
+export class Acquaintances {
+  private readonly known = new Map<string, Acquaintance>();
+  constructor(private readonly store: Store) {
+    try {
+      const raw: unknown = JSON.parse(store.get(KEY) ?? '[]');
+      if (Array.isArray(raw)) for (const [k, v] of raw as Array<[unknown, Partial<Acquaintance>]>) if (typeof k === 'string' && v && Number.isFinite(v.like) && Number.isFinite(v.met) && Array.isArray(v.told)) this.known.set(k, { like: clampLike(v.like!), met: v.met!, told: v.told.filter((t) => typeof t === 'string') });
+    } catch { /* Whatever was kept there, nobody remembers it. */ }
   }
-  if (w.includes('rain')) {
-    return 'Bit of rain coming down, though it makes the city reflections look incredible.';
+  of(key: string): Acquaintance {
+    const known = this.known.get(key) ?? { like: 0, met: 0, told: [] };
+    // The one spoken to last is the last to be forgotten.
+    this.known.delete(key); this.known.set(key, known);
+    if (this.known.size > MOST) this.known.delete(this.known.keys().next().value!);
+    return known;
   }
-  if (w.includes('snow')) {
-    return 'Crisp snowfall today! Definitely glad I wore a warm layer out here.';
-  }
-  if (w.includes('sand')) {
-    return 'Desert wind is kicking up dust across the avenues today.';
-  }
-  if (w.includes('fog') || w.includes('mist')) {
-    return 'That thick mist wrapping the upper towers gives the whole street a moody glow.';
-  }
-  return 'Couldn’t ask for better skies to wander around the neighborhood.';
+  keep(): void { this.store.set(KEY, JSON.stringify([...this.known])); }
+}
+const clampLike = (n: number): number => Math.max(-4, Math.min(5, n));
+/** How they feel about the player, in a word. */
+export const standingOf = (like: number): string => (like <= -2 ? 'Has had enough of you' : like < 0 ? 'Wary' : like < 2 ? 'Stranger' : like < 4 ? 'Warming to you' : 'A friend');
+
+interface Say { line: string; picks: NpcDialogueChoice[] }
+const pick = (id: string, label: string, tone: NpcDialogueChoice['tone'] = 'curious'): NpcDialogueChoice => ({ id, label, tone });
+const LEAVE = (runtime: NpcDialogueRuntimeState): NpcDialogueChoice => pick('goodbye', runtime.friend.like >= 3 ? `Look after yourself, ${first(runtime.persona)}.` : runtime.turnCount ? 'I should let you go.' : 'Only saying hello.', 'goodbye');
+
+function opening(runtime: NpcDialogueRuntimeState): string {
+  const { context, persona, friend } = runtime, seed = context.npcId, name = first(persona), taste = TASTES[persona.temperament];
+  if (friend.like <= -2) return oneOf(['You again. No.', 'I have nothing for you. I had nothing for you last time.'], seed + friend.met);
+  if (context.wasBumped || runtime.mood === 'angry') return oneOf(['Oi! There is a whole pavement! You picked the bit with me on it!', 'That was a full coffee. Look at it. Look at my shoe.', 'Are we fighting? Is this a fight? I have never been in one. How do they start?'], seed + 19);
+  if (context.sight && SIGHTS[context.sight]) return oneOf(SIGHTS[context.sight], seed + friend.met);
+  if (friend.like >= 3) return oneOf([`There you are! I was telling somebody about you. They did not believe the half of it.`, `Look who it is. Come here, stand in the good bit of the pavement.`, `Oh good, it is you. I had saved up a thing to say, and now it has gone.`], seed + friend.met);
+  if (friend.met > 1) return oneOf([`We have met, have we not? I am ${name}. You were taller.`, 'You are back. People do not normally come back.', `Hello again. Still ${name}. Still here.`], seed + friend.met);
+  if (context.news && seed % 3 !== 0) return context.news[0];
+  if (runtime.mood === 'nervous') return `Sorry, hello, is that clock right? It cannot be right. I am ${name}. I am late. How are you?`;
+  const plain = { warm: `Hello! You looked as if you were about to ask somebody something. Ask me. I am ${name}.`, witty: `If this is about the thing, I was not there. ${name}. I was somewhere else, with witnesses.`, busy: `Two minutes. I am ${name}. Go.`, observant: `You have stopped in front of me, and there are two hundred people in this street. I am ${name}. Why me?` };
+  return taste && plain[persona.temperament];
 }
 
-function describeTimeReaction(timeOfDay: TimeOfDayPreset): string {
-  if (timeOfDay === 'night') return 'The city really comes alive once all the windows and streetlamps light up.';
-  if (timeOfDay === 'twilight') return 'Blue hour is honestly my favorite time to walk these blocks.';
-  if (timeOfDay === 'golden-hour') return 'That low golden sunlight across the buildings makes everything look cinematic.';
-  return 'Bright midday sun — everything from the skyline to the park looks super sharp.';
+/** What can be said at a pause in the talk. */
+function pause(runtime: NpcDialogueRuntimeState, line: string): Say {
+  const { friend, asked, context, persona } = runtime, picks: NpcDialogueChoice[] = [], thread = threadOf(context.npcId);
+  if (runtime.mood === 'angry' && !runtime.calmedDown) {
+    return { line, picks: friend.like <= -2 ? [pick('apologize', 'I came to say sorry.', 'apologize'), pick('goodbye', 'Fair enough.', 'goodbye')]
+      : [pick('apologize', 'Sorry. That was all me.', 'apologize'), pick('defuse-joke', 'The pavement moved. You saw it.', 'friendly'), pick('worse', 'You were in my way.'), pick('goodbye', 'Back away slowly.', 'goodbye')] };
+  }
+  if (context.news && !asked.has('news')) picks.push(pick('news', 'Wait, what happened?'));
+  if (!friend.told.includes(thread.id)) picks.push(pick('thread', thread.hook));
+  else if (friend.like >= 3 && !asked.has('secret')) picks.push(pick('secret', 'Tell me something that nobody else knows.'));
+  if (context.along) picks.push(pick('part', 'This is where I leave you.', 'friendly'));
+  else if (friend.like >= 3 && !asked.has('walk') && context.errand) picks.push(pick('walk', 'Walk with me for a bit?', 'friendly'));
+  else if (context.errand && !asked.has('errand')) picks.push(pick('errand', 'Need a hand with anything?', 'friendly'));
+  if (asked.size < 7) picks.push(pick('tone', 'Say something to them...', 'friendly'));
+  const next = (['work', 'place', 'food', 'day', 'street'] as const).find((topic) => !asked.has(topic));
+  const ask = { work: `What is it like, being ${/^[aeiou]/i.test(persona.occupation) ? 'an' : 'a'} ${persona.occupation.toLowerCase()}?`, place: 'If I only see one thing here, what is it?', food: 'Where do you eat, when nobody is looking?', day: 'How is your day, honestly?', street: 'What is this street like?' };
+  if (next) picks.push(pick(next, ask[next]));
+  return { line, picks: [...picks.slice(0, 4), LEAVE(runtime)] };
 }
 
-function buildOpeningLine(state: NpcDialogueRuntimeState): string {
-  const { context, persona } = state;
-  const pack = resolveCityCulturePack(context.destinationId);
-  const flavor = pack.streetFlavor[hashInt(context.npcId + 503) % pack.streetFlavor.length];
-
-  if (context.wasBumped || state.mood === 'angry') {
-    const angryOpeners = [
-      `Hey, watch where you’re going! You nearly knocked my coffee right out of my hand.`,
-      `Whoa — easy there! Plenty of sidewalk around us, no need to barrel right into me.`,
-      `Seriously?! Almost tripped over my own feet there. Are you in that big of a hurry?`,
-    ];
-    return angryOpeners[hashInt(context.npcId + 19) % angryOpeners.length];
-  }
-
-  if (context.news && context.npcId % 3 !== 0) return context.news[0];
-
-  if (state.mood === 'nervous') {
-    return `Oh—hi! Sorry, I was lost in thought trying not to be late. ${persona.dailyNote} What’s up?`;
-  }
-
-  if (persona.temperament === 'busy') {
-    return `Hey there! I’m ${persona.name.split(' ')[0]}, working as a ${persona.occupation.toLowerCase()} around ${context.cityLabel}. Got a quick minute — what brings you down this street?`;
-  }
-  if (persona.temperament === 'witty') {
-    return `Well hello, traveler! ${describeWeatherReaction(context.weatherLabel)} I’m ${persona.name.split(' ')[0]} — visiting ${context.cityLabel} or just soaking in the street view?`;
-  }
-  return `Hey, welcome to ${context.cityLabel}! I’m ${persona.name.split(' ')[0]}. ${flavor} Need any local tips while you’re around?`;
-}
-
-function buildChoices(state: NpcDialogueRuntimeState): NpcDialogueChoice[] {
-  const choices: NpcDialogueChoice[] = [];
-
-  if (state.mood === 'angry' && !state.calmedDown) {
-    choices.push(
-      { id: 'apologize', label: 'Sorry about that! Totally my fault.', tone: 'apologize' },
-      { id: 'defuse-joke', label: 'My bad — the views here had me distracted!', tone: 'friendly' },
-      { id: 'goodbye', label: 'Fair enough, I’ll give you some space.', tone: 'goodbye' }
-    );
-    return choices;
-  }
-
-  if (state.context.news && !state.askedTopics.has('news')) choices.push({ id: 'news', label: 'Wait, what happened?', tone: 'curious' });
-  if (state.context.errand) choices.push({ id: 'errand', label: 'Need a hand with anything?', tone: 'friendly' });
-  if (!state.askedTopics.has('landmarks')) {
-    choices.push({ id: 'landmarks', label: 'What landmarks should I check out nearby?', tone: 'curious' });
-  }
-  if (!state.askedTopics.has('food')) {
-    choices.push({ id: 'food', label: 'Any good coffee, food, or shops around here?', tone: 'curious' });
-  }
-  if (!state.askedTopics.has('work')) {
-    choices.push({
-      id: 'work',
-      label: `How’s work going as a ${state.persona.occupation.toLowerCase()}?`,
-      tone: 'friendly',
-    });
-  }
-  if (!state.askedTopics.has('directions')) {
-    choices.push({ id: 'directions', label: 'Could you point me toward somewhere interesting?', tone: 'curious' });
-  }
-  if (!state.askedTopics.has('weather')) {
-    choices.push({ id: 'weather', label: 'What’s the weather usually like around here?', tone: 'curious' });
-  }
-  if (!state.askedTopics.has('hobby')) {
-    choices.push({ id: 'hobby', label: 'What do you like doing when you’re off work?', tone: 'curious' });
-  }
-
-  choices.push({
-    id: 'goodbye',
-    label: state.turnCount > 0 ? 'Thanks for the chat! Catch you later.' : 'Just saying hi — see you around!',
-    tone: 'goodbye',
-  });
-
-  return [...choices.slice(0, 3), ...choices.slice(-1)];
-}
-
-function toSessionSnapshot(state: NpcDialogueRuntimeState): NpcDialogueSession {
-  const lastNpcMsg = [...state.history].reverse().find((m) => m.speaker === 'npc');
+function toSession(runtime: NpcDialogueRuntimeState, { line, picks }: Say): NpcDialogueSession {
+  const { persona, friend, context } = runtime;
+  runtime.history.push({ speaker: 'npc', text: line });
+  runtime.picks = picks;
   return {
-    npcId: state.persona.npcId,
-    name: state.persona.name,
-    occupation: state.persona.occupation,
-    mood: state.mood,
-    cityLabel: state.context.cityLabel,
-    line: lastNpcMsg?.text ?? '',
-    history: state.history.slice(-6),
-    choices: buildChoices(state),
-    canEnd: true,
+    npcId: persona.npcId, name: persona.name, occupation: persona.occupation, mood: runtime.mood, cityLabel: context.cityLabel,
+    line, history: runtime.history.slice(-6), choices: picks, canEnd: true,
+    like: friend.like, standing: standingOf(friend.like), hint: runtime.mood === 'angry' ? undefined : TASTES[persona.temperament].hint, voice: persona.npcId * 7 + destSeedOffset(context.destinationId),
   };
 }
 
-export function createNpcDialogueRuntime(context: NpcDialogueContext): {
-  runtime: NpcDialogueRuntimeState;
-  session: NpcDialogueSession;
-} {
-  const persona = getNpcPersona(context.destinationId, context.npcId, context.archetype);
-  const initialMood: NpcMood = context.wasBumped ? 'angry' : context.mood;
+export function createNpcDialogueRuntime(context: NpcDialogueContext, friends: Acquaintances): { runtime: NpcDialogueRuntimeState; session: NpcDialogueSession } {
+  const persona = getNpcPersona(context.destinationId, context.npcId, context.archetype), friend = friends.of(`${context.destinationId}:${context.npcId}`);
+  friend.met++;
   const runtime: NpcDialogueRuntimeState = {
-    context,
-    persona,
-    mood: initialMood,
-    calmedDown: false,
-    askedTopics: new Set<string>(),
-    history: [],
-    turnCount: 0,
+    context, persona, friend, mood: context.wasBumped || friend.like <= -2 ? 'angry' : context.mood, calmedDown: false, asked: new Set(), history: [], turnCount: 0, beat: null, picks: [],
   };
-  const opener = buildOpeningLine(runtime);
-  runtime.history.push({ speaker: 'npc', text: opener });
-  return {
-    runtime,
-    session: toSessionSnapshot(runtime),
-  };
+  const session = toSession(runtime, pause(runtime, opening(runtime)));
+  friends.keep();
+  return { runtime, session };
 }
 
-export function advanceNpcDialogue(
-  runtime: NpcDialogueRuntimeState,
-  choiceId: string
-): {
-  session: NpcDialogueSession | null;
-  moodChange?: NpcMood;
-} {
-  const currentChoices = buildChoices(runtime);
-  const picked = currentChoices.find((c) => c.id === choiceId);
-  if (!picked || choiceId === 'goodbye') {
-    return { session: null };
-  }
-
+/** Takes an answer. `doings` are for the world to carry out: see `Answer` in smallTalk. */
+export function advanceNpcDialogue(runtime: NpcDialogueRuntimeState, choiceId: string, friends: Acquaintances): { session: NpcDialogueSession | null; moodChange?: NpcMood; doings: string[] } {
+  const picked = runtime.picks.find((c) => c.id === choiceId), doings: string[] = [];
+  if (!picked || choiceId === 'goodbye') return { session: null, doings };
+  const { context, persona, friend, asked } = runtime, was = runtime.mood, taste = TASTES[persona.temperament], seed = context.npcId * 31 + runtime.turnCount * 17;
   runtime.history.push({ speaker: 'player', text: picked.label });
   runtime.turnCount++;
+  const feel = (n: number) => { friend.like = clampLike(friend.like + n); };
+  let say: Say | null = null;
 
-  let reply = '';
-  let moodChange: NpcMood | undefined;
-
-  if (choiceId === 'apologize') {
-    runtime.calmedDown = true;
-    runtime.mood = 'calm';
-    moodChange = 'calm';
-    reply = `Appreciate that — no worries at all! Busy streets make everyone jumpy. I’m ${runtime.persona.name.split(' ')[0]}, by the way. Enjoying ${runtime.context.cityLabel}?`;
-  } else if (choiceId === 'defuse-joke') {
-    runtime.calmedDown = true;
-    runtime.mood = 'chatting';
-    moodChange = 'chatting';
-    reply = `Haha, alright, I’ll let you off the hook — hard not to stare up at ${runtime.context.cityLabel}. I’m ${runtime.persona.name.split(' ')[0]}, nice to meet you!`;
-  } else if (choiceId === 'news') {
-    runtime.askedTopics.add('news');
-    reply = runtime.context.news?.[1] ?? '';
-  } else if (choiceId === 'landmarks') {
-    runtime.askedTopics.add('landmarks');
-    if (runtime.mood !== 'chatting') {
+  if (runtime.beat && /^b\d$/.test(choiceId)) {
+    const thread = threadOf(context.npcId), [, to, ...rest] = thread.talk[runtime.beat].picks[Number(choiceId.slice(1))];
+    for (const doing of rest) { const [verb, n] = doing.split(' '); if (verb === 'up') feel(Number(n)); else if (verb === 'down') feel(-Number(n)); else doings.push(doing); }
+    runtime.beat = to;
+    if (to) say = beat(thread, to);
+    else {
+      friend.told.push(thread.id);
       runtime.mood = 'chatting';
-      moodChange = 'chatting';
+      say = pause(runtime, friend.like >= 3 ? oneOf(['I am glad it was you who stopped. Anything else?', 'You are easy to talk to. It is a bit suspicious.'], seed) : oneOf(['Well. That is me. What about you?', 'I do not usually tell people that. Was there something else?'], seed));
     }
-    reply = `Definitely swing by ${runtime.persona.favoriteSpot}. ${describeTimeReaction(runtime.context.timeOfDay)}`;
-  } else if (choiceId === 'food') {
-    runtime.askedTopics.add('food');
-    reply = `If you’re hungry, grab ${runtime.persona.localFoodTip}. You can also walk right into the cafés and shops along the main avenue whenever their doors light up!`;
-  } else if (choiceId === 'work') {
-    runtime.askedTopics.add('work');
-    if (runtime.mood === 'nervous') {
-      runtime.mood = 'calm';
-      moodChange = 'calm';
+  } else switch (choiceId) {
+    case 'thread': runtime.beat = 'start'; say = beat(threadOf(context.npcId), 'start'); break;
+    case 'apologize': runtime.calmedDown = true; runtime.mood = 'calm'; feel(friend.like < 0 ? 2 : 1); say = pause(runtime, oneOf([`...All right. Yes. Thank you. Most people just keep walking. ${first(persona)}.`, 'It was cold anyway. The coffee, I mean. And me, a bit. Go on.'], seed)); break;
+    case 'defuse-joke': {
+      const lands = persona.temperament !== 'busy';
+      feel(lands ? 1 : -1); runtime.calmedDown = lands; if (lands) runtime.mood = 'chatting';
+      say = pause(runtime, lands ? 'It DID move. I have been saying so for years. Nobody listens. All right, you are forgiven.' : 'I have a meeting in four minutes and a wet shoe. Try again.'); break;
     }
-    reply = `Being a ${runtime.persona.occupation.toLowerCase()} keeps every day unpredictable. ${runtime.persona.dailyNote} ${describeWeatherReaction(runtime.context.weatherLabel)}`;
-  } else if (choiceId === 'directions') {
-    runtime.askedTopics.add('directions');
-    runtime.mood = 'chatting';
-    moodChange = 'chatting';
-    reply = `Head toward ${runtime.persona.favoriteSpot}. I’d take the quieter side street if you want a better view without the crowds. You can’t really miss it from this part of ${runtime.context.cityLabel}.`;
-  } else if (choiceId === 'weather') {
-    runtime.askedTopics.add('weather');
-    reply = `${describeWeatherReaction(runtime.context.weatherLabel)} ${describeTimeReaction(runtime.context.timeOfDay)} The weather can change quickly, so keep an eye on the sky.`;
-  } else if (choiceId === 'hobby') {
-    runtime.askedTopics.add('hobby');
-    runtime.mood = 'chatting';
-    moodChange = 'chatting';
-    const hobbies = [
-      `I usually unwind by exploring the little streets around ${runtime.persona.favoriteSpot}.`,
-      `I’m into photography. The light around ${runtime.context.cityLabel} can be incredible.`,
-      `I like finding small cafés and trying somewhere new when I get a day off.`,
-      `Mostly music, long walks, and catching up with friends. Nothing too complicated.`,
-    ];
-    reply = hobbies[hashInt(runtime.persona.npcId * 31 + runtime.turnCount * 17) % hobbies.length];
-  } else {
-    reply = `Always good meeting a friendly face around ${runtime.context.cityLabel}. Anything else you want to know?`;
+    case 'worse': feel(-2); say = { line: 'I was in your way. I was in YOUR way. I am going to tell this story at dinner, and you will not come out of it well.', picks: [pick('goodbye', 'Give them my regards.', 'goodbye'), pick('apologize', 'No, wait. Sorry.', 'apologize')] }; break;
+    case 'news': asked.add('news'); say = pause(runtime, context.news?.[1] ?? 'It was nothing.'); break;
+    case 'secret': asked.add('secret'); say = pause(runtime, friend.told.includes('trade') ? oneOf(SECRETS, context.npcId + friend.met) : TRADES[persona.occupation][1]); friend.told.push('trade'); break;
+    case 'walk': asked.add('walk'); doings.push('walk'); say = { line: 'Yes. Why not? I will keep up. If you fly, wave.', picks: [pick('goodbye', 'This way.', 'goodbye')] }; break;
+    case 'part': feel(1); doings.push('part'); say = { line: 'That was the best walk I have had since shoes were invented. Go on. Go, before I say something nice.', picks: [pick('goodbye', 'See you round.', 'goodbye')] }; break;
+    case 'tone': say = { line: `(${first(persona)} waits, ${taste.hint}.)`, picks: [pick('joke', oneOf(JOKES, seed), 'friendly'), pick('kind', oneOf(KINDNESS, seed + 1), 'friendly'), pick('blunt', oneOf(BLUNT, seed + 2)), pick('rob', 'Empty your pockets. Now.', 'apologize'), pick('back', 'Say nothing.', 'goodbye')] }; break;
+    case 'joke': case 'kind': case 'blunt': {
+      const [n, line] = taste[choiceId], again = asked.has(choiceId);
+      asked.add(choiceId); feel(again ? -1 : n);
+      if (!again && n > 0) runtime.mood = 'chatting';
+      say = pause(runtime, again ? 'You have done that one. It has not got any fresher.' : line); break;
+    }
+    case 'rob': feel(-4); runtime.mood = 'nervous'; doings.push(`rob ${5 + hashInt(seed) % 55}`); say = { line: oneOf(['Take it! There is a loyalty card in there with nine stamps. Please leave me the card.', 'All right! All right. It is mostly receipts. I am so sorry, it is mostly receipts.'], seed), picks: [pick('goodbye', 'Keep the card.', 'goodbye')] }; break;
+    case 'back': say = pause(runtime, 'You had your mouth open and everything.'); break;
+    case 'work': asked.add('work'); say = pause(runtime, TRADES[persona.occupation][0]); break;
+    case 'place': asked.add('place'); doings.push('show'); say = pause(runtime, `Go and find ${persona.favoriteSpot}. I have put a light on it for you. Do not ask me how.`); break;
+    case 'food': asked.add('food'); say = pause(runtime, `Promise not to tell. ${persona.localFoodTip[0].toUpperCase()}${persona.localFoodTip.slice(1)}. Say that ${first(persona)} sent you. It will make no difference.`); break;
+    case 'day': asked.add('day'); say = pause(runtime, WEATHERS.find(([when]) => when.test(context.weatherLabel))?.[1] ?? HOURS[context.timeOfDay] ?? 'Honestly? I had soup, nobody shouted, and a stranger asked how my day was. It is going in the top ten.'); break;
+    default: asked.add('street'); say = pause(runtime, oneOf(resolveCityCulturePack(context.destinationId).streetFlavor, seed));
   }
-
-  runtime.history.push({ speaker: 'npc', text: reply });
-  return {
-    session: toSessionSnapshot(runtime),
-    moodChange,
-  };
+  if (friend.like <= -2 && runtime.mood !== 'nervous' && choiceId !== 'worse') { runtime.mood = 'angry'; runtime.calmedDown = false; say = { line: 'No. That is it. I am going to go and stand somewhere you are not.', picks: [pick('goodbye', 'Let them go.', 'goodbye')] }; }
+  friends.keep();
+  return { session: toSession(runtime, say), moodChange: runtime.mood === was ? undefined : runtime.mood, doings };
+}
+function beat(thread: Thread, at: string): Say {
+  const { say, picks } = thread.talk[at];
+  return { line: say, picks: picks.map(([label], i) => pick(`b${i}`, label)) };
 }

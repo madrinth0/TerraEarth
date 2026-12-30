@@ -23,10 +23,47 @@ interface Batch {
 function materialKey(material: THREE.Material): string {
   const m = material as THREE.MeshStandardMaterial;
   return [
-    m.type, m.color?.getHex(), m.roughness, m.metalness, m.emissive?.getHex(), m.emissiveIntensity, m.map?.uuid, m.normalMap?.uuid,
-    m.normalScale?.x, m.roughnessMap?.uuid, m.emissiveMap?.uuid, m.side, m.flatShading, m.vertexColors, m.wireframe, m.polygonOffsetFactor,
-    m.envMapIntensity, m.toneMapped, material.customProgramCacheKey(), material.userData.tfVariant, m.visible,
+    ...(paintable(material) ? [] : [m.color?.getHex(), m.roughness, m.metalness, m.emissive?.getHex(), m.emissiveIntensity, m.normalScale?.x]),
+    !paintable(material) ? material.userData.tfVariant : material.userData.tfFacadeLayer !== undefined ? 'facade' : typeof material.userData.tfVariant === 'number' ? 'wet' : material.userData.tfVariant,
+    m.type, m.map?.uuid, m.normalMap?.uuid,
+    m.roughnessMap?.uuid, m.emissiveMap?.uuid, m.side, m.flatShading, m.vertexColors, m.wireframe, m.polygonOffsetFactor,
+    m.envMapIntensity, m.toneMapped, material.customProgramCacheKey(), m.visible,
   ].join('|');
+}
+
+/** What `paintable` leaves out of the key, for noticing that a source was repainted. */
+function paintKey(material: THREE.Material): string {
+  const m = material as THREE.MeshStandardMaterial;
+  return `${materialKey(material)}|${m.color?.getHex()}|${m.roughness}|${m.metalness}|${m.emissive?.getHex()}|${m.emissiveIntensity}|${m.normalScale?.x}|${material.userData.tfVariant}`;
+}
+
+/** Colour, roughness, metalness, glow and facade pattern can be written into the vertices instead. */
+function paintable(material: THREE.Material): boolean {
+  return material.type === 'MeshStandardMaterial' && !(material as THREE.MeshStandardMaterial).emissiveMap && !(material as THREE.MeshStandardMaterial).wireframe;
+}
+
+/** The uniforms that differ between paintable materials, and what each vertex carries in their place. */
+const PAINT: ReadonlyArray<readonly [uniform: string, type: string, size: number]> = [['diffuse', 'vec3', 3], ['emissive', 'vec3', 3], ['roughness', 'float', 1], ['metalness', 'float', 1], ['normalScale', 'vec2', 2], ['TF_PUDDLE', 'float', 1]];
+
+/** A copy of the material that reads its paint from the vertices, so differently painted parts share one draw. */
+function paintedCopy(template: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  const { userData, defines } = template;
+  template.userData = {};
+  const material = template.clone();
+  template.userData = userData;
+  material.userData = { ...userData };
+  material.defines = { ...defines };
+  const key = template.customProgramCacheKey();
+  material.customProgramCacheKey = () => `painted|${key}`;
+  material.onBeforeCompile = (shader, renderer) => {
+    template.onBeforeCompile(shader, renderer);
+    for (const [name, type] of PAINT) {
+      shader.fragmentShader = shader.fragmentShader.replace(`uniform ${type} ${name};`, `flat varying ${type} ${name};`);
+      shader.vertexShader = `attribute ${type} paint_${name};\nflat varying ${type} ${name};\n${shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>\n${name} = paint_${name};`)}`;
+    }
+    shader.vertexShader = shader.vertexShader.replace('uniform vec4 TF_FACADE;', 'attribute vec4 TF_FACADE;');
+  };
+  return material;
 }
 
 /**
@@ -42,10 +79,11 @@ export class StaticBatcher {
   private settle = 0;
   private phase = 0;
   private built = false;
+  private readonly copies: THREE.Material[] = [];
   private readonly origin = new THREE.Matrix4();
   private readonly group = new THREE.Group();
 
-  constructor(private readonly root: THREE.Object3D, private readonly cellSize = 260, private readonly watchSeconds = 0.8) {
+  constructor(private readonly root: THREE.Object3D, private readonly cellSize = 420, private readonly watchSeconds = 0.8) {
     this.group.name = 'StaticBatches';
     this.group.userData.nonDestructibleBuilding = true;
     root.traverse((object) => {
@@ -55,7 +93,7 @@ export class StaticBatcher {
       if (Array.isArray(material) || material.transparent || (material as THREE.ShaderMaterial).isShaderMaterial) return;
       if ((mesh.layers.mask & 1) === 0 || mesh.name.startsWith('City') || mesh.name === 'UnifiedCityTerrainTiles') return;
       const position = mesh.geometry.attributes.position;
-      if (!position || position.count > 12000 || mesh.geometry.morphAttributes.position || mesh.renderOrder !== 0) return;
+      if (!position || position.count > 40000 || mesh.geometry.morphAttributes.position || mesh.renderOrder !== 0) return;
       this.sources.push({ mesh, matrix: new Float32Array(16), visible: true, key: '', batch: null, mirrored: false });
     });
     this.snapshot();
@@ -74,7 +112,7 @@ export class StaticBatcher {
     for (const source of this.sources) {
       source.matrix.set(source.mesh.matrixWorld.elements);
       source.visible = this.shown(source.mesh);
-      source.key = materialKey(source.mesh.material as THREE.Material);
+      source.key = paintKey(source.mesh.material as THREE.Material);
     }
   }
 
@@ -83,7 +121,7 @@ export class StaticBatcher {
     const then = source.matrix;
     for (let i = 0; i < 16; i++) if (Math.abs(now[i] - then[i]) > 1e-3) return true;
     if (this.shown(source.mesh) !== source.visible) return true;
-    return checkMaterial && materialKey(source.mesh.material as THREE.Material) !== source.key;
+    return checkMaterial && paintKey(source.mesh.material as THREE.Material) !== source.key;
   }
 
   /** Call once per frame after world matrices are current. */
@@ -98,6 +136,8 @@ export class StaticBatcher {
     // Comparing materials is the slow part, so each source gets it once every 64 frames.
     this.phase = (this.phase + 1) & 63;
     for (let i = this.sources.length - 1; i >= 0; i--) {
+      // A quarter of them each frame: nobody sees a landmark start to move three frames late.
+      if ((i & 3) !== (this.phase & 3)) continue;
       const source = this.sources[i];
       if (!source.batch || !this.changed(source, (i & 63) === this.phase)) continue;
       dirty.add(source.batch);
@@ -127,7 +167,7 @@ export class StaticBatcher {
       if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
       point.copy(mesh.geometry.boundingSphere!.center).applyMatrix4(mesh.matrixWorld).applyMatrix4(this.origin);
       const attributes = Object.keys(mesh.geometry.attributes).sort().join(',');
-      const key = `${source.key}#${attributes}#${mesh.castShadow}#${mesh.receiveShadow}#${mesh.layers.mask}#${Math.round(point.x / this.cellSize)},${Math.round(point.z / this.cellSize)}`;
+      const key = `${materialKey(mesh.material as THREE.Material)}#${attributes}#${Math.round(point.x / this.cellSize)},${Math.round(point.z / this.cellSize)}`;
       const bucket = buckets.get(key);
       if (bucket) bucket.push(source);
       else buckets.set(key, [source]);
@@ -135,11 +175,13 @@ export class StaticBatcher {
     for (const [key, sources] of buckets) {
       if (sources.length < 2) continue;
       const template = sources[0].mesh;
-      const mesh = new THREE.Mesh(new THREE.BufferGeometry(), template.material);
+      const painted = paintable(template.material as THREE.Material) && sources.some((s) => paintKey(s.mesh.material as THREE.Material) !== paintKey(template.material as THREE.Material));
+      const mesh = new THREE.Mesh(new THREE.BufferGeometry(), painted ? paintedCopy(template.material as THREE.MeshStandardMaterial) : template.material);
+      if (painted) this.copies.push(mesh.material as THREE.Material);
       mesh.name = 'StaticBatch';
-      mesh.castShadow = template.castShadow;
-      mesh.receiveShadow = template.receiveShadow;
-      mesh.layers.mask = template.layers.mask;
+      mesh.castShadow = sources.some((s) => s.mesh.castShadow);
+      mesh.receiveShadow = sources.some((s) => s.mesh.receiveShadow);
+      mesh.layers.mask = sources.reduce((mask, s) => mask | s.mesh.layers.mask, 0);
       mesh.matrixAutoUpdate = false;
       mesh.raycast = () => {};
       const batch: Batch = { key, mesh, sources };
@@ -196,6 +238,7 @@ export class StaticBatcher {
       }
       geometry.setAttribute(name, new THREE.BufferAttribute(array, size));
     }
+    if (this.copies.includes(batch.mesh.material as THREE.Material)) paintVertices(geometry, batch.sources, vertices);
     let base = 0, cursor = 0;
     for (const { mesh } of batch.sources) {
       const source = mesh.geometry.index;
@@ -218,9 +261,34 @@ export class StaticBatcher {
 
   dispose(): void {
     for (const batch of this.batches) batch.mesh.geometry.dispose();
+    for (const material of this.copies) material.dispose();
     for (const source of this.sources) if (source.batch) this.release(source);
     this.batches = [];
     this.sources.length = 0;
     this.group.removeFromParent();
+  }
+}
+
+function paintVertices(geometry: THREE.BufferGeometry, sources: Source[], vertices: number): void {
+  const facade = (sources[0].mesh.material as THREE.Material).userData.tfFacadeLayer !== undefined;
+  const make = (name: string, size: number) => {
+    const attribute = new THREE.BufferAttribute(new Float32Array(vertices * size), size);
+    geometry.setAttribute(name, attribute);
+    return attribute.array as Float32Array;
+  };
+  const arrays = PAINT.map(([name, , size]) => make(`paint_${name}`, size)), pattern = facade ? make('TF_FACADE', 4) : null;
+  let at = 0;
+  for (const { mesh } of sources) {
+    const m = mesh.material as THREE.MeshStandardMaterial, e = m.emissiveIntensity, end = at + mesh.geometry.attributes.position.count;
+    const [layer, seed] = facade ? String(m.userData.tfVariant).split('/').map(Number) : [0, 0];
+    for (; at < end; at++) {
+      arrays[0].set([m.color.r, m.color.g, m.color.b], at * 3);
+      arrays[1].set([m.emissive.r * e, m.emissive.g * e, m.emissive.b * e], at * 3);
+      arrays[2][at] = m.roughness;
+      arrays[3][at] = m.metalness;
+      arrays[4].set([m.normalScale.x, m.normalScale.y], at * 2);
+      arrays[5][at] = Number(m.userData.tfVariant) || 0;
+      pattern?.set([layer, seed], at * 4);
+    }
   }
 }

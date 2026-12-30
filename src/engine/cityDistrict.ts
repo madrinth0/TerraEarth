@@ -117,15 +117,19 @@ export function buildStreetSurfaces(plan: CityPlan, textures: ProceduralTextureB
   for (const r of plan.apron) slabs.top(r, 0.025, 14.4);
   group.add(slabs.mesh('CitySidewalks', slabMaterial));
 
-  const paint = new SurfaceWriter();
+  // In areas, so that those behind the viewer are skipped.
+  const paints = new Map<string, SurfaceWriter>();
   for (const c of plan.crossings) {
+    const area = `${Math.floor(c.x / 700)},${Math.floor(c.z / 700)}`;
+    const paint = paints.get(area) ?? new SurfaceWriter();
+    paints.set(area, paint);
     for (let o = -c.span / 2 + 0.35; o < c.span / 2 - 0.3; o += 1.1) {
       const r: Rect = c.axis === 'z' ? { x0: c.x + o, x1: c.x + o + 0.55, z0: c.z - 1.5, z1: c.z + 1.5 } : { x0: c.x - 1.5, x1: c.x + 1.5, z0: c.z + o, z1: c.z + o + 0.55 };
       paint.top(r, 0.075, 4);
     }
   }
   const paintMaterial = applyWeatherSurfaceShader(new THREE.MeshStandardMaterial({ map: textures.concrete, color: '#d9d8d2', roughness: 0.75, ...offset(-5) }), uniforms, { puddleBias: 0.3 });
-  group.add(paint.mesh('CityCrossings', paintMaterial));
+  for (const paint of paints.values()) group.add(paint.mesh('CityCrossings', paintMaterial));
 
   const grass = new SurfaceWriter();
   for (const r of plan.gardens) grass.slab(r, 0.1, 0.3, 36);

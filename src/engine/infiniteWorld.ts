@@ -5,7 +5,7 @@ import { DESTINATIONS, findNearestWorldDestination, laneSide } from '../data/des
 import type { DestinationId } from '../types';
 import { buildCarBody, buildCarCabin, cabinStyle, buildWheel } from './carBody';
 import { createHeadlightBeams, GroundShadows, isMoverNight } from './moverGround';
-import { GrassField } from './grassField';
+import { GrassField, stoneGeometry, tuftGeometry, type GrassSampler } from './grassField';
 import { StaticBatcher } from './staticBatcher';
 import { applyFoliageShader, createBroadCrown } from './foliage';
 import { CityArchitecture, type ArchStyle, type BuildingSpec, streetEntrance } from './cityArchitecture';
@@ -760,16 +760,19 @@ function streetLinkExists(axis: 'x' | 'z', corridorIdx: number, low: number): bo
   return exists;
 }
 
+/** Flats lower than this lie under the sea, which stands at -2. */
+const DRY_ABOVE = -1.8;
+
 /** Highways end at the open sea and at the foot of the canyon country, and nowhere else. */
 function highwayExistsAt(worldX: number, worldZ: number, axis: 'x' | 'z'): boolean {
   if (!highwayLandAt(worldX, worldZ)) return false;
-  if (sampleNaturalGroundHeight(worldX, worldZ) > -0.5) return true;
+  if (sampleNaturalGroundHeight(worldX, worldZ) > DRY_ABOVE) return true;
   // A bridge is only worth building if it reaches dry land both ways.
   return [-1, 1].every((way) => {
     for (let ahead = 40; ahead <= 400; ahead += 40) {
       const x = axis === 'x' ? worldX + way * ahead : worldX, z = axis === 'z' ? worldZ + way * ahead : worldZ;
       if (!highwayLandAt(x, z)) return false;
-      if (sampleNaturalGroundHeight(x, z) > -0.5) return true;
+      if (sampleNaturalGroundHeight(x, z) > DRY_ABOVE) return true;
     }
     return false;
   });
@@ -1045,7 +1048,7 @@ export function createInfiniteWorld(
     // Dry land stays dry: a pit must not open onto the sea plane underneath.
     const dig = Math.min(depth, ground - 0.4);
     if (dig > 0.3) refreshAround(createTerrainCrater(worldX, worldZ, radius, dig));
-    grass.invalidate();
+    for (const field of [grass, farGrass, stones]) field.invalidate();
     return ground;
   };
   const resetTerrainDamage = () => refreshAround(clearTerrainDamage());
@@ -3664,28 +3667,48 @@ export function createInfiniteWorld(
     'alpine-meadow': [0.95, 1.0], forest: [0.6, 0.9], farmland: [0.9, 0.8], suburbs: [0.85, 0.55], savanna: [0.85, 1.7],
     steppe: [0.8, 1.3], mediterranean: [0.5, 0.9], 'cherry-blossom': [0.9, 0.7], rainforest: [0.7, 1.3], 'cloud-forest': [0.7, 1.1],
     wetlands: [0.85, 1.9], mangrove: [0.4, 1.4], 'redwood-forest': [0.45, 0.9], fjord: [0.4, 0.7], mountains: [0.3, 0.6], tundra: [0.15, 0.5],
+    desert: [0.07, 1.1], 'badlands-mesa': [0.1, 0.9],
   };
   let grassHub: { x: number; z: number; radius: number } | null = null;
-  const grass = new GrassField(uniforms, (x, z, color) => {
-    if (grassHub && Math.hypot(x - grassHub.x, z - grassHub.z) < grassHub.radius) return null;
-    if (fringeTaken.size && fringeTaken.has(fringeCell(x, z))) return null;
-    if (getTerrainDamageOffset(x, z) !== 0) return null;
+  /** Share of ground with stones on it, and the stones' tint. */
+  const STONES: Partial<Record<InfiniteBiomeKind, readonly [share: number, tint: string]>> = {
+    desert: [0.3, '#c7a67a'], 'badlands-mesa': [0.55, '#a87455'], canyon: [0.55, '#b08a68'], mountains: [0.6, '#8d8f8e'], volcanic: [0.7, '#3d3c3f'], fjord: [0.45, '#7c8286'],
+    tundra: [0.25, '#8b9299'], steppe: [0.25, '#9a9482'], savanna: [0.22, '#a08763'], 'alpine-meadow': [0.2, '#93968f'], mediterranean: [0.35, '#b5aa91'], forest: [0.1, '#7d7a70'], 'redwood-forest': [0.12, '#6f6a60'], 'salt-flat': [0.08, '#cfcac0'],
+  };
+  const clearGround = (x: number, z: number, biome: InfiniteBiomeKind) =>
+    !(grassHub && Math.hypot(x - grassHub.x, z - grassHub.z) < grassHub.radius) && !(fringeTaken.size && fringeTaken.has(fringeCell(x, z))) && getTerrainDamageOffset(x, z) === 0
+    && !isNearAnyRoadInChunk(x, z, Math.round(x / CHUNK_SIZE), Math.round(z / CHUNK_SIZE), biome === 'suburbs', 11.5);
+  const stoneTint = new THREE.Color();
+  const stones = new GrassField(uniforms, (x, z, color) => {
+    const biome = sampleInfiniteBiome(x, z), spec = STONES[biome];
+    if (!spec || !clearGround(x, z, biome)) return null;
+    const y = sampleInfiniteGroundHeight(x, z);
+    // They gather where the ground is bare or falls away.
+    const patch = valueNoise2D(x * 0.11 - 6.3, z * 0.11 + 2.9);
+    color.set(spec[1]).lerp(stoneTint.set('#6e6a63'), valueNoise2D(x * 3.1, z * 3.1) * 0.5);
+    return y < 0.2 ? null : { density: spec[0] * THREE.MathUtils.smoothstep(patch, 0.2, 0.7) * 1.6, height: 0.8 + patch * 0.5, y: y - 0.01 };
+  }, { grid: 44, spacing: 1.3, geometry: stoneGeometry(), vary: 1.7, material: makeSurface(new THREE.MeshStandardMaterial({ map: textures.mountainRock, normalMap: textures.mountainRockNormal, normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.94 }), { puddleBias: 0.1 }) });
+  const plantGrass: GrassSampler = (x, z, color) => {
     const biome = sampleInfiniteBiome(x, z);
     const spec = GRASS[biome];
-    if (!spec) return null;
+    if (!spec || !clearGround(x, z, biome)) return null;
     const y = sampleInfiniteGroundHeight(x, z);
     if (y < 0.5) return null;
-    const cx = Math.round(x / CHUNK_SIZE);
-    const cz = Math.round(z / CHUNK_SIZE);
-    if (isNearAnyRoadInChunk(x, z, cx, cz, biome === 'suburbs', 11.5)) return null;
     const slope = Math.hypot(sampleInfiniteGroundHeight(x + 1, z) - y, sampleInfiniteGroundHeight(x, z + 1) - y);
     if (slope > 0.75) return null;
     sampleSeamlessTerrainColor(x, z, y, slope, color);
+    if (biome === 'desert' || biome === 'badlands-mesa') color.set('#8a8a5c');
     // Meadow patches: thick in places, worn thin in others.
     const patch = valueNoise2D(x * 0.07 + 3.1, z * 0.07 - 8.4);
-    return { density: spec[0] * THREE.MathUtils.smoothstep(patch, 0.12, 0.5), height: spec[1] * (0.65 + patch * 0.7), y };
-  });
-  group.add(grass.mesh);
+    return { density: spec[0] * THREE.MathUtils.smoothstep(patch, 0.02, 0.34), height: spec[1] * (0.65 + patch * 0.7), y };
+  };
+  // Fine bent blades underfoot, broader and simpler ones from there out.
+  const grass = new GrassField(uniforms, plantGrass, { grid: 60, spacing: 0.42, geometry: tuftGeometry(15, 2, 0.0075, 0.34) });
+  const farGrass = new GrassField(uniforms, plantGrass, { grid: 92, spacing: 0.98, geometry: tuftGeometry(14, 1, 0.017, 0.72), hollow: 11 });
+  for (const { mesh } of [grass, farGrass, stones]) {
+    group.add(mesh);
+    manageInstances(mesh, { maxDistance: 60 });
+  }
   let grassGround = 0;
   /** Share of the usual number of people who are out, by the hour. */
   let outdoors = 1;
@@ -3719,7 +3742,7 @@ export function createInfiniteWorld(
 
     grassHub = activeHubOrigin ? { x: activeHubOrigin[0], z: activeHubOrigin[1], radius: isNaturalTerrainHub ? 1100 : 1085 } : null;
     if (viewerY < 400) grassGround = sampleInfiniteGroundHeight(worldX, worldZ);
-    grass.update(worldX, worldZ, viewerY - grassGround);
+    for (const field of [grass, farGrass, stones]) field.update(worldX, worldZ, viewerY - grassGround);
 
     const pcx = Math.round(worldX / CHUNK_SIZE);
     const pcz = Math.round(worldZ / CHUNK_SIZE);
@@ -4133,7 +4156,7 @@ export function createInfiniteWorld(
     hydrantMat.dispose();
     benchMat.dispose();
     Object.values(sharedMats).forEach((m) => m.dispose());
-    grass.dispose();
+    for (const field of [grass, farGrass, stones]) field.dispose();
     regionBeacons.geometry.dispose();
     regionBeacons.dispose();
   };
@@ -4284,8 +4307,7 @@ export function createInfiniteWorld(
   return {
     group,
     roadCentre: (_axis: 'x' | 'z', corridor: number, along: number) => corridor * CHUNK_SIZE + getGlobalCorridorOffset(along, corridor),
-    // The layer, not `visible`: the field manages that itself.
-    setGrassEnabled: (enabled) => { if (enabled) grass.mesh.layers.enable(0); else grass.mesh.layers.disable(0); },
+    setGrassEnabled: (enabled) => { farGrass.enabled = enabled; },
     update,
     updateTraffic,
     getGroundHeightAt: (x, z) => Math.max(sampleInfiniteGroundHeight(x, z), landHeightAt(x, z)),

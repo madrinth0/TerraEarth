@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { InteriorArchetype } from '../types';
-import { createAnimatedPerson, disposeGroup, type InteriorSceneHandle } from './interiors';
+import { Figure } from './figure';
+import { disposeGroup, type InteriorSceneHandle } from './interiors';
 import { paintedTexture, type Ctx } from './signage';
 
 /** What the three large set-piece interiors (mall, multiplex, castle) share: floors, walls you cannot walk through, and people. */
@@ -25,7 +26,7 @@ export function stopAtWalls(walls: readonly Wall[], x0: number, z0: number, x1: 
 }
 
 type Route = ReadonlyArray<readonly [x: number, z: number]>;
-interface Extra { parts: ReturnType<typeof createAnimatedPerson>; route?: Route; phase: number; y: number; manner: 'stand' | 'browse' | 'serve' | 'sit'; at: number; wait: number; last: number }
+interface Extra { figure: Figure; route?: Route; phase: number; y: number; manner: 'stand' | 'browse' | 'serve' | 'sit'; at: number; wait: number; last: number }
 const SKIN = ['#f5cba7', '#e0ac69', '#c68642', '#8d5524', '#ffdbac', '#5b3a22'], HAIR = ['#1c1917', '#451a03', '#78350f', '#b4833e', '#64748b', '#8a2f1d'];
 const TOPS = ['#2f5d8c', '#c9523a', '#e8dfcf', '#3f6b4f', '#7a4a78', '#d9a441', '#2b2f36', '#8fb3c4'], LEGS = ['#27303d', '#3b4a5e', '#5a5145', '#2b2b2f', '#6f6a5c'];
 
@@ -36,38 +37,24 @@ export class Crowd {
 
   add(x: number, y: number, z: number, yaw: number, manner: Extra['manner'], o: { route?: Route; top?: string } = {}): void {
     const n = this.people.length;
-    const parts = createAnimatedPerson({ shirtColor: o.top ?? TOPS[(n * 5) % TOPS.length], pantsColor: LEGS[(n * 3) % LEGS.length], skinColor: SKIN[(n * 5 + 1) % SKIN.length], hairColor: HAIR[(n * 7) % HAIR.length], hairStyle: (['short', 'long', 'curly', 'bun'] as const)[n % 4], seated: manner === 'sit' });
-    parts.group.position.set(x, y, z);
-    parts.group.rotation.y = yaw;
-    this.group.add(parts.group);
-    this.people.push({ parts, route: o.route, phase: n * 1.7, y, manner, at: 0, wait: 0, last: 0 });
+    const figure = new Figure({ shirtColor: o.top ?? TOPS[(n * 5) % TOPS.length], pantsColor: LEGS[(n * 3) % LEGS.length], skinColor: SKIN[(n * 5 + 1) % SKIN.length], hairColor: HAIR[(n * 7) % HAIR.length], hairStyle: (['short', 'long', 'curly', 'bun'] as const)[n % 4], seated: manner === 'sit' });
+    figure.group.position.set(x, y, z);
+    figure.group.rotation.y = yaw;
+    this.group.add(figure.group);
+    this.people.push({ figure, route: o.route, phase: n * 1.7, y, manner, at: 0, wait: 0, last: 0 });
   }
 
   update(time: number): void {
     for (const p of this.people) {
-      const { group, head, leftArm, rightArm } = p.parts, t = time + p.phase, dt = Math.min(0.05, Math.max(0, time - p.last));
+      const { figure } = p, t = time + p.phase, dt = Math.min(0.05, Math.max(0, time - p.last));
       p.last = time;
       if (p.route) {
-        const [tx, tz] = p.route[p.at], dx = tx - group.position.x, dz = tz - group.position.z, far = Math.hypot(dx, dz);
-        if (far > 0.25) {
-          const step = Math.min(far, 1.15 * dt), turn = Math.atan2(dx, dz) - group.rotation.y;
-          group.position.x += (dx / far) * step;
-          group.position.z += (dz / far) * step;
-          group.position.y = p.y + Math.abs(Math.sin(t * 5)) * 0.03;
-          group.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * Math.min(1, dt * 6);
-          leftArm.rotation.x = Math.sin(t * 5) * 0.4;
-          rightArm.rotation.x = -leftArm.rotation.x;
-          head.rotation.y = Math.sin(t * 0.7) * 0.35;
-          continue;
-        }
+        const [tx, tz] = p.route[p.at];
+        if (figure.walk(tx, tz, dt)) { figure.act('stand', t); continue; }
         p.wait += dt;
-        if (p.wait > 3.5) { p.wait = 0; p.at = (p.at + 1) % p.route.length; }
+        if (p.wait > 5) { p.wait = 0; p.at = (p.at + 1) % p.route.length; }
       }
-      const reach = p.manner === 'serve' ? -0.95 : p.manner === 'browse' || p.route ? -1.05 : p.manner === 'sit' ? -0.6 : -0.12;
-      head.rotation.y = Math.sin(t * 0.8) * 0.4;
-      head.rotation.x = p.manner === 'browse' ? 0.2 : 0.04;
-      rightArm.rotation.x = reach + Math.sin(t * 2.1) * 0.14;
-      leftArm.rotation.x = (p.manner === 'serve' ? reach : -0.15) + Math.cos(t * 1.7) * 0.1;
+      figure.act(p.route ? 'browse' : p.manner === 'sit' ? (Math.floor(t / 6) % 2 ? 'talk' : 'watch') : p.manner, t);
     }
   }
 }
