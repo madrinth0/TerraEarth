@@ -19,6 +19,7 @@ export const THEME_STYLES: Record<string, ReadonlyArray<readonly [ArchStyle, num
   reykjavik: [['nordic', 8], ['modern', 0.6]],
   rio: [['residential', 4], ['mediterranean', 2.6], ['modern', 1.4]],
   disneyland: [['mediterranean', 4], ['residential', 1.6], ['modern', 0.8]],
+  village: [['mediterranean', 7], ['nordic', 1]],
   'european-heritage': [['haussmann', 4], ['georgian', 2], ['mediterranean', 1.5], ['modern', 0.8]],
   mediterranean: [['mediterranean', 7], ['haussmann', 1], ['modern', 0.7], ['residential', 0.8]],
   'alpine-valley': [['nordic', 4], ['mediterranean', 2], ['haussmann', 1]],

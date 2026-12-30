@@ -1,5 +1,6 @@
 import { DESTINATIONS } from '../data/destinations';
 import type { DestinationId } from '../types';
+import { cityHash, SMALL_TOWNS } from './cityCentre';
 
 /**
  * Shared continuous land-use field for the streamed world and authored city templates.
@@ -73,7 +74,9 @@ const DRY_LANDMARKS = new Set<DestinationId>([...NON_URBAN_DESTINATIONS, 'athens
 
 for (const destination of DESTINATIONS) {
   if (destination.hasWater && !CITY_RIVERS[destination.id] && !DRY_LANDMARKS.has(destination.id)) {
-    CITY_RIVERS[destination.id] = { axis: 'x', center: 225, halfWidth: 64 };
+    // Towns differ in which side the water lies, how wide it is and how near.
+    const hash = cityHash(destination.id), halfWidth = 44 + ((hash >>> 4) % 33);
+    CITY_RIVERS[destination.id] = { axis: hash & 1 ? 'x' : 'z', center: (hash & 2 ? 1 : -1) * (186 + ((hash >>> 9) % 44) + halfWidth), halfWidth };
   }
 }
 
@@ -214,7 +217,7 @@ export function sampleUrbanRegion(
 
         const distance = Math.sqrt(distanceSq);
         const candidateCore = 1 - smoothstep(CORE_START, CORE_END, distance);
-        const candidateSuburb = 1 - smoothstep(SUBURB_START, SUBURB_FADE_END, distance);
+        const candidateSuburb = (1 - smoothstep(SUBURB_START, SUBURB_FADE_END, distance)) * (SMALL_TOWNS.has(destination.id) ? 0.25 : 1);
         const candidateFringe =
           smoothstep(FRINGE_START, FRINGE_END, distance) *
           (1 - smoothstep(FRINGE_FADE_START, FRINGE_FADE_END, distance));

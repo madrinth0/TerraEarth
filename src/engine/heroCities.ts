@@ -7,6 +7,8 @@ import { getDestinationById } from '../data/destinations';
 import type { CrowdMoodCounts, DestinationId, InteriorArchetype } from '../types';
 import { addWaterfrontSeawalls, createEngineeredSuspensionBridge, createGroundedPortalBuilding, createLandmarkDoorPortal, createStoneArchBridge, createStrutBetween, evaluateBridgeElevation, pondWater } from './architecture';
 import { getGizaDesertHeightAt, getGreatWallHeightAt, HERO_CITY_CORE_RADIUS, INFINITE_WORLD_CHUNK_SIZE, sampleInfiniteGroundHeight, sampleSeamlessTerrainColor, sharedTerrain, SKYWALK } from './infiniteWorld';
+import { cityHash, planCentre, SMALL_TOWNS } from './cityCentre';
+import { buildArcDeTriomphe, buildCentrepiece, buildEiffelTower, buildWestminster } from './monuments';
 import { cityRiver, isCityTerrainChunkOwned } from './worldRegions';
 import type { StreetPortal } from './interiors';
 import {
@@ -22,7 +24,6 @@ import {
 import {
   createRealLifeBeach,
   createRealWorldVenue,
-  type RealWorldVenueKind,
   type RealWorldVenuePlacement,
 } from './realWorldPlaces';
 import { createWildflowerMaterial,
@@ -54,7 +55,7 @@ import {
 import { applyFoliageShader } from './foliage';
 import type { GrabbableEntitySpec } from './godModeEffects';
 import { buildCityDistrict, THEME_STYLES, type CityDistrict } from './cityDistrict';
-import { planCity } from './cityLayout';
+import { planCity, type Rect } from './cityLayout';
 import { CityArchitecture, streetEntrance, type BuildingSpec } from './cityArchitecture';
 import { AD_SHEET, AD_SLOTS, advertSheet } from './adverts';
 import { forgetLand, landHeightAt, landmarkBlocks, quayBlocks, registerLand } from './standingGround';
@@ -952,108 +953,6 @@ function createBigBenClockTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createBigBen(uniforms: UrbanShaderUniforms, textures: ProceduralTextureBundle): THREE.Group {
-  const g = new THREE.Group();
-  const stoneMat = makeUrbanMat('#d9c8a4', uniforms, {
-    roughness: 0.7,
-    metalness: 0.1,
-    style: 0.12,
-    map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24),
-  });
-  const trimStone = new THREE.MeshStandardMaterial({
-    map: textures.sandstone, normalMap: textures.sandstoneNormal, normalScale: new THREE.Vector2(0.24, 0.24),
-    color: '#c7b48b',
-    roughness: 0.78,
-  });
-  const roofMat = makeMetalMat(textures, '#273549', 0.42, 0.58);
-  const goldMat = makeMetalMat(textures, '#eab308', 0.22, 0.92);
-  const clockTex = createBigBenClockTexture();
-  const clockFaceMat = new THREE.MeshStandardMaterial({
-    map: clockTex,
-    emissive: '#fde68a',
-    emissiveMap: clockTex,
-    emissiveIntensity: 0.75,
-    roughness: 0.3,
-  });
-
-  // Palace of Westminster Gothic Parliamentary Wing + Pitched Slate Roof + Turret Spires!
-  const palace = new THREE.Mesh(new THREE.BoxGeometry(102, 26, 30), stoneMat);
-  palace.position.set(-44, 13, 0);
-  palace.castShadow = true;
-  const palaceRoof = new THREE.Mesh(new THREE.BoxGeometry(100, 6.5, 22), roofMat);
-  palaceRoof.position.set(-44, 29, 0);
-  g.add(palace, palaceRoof);
-  for (let b = 0; b < 7; b++) {
-    const bx = -90 + b * 15;
-    const buttress = new THREE.Mesh(new THREE.BoxGeometry(2.4, 30, 32.2), trimStone);
-    buttress.position.set(bx, 15, 0);
-    const pinnacle = new THREE.Mesh(new THREE.ConeGeometry(1.4, 7.5, 4), goldMat);
-    pinnacle.position.set(bx, 33.5, 14.5);
-    g.add(buttress, pinnacle);
-  }
-
-  // Elizabeth Tower Gothic Shaft with Vertical Limestone Fluting & Corner Buttresses
-  const plinth = new THREE.Mesh(new THREE.BoxGeometry(19.5, 10, 19.5), trimStone);
-  plinth.position.y = 5;
-  const shaft = new THREE.Mesh(new THREE.BoxGeometry(16, 72, 16), stoneMat);
-  shaft.position.y = 44;
-  shaft.castShadow = true;
-  g.add(plinth, shaft);
-
-  for (const cx of [-8.1, 8.1]) {
-    for (const cz of [-8.1, 8.1]) {
-      const cornerPier = new THREE.Mesh(new THREE.BoxGeometry(2.4, 82, 2.4), trimStone);
-      cornerPier.position.set(cx, 41, cz);
-      g.add(cornerPier);
-    }
-  }
-
-  // Ornate Gilded Clock Stage with 4 High-Detail Clock Faces, Bezels & Corner Turrets
-  const clockCornice = new THREE.Mesh(new THREE.BoxGeometry(20.5, 2.2, 20.5), goldMat);
-  clockCornice.position.y = 77;
-  const clockBox = new THREE.Mesh(new THREE.BoxGeometry(18.5, 19, 18.5), stoneMat);
-  clockBox.position.y = 87.5;
-  const upperCornice = new THREE.Mesh(new THREE.BoxGeometry(21, 2.4, 21), trimStone);
-  upperCornice.position.y = 97.5;
-  g.add(clockCornice, clockBox, upperCornice);
-
-  const dialGeo = new THREE.PlaneGeometry(12.2, 12.2);
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2;
-    const bezel = new THREE.Mesh(new THREE.TorusGeometry(6.35, 0.55, 8, 28), goldMat);
-    bezel.position.set(Math.sin(a) * 9.35, 87.5, Math.cos(a) * 9.35);
-    bezel.rotation.y = a;
-    const dial = new THREE.Mesh(dialGeo, clockFaceMat);
-    dial.position.set(Math.sin(a) * 9.42, 87.5, Math.cos(a) * 9.42);
-    dial.rotation.y = a;
-    g.add(bezel, dial);
-  }
-
-  // Open Gothic Belfry Lantern Arcade (housing Big Ben bell!) + Steep Cast-Iron Spire + Gilded Finial
-  const belfryBase = new THREE.Mesh(new THREE.BoxGeometry(15.2, 11, 15.2), roofMat);
-  belfryBase.position.y = 104;
-  for (const bx of [-6.8, 0, 6.8]) {
-    for (const bz of [-6.8, 6.8]) {
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.65, 11, 6), goldMat);
-      col.position.set(bx, 104, bz);
-      g.add(col);
-    }
-  }
-  const spireLower = new THREE.Mesh(new THREE.ConeGeometry(12.2, 22, 4), roofMat);
-  spireLower.rotation.y = Math.PI / 4;
-  spireLower.position.y = 119;
-  const lanternCrown = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 4.2, 8, 8), goldMat);
-  lanternCrown.position.y = 128;
-  const spireTop = new THREE.Mesh(new THREE.ConeGeometry(4.2, 15, 4), roofMat);
-  spireTop.rotation.y = Math.PI / 4;
-  spireTop.position.y = 138;
-  const finial = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.55, 7, 8), goldMat);
-  finial.position.y = 148;
-  g.add(belfryBase, spireLower, lanternCrown, spireTop, finial);
-  addAviationBeacon(g, 0, 152, 0, '#fbbf24');
-  return g;
-}
-
 function createTheShard(uniforms: UrbanShaderUniforms, textures: ProceduralTextureBundle): THREE.Group {
   const g = new THREE.Group();
   const glassMat = makeUrbanMat('#9ecbf0', uniforms, { roughness: 0.12, metalness: 0.76, style: 0.88, map: textures.metal, normalMap: textures.metalNormal, normalScale: new THREE.Vector2(0.08, 0.08) });
@@ -1241,26 +1140,39 @@ function createLondonEye(textures: ProceduralTextureBundle): { group: THREE.Grou
   return { group, wheel };
 }
 
+/** Lit from behind, as the real dials are. */
+function clockFace(): THREE.Material {
+  const map = createBigBenClockTexture();
+  return new THREE.MeshStandardMaterial({ map, emissive: '#fde68a', emissiveMap: map, emissiveIntensity: 0.4, roughness: 0.4 });
+}
+
+/** Houses that belong to a landmark or a hand-made quarter: drawn together, and solid to walkers and cars. */
+function addBlocks(parent: THREE.Object3D, specs: BuildingSpec[], uniforms: UrbanShaderUniforms): void {
+  const blocks = new CityArchitecture(specs, createCityFacadeMaterial(uniforms));
+  blocks.group.userData.architecture = blocks;
+  parent.add(blocks.group);
+  for (const b of specs) activeBuildingCollector?.push({ x: b.x, z: b.z, width: b.width, depth: b.depth, height: b.y + b.height, rotation: b.rotation, kind: 'residential' });
+}
+
 function createLatticeTower(
-  variant: 'eiffel' | 'tokyo' | 'skytree',
+  variant: 'tokyo' | 'skytree',
   textures: ProceduralTextureBundle
 ): THREE.Group {
   const g = new THREE.Group();
   const isTokyo = variant === 'tokyo';
   const isSkytree = variant === 'skytree';
-  const isEiffel = variant === 'eiffel';
   const height = isSkytree ? 340 : 255;
   const baseRadius = isSkytree ? 32 : 44;
 
   const mainMat = makeMetalMat(
     textures,
-    isTokyo ? '#f0523c' : isSkytree ? '#e6eef6' : '#b39a80',
+    isTokyo ? '#f0523c' : '#e6eef6',
     0.55,
     0.08
   );
   const accentMat = makeMetalMat(
     textures,
-    isTokyo ? '#f8fafc' : isSkytree ? '#a9b7c8' : '#c2aa90',
+    isTokyo ? '#f8fafc' : '#a9b7c8',
     0.5,
     0.08
   );
@@ -1268,7 +1180,6 @@ function createLatticeTower(
 
   const radiusAtT = (t: number): number => {
     if (isSkytree) return THREE.MathUtils.lerp(baseRadius, 4.8, Math.pow(t, 0.72));
-    // Authentic Eiffel/Tokyo exponential curve profile
     return baseRadius * Math.pow(1 - t * 0.905, 1.65) + 3.2;
   };
 
@@ -1292,27 +1203,9 @@ function createLatticeTower(
     }
     const curve = new THREE.CatmullRomCurve3(pts);
     legCurves.push(curve);
-    const leg = new THREE.Mesh(new THREE.TubeGeometry(curve, 28, isEiffel ? 2.4 : 2.6, 6, false), mainMat);
+    const leg = new THREE.Mesh(new THREE.TubeGeometry(curve, 28, 2.6, 6, false), mainMat);
     leg.castShadow = true;
     g.add(leg);
-  }
-
-  // Iconic Semi-Circular Ornamental Ironwork Base Arches spanning all 4 sides of Eiffel Tower!
-  if (isEiffel) {
-    for (let i = 0; i < 4; i++) {
-      const a0 = (i / 4) * Math.PI * 2 + Math.PI / 4;
-      const a1 = ((i + 1) / 4) * Math.PI * 2 + Math.PI / 4;
-      const archPts: THREE.Vector3[] = [];
-      for (let s = 0; s <= 14; s++) {
-        const u = s / 14;
-        const p0 = new THREE.Vector3(Math.cos(a0) * baseRadius * 0.88, 12, Math.sin(a0) * baseRadius * 0.88);
-        const p1 = new THREE.Vector3(Math.cos(a1) * baseRadius * 0.88, 12, Math.sin(a1) * baseRadius * 0.88);
-        const pt = new THREE.Vector3().lerpVectors(p0, p1, u);
-        pt.y += Math.sin(u * Math.PI) * 34;
-        archPts.push(pt);
-      }
-      g.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(archPts), 16, 1.55, 6, false), accentMat));
-    }
   }
 
   // Hollow Open-Lattice Horizontal Girders + Diagonal X-Bracing Trusses (NO solid flat slabs!)
@@ -1322,7 +1215,6 @@ function createLatticeTower(
     const t1 = l / levels;
     const y0 = t0 * height;
     const y1 = t1 * height;
-    if (l === 1 && isEiffel) continue; // Keep base open beneath Eiffel's signature arches!
 
     const levelMat = isTokyo && l % 2 === 1 ? accentMat : mainMat;
     for (let i = 0; i < legCount; i++) {
@@ -1370,96 +1262,7 @@ function createLatticeTower(
   const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 2.4, 54, 12), accentMat);
   spire.position.y = height + 27;
   g.add(spire);
-  addAviationBeacon(g, 0, height + 55, 0, isSkytree ? '#38bdf8' : isTokyo ? '#ff3b30' : '#fbbf24');
-  return g;
-}
-
-function createArcDeTriomphe(textures: ProceduralTextureBundle): THREE.Group {
-  const g = new THREE.Group();
-  const stoneMat = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
-    normalMap: textures.sandstoneNormal,
-    normalScale: new THREE.Vector2(0.28, 0.28),
-    color: '#e5dccb',
-    roughness: 0.76,
-  });
-  const reliefMat = new THREE.MeshStandardMaterial({
-    map: textures.concrete,
-    normalMap: textures.concreteNormal,
-    normalScale: new THREE.Vector2(0.32, 0.32),
-    color: '#d4c9b4',
-    roughness: 0.82,
-  });
-  const shadowVaultMat = new THREE.MeshStandardMaterial({
-    map: textures.sandstone,
-    color: '#a89d8a',
-    roughness: 0.88,
-  });
-
-  // Stepped masonry plinth
-  const plinth = new THREE.Mesh(new THREE.BoxGeometry(56, 3.2, 28), stoneMat);
-  plinth.position.y = 1.6;
-  plinth.receiveShadow = true;
-  g.add(plinth);
-
-  // True curved triumphal arch silhouette via ExtrudeGeometry with semicircular cutout
-  const archShape = new THREE.Shape();
-  archShape.moveTo(-24.5, 3.0);
-  archShape.lineTo(-24.5, 39.5);
-  archShape.lineTo(24.5, 39.5);
-  archShape.lineTo(24.5, 3.0);
-  archShape.lineTo(8.5, 3.0);
-  archShape.lineTo(8.5, 21.0);
-  archShape.absarc(0, 21.0, 8.5, 0, Math.PI, false);
-  archShape.lineTo(-8.5, 3.0);
-  archShape.closePath();
-  const mainBodyGeo = new THREE.ExtrudeGeometry(archShape, {
-    depth: 22,
-    bevelEnabled: true,
-    bevelThickness: 0.35,
-    bevelSize: 0.35,
-    bevelSegments: 2,
-    curveSegments: 20,
-  });
-  mainBodyGeo.translate(0, 0, -11);
-  const mainBody = new THREE.Mesh(mainBodyGeo, stoneMat);
-  mainBody.castShadow = true;
-  mainBody.receiveShadow = true;
-  g.add(mainBody);
-
-  // Sculpted front/back haut-relief plinths flanking the central arch
-  for (const sx of [-16.5, 16.5]) {
-    for (const sz of [-11.3, 11.3]) {
-      const panel = new THREE.Mesh(new THREE.BoxGeometry(9.2, 11.5, 1.1), reliefMat);
-      panel.position.set(sx, 11.5, sz);
-      panel.castShadow = true;
-      g.add(panel);
-      const baseMolding = new THREE.Mesh(new THREE.BoxGeometry(10.6, 2.2, 1.6), shadowVaultMat);
-      baseMolding.position.set(sx, 4.4, sz);
-      g.add(baseMolding);
-    }
-  }
-
-  // Stepped classical entablature cornice + sculpted frieze band + attic story
-  const frieze = new THREE.Mesh(new THREE.BoxGeometry(50.2, 3.4, 23.6), reliefMat);
-  frieze.position.y = 39.2;
-  const cornice = new THREE.Mesh(new THREE.BoxGeometry(53.4, 2.4, 26.8), stoneMat);
-  cornice.position.y = 42.1;
-  cornice.castShadow = true;
-  const attic = new THREE.Mesh(new THREE.BoxGeometry(49.2, 7.6, 22.8), stoneMat);
-  attic.position.y = 47.0;
-  attic.castShadow = true;
-  const topCrown = new THREE.Mesh(new THREE.BoxGeometry(51.6, 1.8, 25.2), reliefMat);
-  topCrown.position.y = 51.6;
-  g.add(frieze, cornice, attic, topCrown);
-
-  // Eternal flame bronze ring on ground under central vault
-  const flameRing = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.6, 1.9, 0.35, 16),
-    new THREE.MeshStandardMaterial({ color: '#453f37', roughness: 0.55, metalness: 0.65 })
-  );
-  flameRing.position.set(0, 3.2, 0);
-  g.add(flameRing);
+  addAviationBeacon(g, 0, height + 55, 0, isSkytree ? '#38bdf8' : '#ff3b30');
   return g;
 }
 
@@ -1557,9 +1360,7 @@ function buildGizaPlateau(
       seed: Math.floor(rand() * 1e6), foundation: 3, tint: new THREE.Color('#d4c3a7').offsetHSL((rand() - 0.5) * 0.03, 0, (rand() - 0.5) * 0.12),
     });
   }
-  const blocks = new CityArchitecture(cairo, createCityFacadeMaterial(uniforms));
-  blocks.group.userData.architecture = blocks;
-  parent.add(blocks.group);
+  addBlocks(parent, cairo, uniforms);
 }
 
 /** Turns a spread of ordinary buildings into enterable ones, doors on the street front. */
@@ -1589,6 +1390,25 @@ function addDistrictPortals(portals: StreetPortal[], buildings: BuildingSpec[], 
   }
 }
 
+/** Trims a park to the larger side of any avenue or river that would run through it. */
+function keepParkOffRoads(park: ParkZoneRect, roads: RoadLaneSpec[], river?: { axis: 'x' | 'z'; center: number; halfWidth: number }): void {
+  const cut = (axis: 'x' | 'z', center: number, margin: number) => {
+    const [at, size] = axis === 'x' ? (['z', 'd'] as const) : (['x', 'w'] as const);
+    const low = park[at] - park[size] / 2, high = park[at] + park[size] / 2;
+    if (center + margin <= low || center - margin >= high) return;
+    const below = center - margin - low, above = high - center - margin;
+    if (Math.max(below, above) < 50) return;
+    const [from, to] = below > above ? [low, center - margin] : [center + margin, high];
+    park[at] = (from + to) / 2;
+    park[size] = to - from;
+  };
+  if (river) cut(river.axis, river.center, river.halfWidth + 22);
+  for (const road of roads) {
+    const middle = road.axis === 'x' ? park.x : park.z, half = (road.axis === 'x' ? park.w : park.d) / 2;
+    if ((road.y ?? 0) <= 2 && road.min < middle + half && road.max > middle - half) cut(road.axis, road.center, 15);
+  }
+}
+
 function* populateExpandedUrbanDistrict(
   parent: THREE.Group,
   uniforms: UrbanShaderUniforms,
@@ -1604,6 +1424,7 @@ function* populateExpandedUrbanDistrict(
     clearCorridors?: Array<{ xMin: number; xMax: number; zMin: number; zMax: number }>;
     parkZones: ParkZoneRect[];
     farmPos?: { x: number; z: number };
+    blockScale?: number;
     riverChannel?: { axis: 'x' | 'z'; center: number; halfWidth: number };
     roads: RoadLaneSpec[];
     baseColor: string;
@@ -1613,7 +1434,18 @@ function* populateExpandedUrbanDistrict(
 ): Generator<void, RoadLaneSpec[]> {
   activeLandmarks = parent.children.filter((child) => !child.userData.ordinary);
   const regionScratch = createUrbanRegionSample();
+  for (const park of config.parkZones) keepParkOffRoads(park, config.roads, config.riverChannel);
   const clippedRoads = clipRoadSpecsOutsideParks(config.roads, config.parkZones);
+  // Everything low enough to stand in the way on the ground, each piece on its own.
+  const occupied: Rect[] = (activeBuildingCollector ?? []).map((b) => {
+    const turned = Math.abs(Math.sin(b.rotation ?? 0)) > 0.7, w = (turned ? b.depth : b.width) / 2, d = (turned ? b.width : b.depth) / 2;
+    return { x0: b.x - w, x1: b.x + w, z0: b.z - d, z1: b.z + d };
+  });
+  const bounds = new THREE.Box3();
+  for (const landmark of activeLandmarks) landmark.traverse((object) => {
+    if (!(object as THREE.Mesh).isMesh || (object as THREE.Mesh).geometry.userData.landform) return;
+    if (bounds.setFromObject(object).min.y < 4) occupied.push({ x0: bounds.min.x, x1: bounds.max.x, z0: bounds.min.z, z1: bounds.max.z });
+  });
 
   // Layer 0: terrain tiles are generated for exactly the chunk squares owned by
   // this authored district. They sample the same continuous heightfield as streamed
@@ -1682,12 +1514,14 @@ function* populateExpandedUrbanDistrict(
     parkZones: config.parkZones,
     clearCenters: config.clearCenters,
     clearCorridors: config.clearCorridors,
+    occupied,
     farmPos: config.farmPos,
+    blockScale: config.blockScale,
     riverChannel: config.riverChannel,
     // The same density field drives streamed chunks, so the outer blocks thin into suburbs.
     density: (x, z) =>
       activeUrbanWorldOrigin
-        ? sampleUrbanRegion(activeUrbanWorldOrigin[0] + x, activeUrbanWorldOrigin[1] + z, regionScratch).buildingDensity
+        ? sampleUrbanRegion(activeUrbanWorldOrigin[0] + x, activeUrbanWorldOrigin[1] + z, regionScratch).buildingDensity * (activeCityStyle === 'village' ? 1 - 0.72 * THREE.MathUtils.smoothstep(Math.hypot(x, z), 170, 560) : 1)
         : 1,
     groundHeight: (x, z) => (activeUrbanWorldOrigin ? sampleCityOwnedGroundHeight(activeUrbanWorldOrigin, x, z) : 0),
   });
@@ -1815,7 +1649,7 @@ export function* buildHeroCityInStages(
   const destinationOrigin = getDestinationById(destinationId).worldOrigin;
   const isUrbanHub = !['grand-canyon', 'giza', 'swiss-alps', 'great-wall'].includes(destinationId);
   activeUrbanWorldOrigin = isUrbanHub ? [destinationOrigin[0], destinationOrigin[1]] : null;
-  activeCityStyle = THEME_STYLES[destinationId] ? destinationId : (getDestinationById(destinationId).archTheme ?? (destinationId === 'tokyo' ? 'asian-neon' : 'glass-metropolis'));
+  activeCityStyle = SMALL_TOWNS.has(destinationId) ? 'village' : THEME_STYLES[destinationId] ? destinationId : (getDestinationById(destinationId).archTheme ?? (destinationId === 'tokyo' ? 'asian-neon' : 'glass-metropolis'));
   activeDistrict = null;
   activeLandmarks = null;
   const cityAdTextures: THREE.Texture[] = [];
@@ -2061,8 +1895,8 @@ export function* buildHeroCityInStages(
     const gherkin = createGherkin(uniforms, textures);
     gherkin.position.set(20, 0, -210);
     yield;
-    const bigBen = createBigBen(uniforms, textures);
-    bigBen.position.set(-265, 0, -135);
+    const bigBen = buildWestminster(textures, clockFace());
+    bigBen.position.set(-265, 0, -118);
     yield;
     const towerBridge = createTowerBridge(textures);
     towerBridge.position.set(-10, 0, 38);
@@ -2077,6 +1911,9 @@ export function* buildHeroCityInStages(
     activeParks = [
       { x: -460, z: -280, w: 320, d: 280 },
       { x: 245, z: 265, w: 220, d: 180 },
+      // Parliament Square, and the gardens along the river.
+      { x: -203, z: -110, w: 84, d: 46 },
+      { x: -300, z: -82, w: 92, d: 28 },
     ];
     // Continuous Tower Bridge Highway (span z=-67..143, smooth 58m ramps touch down at z=-125 & z=201!)
     const rawRoads: RoadLaneSpec[] = [
@@ -2096,7 +1933,9 @@ export function* buildHeroCityInStages(
     const londonClear: Array<{ x: number; z: number; r: number }> = [
       { x: 115, z: -88, r: 44 },
       { x: 20, z: -210, r: 46 },
-      { x: -265, z: -135, r: 84 },
+      { x: -290, z: -112, r: 28 },
+      { x: -325, z: -112, r: 28 },
+      { x: -362, z: -112, r: 28 },
       { x: -225, z: 136, r: 44 },
       { x: 48, z: 152, r: 24 },
       { x: 62, z: -112, r: 24 },
@@ -2139,7 +1978,7 @@ export function* buildHeroCityInStages(
     portals.push(
       createGroundedPortalBuilding('shop', 'Thames Corner Café & Market', 48, 0, 152, uniforms, 2021),
       createGroundedPortalBuilding('office', 'City of London Sky Office (3 Floors)', 62, 0, -112, uniforms, 2022),
-      createLandmarkDoorPortal('library', 'Palace of Westminster & Big Ben', -265, 0, -118, 2023, 0),
+      createLandmarkDoorPortal('library', 'Palace of Westminster & Big Ben', -265, 0, -108.4, 2023, 0),
       createLandmarkDoorPortal('observatory', 'The Shard Skyview Observatory', 115, 0, -60, 2024, 0)
     );
   } else if (destinationId === 'giza') {
@@ -2222,9 +2061,9 @@ export function* buildHeroCityInStages(
       createLandmarkDoorPortal('observatory', 'Tokyo Tower FootTown & Observatory', 0, 0, 44, 3043, 0)
     );
   } else if (destinationId === 'paris') {
-    const eiffel = createLatticeTower('eiffel', textures);
+    const eiffel = buildEiffelTower(textures);
     yield;
-    const arc = createArcDeTriomphe(textures);
+    const arc = buildArcDeTriomphe(textures);
     arc.position.set(-215, 0, -275);
     arc.rotation.y = 0.4;
     // The Louvre entrance is a transparent square glass pyramid, not a solid cone.
@@ -2269,6 +2108,13 @@ export function* buildHeroCityInStages(
     louvreBase.position.y = 0.25;
     louvre.add(louvreBase);
     louvre.position.set(245, 0, -215);
+    // The palace holds the pyramid's court on three sides.
+    const wing = (x: number, z: number, width: number, height: number, rotation: number, seed: number): BuildingSpec => ({ x, y: 0.1, z, width, depth: 15, height, rotation, style: 'haussmann', shop: false, seed, tint: new THREE.Color('#ddd0b4'), foundation: 0.6 });
+    addBlocks(group, [
+      wing(208, -270, 32, 19, 0, 71), wing(245, -272, 41.6, 25, 0, 72), wing(282, -270, 32, 19, 0, 73),
+      wing(184, -232, 48, 19, Math.PI / 2, 74), wing(184, -188, 32, 23, Math.PI / 2, 75),
+      wing(306, -232, 48, 19, -Math.PI / 2, 76), wing(306, -188, 32, 23, -Math.PI / 2, 77),
+    ], uniforms);
 
     for (const bx of [-175, 145]) {
       const seineBridge = createStoneArchBridge({
@@ -2307,9 +2153,9 @@ export function* buildHeroCityInStages(
     ];
 
     const parisClear: Array<{ x: number; z: number; r: number }> = [
-      { x: 0, z: 0, r: 72 },
-      { x: 245, z: -215, r: 58 },
-      { x: -215, z: -275, r: 58 },
+      { x: 0, z: 0, r: 62 },
+      { x: 245, z: -222, r: 82 },
+      { x: -215, z: -275, r: 46 },
       { x: 132, z: 205, r: 24 },
       { x: -162, z: -132, r: 26 },
     ];
@@ -2353,7 +2199,7 @@ export function* buildHeroCityInStages(
       createGroundedPortalBuilding('cafe', 'Boulangerie & Café de Seine', 132, 0, 205, uniforms, 4041),
       createGroundedPortalBuilding('office', 'Champs-Élysées Studio (3 Floors)', -162, 0, -132, uniforms, 4042),
       createLandmarkDoorPortal('museum', 'Musée du Louvre — Grand Pyramid', 245, 0, -184, 4043, 0),
-      createLandmarkDoorPortal('observatory', 'Eiffel Tower Pier Elevator & Summit', 31, 0, 31, 4044, Math.PI / 4)
+      createLandmarkDoorPortal('observatory', 'Eiffel Tower Pier Elevator & Summit', 38, 0, -47.7, 4044, Math.PI)
     );
   } else if (destinationId === 'san-francisco') {
     // Golden Gate Bridge: main deck z=-195..225, smooth 104m ramps touch down flush at z=-299 & z=+329!
@@ -2745,7 +2591,7 @@ export function* buildHeroCityInStages(
       createLandmarkDoorPortal('museum', 'Sydney Opera House Concert Hall', 115, 9.5, 80, 8773, 0)
     );
   } else if (destinationId === 'reykjavik') {
-    group.add(createReykjavikLandmarks(textures));
+    group.add(createReykjavikLandmarks(textures, uniforms));
     activeParks = [{ x: -120, z: 120, w: 140, d: 140 }];
     finalRoads = yield* populateExpandedUrbanDistrict(group, uniforms, textures, {
       seed: 888,
@@ -2755,9 +2601,9 @@ export function* buildHeroCityInStages(
       haussmannMode: true,
       spreadRadius: 1020,
       clearCenters: [
-        { x: 0, z: -30, r: 58 },
+        { x: 0, z: -46, r: 46 },
         { x: -250, z: -220, r: 210 },
-        { x: 210, z: -180, r: 105 },
+        { x: 215, z: -185, r: 82 },
         { x: 65, z: 75, r: 24 },
         { x: -55, z: 75, r: 26 },
       ],
@@ -2778,160 +2624,47 @@ export function* buildHeroCityInStages(
     );
   } else {
     const destCfg = getDestinationById(destinationId);
-    let cityHash = 0;
-    for (let i = 0; i < destinationId.length; i++) {
-      cityHash = (cityHash * 31 + destinationId.charCodeAt(i)) >>> 0;
-    }
-    const citySeed = 1100 + (cityHash % 8800);
+    const hash = cityHash(destinationId), citySeed = 1100 + (hash % 8800), small = SMALL_TOWNS.has(destinationId);
     const theme = destCfg.archTheme ?? 'glass-metropolis';
+    const river = destCfg.hasWater ? cityRiver(destinationId) : undefined;
+    const centre = planCentre(destinationId, destCfg.country, theme, river);
 
-    // 1. Signature Regional Central Landmark Monument at (0, 0) tailored to the city's architectural theme
-    const monument = new THREE.Group();
-    if (theme === 'european-heritage' || theme === 'mediterranean' || theme === 'alpine-valley') {
-      const stoneMat = makeUrbanMat(
-        theme === 'mediterranean' ? '#e8dcc8' : theme === 'alpine-valley' ? '#dfc39d' : '#d5cab8',
-        uniforms,
-        { roughness: 0.86, map: textures.sandstone }
-      );
-      const domeMat = new THREE.MeshStandardMaterial({
-        map: textures.metal, normalMap: getProceduralNormalMap(textures.metal), normalScale: new THREE.Vector2(0.24, 0.24),
-        color: theme === 'mediterranean' ? '#2563eb' : '#4a7c66',
-        roughness: 0.42,
-        metalness: 0.58,
-      });
-      const podium = new THREE.Mesh(new THREE.BoxGeometry(58, 16, 58), stoneMat);
-      podium.position.y = 8;
-      const drum = new THREE.Mesh(new THREE.CylinderGeometry(20, 22, 24, 16), stoneMat);
-      drum.position.y = 28;
-      const dome = new THREE.Mesh(new THREE.SphereGeometry(20, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.52), domeMat);
-      dome.position.y = 40;
-      const lantern = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 4.2, 12, 10), stoneMat);
-      lantern.position.y = 63;
-      monument.add(podium, drum, dome, lantern);
-      for (const cx of [-24, 24]) {
-        for (const cz of [-24, 24]) {
-          const belfry = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 4.4, 46, 10), stoneMat);
-          belfry.position.set(cx, 23, cz);
-          const cap = new THREE.Mesh(new THREE.ConeGeometry(4.6, 11, 10), domeMat);
-          cap.position.set(cx, 51.5, cz);
-          monument.add(belfry, cap);
-        }
-      }
-    } else if (theme === 'desert-modern' || theme === 'asian-neon' || theme === 'glass-metropolis') {
-      const glassColor =
-        theme === 'desert-modern' ? '#d8c39e' : theme === 'asian-neon' ? '#7dd3fc' : '#93c5fd';
-      const towerMat = makeUrbanMat(glassColor, uniforms, {
-        roughness: 0.24,
-        metalness: 0.72,
-        style: 0.65,
-      });
-      const accentMat = new THREE.MeshStandardMaterial({
-        color: theme === 'asian-neon' ? '#38bdf8' : '#fbbf24',
-        emissive: theme === 'asian-neon' ? '#0284c7' : '#d97706',
-        emissiveIntensity: 1.6,
-        roughness: 0.3,
-      });
-      const baseH = 145 + (cityHash % 75);
-      const t1 = new THREE.Mesh(new THREE.CylinderGeometry(18, 26, baseH * 0.55, 8), towerMat);
-      t1.position.y = baseH * 0.275;
-      const t2 = new THREE.Mesh(new THREE.CylinderGeometry(11, 17, baseH * 0.35, 8), towerMat);
-      t2.position.y = baseH * 0.725;
-      const obsRing = new THREE.Mesh(new THREE.CylinderGeometry(16.5, 16.5, 4.2, 16), accentMat);
-      obsRing.position.y = baseH * 0.86;
-      const spire = new THREE.Mesh(new THREE.ConeGeometry(3.2, 44, 8), accentMat);
-      spire.position.y = baseH * 0.9 + 22;
-      monument.add(t1, t2, obsRing, spire);
-    } else {
-      // 'nordic-harbor' | 'tropical-coastal'
-      const stoneMat = makeUrbanMat('#e2e8f0', uniforms, { roughness: 0.82, map: textures.concrete, normalMap: textures.concreteNormal });
-      const sail1 = new THREE.Mesh(new THREE.ConeGeometry(24, 58, 5), stoneMat);
-      sail1.position.set(-10, 29, 0);
-      sail1.rotation.z = -0.18;
-      const sail2 = new THREE.Mesh(new THREE.ConeGeometry(20, 48, 5), stoneMat);
-      sail2.position.set(12, 24, 6);
-      sail2.rotation.z = 0.16;
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(56, 8, 44), stoneMat);
-      plinth.position.y = 4;
-      monument.add(plinth, sail1, sail2);
-    }
-    group.add(monument);
+    const walls: Record<string, string[]> = {
+      'european-heritage': ['#d5cab8', '#c2ac8c', '#cfc8bd'], mediterranean: ['#e8dcc8', '#dcbf97', '#efe6d6'], 'alpine-valley': ['#dfc39d', '#cbb79a'],
+      'desert-modern': ['#d8c39e', '#c9a679'], 'asian-neon': ['#b9a48c', '#a8574a'], 'nordic-harbor': ['#d8d5cd', '#a45f4c'],
+    };
+    const wallTones = walls[theme] ?? ['#d2cec4', '#c4bba9', '#b9b3ab'];
+    const monument = buildCentrepiece(centre.form, textures, citySeed, wallTones[hash % wallTones.length]);
+    group.add(monument.group);
 
-    activeParks = [{ x: -195, z: -185, w: 185, d: 185 }];
-    const customClear: Array<{ x: number; z: number; r: number }> = [
-      { x: 0, z: 0, r: 58 },
-      { x: 54, z: 48, r: 24 },
-      { x: -54, z: 48, r: 26 },
-    ];
+    activeParks = [centre.park];
+    const customClear: Array<{ x: number; z: number; r: number }> = small
+      ? [{ x: 0, z: 0, r: 26 }, { x: 36, z: 24, r: 20 }, { x: -36, z: 24, r: 20 }]
+      : [{ x: 0, z: 0, r: 40 }, { x: 44, z: 40, r: 20 }, { x: -44, z: 40, r: 20 }];
 
-    const rawRoads: RoadLaneSpec[] = [
-      { axis: 'x', center: 60, min: -780, max: 780 },
-      { axis: 'x', center: -135, min: -780, max: 780 },
-    ];
-
-    // If coastal or river city, add a harbor/river channel, drivable bridge with ramps, and waterfront beach!
-    let riverChannelSpec: { axis: 'x' | 'z'; center: number; halfWidth: number } | undefined;
+    const rawRoads = centre.roads;
     const clearCorridors: Array<{ xMin: number; xMax: number; zMin: number; zMax: number }> = [];
-    if (destCfg.hasWater) {
-      riverChannelSpec = cityRiver(destinationId);
+    if (centre.bridge && centre.beach) {
       const harborBridge = createStoneArchBridge({
-        spanLength: 136,
+        spanLength: centre.bridge.length,
         width: 19,
         deckY: 6.4,
         rampLength: 32,
-        archCount: 4,
+        archCount: Math.round(centre.bridge.length / 30),
         textures,
       });
-      harborBridge.position.set(60, 0, 225);
+      harborBridge.position.set(centre.bridge.x, 0, centre.bridge.z);
+      harborBridge.rotation.y = centre.bridge.rotY;
       harborBridge.userData.span = true;
       group.add(harborBridge);
-
-      rawRoads.push(
-        {
-          axis: 'z',
-          center: 60,
-          min: -780,
-          max: 760,
-          bridgeProfile: { deckY: 6.7, spanMin: 157, spanMax: 293, rampLen: 32 },
-        },
-        { axis: 'z', center: -140, min: -780, max: 130 }
-      );
-      clearCorridors.push({ xMin: 38, xMax: 82, zMin: 120, zMax: 330 });
-
-      placeBeach(
-        {
-          x: -165,
-          z: 142,
-          length: 210,
-          depth: 36,
-          rotY: 0,
-          tropical: theme === 'tropical-coastal' || theme === 'desert-modern' || theme === 'mediterranean',
-          seed: citySeed + 90,
-        },
-        customClear
-      );
-    } else {
-      rawRoads.push(
-        { axis: 'z', center: 60, min: -780, max: 780 },
-        { axis: 'z', center: -140, min: -780, max: 780 }
-      );
+      clearCorridors.push(centre.bridge.corridor);
+      placeBeach({ ...centre.beach, tropical: theme === 'tropical-coastal' || theme === 'desert-modern' || theme === 'mediterranean', seed: citySeed + 90 }, customClear);
     }
 
-    // Deterministically select 8 diverse real-world brand stores, supermarkets, & social meetup plazas for this city!
-    const cityVenues = venuesForCity(destinationId, destCfg.country, theme);
     // Neighbouring slots step through the list, so nothing repeats until it is used up.
-    const pickV = (slot: number): RealWorldVenueKind => cityVenues[(cityHash + slot) % cityVenues.length];
-
+    const cityVenues = venuesForCity(destinationId, destCfg.country, theme);
     yield* placeVenues(
-      [
-        { kind: pickV(0), x: 255, z: 108, rotY: Math.PI, roadAxis: 'x', roadCoord: 60, seed: citySeed + 1, cityTag: destCfg.name },
-        { kind: pickV(1), x: -245, z: 105, rotY: Math.PI, roadAxis: 'x', roadCoord: 60, seed: citySeed + 2, cityTag: destCfg.name },
-        { kind: pickV(2), x: 148, z: 98, rotY: Math.PI, roadAxis: 'x', roadCoord: 60, seed: citySeed + 3, cityTag: destCfg.name },
-        { kind: 'parking-garage', x: 105, z: -225, rotY: -Math.PI / 2, roadAxis: 'z', roadCoord: 60, seed: citySeed + 4, cityTag: destCfg.name },
-        { kind: pickV(3), x: -115, z: 100, rotY: Math.PI, roadAxis: 'x', roadCoord: 60, seed: citySeed + 5, cityTag: destCfg.name },
-        { kind: pickV(4), x: 245, z: -178, rotY: 0, roadAxis: 'x', roadCoord: -135, seed: citySeed + 6, cityTag: destCfg.name },
-        { kind: pickV(5), x: -355, z: -178, rotY: 0, roadAxis: 'x', roadCoord: -135, seed: citySeed + 7, cityTag: destCfg.name },
-        { kind: pickV(6), x: 385, z: 108, rotY: Math.PI, roadAxis: 'x', roadCoord: 60, seed: citySeed + 8, cityTag: destCfg.name },
-      ],
+      centre.slots.map((slot, i) => ({ ...slot, kind: i === 3 && !small ? 'parking-garage' : cityVenues[(hash + i) % cityVenues.length], seed: citySeed + 1 + i, cityTag: destCfg.name })),
       customClear
     );
 
@@ -2961,35 +2694,26 @@ export function* buildHeroCityInStages(
       seed: citySeed,
       cityLabel: destCfg.name,
       buildingCount: 520,
-      maxHeight: maxH,
+      maxHeight: small ? 9 : maxH * (0.72 + (hash % 97) / 190),
       haussmannMode: isHaussmann,
-      spreadRadius: 1120,
+      spreadRadius: small ? 620 : 1120,
+      blockScale: 0.84 + (hash % 53) / 120,
       clearCenters: customClear,
       clearCorridors,
       parkZones: activeParks,
-      farmPos: { x: 640, z: -540 },
-      riverChannel: riverChannelSpec,
+      farmPos: centre.farm,
+      riverChannel: river,
       roads: rawRoads,
       baseColor: chosenPal.base,
       palette: chosenPal.pal,
       outPortals: portals,
     });
 
-    const lm0 = destCfg.heroLandmarks[0] ?? `${destCfg.name} Grand Monument`;
-    const lm1 = destCfg.heroLandmarks[1] ?? `${destCfg.name} Cultural Quarter`;
-    const lm2 = destCfg.heroLandmarks[2] ?? `${destCfg.name} Sky Tower`;
+    const beside = small ? 36 : 44, line = small ? 24 : 40, low = small ? theme === 'desert-modern' ? 'adobe' : 'mediterranean' : undefined;
     portals.push(
-      createLandmarkDoorPortal(
-        isHaussmann ? 'museum' : 'observatory',
-        `${lm0} — Main Hall`,
-        0,
-        0,
-        26,
-        citySeed + 71,
-        0
-      ),
-      createGroundedPortalBuilding('cafe', `${lm1} Café & Market`, 54, 0, 48, uniforms, citySeed + 72),
-      createGroundedPortalBuilding('office', `${lm2} Executive Tower`, -54, 0, 48, uniforms, citySeed + 73)
+      createLandmarkDoorPortal(centre.interior, centre.title, 0, centre.form === 'concert' ? 0.8 : 0, monument.front, citySeed + 71, 0),
+      createGroundedPortalBuilding('cafe', ['Market Square Café', 'Corner Café', 'Station Café', 'Quayside Café'][hash % 4], beside, 0, line, uniforms, citySeed + 72, low),
+      createGroundedPortalBuilding(small ? 'library' : 'office', small ? 'Reading Room' : ['Exchange House', 'Meridian House', 'Assembly Offices'][hash % 3], -beside, 0, line, uniforms, citySeed + 73, low)
     );
   }
 

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildBlueLagoon, buildHallgrimskirkja } from './monuments';
 import { ALPS_ORIGIN, getAlpineMountainHeightAt, getGreatWallHeightAt, isNearGlobalHighway, sampleInfiniteGroundHeight } from './infiniteWorld';
 import {
   createOrganicTreeGeometries,
@@ -1163,28 +1164,10 @@ export function createSydneyLandmarks(textures: ProceduralTextureBundle): THREE.
 /**
  * 9. REYKJAVIK & ARCTIC FJORDS — Stepped Basalt Hallgrimskirkja, Volcanic Cliffs, Blue Lagoon & Icebergs
  */
-export function createReykjavikLandmarks(textures: ProceduralTextureBundle): THREE.Group {
+export function createReykjavikLandmarks(textures: ProceduralTextureBundle, uniforms: UrbanShaderUniforms): THREE.Group {
   const g = new THREE.Group();
-  const concreteMat = new THREE.MeshStandardMaterial({ map: textures.concrete, normalMap: getProceduralNormalMap(textures.concrete), normalScale: new THREE.Vector2(0.24, 0.24), color: '#dce1e8', roughness: 0.72 });
-  const lagoonMat = new THREE.MeshPhysicalMaterial({
-    color: '#38bdf8',
-    emissive: '#0ea5e9',
-    emissiveIntensity: 0.45,
-    roughness: 0.14,
-    clearcoat: 1,
-  });
-
-
-  // Hallgrimskirkja — Stepped Organ-Pipe Basalt Concrete Church Spire!
-  const church = new THREE.Group();
-  for (let i = -5; i <= 5; i++) {
-    const stepH = 74 - Math.abs(i) * 10.5;
-    const colMesh = new THREE.Mesh(new THREE.BoxGeometry(3.4, stepH, 10 + (5 - Math.abs(i)) * 2.2), concreteMat);
-    colMesh.position.set(i * 3.5, stepH * 0.5, 0);
-    colMesh.castShadow = true;
-    church.add(colMesh);
-  }
-  church.position.set(0, 0, -30);
+  const church = buildHallgrimskirkja(textures);
+  church.position.set(0, 0, -18);
   g.add(church);
 
   // Basalt Glacial Cliff Ridge overlooking the Fjord!
@@ -1192,9 +1175,8 @@ export function createReykjavikLandmarks(textures: ProceduralTextureBundle): THR
   cliff.position.set(-250, 0, -220);
   g.add(cliff);
 
-  // Glowing Turquoise Geothermal Blue Lagoon!
-  const lagoon = new THREE.Mesh(new THREE.CylinderGeometry(72, 82, 1.2, 32), lagoonMat);
-  lagoon.position.set(210, 0.6, -180);
+  const lagoon = buildBlueLagoon(textures, uniforms);
+  lagoon.position.set(215, 0, -185);
   g.add(lagoon);
 
   return g;
