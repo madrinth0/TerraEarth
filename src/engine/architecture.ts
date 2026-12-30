@@ -666,6 +666,7 @@ export function createGroundedPortalBuilding(
   spec.x = door ? -door.x : 0;
   const building = new CityArchitecture([spec], createCityFacadeMaterial(uniforms));
   building.group.userData.architecture = building;
+  mesh.userData.solid = { x: x + spec.x, z: z + spec.z, width, depth, height: y + height, rotation: 0, kind: height > 42 ? 'tower' : 'residential' };
   mesh.add(building.group);
   if (!door) {
     const entrance = buildEntrance('glazed');

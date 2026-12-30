@@ -7,9 +7,11 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { ENOUGH, FINDS } from '../src/engine/story/finds';
+import { Fight } from '../src/engine/story/fight';
 import { FOLK, isPeople, street } from '../src/engine/story/peoples';
 import { PEOPLE, questOf, QUESTS, readSave, Story } from '../src/engine/story/story';
 import { KEPT, WORLDS } from '../src/engine/story/tale';
+import { Sparks } from '../src/engine/story/stage';
 import { STONES, type StoryWorld, type Talk } from '../src/engine/story/types';
 
 const VERBS = new Set(['next', 'step', 'set', 'clear', 'relic', 'like', 'start', 'quit', 'go', 'lamp', 'deed', 'more', 'if', 'not']);
@@ -44,6 +46,8 @@ for (const q of quests) {
   for (const need of q.needs ?? []) if (!need.includes(':')) assert(QUESTS.some((o) => o.id === need), `${q.id} waits for ${need}`);
   for (const step of q.steps) {
     if (step.kind === 'talk') { assert(PEOPLE[step.who], `${q.id}: ${step.who}`); checkTalk(`${q.id}/${step.who}`, step.talk); }
+    // A race can be won by somebody who walks at 4.2 m/s and does not keep to a straight line.
+    if (step.kind === 'race') assert(((step.marks - 1) * step.gap) / step.seconds < 3.6, `${q.id}: too far for a walker`);
     if (step.kind === 'door') assert(step.to === 'home' || WORLDS[step.to], `${q.id}: ${step.to}`);
   }
 }
@@ -58,10 +62,10 @@ const still = (): never => new Proxy({}, { get: (_, k) => (k === 'near' ? still 
 
 function play(choose: (labels: string[], turn: number) => number, kept: Record<string, string> = {}): { story: Story; run(id: string): void; kept: Record<string, string> } {
   const eye = new THREE.Vector3(0, 1.7, 0);
-  let incursions = 0;
+  let incursions = 0, hall = false;
   const world: StoryWorld = {
-    scene: { add() {}, remove() {} }, eye, sound: still(), facing: () => 0, ground: () => 0, free: () => true, buzz() {}, burst() {}, blast() {}, show() {}, wear() {}, mend() {},
-    where: () => ({ on: 'earth', place: 'Nowhere', hub: 'x', spot: 'new-york', kind: null, from: { x: 0, z: 0 }, folk: null }), fade: (_l, change) => change(), put: (x, y, z) => { eye.set(x, y + 1.7, z); }, go() {}, corner: () => null, crowd: () => [],
+    scene: { add() {}, remove() {} }, eye, sound: still(), facing: () => 0, ground: () => 0, free: () => true, wall: () => false, buzz() {}, burst() {}, blast() {}, show() {}, wear(dress) { hall = Boolean(dress?.hall); }, mend() {},
+    where: () => ({ on: 'earth', place: 'Nowhere', hub: 'x', spot: hall ? 'hall' : 'new-york', kind: null, from: { x: 0, z: 0 }, folk: null }), fade: (_l, change) => change(), put: (x, y, z) => { eye.set(x, y + 1.7, z); }, go() {}, corner: () => null, crowd: () => [],
     incursion: () => { incursions++; }, still: () => true, swap: () => null, follow: () => 0, raise: () => 0,
   };
   const story = new Story(world, { get: (k) => kept[k] ?? null, set: (k, v) => { kept[k] = v; } });
@@ -75,7 +79,11 @@ function play(choose: (labels: string[], turn: number) => number, kept: Record<s
       const step = questOf(id)!.steps[inner.save.step], s = inner.scene;
       if (inner.session) { const { choices } = inner.session; story.choose(choices[choose(choices.map((c) => c.label), turn++) % choices.length].id); continue; }
       if (!inner.save.active || !s) continue;
-      if (step.kind === 'event') story.event(step.on, step.detail);
+      if (step.kind === 'event') {
+        // The end of an Earth has to be started by the story itself.
+        if (step.on === 'incursion-over') { assert(incursions > 0, `${id}: nothing ends`); incursions = 0; }
+        story.event(step.on, step.detail);
+      }
       else if (step.kind === 'race') { const m = s.marks[s.at]; if (m) eye.set(m.x, 1.7, m.z); }
       else if (step.kind === 'gather') { const m = s.marks[0]; if (m) eye.set(m.x, 1.7, m.z); }
       else if (step.kind === 'order') { if (s.clock > s.run.length * 0.75) { const m = s.marks[s.run[s.at]]; if (n % 2 && m) eye.set(m.x, 1.7, m.z); else eye.set(s.x, 1.7, s.z); } }
@@ -117,6 +125,50 @@ for (const [ending, choose] of Object.entries(players)) {
 const read = (n: number) => play(any, { 'terraearth:story': JSON.stringify({ found: FINDS.slice(0, n).map((f) => f.id), flags: n >= ENOUGH ? ['reader'] : [] }) });
 assert(!read(ENOUGH - 1).story.list().some((q) => q.id === 'nought'));
 read(ENOUGH).run('nought');
+
+// A step begun on another world waits there, however the game is taken up again.
+{
+  const eye = new THREE.Vector3(0, 1.7, 0), kept: Record<string, string> = {}, went: string[] = [];
+  let on: 'earth' | 'world' = 'world';
+  const world = { scene: { add() {}, remove() {} }, eye, sound: still(), facing: () => 0, ground: () => 0, free: () => true, wall: () => false, buzz() {}, burst() {}, show() {}, wear() {}, corner: () => null, crowd: () => [], fade: (_l: string, change: () => void) => change(), go: (p: string) => went.push(p), where: () => ({ on, place: on === 'world' ? 'Mars' : 'New York', hub: null, spot: on === 'world' ? 'mars' : 'new-york', kind: null, from: { x: 0, z: 0 }, folk: null }) } as never as StoryWorld;
+  const store = { get: (k: string) => kept[k] ?? null, set: (k: string, v: string) => { kept[k] = v; } }, first = new Story(world, store);
+  assert(first.start('lamps'));
+  on = 'earth';
+  const again = new Story(world, store), stage = again as never as { scene: unknown };
+  again.update(1, 0.5);
+  assert(!stage.scene && again.goal === 'Go back to Mars');
+  again.choose('offer');
+  assert.deepEqual(went, ['world:mars']);
+  on = 'world';
+  again.update(2, 0.5);
+  assert(stage.scene && again.goal !== 'Go back to Mars');
+}
+
+// Fights: standing about loses, moving and aiming fairly well wins.
+{
+  const bout = (step: ConstructorParameters<typeof Fight>[0], moves: boolean, every: number, aim: number, light: number): boolean => {
+    const eye = new THREE.Vector3(0, 1.7, 0), world = { eye, sound: still(), facing: () => 0, ground: () => 0, free: () => true, wall: () => false, buzz() {}, burst() {} } as never as StoryWorld;
+    const sparks = new Sparks(), fight = new Fight(step, light, 2, world, new THREE.Group(), sparks), inner = fight as never as { foes: Array<{ x: number; y: number; z: number; life: number }> }, from = new THREE.Vector3();
+    let shot = 0;
+    for (let t = 0; t < 400; t += 0.05) {
+      if (moves) { const a = Math.sin(t * 0.37) * 5 + t * 0.2; eye.x += Math.sin(a) * 4.2 * 0.05; eye.z += Math.cos(a) * 4.2 * 0.05; }
+      if (every && (shot += 0.05) > every) {
+        const foe = inner.foes.filter((f) => f.life > 0).sort((a, b) => Math.hypot(a.x - eye.x, a.z - eye.z) - Math.hypot(b.x - eye.x, b.z - eye.z))[0];
+        shot = 0;
+        if (foe) sparks.throwAt(from.copy(eye), foe.x + (Math.random() < aim ? 0 : 3), foe.y + 1, foe.z, 48, true);
+      }
+      const how = fight.update(t, 0.05);
+      if (how) return how === 'won';
+    }
+    return false;
+  };
+  const share = (...a: Parameters<typeof bout>) => Array.from({ length: 40 }, () => bout(...a)).filter(Boolean).length / 40;
+  const regent = { kind: 'fight', goal: '', foe: 'puppet', waves: [4], boss: 'regent' } as const, coal = { kind: 'fight', goal: '', foe: 'puppet', waves: [3, 4, 5] } as const;
+  const table = { 'stands, never shoots': share(regent, false, 0, 0, 6), 'stands and shoots, regent': share(regent, false, 0.6, 0.6, 6), 'moves and shoots, regent': share(regent, true, 0.6, 0.6, 6), 'stands and shoots, dolls': share(coal, false, 0.6, 0.6, 6), 'moves and shoots, dolls': share(coal, true, 0.6, 0.6, 6) };
+  console.log(table);
+  assert.equal(table['stands, never shoots'], 0);
+  assert(table['stands and shoots, regent'] < 0.4 && table['moves and shoots, regent'] > 0.45 && table['moves and shoots, dolls'] > 0.8);
+}
 
 // Nothing that can be in the store may stop the game.
 for (const bad of [null, '', 'null', '[]', '{', '{"done":5,"flags":[1,null],"stones":["space","moon"],"active":"nothing","step":-4,"like":[],"kept":{"x":1}}', '{"active":"coal","step":999,"world":"??"}']) {

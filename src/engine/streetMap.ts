@@ -26,6 +26,8 @@ export class StreetMap {
   readonly cells = new Uint8Array(SIZE * SIZE);
   /** Places where people stay a while. */
   spots: StreetSpot[] = [];
+  /** Every paved street, side streets too. */
+  streets: PavedStreet[] = [];
 
   private at(x: number, z: number): number {
     const ix = Math.floor(x + CITY_HALF), iz = Math.floor(z + CITY_HALF);
@@ -254,7 +256,7 @@ function cut(geometry: THREE.BufferGeometry, m: ArrayLike<number>, level: number
 /** Reads the map off a finished city, in short steps. `group` may stand anywhere; the map is in its own coordinates. */
 export function* mapStreets(group: THREE.Group, city: CrowdCityMetadata): Generator<void, StreetMap> {
   const map = new StreetMap(), river = cityRiver(city.cityId as DestinationId);
-  const streets = pavedStreets(group, city.roads);
+  const streets = map.streets = pavedStreets(group, city.roads);
   for (const r of streets) {
     if (r.axis === 'x') map.rect(r.min, r.max, r.center - r.half, r.center + r.half - 0.1, ROAD);
     else map.rect(r.center - r.half, r.center + r.half - 0.1, r.min, r.max, ROAD);

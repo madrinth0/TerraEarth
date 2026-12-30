@@ -454,7 +454,7 @@ export function buildSettlement(plan: SettlementPlan, world: Pick<AlienWorld, 'k
   if (!ruin) {
     const post = new Site(rand, c).add(limb([[0, -1, 0], [0, 2.6, 0], [0.5, 3.5, 0]], 0.09, 0.05, 6, 5), c.metal, c.trim).add(new THREE.SphereGeometry(0.24, 9, 7).scale(1, 1.3, 1), c.glow, c.glow, 0.6, 3.3, 0, 0, 2.6).made(0, 3);
     if (style !== 'raft') stand(post, Array.from({ length: rank === 'city' ? 90 : rank === 'town' ? 46 : 9 }, (_, i): [number, number, number, number] => { const ring = rank === 'camp' ? 0 : i % Math.floor(radius / PITCH), a = i * 2.4, r = PLAZA + ring * PITCH + 2.6; return [Math.cos(a) * r, Math.sin(a) * r, a, 1]; }));
-    for (let i = 0; i < (rank === 'city' ? 26 : rank === 'town' ? 16 : 6); i++) { const a = i * 2.4 + 1, r = PLAZA + (rank === 'camp' ? -4 : Math.floor(rand() * Math.min(4, radius / PITCH)) * PITCH) + (rand() - 0.5) * 2; spots.push({ x: cx + Math.cos(a) * r, z: cz + Math.sin(a) * r, yaw: rand() * 6.28 }); }
+    for (let i = 0; i < (rank === 'city' ? 96 : rank === 'town' ? 52 : 8); i++) { const a = i * 2.4 + 1, r = PLAZA + (rank === 'camp' ? -4 : Math.floor(rand() * Math.min(4, radius / PITCH)) * PITCH) + (rand() - 0.5) * 2; spots.push({ x: cx + Math.cos(a) * r, z: cz + Math.sin(a) * r, yaw: rand() * 6.28 }); }
     if (rank !== 'camp' && world.kind !== 'barren') { skiffs = new THREE.InstancedMesh(buildSkiff(c), material, rank === 'city' ? 18 : 6); skiffs.frustumCulled = false; group.add(skiffs); }
   }
   return {

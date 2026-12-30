@@ -91,6 +91,8 @@ export type PlanetId =
   | 'sun'
   /** Inside the black hole. */
   | 'tesseract'
+  /** The hall of the Orrery, reached only through the story. */
+  | 'hall'
   /** A world of another star, found again from its place in the galaxy. */
   | `x:${string}`;
 
@@ -212,6 +214,8 @@ export interface VrPerformanceConfig {
   speedMultiplier: number; // 0.15 (slow stroll) .. 25.0 (warp)
   movementMode: MovementMode;
   audioEnabled: boolean;
+  /** 0 to 1; full when absent. */
+  volume?: number;
   autopilotOrbit: boolean;
   showPerfOverlay: boolean;
   /** 0 keeps the edges of the headset view sharp, 1 saves the most work there. */

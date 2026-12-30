@@ -736,7 +736,7 @@ function detectSpecializedVenueTheme(label?: string): SpecializedVenueTheme {
   if (!label) return null;
   const l = label.toLowerCase();
   if (
-    l.includes('hut') ||
+    /\bhut\b/.test(l) ||
     l.includes('nomad') ||
     l.includes('adobe') ||
     l.includes('bedouin') ||
@@ -756,22 +756,22 @@ function detectSpecializedVenueTheme(label?: string): SpecializedVenueTheme {
   if (l.includes('diner') || l.includes('burger') || l.includes('grill')) return 'diner';
   if (l.includes('gym') || l.includes('fitness')) return 'gym';
   if (l.includes('cinema') || l.includes('imax') || l.includes('theater')) return 'cinema';
-  if (l.includes('mall') || l.includes('shopping centre') || l.includes('galleria')) return 'mall';
+  if (/\bmall\b/.test(l) || l.includes('shopping centre') || l.includes('galleria')) return 'mall';
   if (l.includes('garage') || l.includes('parking')) return 'garage';
-  if (l.includes('petrol') || l.includes('fuel') || l.includes('shell') || l.includes('gas station')) return 'petrol';
+  if (l.includes('petrol') || l.includes('fuel') || /\bshell\b/.test(l) || l.includes('gas station')) return 'petrol';
   if (l.includes('7-eleven') || l.includes('7 eleven') || l.includes('convenience') || l.includes('corner shop')) return 'convenience';
   if (l.includes('electronics') || l.includes('best buy') || l.includes('phone shop') || l.includes('computer store') || l.includes('tech store')) return 'electronics';
   if (l.includes('uniqlo') || l.includes('clothing') || l.includes('apparel') || l.includes('fashion') || l.includes('boutique')) return 'apparel';
   if (l.includes('book')) return 'bookstore';
   if (l.includes('pharmacy') || l.includes('drugstore') || l.includes('boots') || l.includes('walgreens') || l.includes('cvs')) return 'pharmacy';
-  if (l.includes('department store') || l.includes('department-store') || l.includes('target') || l.includes('walmart') || l.includes('retail warehouse')) return 'department-store';
+  if (l.includes('department store') || l.includes('department-store') || /\btarget\b/.test(l) || l.includes('walmart') || l.includes('retail warehouse')) return 'department-store';
   if (l.includes('hardware') || l.includes('home depot') || l.includes('b&q') || l.includes('builders merchant')) return 'hardware';
   if (l.includes('car dealer') || l.includes('dealership') || l.includes('auto showroom')) return 'auto-showroom';
   if (l.includes('transit hub') || l.includes('train station') || l.includes('metro station') || l.includes('railway station') || l.includes('concourse')) return 'transit-hub';
   if (l.includes('farmers market') || l.includes('farmer market') || l.includes('bazaar') || l.includes('market hall')) return 'market';
   if (l.includes('hospital') || l.includes('medical centre') || l.includes('medical center') || l.includes('clinic')) return 'hospital';
   if (l.includes('school') || l.includes('university') || l.includes('college') || l.includes('academy')) return 'school';
-  if (l.includes('hotel') || l.includes('resort') || l.includes('inn')) return 'hotel';
+  if (l.includes('hotel') || l.includes('resort') || /\binn\b/.test(l)) return 'hotel';
   if (l.includes('bank') || l.includes('credit union')) return 'bank';
   if (l.includes('office') || l.includes('headquarters') || l.includes('hq') || l.includes('business centre') || l.includes('business center')) return 'office';
   if (l.includes('arcade') || l.includes('gaming lounge') || l.includes('video games')) return 'arcade';

@@ -60,7 +60,7 @@ export const FOLK: Readonly<Record<People, Folk>> = {
     ruled: ['Boss! Good to see you, boss. We took the wheels off your statue, boss, it was a safety matter.'],
     want: 'A machine with no use at all. I have got close. It hums and gets smaller. Then somebody\'s cousin used it to dry fruit.',
     old: ['The great forge was built to make one spoon. We got carried away. We never found the spoon.', 'You know why nine pockets? Eight for things. One for what you have not found yet.', 'My gran sold a door to a wall. Everyone was happy. That is what we mean by a good trade.'],
-    aid: { title: 'Runaway Kettle', ask: 'It is only a kettle. It has legs because someone was clever, and it is quick because someone was me. Follow the sparks and get to the end before it boils!', step: { kind: 'race', goal: 'Catch the kettle before it boils', marks: 6, gap: 40, seconds: 50 }, thanks: 'Got it! Not a drop spilt. The street is still here! I had a different speech ready for if it was not.' },
+    aid: { title: 'Runaway Kettle', ask: 'It is only a kettle. It has legs because someone was clever, and it is quick because someone was me. Follow the sparks and get to the end before it boils!', step: { kind: 'race', goal: 'Catch the kettle before it boils', marks: 6, gap: 35, seconds: 50 }, thanks: 'Got it! Not a drop spilt. The street is still here! I had a different speech ready for if it was not.' },
   },
   sporrel: {
     role: 'Grove', names: ['Leaning Three', 'Dew-First', 'The Committee on Rain', 'Old Lichen', 'Seven Together', 'Under-Branch'],

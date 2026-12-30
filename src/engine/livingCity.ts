@@ -642,7 +642,7 @@ export function createLivingCity(
   };
 
   // 2. Spawn Environment-Aware Pedestrians (Sidewalk commuters, Leisure strollers, Park & Beach clusters)
-  const walkingTarget = destinationId === 'giza' ? 60 : 122;
+  const walkingTarget = destinationId === 'giza' ? 60 : 158;
   for (let i = 0; i < walkingTarget && groundRoads.length > 0; i++) {
     const road = groundRoads[i % groundRoads.length];
     const side = rand() > 0.5 ? 1 : -1;
@@ -736,14 +736,14 @@ export function createLivingCity(
   }
 
   // Paired Social, Park & Beach Clusters (strictly clear of obstacles!)
-  const clusterCount = destinationId === 'giza' ? 14 : 26 + beachZones.length * 6;
+  const clusterCount = destinationId === 'giza' ? 14 : 8 + beachZones.length * 6;
   for (let c = 0; c < clusterCount && groundRoads.length > 0; c++) {
-    const onBeach = beachZones.length > 0 && c >= 24;
+    const onBeach = beachZones.length > 0 && c >= 8;
     const inPark = !onBeach && parkZones.length > 0 && c % 3 === 0;
     let cx = 0;
     let cz = 0;
     if (onBeach) {
-      const bz = beachZones[(c - 24) % beachZones.length];
+      const bz = beachZones[(c - 8) % beachZones.length];
       cx = bz.x + (rand() - 0.5) * bz.w * 0.72;
       cz = bz.z + (rand() - 0.5) * bz.d * 0.55;
     } else if (inPark) {

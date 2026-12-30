@@ -112,7 +112,7 @@ export class EmergencyService {
     if (same) {
       same.severity += severity;
       same.fire ||= fire;
-    } else if (this.calls.length < 6) this.calls.push({ x, z, severity, fire, wait: this.heat > 0 ? 2 : 6 + Math.random() * 5 });
+    } else if (this.calls.length < 6) this.calls.push({ x, z, severity, fire, wait: this.heat > 0 ? 1 : 2.5 + Math.random() * 2 });
   }
 
   public update(dt: number, playerX: number, playerZ: number, hidden: (x: number, z: number) => boolean): void {
@@ -141,7 +141,7 @@ export class EmergencyService {
       const needed = searching && (u.kind === 'police' ? police-- > 0 : engines-- > 0);
       if (!u.active) {
         if (needed && this.dispatchWait <= 0) {
-          this.dispatchWait = 1.6;
+          this.dispatchWait = 0.8;
           this.spawn(u, playerX, playerZ, hidden);
         }
         return;
@@ -160,13 +160,13 @@ export class EmergencyService {
   }
 
   private spawn(u: EmergencyUnit, playerX: number, playerZ: number, hidden: (x: number, z: number) => boolean): void {
-    let start: Node | null = null;
-    for (let tries = 0; tries < 14; tries++) {
+    let start: Node | null = null, least = Infinity;
+    for (let tries = 0; tries < 24; tries++) {
       const n = this.nodes[Math.floor(Math.random() * this.nodes.length)];
       const far = Math.hypot(n.x - playerX, n.z - playerZ), work = Math.hypot(n.x - this.x, n.z - this.z);
-      if (far < 180 || work < 120 || work > 520) continue;
+      if (far < 150 || work < 100 || work > 520 || work > least) continue;
       if (this.units.some((o) => o.active && Math.hypot(o.x - n.x, o.z - n.z) < 15)) continue;
-      if (far > 380 || hidden(n.x, n.z)) { start = n; break; }
+      if (far > 380 || hidden(n.x, n.z)) { start = n; least = work; }
     }
     if (!start) return;
     u.x = start.x;

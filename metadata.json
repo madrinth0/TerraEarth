@@ -1,5 +1,5 @@
 {
-  "name": "TerraFlight VR",
+  "name": "TerraEarth",
   "description": "WebXR Google Earth 3D VR flight experience optimized for Quest 3 with real-time parallax mapping and procedural PBR urban shader enhancement.",
   "requestFramePermissions": []
 }

@@ -73,7 +73,7 @@ const COMPANIONS: Partial<Record<PlanetId, ReadonlyArray<readonly [BodyId, numbe
 };
 
 /** Everything but home and the hole is somewhere to come down. */
-export const canLand = (id: BodyId): id is Exclude<PlanetId, 'earth' | 'tesseract'> => id !== 'earth' && id !== 'blackhole' && id !== 'tesseract' && id !== 'twin' && !id.endsWith('.swarm');
+export const canLand = (id: BodyId): id is Exclude<PlanetId, 'earth' | 'tesseract' | 'hall'> => id !== 'earth' && id !== 'blackhole' && id !== 'tesseract' && id !== 'hall' && id !== 'twin' && !id.endsWith('.swarm');
 
 const DEG = Math.PI / 180;
 const NOISE = /* glsl */ `

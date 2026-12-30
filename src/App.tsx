@@ -281,6 +281,7 @@ export default function App() {
             controlScheme: vrConfig.controlScheme,
             flySteering: vrConfig.flySteering,
             audioEnabled: vrConfig.audioEnabled,
+            volume: vrConfig.volume,
             foveationLevel: vrConfig.foveationLevel,
             xrFramebufferScale: vrConfig.xrFramebufferScale,
           },
@@ -339,7 +340,7 @@ export default function App() {
     const slug = destination.id.replace(/[^a-z0-9-]/gi, '-').toLowerCase();
     const link = document.createElement('a');
     link.href = dataUrl;
-    link.download = `terraflight-${slug}-${Date.now()}.png`;
+    link.download = `terraearth-${slug}-${Date.now()}.png`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -352,9 +353,7 @@ export default function App() {
     setGameMode(mode);
     engineRef.current?.setGameMode(mode);
     if (mode === 'god-mode') {
-      setVrConfig((prev) =>
-        prev.playerScale < 2.0 ? { ...prev, playerScale: 8.0, autopilotOrbit: false } : { ...prev, autopilotOrbit: false }
-      );
+      setVrConfig((prev) => ({ ...prev, autopilotOrbit: false }));
     }
   }, []);
 

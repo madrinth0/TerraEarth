@@ -127,7 +127,7 @@ export function resolveProceduralInteriorBlueprint(
     biomeKind === 'farmland';
 
   const labelForcesHut =
-    labelLow.includes('hut') ||
+    /\bhut\b/.test(labelLow) ||
     labelLow.includes('nomad') ||
     labelLow.includes('adobe') ||
     labelLow.includes('oasis') ||
