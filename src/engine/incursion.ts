@@ -145,7 +145,7 @@ void main() {
       max( rift( g2.a + ( g3.b - 0.5 ) * 0.12, g1.r + 0.02, 91000.0, foot, open ), max( rift( g3.a + ( g4.b - 0.5 ) * 0.12, g2.b + 0.02, 19000.0, foot, open ), rift( g4.a + ( g5.b - 0.5 ) * 0.14, g3.b + 0.04, 4100.0, foot, open ) ) ) );
     colour *= 1.0 - smoothstep( 0.0, 0.35, crack ) * 0.7 * open;
     colour += fire( crack * open * ( 0.62 + 0.2 * sin( uTime * 1.7 + r * 0.0004 ) ) + 0.18 * crack ) * ( 1.0 - cloud * 0.6 ) * open;
-    colour *= mix( vec3( 1.0 ), vec3( 1.2, 0.86, 0.72 ), uHeat ) * mix( vec3( 0.62, 0.36, 0.26 ), vec3( 1.0 ), smoothstep( 7000.0, 40000.0, gap ) ) * mix( 0.36, 1.0, smoothstep( 3500.0, 14000.0, gap ) );
+    colour *= mix( vec3( 1.0 ), vec3( 1.2, 0.86, 0.72 ), uHeat ) * mix( vec3( 0.62, 0.36, 0.26 ), vec3( 1.0 ), smoothstep( 7000.0, 40000.0, gap ) ) * mix( 0.62, 1.0, smoothstep( 2000.0, 9000.0, gap ) );
     cover = smoothstep( 0.0, 0.0012, ground.y );
   }
   // Light held in the thin shell of air past the edge.
@@ -182,7 +182,7 @@ void main() {
 }`;
 
 /** The rest of the city, past the streets that really exist: how far it reaches, and its blocks, which are those the ground is painted with. */
-const SPRAWL = 5200, BLOCK = [92, 68] as const, HOUSES = 9000;
+const SPRAWL = 5200, BLOCK = [92, 68] as const, HOUSES = 11000;
 
 function houseSkin(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d')!;
@@ -322,10 +322,10 @@ export class Incursion {
     }
     cells.sort((a, b) => a[2] - b[2]);
     for (const [a, b, far] of cells) {
-      const rows = far < 2400 ? 4 : far < 3600 ? 2 : 1, high = 14 + 46 * Math.exp(-far / 1500);
+      const rows = far < 1200 ? 4 : far < 2400 ? 2 : 1, high = 14 + 46 * Math.exp(-far / 1500);
       for (let j = 0; j < rows && n < HOUSES; j++) {
         if (Math.random() < 0.1 + 0.9 * THREE.MathUtils.smoothstep(far, SPRAWL * 0.35, SPRAWL)) continue;
-        const w = rows > 1 ? 30 + Math.random() * 8 : 40 + Math.random() * 28, d = rows > 2 ? 22 + Math.random() * 5 : 34 + Math.random() * 16;
+        const w = rows > 1 ? 30 + Math.random() * 8 : 40 + Math.random() * 28, d = rows > 2 ? 22 + Math.random() * 5 : 34 + Math.random() * 20;
         dummy.position.set((a + (rows > 1 ? 0.3 + 0.4 * (j & 1) : 0.5)) * BLOCK[0] - ox, 0, (b + (rows > 2 ? 0.3 + 0.4 * (j >> 1) : 0.5)) * BLOCK[1] - oz);
         dummy.rotation.set(0, 0, 0);
         dummy.scale.set(w, high * (0.4 + Math.random() ** 3 * 2.2), d);

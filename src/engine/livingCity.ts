@@ -2271,7 +2271,7 @@ export function createLivingCity(
         : doing && (i * 7) % 10 < 4 && doing !== 'window' && doing !== 'chat' ? 'phone'
         : p.streetActivity === 'phone' || (p.streetActivity === 'photo' && !isWalking) || p.streetActivity === 'calling' ? (doing ? undefined : 'phone')
         : p.streetActivity === 'coffee' ? 'cup' : p.streetActivity === 'bag-carry' ? 'bag' : undefined;
-      people.pose(i, pose, viewDistance < 55);
+      people.pose(i, pose, viewDistance);
       groundShadows.add(x, y0, z, yaw, 0.24, 0.2, 1.7 * s);
 
       // Remove gamey always-on floating diamonds (fixes screenshot 194655!):

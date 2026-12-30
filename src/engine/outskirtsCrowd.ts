@@ -120,7 +120,7 @@ export class OutskirtsCrowd {
       pose.armR = -swing * 0.5 * (1 - phone) - 1.15 * phone;
       pose.spreadL = 0.07; pose.spreadR = 0.07;
       pose.holds = phone > 0.4 ? 'phone' : undefined;
-      this.people.pose(w.instanceIdx, pose, Math.abs(w.x - viewerX) + Math.abs(w.z - viewerZ) < 55);
+      this.people.pose(w.instanceIdx, pose, Math.abs(w.x - viewerX) + Math.abs(w.z - viewerZ));
       shadows.add(w.x, w.y - 0.02, w.z, w.yaw, 0.24, 0.2, 1.7);
     }
     this.people.end();

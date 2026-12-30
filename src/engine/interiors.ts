@@ -6,6 +6,8 @@ import { exitSignTexture } from './signage';
 import { moverUniforms } from './moverGround';
 import { menuBoards } from './adverts';
 import { buildCarBody, buildCarCabin, cabinStyle } from './carBody';
+import { forge } from './bodyForge';
+import { personMaterial } from './bodySurface';
 import { BODY, buildPersonGeometries } from './people';
 import type { InteriorArchetype } from '../types';
 import {
@@ -369,56 +371,77 @@ export function createAnimatedPerson(opts: {
   hairStyle: 'short' | 'long' | 'curly' | 'bun';
   seated: boolean;
 }): { group: THREE.Group; head: THREE.Object3D; leftArm: THREE.Object3D; rightArm: THREE.Object3D } {
-  personParts ??= buildPersonGeometries();
-  const parts = personParts;
+  const parts = (personParts ??= buildPersonGeometries());
   const g = new THREE.Group();
-  const cloth = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82 });
+  const cloth = personMaterial();
   const tint = new THREE.Color();
+  const longHair = opts.hairStyle === 'long' || opts.hairStyle === 'bun';
   const take = (part: THREE.BufferGeometry, color?: string) => {
     const copy = part.clone(), shade = copy.attributes.color;
+    copy.setAttribute('aRest', copy.attributes.position.clone());
+    // Colours above 3 are nobody's to tint (humanForms.ts).
     if (color) {
       tint.set(color);
-      for (let i = 0; i < shade.count; i++) shade.setXYZ(i, shade.getX(i) * tint.r, shade.getY(i) * tint.g, shade.getZ(i) * tint.b);
+      for (let i = 0; i < shade.count; i++) if (shade.getX(i) <= 3) shade.setXYZ(i, shade.getX(i) * tint.r, shade.getY(i) * tint.g, shade.getZ(i) * tint.b);
     }
     return copy;
   };
   const weld = (pieces: THREE.BufferGeometry[]) => {
     const geometry = mergeGeometries(pieces)!;
     pieces.forEach((piece) => piece.dispose());
-    return new THREE.Mesh(geometry, cloth);
+    return geometry;
   };
   const hip = opts.seated ? 0.5 : BODY.hip;
-  const torso = take(parts.torso, opts.shirtColor), shell = torso.attributes.position, dye = torso.attributes.color, raw = parts.torso.attributes.color;
-  tint.set(opts.pantsColor);
-  for (let i = 0; i < shell.count; i++) if (shell.getY(i) < 0.02) dye.setXYZ(i, raw.getX(i) * tint.r, raw.getY(i) * tint.g, raw.getZ(i) * tint.b);
-  const body = [torso.translate(0, hip, 0)];
-  for (const side of [-1, 1]) {
-    const x = side * (BODY.hipHalf + (opts.seated ? 0.02 : 0));
-    const swing = opts.seated ? -Math.PI / 2 : 0;
-    const knee = new THREE.Vector3(0, -BODY.thigh, 0).applyAxisAngle(new THREE.Vector3(1, 0, 0), swing);
-    const place = (part: THREE.BufferGeometry, color: string) => take(part, color).translate(x + knee.x, hip + knee.y, knee.z);
-    body.push(take(parts.thigh, opts.pantsColor).rotateX(swing).translate(x, hip, 0), place(parts.shin, opts.pantsColor), place(parts.shoe, '#2a2420'));
-  }
-  g.add(weld(body));
+  type Name = 'torso' | 'thigh' | 'shin' | 'shoe' | 'head' | 'face' | 'hair' | 'upperArm' | 'forearm' | 'handL' | 'handR';
+  const bodyOf = (of: Record<Name, THREE.BufferGeometry>) => {
+    const pieces = [take(of.torso, opts.shirtColor).translate(0, hip, 0)];
+    for (const side of [-1, 1]) {
+      const x = side * (BODY.hipHalf + (opts.seated ? 0.02 : 0));
+      const swing = opts.seated ? -Math.PI / 2 : 0;
+      const knee = new THREE.Vector3(0, -BODY.thigh, 0).applyAxisAngle(new THREE.Vector3(1, 0, 0), swing);
+      const place = (part: THREE.BufferGeometry, color: string) => take(part, color).translate(x + knee.x, hip + knee.y, knee.z);
+      pieces.push(take(of.thigh, opts.pantsColor).rotateX(swing).translate(x, hip, 0), place(of.shin, opts.pantsColor), place(of.shoe, '#2a2420'));
+    }
+    return weld(pieces);
+  };
+  const headOf = (of: Record<Name, THREE.BufferGeometry>) => weld([take(of.head, opts.skinColor), take(of.face, of.face === parts.face ? undefined : opts.skinColor), take(of.hair, opts.hairColor)]);
+  const bend = opts.seated ? -0.75 : -0.4;
+  const armOf = (of: Record<Name, THREE.BufferGeometry>, side: number) => {
+    const lower = (part: THREE.BufferGeometry, color: string) => take(part, color).rotateX(bend).translate(0, -BODY.upperArm, 0);
+    return weld([take(of.upperArm, opts.shirtColor), lower(of.forearm, opts.shirtColor), lower(side < 0 ? of.handL : of.handR, opts.skinColor)]);
+  };
 
-  const longHair = opts.hairStyle === 'long' || opts.hairStyle === 'bun';
-  const head = new THREE.Group();
+  const simple = { ...parts, hair: longHair ? parts.hairLong : parts.hairShort, handL: parts.hand, handR: parts.hand };
+  const body = new THREE.Mesh(bodyOf(simple), cloth);
+  g.add(body);
+
+  const head = new THREE.Group(), face = new THREE.Mesh(headOf(simple), cloth);
   head.position.set(0, hip + BODY.head, 0);
-  head.add(weld([take(parts.head, opts.skinColor), take(parts.face), take(longHair ? parts.hairLong : parts.hairShort, opts.hairColor)]));
+  head.add(face);
   g.add(head);
 
+  const arms: THREE.Mesh[] = [];
   const makeArm = (side: number) => {
-    const arm = new THREE.Group(), bend = opts.seated ? -0.75 : -0.4;
+    const arm = new THREE.Group();
     arm.position.set(side * BODY.shoulderHalf, hip + BODY.shoulder, 0);
-    const lower = (part: THREE.BufferGeometry, color: string) => take(part, color).rotateX(bend).translate(0, -BODY.upperArm, 0);
-    const mesh = weld([take(parts.upperArm, opts.shirtColor), lower(parts.forearm, opts.shirtColor), lower(parts.hand, opts.skinColor)]);
+    const mesh = new THREE.Mesh(armOf(simple, side), cloth);
     mesh.rotation.z = side * 0.07;
     arm.add(mesh);
+    arms.push(mesh);
     if (opts.seated) arm.rotation.x = -0.6;
     return arm;
   };
   const leftArm = makeArm(-1), rightArm = makeArm(1);
   g.add(leftArm, rightArm);
+
+  void forge('people').then((f) => {
+    // Gone again before the finer body was ready.
+    if (!g.parent) return;
+    const cut = { short: 'crop', curly: 'curls', long: 'loose', bun: 'tail' }[opts.hairStyle];
+    const fine = { torso: longHair ? f.she : f.plain, thigh: f.fineThigh, shin: f.fineShin, shoe: f.fineShoe, head: longHair ? f.headShe : f.headHe, face: longHair ? f.eyesShe : f.eyesHe, hair: f[cut], upperArm: f.upper, forearm: f.fore, handL: f.handL, handR: f.handR };
+    const swap = (mesh: THREE.Mesh, geometry: THREE.BufferGeometry) => { mesh.geometry.dispose(); mesh.geometry = geometry; };
+    swap(body, bodyOf(fine)); swap(face, headOf(fine)); swap(arms[0], armOf(fine, -1)); swap(arms[1], armOf(fine, 1));
+  });
 
   return { group: g, head, leftArm, rightArm };
 }

@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { forge } from './bodyForge';
+import { personMaterial } from './bodySurface';
+import { FABRIC, wear, type Cut, type FinePart, type Top } from './humanForms';
 
 /**
  * A jointed adult, 1.75 m tall, in metres. Every part hangs from its own joint: the torso from the
@@ -97,11 +100,9 @@ export function buildPersonGeometries() {
   for (const side of [-1, 1]) {
     faceParts.push(
       ball(0.0125, side * 0.031, 0.012, 0.083, 1.1, 0.62, 0.8, '#e9e4dc'),
-      ball(0.0058, side * 0.031, 0.012, 0.0915, 1, 1, 0.6, '#2a1b12'),
-      box(0.034, 0.0055, 0.008, side * 0.032, 0.032, 0.094, '#2d211a')
+      ball(0.0058, side * 0.031, 0.012, 0.0915, 1, 1, 0.6, '#2a1b12')
     );
   }
-  faceParts.push(ball(0.012, 0, -0.064, 0.093, 1.75, 0.5, 0.75, '#8d4a42'));
   const face = join(faceParts);
 
   const crown: Ring[] = [[0.062, 0.084, 0.106, -0.114], [0.098, 0.076, 0.099, -0.108], [0.128, 0.053, 0.069, -0.082], [0.144, 0.004, 0.004, -0.012]];
@@ -141,8 +142,13 @@ export function buildPersonGeometries() {
   ]);
   const prop = tinted(new THREE.BoxGeometry(1, 1, 1), '#ffffff');
 
-  return { torso, head, face, hairShort, hairLong, cap, thigh, shin, shoe, upperArm, forearm, hand, skirt, backpack, prop };
+  const parts = { torso, head, face, hairShort, hairLong, cap, thigh, shin, shoe, upperArm, forearm, hand, skirt, backpack, prop };
+  for (const [name, part] of Object.entries(parts)) wear(part, MADE_OF[name as PersonPart] ?? 'cloth');
+  return parts;
 }
+
+/** What each part is made of; the rest is cloth. */
+const MADE_OF: Partial<Record<PersonPart, keyof typeof FABRIC>> = { head: 'face', face: 'eye', hand: 'skin', hairShort: 'hair', hairLong: 'hair', thigh: 'denim', shin: 'denim', shoe: 'leather', prop: 'leather' };
 
 export type PersonPart = keyof ReturnType<typeof buildPersonGeometries>;
 
@@ -161,6 +167,13 @@ export interface PersonLook {
   backpack: boolean;
   /** Shoulder and waist breadth, about 1. */
   build: number;
+  /** Seen from close by: how the hair is worn, what is worn on top, bare forearms, and the head's own breadth and length. */
+  cut: Cut;
+  top: Top;
+  bare: boolean;
+  skull: [breadth: number, length: number];
+  /** Jaw breadth, fullness, chin length and nose size, each about 0. */
+  face: [number, number, number, number];
 }
 
 /** Tilt, size and tint of whatever is in the right hand. */
@@ -227,7 +240,7 @@ export function citizenLook(rand: () => number, dressed: 'business' | 'leisure' 
   // Hair greys with age; dyed colours are rare.
   const longHair = rand() < 0.46;
   const hair = rand() < 0.14 ? new THREE.Color('#a8a9ab') : pick(rand() < 0.94 ? hairColors.slice(0, 8) : hairColors.slice(8));
-  const roll = rand();
+  const roll = rand(), style = rand();
   return {
     jacket,
     sleeves: dressed !== 'business' && rand() < 0.25 ? jacket.clone().offsetHSL(0, -0.1, 0.12) : jacket,
@@ -241,22 +254,28 @@ export function citizenLook(rand: () => number, dressed: 'business' | 'leisure' 
     cap: !longHair && dressed === 'leisure' && rand() < 0.22,
     backpack: dressed !== 'beach' && rand() < 0.17,
     build: (longHair ? 0.9 : 0.98) + rand() * 0.14,
+    cut: longHair ? (style < 0.5 ? 'loose' : style < 0.75 ? 'tail' : 'bob') : style < 0.5 ? 'crop' : style < 0.82 ? 'quiff' : 'curls',
+    top: longHair ? 'she' : dressed === 'business' ? 'suit' : 'plain',
+    bare: dressed === 'beach' || (dressed === 'leisure' && rand() < 0.45),
+    skull: [0.95 + rand() * 0.1, 0.96 + rand() * 0.08],
+    // Two throws each, so most are ordinary and a few are not.
+    face: [rand() + rand() - 1, rand() + rand() - 0.9, rand() + rand() - 1, rand() + rand() - 1],
   };
 }
 
-const PAIRED: ReadonlySet<PersonPart> = new Set(['thigh', 'shin', 'shoe', 'upperArm', 'forearm', 'hand']);
+const PAIRED: ReadonlySet<string> = new Set<PersonPart | FinePart>(['thigh', 'shin', 'shoe', 'upperArm', 'forearm', 'hand', 'upper', 'fore', 'bare', 'fineThigh', 'fineShin', 'bareThigh', 'calf', 'fineShoe']);
+/** How many people at a time are drawn as they look from arm's length. */
+const CLOSE = 8;
 
-const PARTS: readonly PersonPart[] = [
-  'torso', 'head', 'face', 'hairShort', 'hairLong', 'cap', 'thigh', 'shin', 'shoe', 'upperArm', 'forearm', 'hand', 'skirt', 'backpack', 'prop',
-];
 const WHITE = new THREE.Color('#ffffff');
+interface Batch { mesh: THREE.InstancedMesh; owners: Int32Array; used: number; faces?: THREE.InstancedBufferAttribute }
+const HEADS: ReadonlySet<string> = new Set(['head', 'face', 'headHe', 'headShe', 'eyesHe', 'eyesShe', 'crop', 'quiff', 'curls', 'loose', 'tail', 'bob', 'hairShort', 'hairLong', 'fineCap', 'cap']);
 
 /** Draws a crowd of jointed people, one instanced mesh per body part. */
 export class PeopleRenderer {
   readonly group = new THREE.Group();
-  private readonly meshes = {} as Record<PersonPart, THREE.InstancedMesh>;
-  private readonly owners = {} as Record<PersonPart, Int32Array>;
-  private readonly used = {} as Record<PersonPart, number>;
+  private readonly batches = {} as Record<PersonPart | FinePart, Batch>;
+  private readonly material = personMaterial();
   private readonly looks: PersonLook[] = [];
   private readonly body = new THREE.Matrix4();
   private readonly torso = new THREE.Matrix4();
@@ -266,24 +285,38 @@ export class PeopleRenderer {
   private readonly quaternion = new THREE.Quaternion();
   private readonly at = new THREE.Vector3();
   private readonly size = new THREE.Vector3();
+  private fine = false;
+  private close = 0;
+  private gone = false;
 
   constructor(count: number) {
-    const cloth = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.84, metalness: 0 });
-    const skin = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0 });
-    const hair = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0 });
-    const materials: Partial<Record<PersonPart, THREE.Material>> = { head: skin, hand: skin, face: skin, hairShort: hair, hairLong: hair, shoe: hair, prop: hair };
-    for (const [name, geometry] of Object.entries(buildPersonGeometries()) as Array<[PersonPart, THREE.BufferGeometry]>) {
-      const mesh = new THREE.InstancedMesh(geometry, materials[name] ?? cloth, Math.max(1, count * (PAIRED.has(name) ? 2 : 1)));
-      mesh.name = `People-${name}`;
-      mesh.frustumCulled = false;
-      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      this.owners[name] = new Int32Array(mesh.count).fill(-1);
-      this.used[name] = 0;
-      mesh.setColorAt(0, WHITE);
-      this.meshes[name] = mesh;
-      this.group.add(mesh);
-    }
+    const add = (parts: object, crowd: number) => {
+      for (const [name, geometry] of Object.entries(parts) as Array<[PersonPart | FinePart, THREE.BufferGeometry]>) {
+        const slots = Math.max(1, crowd * (PAIRED.has(name) ? 2 : 1));
+        let faces: THREE.InstancedBufferAttribute | undefined, shape = geometry;
+        if (HEADS.has(name)) {
+          // A view of its own on the shared shape, to hang this crowd's faces on.
+          shape = new THREE.BufferGeometry().copy(geometry);
+          shape.setAttribute('aLook', (faces = new THREE.InstancedBufferAttribute(new Float32Array(slots * 4), 4)));
+          geometry.dispose();
+        }
+        const mesh = new THREE.InstancedMesh(shape, this.material, slots);
+        mesh.name = `People-${name}`;
+        mesh.frustumCulled = false;
+        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        this.batches[name] = { mesh, owners: new Int32Array(mesh.count).fill(-1), used: 0, faces };
+        mesh.setColorAt(0, WHITE);
+        mesh.visible = false;
+        this.group.add(mesh);
+      }
+    };
+    add(buildPersonGeometries(), count);
     this.group.visible = count > 0;
+    if (count > 0) forge('people').then((parts) => {
+      if (this.gone) return;
+      add(parts, Math.min(count, CLOSE));
+      this.fine = true;
+    });
   }
 
   dress(index: number, look: PersonLook): void {
@@ -292,23 +325,29 @@ export class PeopleRenderer {
 
   /** Starts a frame; only the people posed before `end` are drawn. */
   begin(): void {
-    for (const name of PARTS) this.used[name] = 0;
+    for (const batch of Object.values(this.batches)) batch.used = 0;
+    this.close = 0;
   }
 
-  private put(name: PersonPart, index: number, matrix: THREE.Matrix4, tint: THREE.Color): void {
-    const slot = this.used[name]++;
-    const mesh = this.meshes[name];
+  private put(name: PersonPart | FinePart, index: number, matrix: THREE.Matrix4, tint: THREE.Color): void {
+    const batch = this.batches[name], { mesh, owners } = batch, slot = batch.used++;
     mesh.setMatrixAt(slot, matrix);
     // Slots are handed out in crowd order, so a slot rarely changes hands and colours rarely move.
-    const owners = this.owners[name];
     if (owners[slot] === index) return;
     owners[slot] = index;
     mesh.setColorAt(slot, tint);
     mesh.instanceColor!.needsUpdate = true;
+    if (batch.faces) {
+      const [jaw, cheeks, chin, nose] = this.looks[index].face;
+      batch.faces.setXYZW(slot, jaw, cheeks, chin, 1 + nose);
+      batch.faces.needsUpdate = true;
+    }
   }
 
-  /** `near` draws faces, hands and carried things, which cannot be made out from afar. */
-  pose(index: number, pose: PersonPose, near: boolean): void {
+  /** From `distance` metres away. Faces, hands and carried things cannot be made out from afar; the finest bodies are for those within reach. */
+  pose(index: number, pose: PersonPose, distance: number): void {
+    const near = distance < 55, fine = this.fine && distance < 9 && this.close < CLOSE;
+    if (fine) this.close++;
     const { body, torso, joint, part } = this;
     const look = this.looks[index];
     const { stride } = pose;
@@ -320,14 +359,15 @@ export class PeopleRenderer {
     body.compose(this.at, this.quaternion.setFromEuler(this.euler.set(0, pose.yaw, 0)), this.size.setScalar(pose.scale));
 
     this.attach(torso, body, 0, BODY.hip - drop, 0, pose.lean, Math.sin(pose.gait) * stride * -0.22, 0, look.build, 1, 0.5 + look.build * 0.5);
-    this.put('torso', index, torso, look.jacket);
-    if (look.lower !== 'none') this.put('skirt', index, torso, look.lower === 'coat' ? look.jacket : look.trousers);
-    if (look.backpack) this.put('backpack', index, torso, look.accent);
-    this.attach(joint, torso, 0, BODY.head, 0.012, pose.headPitch - pose.lean * 0.7, pose.headYaw, 0, 1 / look.build, 1, 1);
-    this.put('head', index, joint, look.skin);
-    if (near) this.put('face', index, joint, WHITE);
-    this.put(look.longHair ? 'hairLong' : 'hairShort', index, joint, look.hair);
-    if (look.cap) this.put('cap', index, joint, look.accent);
+    this.put(fine ? look.top : 'torso', index, torso, look.jacket);
+    if (look.lower !== 'none') this.put(fine ? 'hang' : 'skirt', index, torso, look.lower === 'coat' ? look.jacket : look.trousers);
+    if (look.backpack) this.put(fine ? 'pack' : 'backpack', index, torso, look.accent);
+    this.attach(joint, torso, 0, BODY.head, 0.012, pose.headPitch - pose.lean * 0.7, pose.headYaw, 0, look.skull[0] / look.build, look.skull[1], 1);
+    this.put(fine ? (look.longHair ? 'headShe' : 'headHe') : 'head', index, joint, look.skin);
+    if (near) this.put(fine ? (look.longHair ? 'eyesShe' : 'eyesHe') : 'face', index, joint, fine ? look.skin : WHITE);
+    this.put(fine ? (look.cap ? 'crop' : look.cut) : look.longHair ? 'hairLong' : 'hairShort', index, joint, look.hair);
+    if (look.cap) this.put(fine ? 'fineCap' : 'cap', index, joint, look.accent);
+    const skirted = look.lower === 'skirt';
     const legs = look.lower === 'skirt' ? look.skin : look.trousers;
 
     for (let side = 0; side < 2; side++) {
@@ -337,21 +377,22 @@ export class PeopleRenderer {
       // Knees flex as the foot passes under the body and straighten to plant the heel.
       const knee = stride > 0 ? 0.08 + Math.max(0, Math.cos(phase)) * stride * 2.1 : 0.03;
       this.attach(joint, body, sign * BODY.hipHalf, BODY.hip - drop, 0, (-swing - knee * 0.25) * (1 - sit) - sit * 1.5, 0, sign * 0.012);
-      this.put('thigh', index, joint, legs);
+      this.put(fine ? (skirted ? 'bareThigh' : 'fineThigh') : 'thigh', index, joint, legs);
       this.attach(part, joint, 0, -BODY.thigh, 0, knee * (1 - sit) + sit * 1.48, 0, 0);
-      this.put('shin', index, part, legs);
-      this.put('shoe', index, part, look.shoes);
+      this.put(fine ? (skirted ? 'calf' : 'fineShin') : 'shin', index, part, legs);
+      this.put(fine ? 'fineShoe' : 'shoe', index, part, look.shoes);
 
       const reach = side === 0 ? pose.armL : pose.armR;
       const raised = Math.max(0, -reach - 0.5);
       const overhead = reach < -2;
       const upper = overhead ? reach : reach + raised * 0.62;
       const elbow = overhead ? 0.35 : 0.2 + raised * 1.45;
-      this.attach(joint, torso, sign * BODY.shoulderHalf, BODY.shoulder - 0.03, -0.01, upper - pose.lean, 0, sign * (side === 0 ? pose.spreadL : pose.spreadR), 1 / look.build, 1, 1);
-      this.put('upperArm', index, joint, look.sleeves);
+      const slim = look.longHair ? 0.86 : 1;
+      this.attach(joint, torso, sign * BODY.shoulderHalf * (fine && look.longHair ? 0.89 : 1), BODY.shoulder - 0.03, -0.01, upper - pose.lean, 0, sign * (side === 0 ? pose.spreadL : pose.spreadR), slim / look.build, 1, slim);
+      this.put(fine ? 'upper' : 'upperArm', index, joint, look.sleeves);
       this.attach(part, joint, 0, -BODY.upperArm, 0, -elbow, 0, raised > 0 && !overhead ? sign * -0.32 : 0);
-      this.put('forearm', index, part, look.sleeves);
-      if (near) this.put('hand', index, part, look.skin);
+      this.put(fine ? (look.bare ? 'bare' : 'fore') : 'forearm', index, part, look.bare ? look.skin : look.sleeves);
+      if (near) this.put(fine ? (side ? 'handR' : 'handL') : 'hand', index, part, look.skin);
       if (near && side === 1 && pose.holds) {
           const { tilt, at, size } = CARRIED[pose.holds];
           this.attach(joint, part, at[0], at[1], at[2], tilt, 0, 0, size[0], size[1], size[2]);
@@ -370,26 +411,27 @@ export class PeopleRenderer {
   }
 
   end(): void {
-    for (const name of PARTS) {
-      const mesh = this.meshes[name];
-      mesh.count = this.used[name];
-      mesh.visible = mesh.count > 0;
+    for (const { mesh, used } of Object.values(this.batches)) {
+      mesh.count = used;
+      mesh.visible = used > 0;
+      if (!used) continue;
       mesh.instanceMatrix.clearUpdateRanges();
-      mesh.instanceMatrix.addUpdateRange(0, mesh.count * 16);
+      mesh.instanceMatrix.addUpdateRange(0, used * 16);
       mesh.instanceMatrix.needsUpdate = true;
     }
   }
 
   dispose(): void {
-    const materials = new Set<THREE.Material>();
-    for (const mesh of Object.values(this.meshes)) {
-      mesh.geometry.dispose();
-      materials.add(mesh.material as THREE.Material);
+    this.gone = true;
+    for (const [name, { mesh }] of Object.entries(this.batches)) {
+      // The fine parts are shared and stay.
+      if (name in MID || HEADS.has(name)) mesh.geometry.dispose();
       mesh.dispose();
     }
-    materials.forEach((material) => material.dispose());
+    this.material.dispose();
   }
 }
+const MID: Record<PersonPart, 1> = { torso: 1, head: 1, face: 1, hairShort: 1, hairLong: 1, cap: 1, thigh: 1, shin: 1, shoe: 1, upperArm: 1, forearm: 1, hand: 1, skirt: 1, backpack: 1, prop: 1 };
 
 /** A whole relaxed person in four rigid pieces, each about its own joint, for bodies thrown by physics. */
 export function buildRagdollParts() {

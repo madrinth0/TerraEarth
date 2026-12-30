@@ -1,3 +1,4 @@
+import { bodyUniforms } from './bodySurface';
 import { setMoverLight } from './moverGround';
 import { streetLifeAt, type StreetLife } from './placement';
 import * as THREE from 'three';
@@ -604,6 +605,7 @@ export class TerraFlightEngine {
     this.textures = createProceduralTextureBundle(this.renderer, this.isSoftwareGl ? 256 : 512);
 
     this.urbanUniforms = createUrbanShaderUniforms(this.shaderConfig);
+    Object.assign(bodyUniforms, { tfNoise: this.urbanUniforms.tfNoise, uUfTime: this.urbanUniforms.uUfTime });
     const profileSettings = PROFILE_SETTINGS[initialVr.profile];
     this.facadeAtlas = bakeFacadeAtlas(this.renderer, this.isSoftwareGl ? 256 : profileSettings.facadeResolution);
     this.urbanUniforms.tfFacadeAlbedo.value = this.facadeAtlas.albedo;
