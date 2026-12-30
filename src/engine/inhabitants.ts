@@ -4,7 +4,7 @@ import type { GrabbableEntitySpec } from './godModeEffects';
 import type { BuildingFootprintMeta } from './proceduralCrowdBehavior';
 
 /** Full figures at once; everybody further off is part of one plain crowd. */
-const FULL = 9, CLOSE = 38;
+const FULL = 6, CLOSE = 38;
 interface Person { x: number; z: number; yaw: number; to: { x: number; z: number } | null; seed: number }
 
 /** How well a thing answers a reach or a pointed ray, lower being better; Infinity when out of it. */

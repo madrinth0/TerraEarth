@@ -3,7 +3,7 @@ import { CORE_FOG_GLSL, coreUniforms } from './renderCore';
 import { moverUniforms } from './moverGround';
 
 const MAX = 340;
-const EMITTERS = 8;
+const EMITTERS = 8, STREAMERS = 14;
 
 export interface PuffSpec {
   x: number; y: number; z: number;
@@ -30,6 +30,9 @@ interface Puff extends Required<Omit<PuffSpec, 'color'>> {
   r: number; g: number; b: number;
   floor: number;
 }
+
+/** A burning scrap in flight, drawing a tail of fire and smoke behind it. */
+interface Streamer { x: number; y: number; z: number; vx: number; vy: number; vz: number; size: number; left: number; life: number; due: number; weight: number }
 
 interface Emitter { kind: 'fire' | 'smoke' | 'dust'; x: number; y: number; z: number; size: number; left: number; due: number }
 
@@ -64,6 +67,7 @@ export class Puffs {
   readonly mesh: THREE.Mesh;
   readonly live: Puff[] = [];
   private readonly emitters: Emitter[] = [];
+  private readonly streamers: Streamer[] = [];
   private readonly at = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4).setUsage(THREE.DynamicDrawUsage);
   private readonly look = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4).setUsage(THREE.DynamicDrawUsage);
   private readonly tint = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4).setUsage(THREE.DynamicDrawUsage);
@@ -105,18 +109,29 @@ export class Puffs {
         varying vec2 vAt; varying vec4 vLook; varying vec3 vTint, vWorld, vSun; varying float vClear;
         ${CORE_FOG_GLSL}
         void main() {
+          float r = length( vAt );
+          if ( r > 1.0 ) discard;
           vec3 a = texture2D( uNoise, vAt * 0.21 + vLook.w ).rgb;
-          vec3 b = texture2D( uNoise, vAt.yx * 0.47 + vLook.w * 3.7 ).rgb;
-          float n = a.r * 0.65 + b.r * 0.35, r = length( vAt );
-          float body = smoothstep( 1.0, 0.3, r + ( 0.5 - n ) * 1.5 ) * smoothstep( 1.0, 0.8, r );
+          // The coarse billows push the fine ones about, which curls them over instead of laying grain on top.
+          vec3 b = texture2D( uNoise, vAt.yx * 0.47 + ( a.gb - 0.5 ) * 0.22 - vLook.w * 2.3 ).rgb;
+          vec3 e = texture2D( uNoise, vAt * 1.25 + ( b.gb - 0.5 ) * 0.2 + vLook.w * 5.1 ).rgb;
+          float n = a.r * 0.58 + b.r * 0.3 + e.r * 0.12;
+          float body = smoothstep( 1.0, 0.38, r + ( 0.5 - n ) * 1.7 ) * smoothstep( 1.0, 0.78, r );
           float cover = body * vLook.x * smoothstep( 0.0, 1.0, vClear );
           if ( cover < 0.004 ) discard;
-          vec2 slope = ( a.gb - 0.5 ) * 1.5 + ( b.gb - 0.5 );
+          vec2 slope = ( a.gb - 0.5 ) * 1.6 + ( b.gb - 0.5 ) * 1.2 + ( e.gb - 0.5 ) * 0.5;
           vec3 normal = normalize( vec3( vAt * 0.9 + slope, 0.75 ) );
-          float lit = clamp( dot( normal, vSun ) * 0.5 + 0.5, 0.0, 1.0 );
-          vec3 color = vTint * mix( vec3( 0.42, 0.41, 0.42 ), vec3( 1.3, 1.2, 1.06 ), lit * lit ) * ( 0.75 + n * 0.5 ) * mix( 1.0, 0.12, uNight );
+          // How much smoke stands between here and the sun: folds that face away from it go dark.
+          float before = texture2D( uNoise, ( vAt + vSun.xy * 0.55 ) * 0.21 + vLook.w ).r;
+          float shade = exp( - max( 0.0, before - a.r + 0.06 ) * 3.6 );
+          float lit = clamp( dot( normal, vSun ) * 0.5 + 0.5, 0.0, 1.0 ) * shade;
+          vec3 color = vTint * mix( vec3( 0.36, 0.37, 0.41 ), vec3( 1.5, 1.36, 1.16 ), lit * lit ) * ( 0.7 + n * 0.55 );
+          // Thin edges glow when the sun is behind them.
+          color += vTint * vec3( 1.5, 1.2, 0.85 ) * pow( max( - vSun.z, 0.0 ), 3.0 ) * ( 1.0 - body ) * 0.9;
+          color *= mix( 1.0, 0.12, uNight );
           color = tfApplyFog( color, vWorld );
-          float h = vLook.y * ( 0.35 + n * 1.3 ) * ( 1.15 - r * 0.6 );
+          // Fire sits in the folds, with soot riding over it.
+          float h = vLook.y * ( 0.2 + n * 1.35 + ( 0.5 - e.r ) * 0.5 ) * ( 1.2 - r * 0.75 );
           vec3 glow = mix( vec3( 0.0 ), vec3( 0.30, 0.03, 0.004 ), smoothstep( 0.08, 0.3, h ) );
           glow = mix( glow, vec3( 2.6, 0.42, 0.04 ), smoothstep( 0.25, 0.6, h ) );
           glow = mix( glow, vec3( 5.5, 2.1, 0.42 ), smoothstep( 0.55, 0.95, h ) );
@@ -158,6 +173,27 @@ export class Puffs {
   linger(kind: Emitter['kind'], x: number, y: number, z: number, size: number, seconds: number): void {
     if (this.emitters.length >= EMITTERS) this.emitters.shift();
     this.emitters.push({ kind, x, y, z, size, left: seconds, due: 0 });
+  }
+
+  /** Throws a burning scrap that leaves a trail. */
+  stream(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, seconds: number, weight = 15): void {
+    if (this.streamers.length >= STREAMERS) this.streamers.shift();
+    this.streamers.push({ x, y, z, vx, vy, vz, size, left: seconds, life: seconds, due: 0, weight });
+  }
+
+  private fly(s: Streamer, dt: number): void {
+    s.left -= dt;
+    s.vy -= s.weight * dt;
+    const slow = Math.exp(-0.35 * dt);
+    s.vx *= slow; s.vy *= slow; s.vz *= slow;
+    s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
+    if ((s.due -= dt) > 0) return;
+    s.due = 0.055;
+    const fresh = s.left / s.life;
+    this.add({
+      x: s.x, y: s.y, z: s.z, vx: s.vx * 0.12, vy: s.vy * 0.12 + 0.6, vz: s.vz * 0.12, size: s.size * (0.45 + 0.55 * fresh),
+      grow: 1.7, life: 0.7 + 1.1 * fresh, alpha: 0.75 * Math.min(1, fresh * 2), heat: 1.5 * fresh, cool: 2.6, color: '#4c443d', gravity: -0.4, drag: 1.4,
+    });
   }
 
   /** The nearest fire that is still burning. */
@@ -205,6 +241,11 @@ export class Puffs {
       this.burn(this.emitters[i], dt);
       if (this.emitters[i].left <= 0) this.emitters.splice(i, 1);
     }
+    for (let i = this.streamers.length - 1; i >= 0; i--) {
+      const s = this.streamers[i];
+      this.fly(s, dt);
+      if (s.left <= 0 || (s.weight > 0 && s.vy < 0 && s.y < ground(s.x, s.z))) this.streamers.splice(i, 1);
+    }
     let kept = 0;
     for (const p of this.live) {
       p.age += dt;
@@ -239,7 +280,7 @@ export class Puffs {
     this.live.forEach((p, i) => {
       const life = p.age / p.life;
       this.at.setXYZW(i, p.x, p.y, p.z, p.size * (1 + p.grow * (1 - Math.exp(-p.age / 0.7))));
-      this.look.setXYZW(i, p.alpha * Math.min(1, p.age * 14 + 0.3) * (1 - THREE.MathUtils.smoothstep(life, 0.35, 1)), p.heat, p.spin, p.seed);
+      this.look.setXYZW(i, p.alpha * Math.min(1, p.age * 14 + 0.3) * (1 - THREE.MathUtils.smoothstep(life, 0.35, 1)), p.heat, p.spin, p.seed + p.age * 0.022);
       this.tint.setXYZW(i, p.r, p.g, p.b, p.floor);
     });
     for (const attribute of [this.at, this.look, this.tint]) {
@@ -250,7 +291,7 @@ export class Puffs {
   }
 
   clear(): void {
-    this.live.length = this.emitters.length = this.geometry.instanceCount = 0;
+    this.live.length = this.streamers.length = this.emitters.length = this.geometry.instanceCount = 0;
   }
 
   dispose(): void {
@@ -400,5 +441,43 @@ export function createBlackHole(noise: THREE.Texture): THREE.Mesh<THREE.BufferGe
   mesh.renderOrder = 21;
   mesh.visible = false;
   mesh.raycast = () => {};
+  return mesh;
+}
+
+/** A jagged bolt drawn as glowing ribbon that always faces the eye; `points` holds its corners, three numbers each. */
+export function createBolt(points: Float32Array, color: THREE.ColorRepresentation, wide: number): THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial> {
+  const buffer = new THREE.InstancedInterleavedBuffer(points, 3).setUsage(THREE.DynamicDrawUsage), geometry = new THREE.InstancedBufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([0, -1, 0, 1, -1, 0, 1, 1, 0, 0, 1, 0], 3)).setIndex([0, 1, 2, 0, 2, 3]);
+  geometry.setAttribute('aFrom', new THREE.InterleavedBufferAttribute(buffer, 3, 0));
+  geometry.setAttribute('aTo', new THREE.InterleavedBufferAttribute(buffer, 3, 3));
+  geometry.instanceCount = points.length / 3 - 1;
+  const mesh = new THREE.Mesh(geometry, new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: new THREE.Color(color) }, uWide: { value: wide } },
+    vertexShader: /* glsl */ `
+      attribute vec3 aFrom, aTo; uniform float uWide; varying float vAcross;
+      void main() {
+        vec4 a = viewMatrix * vec4( aFrom, 1.0 ), b = viewMatrix * vec4( aTo, 1.0 );
+        vec3 along = normalize( b.xyz - a.xyz + vec3( 0.0, 0.0, 1e-4 ) ), p = mix( a.xyz, b.xyz, position.x );
+        // Never thinner than a few pixels, however far off it strikes.
+        float w = max( uWide, - p.z * 0.006 );
+        p += normalize( cross( along, normalize( p ) ) ) * position.y * w + along * ( position.x - 0.5 ) * w * 0.25;
+        vAcross = position.y;
+        gl_Position = projectionMatrix * vec4( p, 1.0 );
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor; varying float vAcross;
+      void main() {
+        float d = abs( vAcross );
+        gl_FragColor = vec4( uColor * pow( 1.0 - d, 2.5 ) * 1.6 + vec3( 5.0, 5.5, 6.0 ) * smoothstep( 0.2, 0.06, d ), 1.0 );
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  }));
+  mesh.frustumCulled = false;
+  mesh.visible = false;
+  mesh.renderOrder = 22;
+  mesh.raycast = () => {};
+  mesh.userData.points = buffer;
   return mesh;
 }

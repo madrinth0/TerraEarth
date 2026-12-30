@@ -1,6 +1,6 @@
 import type { WaterSurface } from './waterSurface';
 import { moverUniforms } from './moverGround';
-import { createBlackHole, createFunnel, createPuffNoise, Puffs } from './puffs';
+import { createBlackHole, createBolt, createFunnel, createPuffNoise, Puffs } from './puffs';
 import * as THREE from 'three';
 import { aircraftMaterial, buildHelicopter, buildRotor, rotorBlurMaterial } from './aircraft';
 import { EmergencyService } from './emergency';
@@ -190,6 +190,16 @@ const GLASS_MAX = 160;
 const WOOD_MAX = 160;
 const WHEEL_MAX = 80;
 const SPARK_MAX = 260;
+const BOLT_POINTS = 26, FORK_POINTS = 12;
+/** Two crossed slivers along z, bright at the head and gone at the tail. */
+function sparkStreak(): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry(), w = 0.035;
+  g.setAttribute('position', new THREE.Float32BufferAttribute([-w, 0, 0.5, w, 0, 0.5, 0, 0, -0.5, 0, -w, 0.5, 0, w, 0.5, 0, 0, -0.5], 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0], 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(12), 2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute([1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0], 3));
+  return g;
+}
 const BLOOD_PARTICLE_MAX = 320;
 const BLOOD_DECAL_MAX = 384;
 const SCORCH_DECAL_MAX = 160;
@@ -385,9 +395,9 @@ export class GodModeEffectsSystem {
   private shockwaveInst: THREE.InstancedMesh;
 
   // God Power visuals: 3-strand branching Lightning arcs (2 hands) + Relativistic Black Hole Gravity Well
-  private lightningLines: THREE.Line[];
+  private lightningLines: THREE.Mesh[];
   private lightningPositions: Float32Array[];
-  private lightningForkLines: THREE.Line[];
+  private lightningForkLines: THREE.Mesh[];
   private lightningForkPositions: Float32Array[];
   private blackHole: ReturnType<typeof createBlackHole>;
 
@@ -500,12 +510,12 @@ export class GodModeEffectsSystem {
     this.group.add(this.puffs.mesh, this.funnel);
 
     this.sparkInst = makeInst(
-      new THREE.PlaneGeometry(0.45, 1.35),
+      sparkStreak(),
       new THREE.MeshBasicMaterial({
-        color: '#fde68a',
-        map: textures.sparkEmber,
+        // Far brighter than white, so that the bloom picks it up.
+        color: new THREE.Color(5.5, 4.2, 2.6),
+        vertexColors: true,
         transparent: true,
-        opacity: 0.96,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
@@ -608,41 +618,15 @@ export class GodModeEffectsSystem {
     this.lightningForkLines = [];
     this.lightningForkPositions = [];
     for (let h = 0; h < 2; h++) {
-      const posArr = new Float32Array(16 * 3);
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
-      const mat = new THREE.LineBasicMaterial({
-        color: '#e0f7ff',
-        transparent: true,
-        opacity: 0.98,
-        blending: THREE.AdditiveBlending,
-      });
-      this.disposables.push(geo, mat);
-      const line = new THREE.Line(geo, mat);
-      line.frustumCulled = false;
-      line.visible = false;
-      this.group.add(line);
-      this.lightningLines.push(line);
-      this.lightningPositions.push(posArr);
-
-      for (let f = 0; f < 2; f++) {
-        const forkArr = new Float32Array(8 * 3);
-        const fGeo = new THREE.BufferGeometry();
-        fGeo.setAttribute('position', new THREE.BufferAttribute(forkArr, 3));
-        const fMat = new THREE.LineBasicMaterial({
-          color: f === 0 ? '#7dd3fc' : '#c084fc',
-          transparent: true,
-          opacity: 0.86,
-          blending: THREE.AdditiveBlending,
-        });
-        this.disposables.push(fGeo, fMat);
-        const fLine = new THREE.Line(fGeo, fMat);
-        fLine.frustumCulled = false;
-        fLine.visible = false;
-        this.group.add(fLine);
-        this.lightningForkLines.push(fLine);
-        this.lightningForkPositions.push(forkArr);
-      }
+      const strand = (points: number, color: string, wide: number, lines: THREE.Mesh[], arrays: Float32Array[]) => {
+        const at = new Float32Array(points * 3), bolt = createBolt(at, color, wide);
+        this.disposables.push(bolt.geometry, bolt.material);
+        this.group.add(bolt);
+        lines.push(bolt);
+        arrays.push(at);
+      };
+      strand(BOLT_POINTS, '#5cb8ff', 0.42, this.lightningLines, this.lightningPositions);
+      for (const color of ['#4aa8ff', '#a77bff']) strand(FORK_POINTS, color, 0.22, this.lightningForkLines, this.lightningForkPositions);
     }
 
     this.blackHole = createBlackHole(noise);
@@ -812,7 +796,7 @@ export class GodModeEffectsSystem {
         x: x + Math.cos(a) * s * 0.6, y: y + 0.6 * s, z: z + Math.sin(a) * s * 0.6,
         vx: Math.cos(a) * pace, vy: up * pace, vz: Math.sin(a) * pace,
         size: (1.1 + Math.random() * 0.8) * s, grow: 1.9, life: 1.6 + Math.random() * 1.6, alpha: 0.9,
-        heat: 0.85 + Math.random() * 0.45, cool: 0.9 + Math.random() * 0.8, color: '#4a4038', gravity: isSpace ? 0 : -3.5, drag: 3.2,
+        heat: 0.85 + Math.random() * 0.45, cool: 0.6 + Math.random() * 0.6, color: '#3d352f', gravity: isSpace ? 0 : -3.5, drag: 3.2,
       });
     }
     for (let i = 0, n = Math.min(10, Math.round(5 * s)); i < n; i++) {
@@ -824,7 +808,13 @@ export class GodModeEffectsSystem {
       });
     }
 
-    this.spawnSparks(x, y + 0.6 * s, z, Math.min(34, Math.round(16 * s)), 22 * s, '#fde68a', isSpace);
+    // Burning scraps arc out of it, each drawing its own tail.
+    for (let i = 0, n = s < 0.9 ? 2 : Math.min(8, 3 + Math.round(s * 1.6)); i < n; i++) {
+      const a = ((i + Math.random()) / n) * Math.PI * 2, out = (9 + Math.random() * 13) * Math.sqrt(s);
+      this.puffs.stream(x, y + s, z, Math.cos(a) * out, isSpace ? (Math.random() - 0.5) * out * 2 : (9 + Math.random() * 12) * Math.sqrt(s), Math.sin(a) * out, (0.35 + Math.random() * 0.3) * s, 1.1 + Math.random() * 1.1, isSpace ? 0 : 15);
+    }
+    if (s > 1.2 && ground) this.spawnShockwave(x, groundY + 0.5, z, 20 * s, '#e6ddd0');
+    this.spawnSparks(x, y + 0.6 * s, z, Math.min(44, Math.round(22 * s)), 24 * Math.sqrt(s), '#ffd089', isSpace);
     this.spawnConcreteDebris(x, y, z, Math.round(16 * s), 15 * s);
     if (!ground) return;
     this.puffs.skirt(x, groundY, z, 2 * s, 15 * s, Math.min(14, Math.round(6 * s)));
@@ -1250,7 +1240,7 @@ export class GodModeEffectsSystem {
     if (!active) return;
 
     const arr = this.lightningPositions[handIdx];
-    const segs = 16;
+    const segs = BOLT_POINTS;
     const dist = Math.hypot(endX - startX, endY - startY, endZ - startZ);
     const jitter = Math.min(4.2, Math.max(0.22, dist * 0.065));
     for (let i = 0; i < segs; i++) {
@@ -1260,13 +1250,13 @@ export class GodModeEffectsSystem {
       arr[i * 3 + 1] = startY + (endY - startY) * t + (Math.random() - 0.5) * jitter * env;
       arr[i * 3 + 2] = startZ + (endZ - startZ) * t + (Math.random() - 0.5) * jitter * env;
     }
-    (line.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    line.userData.points.needsUpdate = true;
 
     // 2 crackling side forks branching off mid-bolt
     for (let f = 0; f < 2; f++) {
       const fLine = f === 0 ? fork0 : fork1;
       const fArr = this.lightningForkPositions[handIdx * 2 + f];
-      const anchorIdx = f === 0 ? 5 : 9;
+      const anchorIdx = f === 0 ? 8 : 15;
       const ax = arr[anchorIdx * 3];
       const ay = arr[anchorIdx * 3 + 1];
       const az = arr[anchorIdx * 3 + 2];
@@ -1274,16 +1264,17 @@ export class GodModeEffectsSystem {
       const fx = endX + (Math.random() - 0.5) * spread;
       const fy = endY + (Math.random() - 0.3) * spread * 0.7;
       const fz = endZ + (Math.random() - 0.5) * spread;
-      for (let s = 0; s < 8; s++) {
-        const t = s / 7;
+      for (let s = 0; s < FORK_POINTS; s++) {
+        const t = s / (FORK_POINTS - 1);
         const env = Math.sin(t * Math.PI);
         fArr[s * 3] = ax + (fx - ax) * t + (Math.random() - 0.5) * jitter * 0.85 * env;
         fArr[s * 3 + 1] = ay + (fy - ay) * t + (Math.random() - 0.5) * jitter * 0.85 * env;
         fArr[s * 3 + 2] = az + (fz - az) * t + (Math.random() - 0.5) * jitter * 0.85 * env;
       }
-      (fLine.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+      fLine.userData.points.needsUpdate = true;
     }
 
+    this.flash(endX, endY + 1, endZ, 90 + Math.random() * 160, '#8fc4ff', 90);
     // Emit crackling plasma sparks at strike point
     if (Math.random() < 0.45) {
       this.spawnSparks(endX, endY, endZ, 2, 14, '#7dd3fc', false);
@@ -1678,6 +1669,12 @@ export class GodModeEffectsSystem {
         const pace = Math.hypot(p.vx, p.vy, p.vz);
         this._dummy.lookAt(p.x + p.vx, p.y + p.vy, p.z + p.vz);
         this._dummy.scale.z *= 1 + Math.min(4, pace * 0.32);
+      }
+      if (pool === this.sparkPool) {
+        // A spark is seen as the streak it draws while the eye takes it in.
+        const pace = Math.hypot(p.vx, p.vy, p.vz), thin = (0.4 + p.sx * 0.6) * fade;
+        this._dummy.lookAt(p.x + p.vx, p.y + p.vy + 1e-4, p.z + p.vz);
+        this._dummy.scale.set(thin, thin, 0.12 + Math.min(2.6, pace * 0.045) * fade);
       }
       this._dummy.updateMatrix();
       inst.setMatrixAt(i, this._dummy.matrix);

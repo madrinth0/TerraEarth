@@ -40,7 +40,7 @@ function cloudMaterial(noise: THREE.IUniform): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true, depthWrite: true,
     uniforms: { ...coreUniforms, tfNoise: noise, uAge: { value: 0 }, uFade: { value: 1 } },
-    vertexShader: /* glsl */ `uniform sampler2D tfNoise; uniform float uAge; varying vec3 vW, vP, vN2; varying float vRoll;
+    vertexShader: /* glsl */ `uniform sampler2D tfNoise; uniform float uAge; varying vec3 vW, vP, vN2, vSmooth; varying float vRoll;
       float soft( vec2 q ) { return textureLod( tfNoise, q, 3.0 ).r; }
       // Round heads with sharp folds between them, the way cauliflower cloud grows.
       float heads( vec3 p, float cap, float scale ) {
@@ -56,8 +56,8 @@ function cloudMaterial(noise: THREE.IUniform): THREE.ShaderMaterial {
         float f1, f2, f3; vec3 a = normalize( cross( normal, vec3( 0.0, 1.0, 0.001 ) ) ), b = cross( normal, a );
         vec3 p = grown( position, normal, f1 ), pa = grown( position + a * 0.012, normal, f2 ), pb = grown( position + b * 0.012, normal, f3 );
         vec3 n = cross( pa - p, pb - p ); n *= sign( dot( n, normal ) );
-        vRoll = f1; vP = position; vN2 = normalize( mat3( modelMatrix ) * normalize( n ) ); vec4 w = modelMatrix * vec4( p, 1.0 ); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
-    fragmentShader: /* glsl */ `uniform sampler2D tfNoise; uniform float uAge, uFade; varying vec3 vW, vP, vN2; varying float vRoll; ${CORE_FOG_GLSL} ${NOISE}
+        vRoll = f1; vSmooth = normalize( mat3( modelMatrix ) * normal ); vP = position; vN2 = normalize( mat3( modelMatrix ) * normalize( n ) ); vec4 w = modelMatrix * vec4( p, 1.0 ); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: /* glsl */ `uniform sampler2D tfNoise; uniform float uAge, uFade; varying vec3 vW, vP, vN2, vSmooth; varying float vRoll; ${CORE_FOG_GLSL} ${NOISE}
       void main() {
         vec3 q = vec3( vW.x, vW.y - uAge * 7.0, vW.z ) * 0.16; float fine = cn( q ), finer = cn( q * 3.3 );
         // The noise leans the surface too, so that it is never a smooth skin.
@@ -65,9 +65,13 @@ function cloudMaterial(noise: THREE.IUniform): THREE.ShaderMaterial {
         float hollow = smoothstep( 0.62, 0.22, vRoll + ( fine - 0.5 ) * 0.5 ), lit = clamp( dot( n, tfSun.xyz ) * 0.55 + 0.62, 0.2, 1.1 );
         vec3 c = mix( vec3( 0.17, 0.14, 0.12 ), vec3( 0.62, 0.55, 0.48 ), clamp( vRoll * 0.8 + ( fine - 0.5 ) * 0.5 + ( finer - 0.5 ) * 0.3, 0.0, 1.0 ) ) * lit * 1.5 * ( 1.0 - hollow * 0.5 );
         // Fire shows through the folds, last of all low in the cap and up the stem.
-        float hot = exp( -uAge * 0.13 ), inside = clamp( hollow * 1.3 + ( finer - 0.5 ) * 0.8 + smoothstep( 6.0, 0.0, uAge ) * 0.7, 0.0, 1.0 ) * hot;
+        float hot = exp( -uAge * 0.2 ), inside = clamp( hollow * 1.3 + ( finer - 0.5 ) * 0.8 + smoothstep( 6.0, 0.0, uAge ) * 0.7, 0.0, 1.0 ) * hot;
+        c *= 1.0 - min( 1.0, inside * 1.2 ) * 0.75;
         c += mix( vec3( 1.5, 0.22, 0.03 ), vec3( 3.6, 2.1, 0.9 ), smoothstep( 0.35, 0.9, inside ) ) * inside * inside * 1.5;
-        gl_FragColor = vec4( tfApplyFog( c, vW ), uFade * smoothstep( 0.0, 0.02, vP.y ) );${OUT}}`,
+        // Frays out where it turns away from the eye, so that it has no hard outline.
+        float turned = abs( dot( normalize( vSmooth ), normalize( cameraPosition - vW ) ) );
+        float edge = smoothstep( 0.0, 0.3, turned + ( fine - 0.5 ) * 0.5 + ( finer - 0.5 ) * 0.35 );
+        gl_FragColor = vec4( tfApplyFog( c, vW ), uFade * edge * smoothstep( 0.0, 0.02, vP.y ) );${OUT}}`,
   });
 }
 
@@ -159,6 +163,7 @@ export class Calamities {
   private readonly at: Record<Calamity, THREE.Vector3> = { nuke: new THREE.Vector3(), earthquake: new THREE.Vector3(), tsunami: new THREE.Vector3(), invasion: new THREE.Vector3() };
   private readonly heading = new THREE.Vector2(0, -1);
   private turn = false;
+  private boil = 0;
   private readonly due: Record<Calamity, number> = { nuke: 0, earthquake: 0, tsunami: 0, invasion: 0 };
   private cloud: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> | null = null;
   private burst: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> | null = null;
@@ -247,6 +252,16 @@ export class Calamities {
       world.loosen(lx, world.ground(lx, lz) + 1.5, lz, 30);
       world.effects.puffs.skirt(x, y, z, front, 34 * strength + 5, 7, '#a99684');
       world.bodies(x, y, z, front + 14, (b, d) => { if (d < front - 24) return; const k = (70 * strength) / d; b.sleeping = false; b.vx += (b.x - x) * k; b.vz += (b.z - z) * k; b.vy += 22 * strength; });
+    }
+    // Billows roll off the cap and boil up round the foot, giving the cloud its depth.
+    if (t > 1.2 && t < 30 && (this.boil -= dt) <= 0) {
+      this.boil = 0.085;
+      const wide = cloud.scale.x, a = Math.random() * 6.283, low = Math.random() < 0.4, r = low ? wide * (0.12 + Math.random() * 0.2) : wide * (0.34 + Math.random() * 0.1), hot = Math.exp(-t * 0.16);
+      world.effects.puffs.add({
+        x: x + Math.cos(a) * r, y: y + (low ? 6 + Math.random() * 14 : high * (0.6 + Math.random() * 0.24)), z: z + Math.sin(a) * r,
+        vx: Math.cos(a) * (low ? 9 : 5), vy: low ? 2 : 4 - Math.random() * 9, vz: Math.sin(a) * (low ? 9 : 5),
+        size: high * (low ? 0.05 : 0.075), grow: 1.1, life: 5 + Math.random() * 3, alpha: 0.62, heat: low ? 0 : hot * 0.75, cool: 0.2, color: '#9c8c7c', gravity: -0.2, drag: 0.5,
+      });
     }
     if (t > 48) { this.clock.nuke = -1; cloud.visible = false; }
   }

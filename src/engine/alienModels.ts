@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { bar, blend, carve, dye, mirrored, mould, ring, sinew, skin, solid, type P3, type Solid } from './skin';
 
@@ -114,6 +115,9 @@ class Rig {
 interface Feeling { t: number; walk: number; talk: number; alarm: number; stride: number; phase: number }
 interface Species { frame: () => Frame; pose: (rig: Rig, f: Feeling) => void; stride: number; tints: string[]; cloths: string[]; sheen: number; grain: number; far: number; cracks?: boolean }
 
+/** Stuffed leather: a box without a hard edge on it. */
+const pad = (w: number, h: number, d: number): THREE.BufferGeometry => mergeVertices(new RoundedBoxGeometry(w, h, d, 2, Math.min(w, h, d) * 0.32));
+
 /** A foot's way round one stride: on the ground moving back, then lifted forward. */
 function step(out: THREE.Vector3, at: THREE.Vector3, phase: number, f: Feeling, lift: number, reach: number): THREE.Vector3 {
   const p = ((phase % 1) + 1) % 1, down = 0.62, swing = max(0, (p - down) / (1 - down)), z = p < down ? 0.5 - p / down : -0.5 + swing * swing * (3 - 2 * swing);
@@ -124,7 +128,7 @@ function step(out: THREE.Vector3, at: THREE.Vector3, phase: number, f: Feeling, 
 const SPOKES = 7;
 function veshFrame(): Frame {
   const f = new Frame().bone('bell', [0, 1.62, 0], [0, 1.9, 0], 0.4).bone('heart', [0, 1.5, 0], [0, 1.62, 0]);
-  const glass = { glow: 0.12, rough: 0.08, kind: 'skin' } as const, brass = { metal: 0.9, rough: 0.38 }, wet = { rough: 0.24, kind: 'skin' } as const;
+  const glass = { glow: 0.12, rough: 0.08, kind: 'skin' } as const, brass = { metal: 0.9, rough: 0.38 }, wet = { rough: 0.38, kind: 'skin' } as const;
   // The bell: a dome that thins to a ruffled hem.
   const dome: P3[][] = Array.from({ length: 19 }, (_, k) => {
     const u = k / 18, q = u * 1.72, r = 0.47 * sin(min(q, PI / 2)) + 0.05 * smooth(u, 0.86, 1), y = 0.43 * cos(q) + 0.02, hem = smooth(u, 0.55, 1);
@@ -301,7 +305,7 @@ const THIGH = { R: 'thighR', L: 'thighL' }, HOCK = { R: 'hockR', L: 'hockL' }, F
 const PAWS = [[0.17, 0.2, 'fR'], [-0.17, 0.2, 'fL'], [0.18, -0.5, 'bR'], [-0.18, -0.5, 'bL']] as const;
 function ombariFrame(): Frame {
   const f = new Frame().bone('chest', [0, 0.72, 0.16], [0, 1.16, 0.26], 0.14).bone('rump', [0, 0.66, 0.05], [0, 0.62, -0.5], 0.15).bone('tailA', [0, 0.6, -0.58], [0, 0.42, -0.95], 0.08).bone('tailB', [0, 0.42, -0.95], [0, 0.36, -1.4], 0.04).bone('head', [0, 1.26, 0.27], [0, 1.4, 0.42], 0.15);
-  const wet = { rough: 0.22, kind: 'skin' } as const;
+  const wet = { rough: 0.4, kind: 'skin' } as const;
   for (const [x, z, n] of PAWS) f.bone(`leg${n}`, [x * 0.8, 0.62, z], [x * 1.35, 0.36, z + (z > 0 ? 0.03 : 0.07)], 0.07).bone(`paw${n}`, [x * 1.35, 0.36, z + (z > 0 ? 0.03 : 0.07)], [x * 1.35, 0.06, z], 0.045);
   for (const s of [1, -1]) f.bone(s > 0 ? 'armR' : 'armL', [s * 0.17, 1.08, 0.24], [s * 0.34, 0.84, 0.26], 0.05).bone(s > 0 ? 'handR' : 'handL', [s * 0.34, 0.84, 0.26], [s * 0.26, 0.82, 0.56], 0.04);
   const legs = PAWS.flatMap(([x, z]) => { const k: P3 = [x * 1.35, 0.36, z + (z > 0 ? 0.03 : 0.07)]; return [S.limb([x * 0.8, 0.62, z], k, 0.105, 0.065), S.limb(k, [x * 1.35, 0.06, z], 0.06, 0.045), S.limb([x * 1.35, 0.045, z], [x * 1.4, 0.035, z + 0.1], 0.05, 0.055)]; });
@@ -330,8 +334,8 @@ function ombariFrame(): Frame {
   const wrap = (y0: number, y1: number, r0: number, r1: number, z0: number, z1: number, color: (c: number) => string, look: Look, on: string) => f.add(skin([0, 0.34, 0.68, 1].map((u) => ring(0, r0 + (r1 - r0) * u, r0 + (r1 - r0) * u, r0 + (r1 - r0) * u, 18).map(([x, q]) => [x, y0 + (y1 - y0) * u, z0 + (z1 - z0) * u + q] as P3)), (_, c) => color(c), false), on, look);
   wrap(0.8, 1.13, 0.198, 0.178, 0.185, 0.252, (c) => (c < 1 || c > 16 ? '#9a7f48' : c % 3 ? '#34424a' : '#28343c'), { rough: 0.95, kind: 'cloth' }, 'chest');
   wrap(0.735, 0.8, 0.212, 0.206, 0.17, 0.185, () => '#5a3622', { rough: 0.6 }, 'chest');
-  for (let k = 0; k < 7; k++) { const a = -0.5 + k * 0.7; f.add(dye(new THREE.BoxGeometry(0.07, 0.1 + (k % 2) * 0.03, 0.05).rotateY(a).translate(sin(a) * 0.225, 0.73, 0.17 + cos(a) * 0.225), k % 2 ? '#4a3020' : '#5e4029'), 'chest', { rough: 0.75 }); f.add(dye(new THREE.CylinderGeometry(0.009, 0.009, 0.12, 5).translate(sin(a + 0.3) * 0.232, 0.76, 0.17 + cos(a + 0.3) * 0.232), k % 2 ? '#8f969c' : '#9a7a3c'), 'chest', { metal: 0.9, rough: 0.35 }); }
-  f.pair(dye(new THREE.BoxGeometry(0.11, 0.2, 0.26).translate(0.23, 0.64, -0.17), '#4f3524'), 'rump', { rough: 0.8 }).pair(dye(new THREE.BoxGeometry(0.125, 0.07, 0.275).translate(0.23, 0.72, -0.17), '#5a3622'), 'rump', { rough: 0.8 }).pair(ball([0.296, 0.66, -0.17], 0.016, '#e0b04c', 6, 5), 'rump', { metal: 0.9, rough: 0.3 });
+  for (let k = 0; k < 7; k++) { const a = -0.5 + k * 0.7; f.add(dye(pad(0.07, 0.1 + (k % 2) * 0.03, 0.05).rotateY(a).translate(sin(a) * 0.225, 0.73, 0.17 + cos(a) * 0.225), k % 2 ? '#4a3020' : '#5e4029'), 'chest', { rough: 0.75 }); f.add(dye(new THREE.CylinderGeometry(0.009, 0.009, 0.12, 5).translate(sin(a + 0.3) * 0.232, 0.76, 0.17 + cos(a + 0.3) * 0.232), k % 2 ? '#8f969c' : '#9a7a3c'), 'chest', { metal: 0.9, rough: 0.35 }); }
+  f.pair(dye(pad(0.11, 0.2, 0.26).translate(0.23, 0.64, -0.17), '#4f3524'), 'rump', { rough: 0.8 }).pair(dye(pad(0.125, 0.07, 0.275).translate(0.23, 0.72, -0.17), '#5a3622'), 'rump', { rough: 0.8 }).pair(ball([0.296, 0.66, -0.17], 0.016, '#e0b04c', 6, 5), 'rump', { metal: 0.9, rough: 0.3 });
   f.add(dye(new THREE.TorusGeometry(0.195, 0.02, 5, 22).scale(1, 0.95, 1).translate(0, 0.64, -0.17), '#5a3622'), 'rump', { rough: 0.7 });
   f.add(dye(new THREE.CylinderGeometry(0.055, 0.055, 0.42, 10).rotateZ(PI / 2).translate(0, 0.86, -0.2), '#4a5f58'), 'rump', { kind: 'cloth', rough: 0.95 });
   f.pair(dye(new THREE.TorusGeometry(0.05, 0.014, 6, 16).rotateX(-0.75).translate(0.062, 1.475, 0.41), '#e0b04c'), 'head', { metal: 0.9, rough: 0.3 }).pair(dye(new THREE.CircleGeometry(0.045, 14).rotateX(-0.75).translate(0.062, 1.48, 0.413), '#7fe8ff'), 'head', { rough: 0.05, glow: 0.4 });
@@ -412,7 +416,7 @@ function sporrelPose(r: Rig, f: Feeling): void {
 
 const SPECIES: Record<AlienKind, Species> = {
   vesh: { frame: veshFrame, pose: veshPose, stride: 0.9, tints: ['#ffffff', '#ffd0e8', '#b8ffe6', '#ffe6b0'], cloths: ['#ffffff'], sheen: 0.3, grain: 0.12, far: 0.1 },
-  korrim: { frame: korrimFrame, pose: korrimPose, stride: 0.75, tints: ['#ffffff', '#ffd2b0', '#b8c8dc', '#9a90a0', '#cfe0b8'], cloths: ['#ffffff', '#8fd0ff', '#ff9a8a'], sheen: 0, grain: 0.6, far: 0.13, cracks: true },
+  korrim: { frame: korrimFrame, pose: korrimPose, stride: 0.75, tints: ['#ffffff', '#ffd2b0', '#b8c8dc', '#9a90a0', '#cfe0b8'], cloths: ['#ffffff', '#c8dcec', '#e6cdb8'], sheen: 0, grain: 0.6, far: 0.13, cracks: true },
   threll: { frame: threllFrame, pose: threllPose, stride: 1.25, tints: ['#ffffff', '#ffc8b0', '#d8ccff', '#ffe8b8'], cloths: ['#ffffff', '#9ab8ff', '#a8ffb8', '#ffd890'], sheen: 0.4, grain: 0.22, far: 0.075 },
   ombari: { frame: ombariFrame, pose: ombariPose, stride: 0.62, tints: ['#ffffff', '#c8dcf0', '#dcf0c8', '#f0d8d0'], cloths: ['#ffffff', '#ffb0a0', '#c8ff9a', '#ffe08a'], sheen: 0.12, grain: 0.2, far: 0.09 },
   sporrel: { frame: sporrelFrame, pose: sporrelPose, stride: 0.5, tints: ['#ffffff', '#ffe0c0', '#c8d8c0', '#d8c8e8'], cloths: ['#ffffff', '#a8c8ff', '#ffe08a', '#d0a8ff'], sheen: 0, grain: 0.4, far: 0.1 },

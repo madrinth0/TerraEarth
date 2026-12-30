@@ -53,6 +53,10 @@ How the renderer stays inside that budget:
 - Fog and colour grading are part of every material (`renderCore.ts`), so they cost no extra pass and look the same in VR.
 - Bloom is a desktop post pass (`postPipeline.ts`). Headsets skip it and use glow sprites on street lamps instead.
 
+## Credits
+
+The Earth seen from space uses public NASA Blue Marble, Black Marble and topography imagery, as packaged by the [three-globe](https://github.com/vasturiano/three-globe) examples (MIT).
+
 ## Source
 
 [GitHub repository](https://github.com/madrinth0/TerraEarth)
