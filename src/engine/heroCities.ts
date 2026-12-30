@@ -669,7 +669,7 @@ function addOutskirtFarmAndHay(
     const cols = 4 - row;
     for (let c = 0; c < cols; c++) {
       const bale = new THREE.Mesh(rectGeo, hayMat);
-      bale.position.set(-24 + (c - (cols - 1) * 0.5) * 2.75, 1.05 + row * 1.42, 4);
+      bale.position.set(-18 + (c - (cols - 1) * 0.5) * 2.75, 1.05 + row * 1.42, 4);
       bale.castShadow = true;
       g.add(bale);
     }
