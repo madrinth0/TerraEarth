@@ -798,11 +798,19 @@ export class TerraFlightEngine {
       shake: (amount) => this.addCameraShake(amount),
       panic: this.godBridge.triggerCityPanic,
       sky: (red) => {
-        this.atmosphere.setPlanetOverride(red ? { skyZenith: '#140a10', skyHorizon: '#94492f', fogColor: '#4d2a24', sunColor: '#ffb28c', cloudCover: 0, fog: [0.00012, 0.004, 0.000012, 9000] } : null);
+        this.atmosphere.setPlanetOverride(red ? { skyZenith: '#140a10', skyHorizon: '#94492f', fogColor: '#4d2a24', sunColor: '#b05a38', cloudCover: 0, fog: [0.00012, 0.004, 0.000012, 9000] } : null);
         this.atmosphere.cloudGroup.visible = !red;
         // The streets overhead are lit from this side.
         if (red) this.atmosphere.hemiLight.groundColor.set('#b06a4c');
       },
+      strike: () => {
+        this.audio.playSonicBoom();
+        this.audio.playExplosion(1.6);
+        this.addCameraShake(1.4);
+        this.godPhysics.effects.flash(this._worldPos.x, this._worldPos.y + 60, this._worldPos.z, 9000, '#ffb072', 900);
+      },
+      skin: () => this.space.earthSkin(),
+      place: () => this.spacePlace,
       launch: () => {
         // Whoever got off the planet in time watches from where they are.
         if (this.space.active) { this.incursion.reset(); this.story.event('incursion-over'); this.space.meetTwin(0); return; }
@@ -2527,7 +2535,7 @@ export class TerraFlightEngine {
     const at = this.heroCity && this.loadedHubOrigin;
     this.story.event('incursion');
     this.life.report('incursion', 'another Earth');
-    this.incursion.start(at ? this.heroCity : null, at || [this._worldPos.x, this._worldPos.z]);
+    this.incursion.start(at ? this.heroCity : null, at || [this._worldPos.x, this._worldPos.z], this.camera.getWorldDirection(this._scratchVec));
   }
 
   public rebuildWorld(): void {
@@ -4727,7 +4735,7 @@ export class TerraFlightEngine {
             this.godConfig,
             this.godBridge
           );
-          this.incursion.update(dt * this.godConfig.timeScale, elapsed, this._worldPos);
+          this.incursion.update(dt * this.godConfig.timeScale, elapsed, this._worldPos, this.renderer.xr.isPresenting ? 0.0009 : (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))) / this.renderer.domElement.height);
           this.buildingDestruction.syncIfDirty();
 
           this.updateSunShadow(dt);
