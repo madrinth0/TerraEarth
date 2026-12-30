@@ -7,13 +7,13 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
  */
 
 /** Centre z, centre y, half width, half height. */
-type Station = readonly [z: number, y: number, rx: number, ry: number];
-type Rgb = readonly [number, number, number];
-export type Part = 'body' | 'neck' | 'head' | 'ear' | 'tail' | 'limb' | 'horn' | 'mane' | 'eye' | 'nose';
+export type Station = readonly [z: number, y: number, rx: number, ry: number];
+export type Rgb = readonly [number, number, number];
+export type Part = 'body' | 'neck' | 'head' | 'ear' | 'tail' | 'limb' | 'horn' | 'mane' | 'eye' | 'nose' | 'hoof' | 'lid';
 /** Coat colour at a point; `along` runs 0..1 down the part and `up` is -1 (belly) to 1 (back). */
 export type Coat = (part: Part, x: number, y: number, z: number, along: number, up: number) => Rgb;
 
-interface Build {
+export interface Build {
   /** Height of the withers, croup, brisket and belly. */
   withers: number; croup: number; brisket: number; belly: number;
   /** Half widths at shoulder, middle and hip. */
@@ -27,17 +27,17 @@ interface Build {
   ear: readonly [length: number, width: number, splay: number, roundness: number];
   tail: ReadonlyArray<readonly [back: number, down: number, radius: number]>;
   coat: Coat;
-  extras?: (add: Sculptor) => void;
+  extras?: (add: Clay) => void;
   rings?: number;
 }
 
-const DARK: Rgb = [0.09, 0.08, 0.075];
+export const DARK: Rgb = [0.09, 0.08, 0.075];
 const HORN: Rgb = [0.62, 0.55, 0.45];
 
 /** Coats are written as display colours; vertex colours are linear. Values over 1 only brighten. */
-const ink = (c: Rgb): Rgb => [c[0] < 1 ? c[0] ** 2.1 : c[0], c[1] < 1 ? c[1] ** 2.1 : c[1], c[2] < 1 ? c[2] ** 2.1 : c[2]];
+export const ink = (c: Rgb): Rgb => [c[0] < 1 ? c[0] ** 2.1 : c[0], c[1] < 1 ? c[1] ** 2.1 : c[1], c[2] < 1 ? c[2] ** 2.1 : c[2]];
 
-function catmull(a: number, b: number, c: number, d: number, t: number): number {
+export function catmull(a: number, b: number, c: number, d: number, t: number): number {
   return 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t * t * t);
 }
 
@@ -98,28 +98,71 @@ function sweep(stations: ReadonlyArray<Station>, rings: number, segments: number
   );
 }
 
-export class Sculptor {
+/** What an animal is shaped with. `leg` is the leg being shaped: 1 and 2 in front, 3 and 4 behind, left first; 0 for the rest. */
+export interface Clay {
+  leg: number;
+  sweep(part: Part, stations: ReadonlyArray<Station>, rings: number, segments: number, offsetX?: number): void;
+  blob(part: Part, x: number, y: number, z: number, rx: number, ry: number, rz: number, tint?: Rgb, detail?: number): void;
+  horn(points: ReadonlyArray<readonly [x: number, y: number, z: number, radius: number]>, tint?: Rgb, segments?: number): void;
+  ear(side: number, x: number, y: number, z: number, length: number, width: number, splay: number, roundness: number): void;
+}
+
+export class Sculptor implements Clay {
   readonly parts: THREE.BufferGeometry[] = [];
-  constructor(private readonly coat: Coat) {}
+  readonly tags: Array<{ part: Part; leg: number }> = [];
+  leg = 0;
+  /** `fine` cuts every skin into about twice as many pieces each way. */
+  constructor(private readonly coat: Coat, private readonly fine = 1) {}
+
+  private keep(part: Part, geometry: THREE.BufferGeometry): void {
+    this.parts.push(geometry);
+    this.tags.push({ part, leg: this.leg });
+  }
+
+  ear(side: number, x: number, y: number, z: number, length: number, width: number, splay: number, roundness: number): void {
+    const ear = new THREE.SphereGeometry(1, 8 * this.fine, 7 * this.fine);
+    const p = ear.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const h = (p.getY(i) + 1) / 2;
+      const taper = roundness ? 1 : 1.25 * (1 - h * 0.92);
+      p.setXYZ(i, p.getX(i) * width * taper, h * length, p.getZ(i) * width * 0.42 * taper - (p.getZ(i) > 0 ? width * 0.5 * (1 - Math.abs(h * 2 - 1)) * (1 - Math.abs(p.getX(i))) : 0));
+    }
+    ear.computeVertexNormals();
+    ear.rotateX(-0.12);
+    if (length < 0) ear.rotateY(side * 0.8); // an elephant's lies back along the neck
+    ear.rotateZ(-side * splay).translate(x, y, z);
+    const colors = new Float32Array(p.count * 3);
+    for (let i = 0; i < p.count; i++) colors.set(ink(this.coat('ear', p.getX(i), p.getY(i), p.getZ(i), 0.5, 0)), i * 3);
+    ear.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    this.keep('ear', ear);
+  }
 
   sweep(part: Part, stations: ReadonlyArray<Station>, rings: number, segments: number, offsetX = 0): void {
-    this.parts.push(sweep(stations, rings, segments, (p, along, up) => this.coat(part, p.x, p.y, p.z, along, up), offsetX));
+    this.keep(part, sweep(stations, rings * (part === 'hoof' || part === 'lid' || part === 'nose' ? 1 : this.fine), segments * (part === 'hoof' || part === 'lid' || part === 'nose' ? 1 : this.fine), (p, along, up) => this.coat(part, p.x, p.y, p.z, along, up), offsetX));
   }
 
   blob(part: Part, x: number, y: number, z: number, rx: number, ry: number, rz: number, tint?: Rgb, detail = 10): void {
+    if (part !== 'hoof' && part !== 'nose') detail *= this.fine;
     const g = new THREE.SphereGeometry(1, detail, Math.max(6, Math.round(detail * 0.7))).scale(rx, ry, rz).translate(x, y, z);
     g.computeVertexNormals();
     const position = g.attributes.position, colors = new Float32Array(position.count * 3);
-    for (let i = 0; i < position.count; i++) colors.set(ink(tint ?? this.coat(part, position.getX(i), position.getY(i), position.getZ(i), 0.5, (position.getY(i) - y) / ry)), i * 3);
+    if (part === 'eye' && tint) {
+      // Pupil, iris and the dark rim of the ball, seen from the side it looks to.
+      const n = g.attributes.normal, side = Math.sign(x) || 1, look = new THREE.Vector3(side * 0.9, 0.05, 0.42).normalize();
+      for (let i = 0; i < position.count; i++) {
+        const d = n.getX(i) * look.x + n.getY(i) * look.y + n.getZ(i) * look.z;
+        colors.set(d > 0.93 ? [0.004, 0.003, 0.003] : d > 0.6 ? ink(tint) : [0.02, 0.015, 0.012], i * 3);
+      }
+    } else for (let i = 0; i < position.count; i++) colors.set(ink(tint ?? this.coat(part, position.getX(i), position.getY(i), position.getZ(i), 0.5, (position.getY(i) - y) / ry)), i * 3);
     g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    this.parts.push(g);
+    this.keep(part, g);
   }
 
   /** Tapered horn, antler tine or tusk through points, mirrored to both sides. */
   horn(points: ReadonlyArray<readonly [x: number, y: number, z: number, radius: number]>, tint: Rgb = HORN, segments = 6): void {
     for (const side of [-1, 1]) {
       const curve = new THREE.CatmullRomCurve3(points.map(([x, y, z]) => new THREE.Vector3(x * side, y, z)));
-      const rings = Math.max(4, points.length * 2 - 1);
+      const rings = Math.max(4, points.length * 2 - 1) * this.fine;
       const up = new THREE.Vector3(), across = new THREE.Vector3(), tangent = new THREE.Vector3();
       const rows = Array.from({ length: rings }, (_, r) => {
         const t = r / (rings - 1), f = t * (points.length - 1), i = Math.min(points.length - 2, Math.floor(f));
@@ -129,11 +172,23 @@ export class Sculptor {
         up.crossVectors(across, tangent).normalize();
         return { c: curve.getPoint(t), side: across.clone(), up: up.clone().negate(), rx: radius, ry: radius };
       });
-      this.parts.push(skin(rows, segments, (_p, along) => [tint[0] * (0.75 + along * 0.4), tint[1] * (0.75 + along * 0.4), tint[2] * (0.75 + along * 0.4)]));
+      this.keep('horn', skin(rows, segments * this.fine, (_p, along) => [tint[0] * (0.75 + along * 0.4), tint[1] * (0.75 + along * 0.4), tint[2] * (0.75 + along * 0.4)]));
     }
   }
 
-  finish(): THREE.BufferGeometry {
+  /** One flat lock of hair curling through three points. */
+  lock(points: ReadonlyArray<readonly [number, number, number]>, wide: number, tint: Rgb): void {
+    const curve = new THREE.QuadraticBezierCurve3(...(points.map((p) => new THREE.Vector3(...p)) as [THREE.Vector3, THREE.Vector3, THREE.Vector3])), tangent = new THREE.Vector3(), out = new THREE.Vector3(points[0][0], 0.2, 0).normalize();
+    const rows = [0, 0.3, 0.65, 1].map((t) => {
+      curve.getTangent(t, tangent);
+      const side = new THREE.Vector3().crossVectors(tangent, out).normalize(), k = Math.sin(0.5 + t * 2.62);
+      return { c: curve.getPoint(t), side, up: new THREE.Vector3().crossVectors(side, tangent).normalize(), rx: Math.max(0.0008, wide * k), ry: Math.max(0.0008, wide * 0.36 * k) };
+    });
+    this.keep('mane', skin(rows, 4, (_p, along) => [tint[0] * (0.7 + along * 0.5), tint[1] * (0.7 + along * 0.5), tint[2] * (0.7 + along * 0.5)]));
+  }
+
+  finish(species = ''): THREE.BufferGeometry {
+    this.parts.forEach((geometry, i) => dressForRig(geometry, species, () => this.tags[i]));
     const merged = mergeGeometries(this.parts)!;
     this.parts.forEach((part) => part.dispose());
     return merged;
@@ -141,13 +196,22 @@ export class Sculptor {
 }
 
 /** Pale belly, darker back, dark nose: the shading most wild coats share. */
+/** How far `x` has gone from `a` to `b`, eased. */
+const ramp = (x: number, a: number, b: number): number => THREE.MathUtils.smoothstep((x - a) / (b - a), 0, 1);
+const fade = (a: Rgb, b: Rgb, t: number): Rgb => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 const plain = (belly = 1.12, back = 0.9, points: Rgb = [0.5, 0.46, 0.42]): Coat => (part, _x, _y, _z, along, up) => {
   if (part === 'nose') return DARK;
   if (part === 'tail') return along > 0.75 ? points : [back, back, back];
   if (part === 'ear') return [0.72, 0.68, 0.64];
-  const k = up < -0.35 ? belly : up > 0.55 ? back : 1;
-  if (part === 'head' && along > 0.8) return [k * 0.8, k * 0.77, k * 0.74];
-  return [k, k, k];
+  const k = 1 + (belly - 1) * ramp(up, -0.1, -0.7) + (back - 1) * ramp(up, 0.2, 0.9), end = part === 'head' ? ramp(along, 0.7, 0.92) : 0;
+  return [k * (1 - 0.2 * end), k * (1 - 0.23 * end), k * (1 - 0.26 * end)];
+};
+
+/** How dark a patch round the eye is at a point: 1 at the eye, 0 past its edge. `long` and `wide` in skulls, `sag` its slope to the cheek. */
+const eyePatch = (head: readonly [number, number], length: number, droop: number, skull: number, y: number, z: number, long: number, wide: number, sag: number): number => {
+  const cos = Math.cos(droop), sin = Math.sin(droop), dz = z - head[0], dy = y - head[1];
+  const along = (dz * cos - dy * sin - length * 0.3) / skull, up = (dz * sin + dy * cos) / skull - 0.34 + along * sag;
+  return ramp(Math.hypot(along / long, up / wide), 1.15, 0.85);
 };
 
 const cellNoise = (x: number, y: number, z: number, scale: number): number => {
@@ -180,7 +244,7 @@ const equine = (stripes: boolean): Build => ({
     const lean = part === 'neck' ? along * 34 : z * 27 - Math.max(0, -z - 0.2) * (y - 1.2) * 34;
     return Math.sin(lean) > 0 ? [0.95, 0.94, 0.91] : [0.1, 0.095, 0.095];
   },
-  extras: (add) => add.sweep('mane', [[0.42, 1.7, 0.02, 0.05], [0.62, 1.88, 0.03, 0.12], [0.86, 2.06, 0.03, 0.12], [1.08, 2.26, 0.03, 0.09], [1.2, 2.28, 0.015, 0.02]], 24, 6),
+  extras: (add) => add.sweep('mane', [[0.42, 1.66, 0.02, 0.05], [0.62, 1.83, 0.028, 0.1], [0.86, 2.02, 0.028, 0.1], [1.06, 2.19, 0.028, 0.08], [1.2, 2.22, 0.015, 0.02]], 24, 6),
 });
 
 const cat = (kind: 'lion' | 'tiger' | 'lynx'): Build => {
@@ -193,16 +257,16 @@ const cat = (kind: 'lion' | 'tiger' | 'lynx'): Build => {
     rings: kind === 'tiger' ? 48 : 18,
     coat: (part, x, y, z, along, up) => {
       if (part === 'nose') return [0.34, 0.18, 0.16];
-      if (part === 'mane') return along > 0.5 ? [0.42, 0.27, 0.15] : [0.62, 0.42, 0.22];
-      if (kind === 'lion') return part === 'tail' && along > 0.82 ? [0.24, 0.15, 0.1] : up < -0.4 ? [1.2, 1.18, 1.14] : [1.05, 1, 0.94];
-      if (kind === 'lynx') return part === 'ear' || (part === 'tail' && along > 0.6) ? DARK : up < -0.35 ? [1.15, 1.12, 1.06] : cellNoise(x, y, z, 9) < 0.1 ? [0.62, 0.56, 0.5] : [1, 0.96, 0.9];
+      if (part === 'mane') return fade([0.62, 0.48, 0.34], [0.4, 0.3, 0.22], along);
+      if (kind === 'lion') return part === 'tail' && along > 0.82 ? [0.24, 0.15, 0.1] : fade([1, 0.95, 0.88], [1.2, 1.18, 1.12], Math.max(ramp(up, -0.1, -0.7), part === 'head' ? ramp(along, 0.55, 0.75) * ramp(up, 0.3, -0.3) : 0));
+      if (kind === 'lynx') return part === 'ear' || (part === 'tail' && along > 0.6) ? DARK : fade([1, 0.96, 0.9], [1.15, 1.12, 1.06], ramp(up, -0.1, -0.6));
       const white = up < -0.5 || (part === 'head' && along > 0.62 && up < 0.1);
       const band = part === 'tail' ? Math.sin(along * 40) : Math.sin(z * 30 + Math.sin(y * 9 + x * 6) * 1.5);
       if (band > 0.52 && !(part === 'head' && along > 0.55)) return [0.09, 0.07, 0.06];
       return white ? [0.97, 0.94, 0.88] : [0.93, 0.5, 0.15];
     },
     extras: kind === 'lion' ? (add) => {
-      add.sweep('mane', [[1.1, 1.22, 0.16, 0.18], [1.0, 1.23, 0.27, 0.32], [0.84, 1.18, 0.3, 0.38], [0.62, 1.06, 0.27, 0.36], [0.42, 0.98, 0.16, 0.2]], 14, 16);
+      add.sweep('mane', [[0.97, 1.24, 0.13, 0.15], [0.9, 1.22, 0.2, 0.23], [0.76, 1.15, 0.24, 0.3], [0.6, 1.04, 0.22, 0.29], [0.44, 0.97, 0.15, 0.2]], 14, 16);
     } : undefined,
   };
 };
@@ -212,26 +276,25 @@ const dog = (kind: 'wolf' | 'fox' | 'raccoon'): Build => {
   const stout = kind === 'raccoon' ? 1.35 : 1;
   return {
     withers: 0.92 * k, croup: 0.88 * k * (kind === 'raccoon' ? 1.1 : 1), brisket: 0.45 * k, belly: 0.55 * k, shoulder: 0.15 * k * stout, middle: 0.155 * k * stout, hip: 0.14 * k * stout, frontZ: 0.42 * (kind === 'wolf' ? 1 : kind === 'fox' ? 0.81 : 0.62), rearZ: -0.44 * (kind === 'wolf' ? 1 : kind === 'fox' ? 0.82 : 0.64),
-    limb: 0.082 * k * stout, limbX: 0.115 * k * stout, hipY: 0.7 * k, head: [0.76 * k, 1.06 * k], skull: 0.115 * k * stout, length: (kind === 'raccoon' ? 0.3 : 0.4) * k, muzzle: 0.052 * k * stout, droop: 0.2, neck: [0.19 * k, 0.12 * k],
+    limb: 0.082 * k * stout, limbX: 0.115 * k * stout, hipY: 0.7 * k, head: [0.76 * k, 1.06 * k], skull: 0.115 * k * stout, length: (kind === 'raccoon' ? 0.29 : 0.35) * k, muzzle: (kind === 'fox' ? 0.052 : 0.06) * k * stout, droop: 0.2, neck: [0.19 * k, 0.12 * k],
     ear: [0.15 * k, 0.05 * k, 0.24, kind === 'raccoon' ? 1 : 0],
     tail: [[0, 0, 0.045 * k], [0.16 * k, 0.14 * k, 0.085 * k], [0.3 * k, 0.34 * k, 0.1 * k], [0.4 * k, 0.54 * k, 0.075 * k], [0.43 * k, 0.64 * k, 0.01]],
     rings: 16,
     coat: (part, x, y, z, along, up) => {
-      if (part === 'nose') return DARK;
+      if (part === 'nose' || (part === 'lid' && kind === 'raccoon')) return DARK;
       if (kind === 'fox') {
         if (part === 'tail' && along > 0.74) return [0.97, 0.96, 0.94];
         if (part === 'ear') return DARK;
-        if (up < -0.35 || (part === 'head' && along > 0.5 && up < 0.05)) return [0.96, 0.93, 0.88];
-        return [0.9, 0.42, 0.15];
+        return fade([0.9, 0.42, 0.15], [0.96, 0.93, 0.88], part === 'head' ? ramp(along, 0.35, 0.6) * ramp(up, 0.3, -0.2) : part === 'limb' || part === 'tail' ? 0 : ramp(up, -0.25, -0.65));
       }
       if (kind === 'raccoon') {
         if (part === 'tail') return Math.sin(along * 26) > 0 ? [0.22, 0.21, 0.2] : [0.95, 0.92, 0.86];
-        if (part === 'head') return along > 0.32 && along < 0.6 && up > -0.25 && Math.abs(x) > 0.018 ? [0.12, 0.11, 0.11] : along > 0.28 ? [1.2, 1.17, 1.1] : [0.95, 0.93, 0.9];
+        if (part === 'head') return fade(fade([0.95, 0.93, 0.9], [1.2, 1.17, 1.1], ramp(along, 0.2, 0.34)), [0.12, 0.11, 0.11], eyePatch([0.76 * k, 1.06 * k], 0.29 * k, 0.2, 0.115 * k * stout, y, z, 0.8, 0.42, 0.75) * ramp(Math.abs(x), 0.008, 0.024));
         return plain(1.2, 0.8)(part, x, y, z, along, up);
       }
       if (part === 'tail' && along > 0.8) return [0.35, 0.33, 0.31];
-      if (up > 0.45) return [0.66, 0.64, 0.62];
-      return up < -0.3 || (part === 'head' && along > 0.5 && up < 0.1) ? [1.28, 1.24, 1.16] : [1, 0.97, 0.92];
+      const pale = part === 'head' ? ramp(along, 0.4, 0.6) * ramp(up, 0.35, -0.15) : ramp(up, -0.15, -0.7);
+      return fade(fade([1, 0.97, 0.92], [0.62, 0.6, 0.58], part === 'limb' ? 0 : ramp(up, 0.1, 0.85)), [1.28, 1.24, 1.16], pale);
     },
     extras: kind === 'wolf' ? (add) => add.sweep('mane', [[0.32, 0.9, 0.1, 0.05], [0.44, 0.84, 0.17, 0.22], [0.58, 0.9, 0.165, 0.21], [0.7, 0.98, 0.1, 0.12]], 8, 12) : undefined,
   };
@@ -248,7 +311,7 @@ const antlered = (moose: boolean): Build => {
     extras: (add) => {
       if (moose) {
         add.horn([[0.08, 2.3, 1.26, 0.04], [0.34, 2.36, 1.2, 0.04], [0.56, 2.5, 1.14, 0.06]], [0.7, 0.6, 0.46]);
-        for (const side of [-1, 1]) add.blob('horn', side * 0.68, 2.66, 1.08, 0.2, 0.26, 0.045, [0.72, 0.62, 0.48]);
+        for (const side of [-1, 1]) add.blob('horn', side * 0.7, 2.64, 1.09, 0.24, 0.29, 0.04, [0.72, 0.62, 0.48]);
         for (let i = 0; i < 5; i++) add.horn([[0.58 + i * 0.07, 2.74 + Math.sin(i * 0.8) * 0.1, 1.08, 0.03], [0.64 + i * 0.1, 3.0 + Math.sin(i * 0.8) * 0.08 - i * 0.03, 1.12, 0.008]], [0.78, 0.68, 0.54], 5);
         add.sweep('neck', [[1.16, 1.9, 0.03, 0.05], [1.12, 1.76, 0.04, 0.09], [1.12, 1.6, 0.01, 0.02]], 5, 6);
       } else {
@@ -266,10 +329,11 @@ const bearish = (panda: boolean): Build => ({
   frontZ: panda ? 0.52 : 0.6, rearZ: panda ? -0.52 : -0.6, limb: panda ? 0.18 : 0.19, limbX: panda ? 0.27 : 0.28, hipY: panda ? 0.84 : 1.0,
   head: panda ? [0.98, 1.24] : [1.16, 1.42], skull: panda ? 0.25 : 0.215, length: panda ? 0.34 : 0.44, muzzle: panda ? 0.12 : 0.105, droop: 0.32, neck: panda ? [0.36, 0.25] : [0.37, 0.22], ear: [0.12, 0.09, 0.55, 1],
   tail: [[0, 0, 0.06], [0.07, 0.05, 0.06], [0.1, 0.1, 0.01]], rings: 20,
-  coat: (part, x, _y, _z, along, up) => {
-    if (part === 'nose') return DARK;
-    if (!panda) return part === 'head' && along > 0.55 ? [1.35, 1.28, 1.18] : [1, 0.98, 0.95];
-    const black = part === 'ear' || part === 'limb' || (part === 'body' && along > 0.62 && along < 0.86) || (part === 'head' && along > 0.3 && along < 0.56 && up > -0.1 && up < 0.72 && Math.abs(x) > 0.07);
+  coat: (part, _x, y, z, along, _up) => {
+    if (part === 'nose' || (panda && part === 'lid')) return DARK;
+    if (!panda) return part === 'head' ? fade([1, 0.98, 0.95], [1.4, 1.32, 1.2], ramp(along, 0.4, 0.62)) : part === 'limb' ? [0.86, 0.83, 0.8] : [1, 0.98, 0.95];
+    if (part === 'head' || part === 'neck') return fade([0.96, 0.95, 0.93], [0.08, 0.08, 0.085], eyePatch([0.98, 1.24], 0.34, 0.32, 0.25, y, z, 0.4, 0.34, 0.6));
+    const black = part === 'ear' || part === 'limb' || (part === 'body' && along > 0.62 && along < 0.86);
     return black ? [0.08, 0.08, 0.085] : [0.96, 0.95, 0.93];
   },
 });
@@ -295,8 +359,8 @@ const BUILDS: Record<string, Build> = {
     extras: (add) => {
       add.sweep('neck', [[1.86, 2.5, 0.28, 0.24], [2.12, 2.16, 0.21, 0.2], [2.2, 1.7, 0.165, 0.16], [2.16, 1.15, 0.13, 0.125], [2.14, 0.68, 0.1, 0.095], [2.28, 0.44, 0.08, 0.075], [2.42, 0.44, 0.06, 0.055]], 22, 12);
       for (const side of [-1, 1]) {
-        add.blob('ear', side * 0.74, 2.62, 1.34, 0.3, 0.62, 0.075, undefined, 14);
-        add.blob('ear', side * 0.9, 2.36, 1.26, 0.2, 0.46, 0.06, undefined, 12);
+        // Fans hung from the skull, standing a little off the shoulder.
+        add.ear(side, side * 0.56, 3.02, 1.36, -1.3, 0.5, -0.24, 1);
       }
       add.horn([[0.24, 2.16, 1.92, 0.085], [0.32, 1.76, 2.24, 0.075], [0.34, 1.6, 2.62, 0.055], [0.3, 1.7, 2.95, 0.012]], [1.02, 0.98, 0.86], 9);
     },
@@ -356,9 +420,9 @@ const BUILDS: Record<string, Build> = {
     withers: 1.98, croup: 1.55, brisket: 0.72, belly: 0.74, shoulder: 0.42, middle: 0.43, hip: 0.34, frontZ: 0.64, rearZ: -0.64, limb: 0.17, limbX: 0.27, hipY: 1.16,
     head: [1.14, 1.42], skull: 0.24, length: 0.52, muzzle: 0.13, droop: 0.95, neck: [0.5, 0.3], ear: [0.12, 0.06, 1.2, 0],
     tail: [[0, 0, 0.04], [0.08, 0.3, 0.025], [0.08, 0.56, 0.05], [0.08, 0.68, 0.01]], rings: 20,
-    coat: (part, _x, _y, _z, along, up) => part === 'nose' ? DARK : part === 'mane' || part === 'head' ? [0.52, 0.44, 0.38] : part === 'body' && along > 0.55 ? [0.78, 0.68, 0.58] : up < -0.4 ? [0.9, 0.82, 0.74] : [1.18, 1.06, 0.94],
+    coat: (part, _x, _y, _z, along, up) => part === 'nose' ? DARK : part === 'mane' || part === 'head' ? [0.52, 0.44, 0.38] : part === 'body' ? fade(fade([1.18, 1.06, 0.94], [0.9, 0.82, 0.74], ramp(up, -0.1, -0.7)), [0.7, 0.6, 0.5], ramp(along, 0.42, 0.68)) : part === 'limb' ? [0.6, 0.5, 0.42] : [0.9, 0.8, 0.7],
     extras: (add) => {
-      add.sweep('mane', [[0.36, 1.62, 0.2, 0.2], [0.62, 1.5, 0.43, 0.5], [0.88, 1.38, 0.42, 0.5], [1.12, 1.34, 0.28, 0.32], [1.24, 1.32, 0.12, 0.16]], 12, 14);
+      add.sweep('mane', [[0.3, 1.64, 0.2, 0.2], [0.56, 1.52, 0.42, 0.5], [0.8, 1.42, 0.4, 0.48], [0.98, 1.4, 0.28, 0.33], [1.08, 1.4, 0.14, 0.17]], 12, 14);
       add.sweep('mane', [[1.24, 1.12, 0.1, 0.1], [1.3, 0.94, 0.09, 0.1], [1.32, 0.76, 0.01, 0.02]], 6, 8);
       add.horn([[0.2, 1.56, 1.1, 0.055], [0.36, 1.6, 1.12, 0.045], [0.38, 1.8, 1.14, 0.008]], [0.2, 0.18, 0.16]);
     },
@@ -381,10 +445,10 @@ const BUILDS: Record<string, Build> = {
     extras: (add) => add.horn([[0.06, 1.54, 0.82, 0.055], [0.16, 1.62, 0.66, 0.058], [0.24, 1.46, 0.54, 0.052], [0.27, 1.26, 0.66, 0.04], [0.29, 1.24, 0.86, 0.026], [0.32, 1.34, 0.94, 0.006]], [0.72, 0.62, 0.48], 8),
   },
   gorilla: {
-    withers: 1.36, croup: 1.02, brisket: 0.62, belly: 0.5, shoulder: 0.36, middle: 0.34, hip: 0.27, frontZ: 0.4, rearZ: -0.34, limb: 0.18, limbX: 0.32, hipY: 0.95,
+    withers: 1.36, croup: 1.06, brisket: 0.62, belly: 0.5, shoulder: 0.36, middle: 0.36, hip: 0.31, frontZ: 0.4, rearZ: -0.3, limb: 0.17, limbX: 0.27, hipY: 0.8,
     head: [0.64, 1.42], skull: 0.17, length: 0.24, muzzle: 0.1, droop: 0.62, neck: [0.3, 0.19], ear: [0.05, 0.035, 1.3, 1],
     tail: [[0, 0, 0.05], [0.01, 0.05, 0.04], [0.01, 0.08, 0.01]], rings: 20,
-    coat: (part, _x, _y, _z, along, up) => part === 'nose' || (part === 'head' && along > 0.42) ? [0.55, 0.53, 0.52] : part === 'body' && along < 0.6 && up > 0.1 ? [1.9, 1.9, 1.95] : [1, 1, 1],
+    coat: (part, _x, _y, _z, along, up) => part === 'nose' ? [0.6, 0.58, 0.57] : part === 'head' && along > 0.42 ? [2.1, 2.0, 1.95] : part === 'body' && along < 0.6 && up > 0.1 ? [2.6, 2.6, 2.65] : [1, 1, 1],
     extras: (add) => { add.sweep('mane', [[0.42, 1.52, 0.05, 0.05], [0.52, 1.6, 0.1, 0.1], [0.62, 1.58, 0.11, 0.09], [0.72, 1.5, 0.06, 0.04]], 8, 10); },
   },
   otter: {
@@ -401,21 +465,23 @@ const BUILDS: Record<string, Build> = {
   },
   rabbit: {
     withers: 0.42, croup: 0.5, brisket: 0.14, belly: 0.14, shoulder: 0.1, middle: 0.135, hip: 0.14, frontZ: 0.24, rearZ: -0.25, limb: 0.06, limbX: 0.08, hipY: 0.36,
-    head: [0.4, 0.54], skull: 0.082, length: 0.16, muzzle: 0.042, droop: 0.4, neck: [0.1, 0.075], ear: [0.24, 0.032, 0.12, 0],
+    head: [0.38, 0.52], skull: 0.085, length: 0.15, muzzle: 0.05, droop: 0.4, neck: [0.11, 0.085], ear: [0.24, 0.036, 0.12, 1],
     tail: [[0, 0, 0.03], [0.04, -0.01, 0.045], [0.08, -0.01, 0.01]],
     coat: (part, x, y, z, along, up) => part === 'tail' ? [1.4, 1.4, 1.38] : plain(1.25, 0.85)(part, x, y, z, along, up),
   },
 };
 
-const eyes = (add: Sculptor, x: number, y: number, z: number, r: number): void => {
+const eyes = (add: Clay, x: number, y: number, z: number, r: number): void => {
   for (const side of [-1, 1]) {
     add.blob('eye', side * x, y, z, r, r, r, [0.12, 0.1, 0.09], 8);
-    add.blob('eye', side * (x + r * 0.6), y + r * 0.4, z + r * 0.45, r * 0.28, r * 0.28, r * 0.28, [1.6, 1.6, 1.6], 5);
   }
 };
 
+/** Iris: amber in hunters, dark brown in most grazers. */
+const eyeTint = (species: string): Rgb => ['lion', 'tiger', 'lynx', 'wolf', 'fox'].includes(species) ? [0.78, 0.55, 0.2] : ['bighorn-sheep', 'crocodile'].includes(species) ? [0.7, 0.52, 0.24] : [0.24, 0.15, 0.1];
+
 /** Animals that do not stand on four hoofed or pawed legs. Their legs are part of the sculpture. */
-const SPECIAL: Record<string, { coat: Coat; sculpt: (add: Sculptor) => void }> = {
+const SPECIAL: Record<string, { coat: Coat; sculpt: (add: Clay) => void }> = {
   kangaroo: {
     coat: (part, x, y, z, along, up) => (part === 'ear' ? [0.8, 0.72, 0.68] : part === 'body' && up < -0.4 ? [1.3, 1.26, 1.18] : plain(1.25, 0.94)(part, x, y, z, along, up)),
     sculpt: (add) => {
@@ -426,23 +492,23 @@ const SPECIAL: Record<string, { coat: Coat; sculpt: (add: Sculptor) => void }> =
       eyes(add, 0.068, 1.66, 0.42, 0.016);
       for (const side of [-1, 1]) {
         add.sweep('ear', [[0.3, 1.68, 0.02, 0.012], [0.28, 1.8, 0.04, 0.016], [0.25, 1.95, 0.004, 0.004]], 7, 8, side * 0.06);
-        add.sweep('limb', [[0.24, 1.26, 0.045, 0.05], [0.34, 1.1, 0.035, 0.036], [0.46, 1.04, 0.025, 0.026], [0.52, 1.0, 0.026, 0.02], [0.55, 0.97, 0.004, 0.004]], 9, 8, side * 0.15);
+        add.sweep('limb', [[0.2, 1.33, 0.008, 0.008], [0.22, 1.29, 0.045, 0.05], [0.34, 1.1, 0.035, 0.036], [0.46, 1.04, 0.025, 0.026], [0.52, 1.0, 0.026, 0.02], [0.55, 0.97, 0.004, 0.004]], 9, 8, side * 0.15);
         add.sweep('limb', [[-0.14, 0.84, 0.05, 0.08], [-0.04, 0.68, 0.115, 0.2], [0.12, 0.5, 0.09, 0.13], [0.16, 0.4, 0.06, 0.07]], 9, 12, side * 0.2);
         add.sweep('limb', [[0.18, 0.44, 0.055, 0.06], [0, 0.26, 0.04, 0.046], [-0.16, 0.1, 0.032, 0.036], [-0.18, 0.05, 0.035, 0.035]], 9, 10, side * 0.2);
         add.sweep('limb', [[-0.2, 0.05, 0.02, 0.02], [-0.12, 0.045, 0.045, 0.04], [0.12, 0.04, 0.05, 0.034], [0.3, 0.02, 0.012, 0.014]], 8, 9, side * 0.2);
       }
-      add.sweep('tail', [[-1.2, 0.03, 0.008, 0.008], [-0.95, 0.05, 0.035, 0.035], [-0.62, 0.22, 0.065, 0.065], [-0.36, 0.52, 0.1, 0.1], [-0.2, 0.72, 0.13, 0.13]], 14, 10);
+      add.sweep('tail', [[-0.12, 0.8, 0.12, 0.12], [-0.22, 0.7, 0.13, 0.13], [-0.38, 0.5, 0.1, 0.1], [-0.62, 0.22, 0.065, 0.065], [-0.95, 0.05, 0.035, 0.035], [-1.2, 0.03, 0.008, 0.008]], 16, 10);
     },
   },
   meerkat: {
-    coat: (part, x, y, z, along, up) => (part === 'ear' || part === 'eye' ? DARK : part === 'body' && up < -0.3 ? [1.35, 1.32, 1.25] : part === 'body' && up > 0.5 && Math.sin(y * 90) > 0.4 ? [0.6, 0.52, 0.44] : plain(1.2, 0.95, [0.3, 0.24, 0.2])(part, x, y, z, along, up)),
+    coat: (part, x, y, z, along, up) => (part === 'ear' || part === 'eye' ? DARK : part === 'body' && up < -0.3 ? [1.35, 1.32, 1.25] : part === 'body' && up > 0.5 && Math.sin(y * 90) > 0.4 ? [0.8, 0.72, 0.64] : plain(1.2, 0.95, [0.3, 0.24, 0.2])(part, x, y, z, along, up)),
     sculpt: (add) => {
       add.sweep('body', [[-0.05, 0.06, 0.04, 0.045], [-0.03, 0.14, 0.085, 0.085], [0, 0.28, 0.075, 0.075], [0.01, 0.4, 0.062, 0.06], [0.01, 0.48, 0.044, 0.044], [0.02, 0.53, 0.036, 0.036]], 20, 14);
       add.sweep('head', [[-0.05, 0.57, 0.01, 0.01], [-0.02, 0.575, 0.045, 0.045], [0.03, 0.575, 0.05, 0.046], [0.08, 0.56, 0.026, 0.026], [0.125, 0.548, 0.004, 0.004]], 11, 12);
       add.blob('nose', 0, 0.556, 0.118, 0.011, 0.009, 0.008, DARK, 6);
       for (const side of [-1, 1]) {
-        add.blob('eye', side * 0.034, 0.585, 0.05, 0.016, 0.018, 0.013, DARK, 8);
-        add.blob('ear', side * 0.05, 0.585, -0.01, 0.01, 0.016, 0.013, DARK, 7);
+        add.blob('eye', side * 0.034, 0.585, 0.055, 0.01, 0.0115, 0.0115, DARK, 8);
+        add.blob('ear', side * 0.046, 0.58, -0.012, 0.007, 0.014, 0.01, DARK, 7);
         add.sweep('limb', [[0.02, 0.42, 0.02, 0.022], [0.055, 0.33, 0.016, 0.017], [0.075, 0.25, 0.013, 0.013], [0.085, 0.23, 0.004, 0.004]], 7, 7, side * 0.05);
         add.sweep('limb', [[-0.03, 0.16, 0.03, 0.045], [0, 0.07, 0.026, 0.032], [0.02, 0.02, 0.02, 0.018], [0.09, 0.012, 0.016, 0.01]], 8, 8, side * 0.055);
       }
@@ -466,7 +532,7 @@ const SPECIAL: Record<string, { coat: Coat; sculpt: (add: Sculptor) => void }> =
         }
         for (let i = 0; i < 17; i++) { // keeled scutes along the back and tail
           const z = 0.8 - i * 0.18, spine = z > -0.86 ? 0.44 : THREE.MathUtils.lerp(0.39, 0.16, (-0.86 - z) / 1.4);
-          add.sweep('limb', [[z - 0.07, spine - 0.02, 0.012, 0.012], [z, spine + 0.035, 0.016, 0.02], [z + 0.05, spine - 0.02, 0.004, 0.004]], 4, 5, side * (z > -1.1 ? 0.075 : 0.02));
+          add.sweep('mane', [[z - 0.07, spine - 0.02, 0.012, 0.012], [z, spine + 0.035, 0.016, 0.02], [z + 0.05, spine - 0.02, 0.004, 0.004]], 4, 5, side * (z > -1.1 ? 0.075 : 0.02));
         }
       }
     },
@@ -475,9 +541,9 @@ const SPECIAL: Record<string, { coat: Coat; sculpt: (add: Sculptor) => void }> =
     coat: (part, x, y, _z, _along, up) => {
       if (part === 'horn') return [0.98, 0.6, 0.2];
       if (part === 'limb') return [0.14, 0.15, 0.18];
-      const front = up < -0.12;
-      if (part === 'head') return Math.abs(x) > 0.055 && front && y < 0.9 ? [1, 0.82, 0.3] : [0.12, 0.12, 0.14];
-      return front ? (y > 0.72 ? [1, 0.92, 0.62] : [1, 1, 0.99]) : [0.17, 0.18, 0.22];
+      const front = ramp(up, 0.0, -0.2), dark: Rgb = [0.17, 0.18, 0.22];
+      if (part === 'head') return fade([0.12, 0.12, 0.14], [1, 0.82, 0.3], front * ramp(y, 0.93, 0.87) * ramp(Math.abs(x), 0.035, 0.065));
+      return fade(dark, fade([1, 1, 0.99], [1, 0.9, 0.55], ramp(y, 0.62, 0.78)), front);
     },
     sculpt: (add) => {
       add.sweep('body', [[-0.05, 0.04, 0.1, 0.1], [-0.02, 0.12, 0.2, 0.19], [0.02, 0.34, 0.235, 0.215], [0.02, 0.56, 0.2, 0.185], [0.01, 0.72, 0.135, 0.13], [0.01, 0.8, 0.105, 0.105]], 22, 22);
@@ -485,7 +551,8 @@ const SPECIAL: Record<string, { coat: Coat; sculpt: (add: Sculptor) => void }> =
       add.sweep('eye', [[0.1, 0.9, 0.028, 0.028], [0.2, 0.89, 0.016, 0.018], [0.28, 0.875, 0.003, 0.004]], 7, 8);
       eyes(add, 0.078, 0.92, 0.075, 0.013);
       for (const side of [-1, 1]) {
-        add.sweep('limb', [[0.03, 0.7, 0.016, 0.03], [0.0, 0.56, 0.022, 0.065], [-0.03, 0.38, 0.016, 0.055], [-0.05, 0.26, 0.004, 0.012]], 10, 10, side * 0.225);
+        add.blob('limb', side * 0.17, 0.68, 0.03, 0.075, 0.05, 0.05);
+        add.sweep('limb', [[0.035, 0.72, 0.004, 0.008], [0.03, 0.69, 0.018, 0.04], [0.0, 0.56, 0.022, 0.065], [-0.03, 0.38, 0.016, 0.055], [-0.05, 0.26, 0.004, 0.012]], 10, 10, side * 0.225);
         add.sweep('horn', [[-0.06, 0.03, 0.03, 0.02], [0.05, 0.025, 0.05, 0.022], [0.15, 0.012, 0.06, 0.012], [0.18, 0.008, 0.02, 0.006]], 7, 9, side * 0.09);
       }
       add.sweep('limb', [[-0.3, 0.02, 0.05, 0.008], [-0.2, 0.06, 0.07, 0.02], [-0.1, 0.12, 0.05, 0.04]], 6, 9);
@@ -500,10 +567,11 @@ const SPECIAL: Record<string, { coat: Coat; sculpt: (add: Sculptor) => void }> =
       add.sweep('head', [[0.32, 1.6, 0.02, 0.02], [0.37, 1.61, 0.042, 0.045], [0.43, 1.6, 0.036, 0.04], [0.48, 1.575, 0.02, 0.026]], 9, 10);
       add.sweep('nose', [[0.46, 1.585, 0.02, 0.026], [0.52, 1.56, 0.018, 0.024], [0.55, 1.51, 0.014, 0.018], [0.55, 1.47, 0.003, 0.004]], 9, 9);
       eyes(add, 0.034, 1.62, 0.41, 0.009);
-      // Standing on one leg with the other tucked, as they rest.
-      add.sweep('limb', [[0.0, 0.9, 0.035, 0.04], [0.01, 0.76, 0.016, 0.017], [0.0, 0.5, 0.012, 0.012], [-0.005, 0.46, 0.02, 0.02], [0, 0.42, 0.012, 0.012], [0.02, 0.03, 0.012, 0.012]], 16, 8, 0.03);
-      add.sweep('limb', [[-0.03, 0.016, 0.01, 0.008], [0.03, 0.02, 0.026, 0.012], [0.12, 0.008, 0.045, 0.005]], 6, 8, 0.03);
-      add.sweep('limb', [[0.02, 0.9, 0.035, 0.04], [0.1, 0.74, 0.016, 0.017], [0.16, 0.62, 0.018, 0.018], [0.02, 0.72, 0.011, 0.011], [-0.16, 0.84, 0.011, 0.011]], 14, 8, -0.06);
+      // Both legs straight; the rig tucks one up while the bird rests.
+      for (const side of [-1, 1]) {
+        add.sweep('limb', [[0.0, 0.93, 0.04, 0.05], [0.01, 0.78, 0.017, 0.018], [0.0, 0.5, 0.012, 0.012], [-0.005, 0.46, 0.02, 0.02], [0, 0.42, 0.012, 0.012], [0.02, 0.03, 0.012, 0.012]], 16, 8, side * 0.045);
+        for (const toe of [-1, 0, 1]) add.sweep('limb', [[0.0, 0.016, 0.008, 0.008], [0.05, 0.014, 0.012, 0.007], [0.11 - Math.abs(toe) * 0.015, 0.006, 0.005, 0.004]], 4, 6, side * 0.045 + toe * 0.024);
+      }
     },
   },
   seal: {
@@ -521,16 +589,11 @@ const SPECIAL: Record<string, { coat: Coat; sculpt: (add: Sculptor) => void }> =
   },
 };
 
-/** Whole animal, without its legs where the rig swings them separately. */
-export function buildAnimalBody(species: string): THREE.BufferGeometry {
+/** Shapes a whole animal, legs included, into loft skins (`Sculptor`) or one blended solid (`animalForms.ts`). */
+export function sculptAnimal(species: string, add: Clay): void {
   const special = SPECIAL[species];
-  if (special) {
-    const add = new Sculptor(special.coat);
-    special.sculpt(add);
-    return add.finish();
-  }
+  if (special) return special.sculpt(add);
   const b = BUILDS[species] ?? BUILDS.deer;
-  const add = new Sculptor(b.coat);
   const span = b.frontZ - b.rearZ, segments = 20;
   const ring = (z: number, top: number, bottom: number, width: number): Station => [z, (top + bottom) / 2, width, (top - bottom) / 2];
   const middleZ = (b.frontZ + b.rearZ) / 2, back = (b.withers + b.croup) / 2 - (b.withers - b.brisket) * 0.04;
@@ -570,54 +633,240 @@ export function buildAnimalBody(species: string): THREE.BufferGeometry {
   const cos = Math.cos(b.droop), sin = Math.sin(b.droop);
   const on = (along: number, up: number): [number, number] => [headZ + along * cos + up * sin, headY - along * sin + up * cos];
   const face = (along: number, up: number, rx: number, ry: number): Station => [...on(along * b.length, up), rx, ry];
-  const s = b.skull, m = b.muzzle;
+  const s = b.skull, m = b.muzzle, step = ['lion', 'tiger', 'lynx', 'wolf', 'fox', 'raccoon', 'bear', 'panda', 'otter'].includes(species) ? 1 : 0;
   add.sweep('head', [
     face(-s / b.length, 0, s * 0.2, s * 0.24),
     face(-s * 0.6 / b.length, 0.02 * s, s * 0.8, s * 0.86),
     face(0.08, 0.06 * s, s, s * 1.02),
-    face(0.34, 0, s * 0.88, s * 0.88),
-    face(0.62, -s * 0.18, THREE.MathUtils.lerp(s, m, 0.78), THREE.MathUtils.lerp(s, m, 0.72)),
+    face(0.34, -step * 0.06, s * 0.88, s * (0.88 - step * 0.04)),
+    face(step ? 0.52 : 0.62, -s * (0.18 + step * 0.1), THREE.MathUtils.lerp(s, m, 0.78), THREE.MathUtils.lerp(s, m, 0.72 + step * 0.12)),
     face(0.88, -s * 0.24, m, m * 1.04),
     face(1, -s * 0.24, m * 0.74, m * 0.78),
     face(1.03, -s * 0.24, m * 0.15, m * 0.15),
   ], 17, 14);
-  const [noseZ, noseY] = on(b.length * 1.0, -s * 0.24 + m * 0.42);
-  add.blob('nose', 0, noseY, noseZ, m * 0.52, m * 0.34, m * 0.3, undefined, 8);
+  const [noseZ, noseY] = on(b.length * (step ? 1.03 : 1.0), -s * 0.24 + m * (step ? 0.52 : 0.42));
+  add.blob('nose', 0, noseY, noseZ, m * 0.46, m * 0.34, m * 0.34, undefined, 8);
   for (const side of [-1, 1]) {
     const [eyeZ, eyeY] = on(b.length * 0.3, s * 0.34), r = Math.max(0.011, Math.min(0.045, s * 0.16));
-    add.blob('eye', side * s * 0.8, eyeY, eyeZ, r * 0.7, r, r, [0.03, 0.022, 0.018], 8);
-    add.blob('eye', side * (s * 0.8 + r * 0.62), eyeY + r * 0.35, eyeZ + r * 0.3, r * 0.2, r * 0.24, r * 0.24, [1.6, 1.6, 1.6], 5);
+    add.blob('eye', side * s * 0.8, eyeY, eyeZ, r * 0.85, r, r, eyeTint(species), 9);
+    add.sweep('lid', [[eyeZ - r * 1.5, eyeY + r * 0.1, r * 0.1, r * 0.2], [eyeZ - r * 0.6, eyeY + r * 0.78, r * 0.62, r * 0.42], [eyeZ + r * 0.5, eyeY + r * 0.78, r * 0.62, r * 0.42], [eyeZ + r * 1.6, eyeY - r * 0.15, r * 0.1, r * 0.2]], 8, 7, side * s * 0.84);
+    add.sweep('lid', [[eyeZ - r * 1.4, eyeY, r * 0.1, r * 0.16], [eyeZ, eyeY - r * 0.92, r * 0.55, r * 0.26], [eyeZ + r * 1.5, eyeY - r * 0.2, r * 0.1, r * 0.16]], 6, 6, side * s * 0.82);
     const [length, width, splay, roundness] = b.ear;
     if (length) {
       const [earZ, earY] = on(-s * 0.35, s * 0.78);
-      const ear = new THREE.SphereGeometry(1, 8, 7);
-      const p = ear.attributes.position;
-      for (let i = 0; i < p.count; i++) {
-        const h = (p.getY(i) + 1) / 2;
-        const taper = roundness ? 1 : 1.25 * (1 - h * 0.92);
-        p.setXYZ(i, p.getX(i) * width * taper, h * length, p.getZ(i) * width * 0.42 * taper - (p.getZ(i) > 0 ? width * 0.2 * (1 - Math.abs(h * 2 - 1)) : 0));
-      }
-      ear.computeVertexNormals();
-      ear.rotateX(-0.12).rotateZ(-side * splay).translate(side * s * 0.58, earY, earZ);
-      const colors = new Float32Array(p.count * 3);
-      for (let i = 0; i < p.count; i++) colors.set(ink(b.coat('ear', p.getX(i), p.getY(i), p.getZ(i), 0.5, 0)), i * 3);
-      ear.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-      add.parts.push(ear);
+      add.ear(side, side * s * 0.58, earY, earZ, length, width, splay, roundness);
     }
   }
 
-  const tailZ = b.rearZ - span * 0.23, tailY = b.croup - depth * 0.2;
-  add.sweep('tail', b.tail.map(([behind, down, r]) => [tailZ - behind, tailY - down, r, r] as const), Math.max(8, b.tail.length * 3), 8);
+  const tailZ = b.rearZ - span * 0.23, tailY = b.croup - depth * 0.2, clear = b.hip * 0.22; // clear of the haunches
+  add.sweep('tail', b.tail.map(([behind, down, r], i) => [tailZ - behind - (i ? clear : 0), tailY - down, r, r] as const), Math.max(8, b.tail.length * 3), 8);
   b.extras?.(add);
-  return add.finish();
+  sculptLegs(species, b, add);
 }
 
-/** One leg of unit height hanging from its joint at the origin; hind legs bend back at the hock. */
-export function buildAnimalLeg(hind: boolean): THREE.BufferGeometry {
-  const stations: Station[] = hind
-    ? [[0, 0.1, 0.05, 0.06], [0.01, 0.02, 0.1, 0.15], [0.03, -0.16, 0.096, 0.142], [0.05, -0.34, 0.076, 0.098], [-0.02, -0.5, 0.054, 0.062], [-0.075, -0.6, 0.05, 0.062], [-0.06, -0.68, 0.042, 0.047], [-0.03, -0.82, 0.039, 0.042], [0, -0.9, 0.052, 0.054], [0.012, -0.945, 0.058, 0.066], [0.02, -1, 0.066, 0.084], [0.02, -1.002, 0.01, 0.01]]
-    : [[0, 0.1, 0.05, 0.06], [0, 0.02, 0.09, 0.118], [0, -0.18, 0.084, 0.106], [0, -0.36, 0.068, 0.078], [0.012, -0.5, 0.062, 0.066], [0.006, -0.6, 0.046, 0.048], [0, -0.8, 0.04, 0.042], [0.004, -0.89, 0.052, 0.054], [0.014, -0.945, 0.058, 0.066], [0.024, -1, 0.066, 0.084], [0.024, -1.002, 0.01, 0.01]];
-  return sweep(stations, 24, 10, (p) => (p.y < -0.935 ? [0.3, 0.27, 0.25] : p.y < -0.5 ? [0.92, 0.91, 0.9] : [1, 1, 1]));
+/** Socks: legs that differ from the coat, up to a share of their length. */
+const SOCKS: Record<string, { to: number; tint: Rgb }> = {
+  fox: { to: 0.62, tint: [0.16, 0.12, 0.1] }, moose: { to: 0.6, tint: [1.5, 1.45, 1.4] }, wolf: { to: 0.5, tint: [1.2, 1.15, 1.06] }, horse: { to: 0.4, tint: [0.2, 0.17, 0.15] }, lynx: { to: 0.4, tint: [1.12, 1.08, 1] },
+};
+/** The coat, with hooves, claws and socks. */
+export function coatOf(species: string): Coat {
+  const { coat } = SPECIAL[species] ?? BUILDS[species] ?? BUILDS.deer, socks = SOCKS[species], L = buildOf(species)?.hipY ?? 1;
+  return (part, x, y, z, along, up) => {
+    if (part === 'hoof') return [0.2, 0.175, 0.15];
+    const c = coat(part, x, y, z, along, up);
+    if (part !== 'limb' || !socks || y > socks.to * L) return c;
+    const k = Math.min(1, (socks.to * L - y) / (0.12 * L));
+    return [c[0] + (socks.tint[0] - c[0]) * k, c[1] + (socks.tint[1] - c[1]) * k, c[2] + (socks.tint[2] - c[2]) * k];
+  };
+}
+export const buildOf = (species: string): Build | null => SPECIAL[species] ? null : BUILDS[species] ?? BUILDS.deer;
+
+/** Whole animal in loft skins, legs included, dressed for the rig in `animalRig.ts`. */
+export function buildAnimalBody(species: string): THREE.BufferGeometry {
+  const add = new Sculptor(coatOf(species));
+  sculptAnimal(species, add);
+  return add.finish(species);
+}
+
+
+export const SPECIES_RIG_SPEC: Record<
+  string,
+  { hipY: number; legScaleY: number; legThickness: number; legXOff: number; frontZOff: number; rearZOff: number; hasLegs: boolean }
+> = {
+  deer: { hipY: 1.0, legScaleY: 0.98, legThickness: 0.95, legXOff: 0.202, frontZOff: 0.5, rearZOff: -0.52, hasLegs: true },
+  camel: { hipY: 1.35, legScaleY: 1.34, legThickness: 1.05, legXOff: 0.202, frontZOff: 0.6, rearZOff: -0.62, hasLegs: true },
+  giraffe: { hipY: 1.9, legScaleY: 1.88, legThickness: 1.05, legXOff: 0.235, frontZOff: 0.56, rearZOff: -0.64, hasLegs: true },
+  bear: { hipY: 1.02, legScaleY: 1.0, legThickness: 1.55, legXOff: 0.319, frontZOff: 0.6, rearZOff: -0.6, hasLegs: true },
+  elephant: { hipY: 1.65, legScaleY: 1.64, legThickness: 2.35, legXOff: 0.521, frontZOff: 0.88, rearZOff: -0.92, hasLegs: true },
+  rhino: { hipY: 1.15, legScaleY: 1.14, legThickness: 1.85, legXOff: 0.386, frontZOff: 0.78, rearZOff: -0.82, hasLegs: true },
+  lion: { hipY: 0.92, legScaleY: 0.9, legThickness: 1.15, legXOff: 0.21, frontZOff: 0.54, rearZOff: -0.58, hasLegs: true },
+  zebra: { hipY: 1.24, legScaleY: 1.22, legThickness: 1.0, legXOff: 0.202, frontZOff: 0.58, rearZOff: -0.6, hasLegs: true },
+  horse: { hipY: 1.26, legScaleY: 1.24, legThickness: 1.04, legXOff: 0.21, frontZOff: 0.6, rearZOff: -0.62, hasLegs: true },
+  wolf: { hipY: 0.7, legScaleY: 0.68, legThickness: 0.85, legXOff: 0.151, frontZOff: 0.42, rearZOff: -0.44, hasLegs: true },
+  cow: { hipY: 1.12, legScaleY: 1.1, legThickness: 1.28, legXOff: 0.286, frontZOff: 0.64, rearZOff: -0.64, hasLegs: true },
+  gorilla: { hipY: 0.96, legScaleY: 0.96, legThickness: 1.48, legXOff: 0.33, frontZOff: 0.42, rearZOff: -0.34, hasLegs: true },
+  crocodile: { hipY: 0.2, legScaleY: 0.2, legThickness: 1.0, legXOff: 0.3, frontZOff: 0.4, rearZOff: -0.4, hasLegs: false },
+  penguin: { hipY: 0.2, legScaleY: 0.2, legThickness: 1.0, legXOff: 0.15, frontZOff: 0, rearZOff: 0, hasLegs: false },
+  flamingo: { hipY: 0.98, legScaleY: 0.98, legThickness: 0.42, legXOff: 0.1, frontZOff: 0.04, rearZOff: -0.04, hasLegs: false },
+  kangaroo: { hipY: 0.88, legScaleY: 0.88, legThickness: 0.92, legXOff: 0.22, frontZOff: 0.26, rearZOff: -0.32, hasLegs: false },
+  panda: { hipY: 0.86, legScaleY: 0.84, legThickness: 1.52, legXOff: 0.302, frontZOff: 0.52, rearZOff: -0.52, hasLegs: true },
+  moose: { hipY: 1.42, legScaleY: 1.4, legThickness: 1.12, legXOff: 0.235, frontZOff: 0.62, rearZOff: -0.64, hasLegs: true },
+  fox: { hipY: 0.52, legScaleY: 0.52, legThickness: 0.68, legXOff: 0.118, frontZOff: 0.34, rearZOff: -0.36, hasLegs: true },
+  tiger: { hipY: 0.9, legScaleY: 0.88, legThickness: 1.18, legXOff: 0.21, frontZOff: 0.54, rearZOff: -0.58, hasLegs: true },
+  bison: { hipY: 1.18, legScaleY: 1.16, legThickness: 1.42, legXOff: 0.302, frontZOff: 0.64, rearZOff: -0.64, hasLegs: true },
+  seal: { hipY: 0.15, legScaleY: 0.15, legThickness: 1.0, legXOff: 0.2, frontZOff: 0, rearZOff: 0, hasLegs: false },
+  rabbit: { hipY: 0.38, legScaleY: 0.36, legThickness: 0.52, legXOff: 0.101, frontZOff: 0.24, rearZOff: -0.25, hasLegs: true },
+  otter: { hipY: 0.34, legScaleY: 0.3, legThickness: 0.65, legXOff: 0.134, frontZOff: 0.32, rearZOff: -0.34, hasLegs: true },
+  squirrel: { hipY: 0.28, legScaleY: 0.27, legThickness: 0.42, legXOff: 0.084, frontZOff: 0.18, rearZOff: -0.2, hasLegs: true },
+  boar: { hipY: 0.78, legScaleY: 0.76, legThickness: 0.92, legXOff: 0.185, frontZOff: 0.4, rearZOff: -0.42, hasLegs: true },
+  lynx: { hipY: 0.7, legScaleY: 0.68, legThickness: 0.76, legXOff: 0.151, frontZOff: 0.4, rearZOff: -0.42, hasLegs: true },
+  raccoon: { hipY: 0.38, legScaleY: 0.36, legThickness: 0.55, legXOff: 0.109, frontZOff: 0.26, rearZOff: -0.28, hasLegs: true },
+  'bighorn-sheep': { hipY: 0.86, legScaleY: 0.84, legThickness: 0.82, legXOff: 0.185, frontZOff: 0.44, rearZOff: -0.45, hasLegs: true },
+  meerkat: { hipY: 0.42, legScaleY: 0.4, legThickness: 0.42, legXOff: 0.1, frontZOff: 0.22, rearZOff: -0.22, hasLegs: false },
+};
+
+/** How an animal stands: on hooves, toes, soles, columns or, in front, on its knuckles. */
+const footing = (species: string): 'hoof' | 'cloven' | 'pad' | 'paw' | 'sole' | 'column' | 'knuckle' =>
+  species === 'horse' || species === 'zebra' ? 'hoof' : species === 'camel' ? 'pad' : species === 'elephant' || species === 'rhino' ? 'column' : species === 'gorilla' ? 'knuckle'
+    : ['lion', 'tiger', 'lynx', 'wolf', 'fox'].includes(species) ? 'paw' : ['bear', 'panda', 'raccoon', 'otter', 'rabbit', 'squirrel'].includes(species) ? 'sole' : 'cloven';
+
+/** Leg from its root to the foot: forward and thickness in units of the leg's girth, height in units of its length. */
+const FORE: Record<string, Station[]> = {
+  hoof: [[0, 1.06, 0.07, 0.09], [0, 0.9, 0.1, 0.135], [-0.012, 0.72, 0.078, 0.1], [0, 0.57, 0.056, 0.064], [0.006, 0.475, 0.052, 0.056], [0.008, 0.43, 0.053, 0.056], [-0.004, 0.36, 0.038, 0.043], [-0.006, 0.2, 0.034, 0.042], [-0.004, 0.13, 0.043, 0.053], [0.016, 0.08, 0.036, 0.04], [0.026, 0.05, 0.044, 0.05]],
+  paw: [[0, 1.06, 0.07, 0.09], [0, 0.88, 0.1, 0.13], [-0.015, 0.68, 0.082, 0.104], [0, 0.5, 0.066, 0.074], [0.004, 0.35, 0.056, 0.06], [0, 0.26, 0.052, 0.058], [0.004, 0.16, 0.048, 0.048], [0.02, 0.09, 0.055, 0.05]],
+  column: [[0, 1.06, 0.09, 0.11], [0, 0.85, 0.115, 0.14], [0, 0.62, 0.1, 0.112], [0.004, 0.43, 0.092, 0.096], [0, 0.24, 0.08, 0.084], [0.004, 0.1, 0.09, 0.095], [0.01, 0.03, 0.1, 0.108], [0.01, 0.004, 0.096, 0.104]],
+  knuckle: [[0, 1.06, 0.1, 0.12], [0, 0.86, 0.108, 0.124], [-0.01, 0.64, 0.084, 0.09], [0.01, 0.46, 0.084, 0.088], [0.004, 0.26, 0.06, 0.062], [0.01, 0.13, 0.05, 0.05], [0.02, 0.08, 0.055, 0.048]],
+};
+const HIND: Record<string, Station[]> = {
+  hoof: [[0.02, 1.06, 0.07, 0.09], [0.03, 0.9, 0.105, 0.17], [0.06, 0.72, 0.092, 0.145], [0.04, 0.58, 0.062, 0.095], [-0.04, 0.46, 0.043, 0.062], [-0.09, 0.4, 0.044, 0.064], [-0.092, 0.35, 0.042, 0.052], [-0.066, 0.22, 0.034, 0.042], [-0.04, 0.13, 0.043, 0.053], [-0.014, 0.08, 0.036, 0.04], [0, 0.05, 0.044, 0.05]],
+  paw: [[0.02, 1.06, 0.07, 0.09], [0.03, 0.88, 0.1, 0.17], [0.06, 0.68, 0.086, 0.135], [0.02, 0.5, 0.058, 0.082], [-0.07, 0.35, 0.044, 0.056], [-0.105, 0.28, 0.044, 0.056], [-0.09, 0.18, 0.042, 0.046], [-0.05, 0.09, 0.05, 0.048]],
+  sole: [[0.02, 1.06, 0.08, 0.1], [0.03, 0.84, 0.108, 0.15], [0.05, 0.58, 0.09, 0.115], [0, 0.36, 0.072, 0.08], [-0.05, 0.18, 0.058, 0.064], [-0.05, 0.1, 0.055, 0.058]],
+  column: FORE.column,
+};
+
+export type Joint = [z: number, y: number];
+export interface AnimalRig {
+  fore: Joint[]; hind: Joint[];
+  /** Length of a leg. */
+  length: number;
+  /** Where the neck leaves the shoulders, and where the skull sits on it. */
+  neck: [Joint, Joint];
+  /** How far the neck turns down, and the head back up, to bring the mouth to the ground. */
+  bow: [neck: number, head: number];
+  /** Where the tail is rooted. */
+  tail: Joint;
+  /** 0 walks and gallops, 1 hops with its legs in pairs, 2 stands on one leg, 3 never leaves a walk. */
+  style: number;
+}
+const FAR: Joint = [0, -9];
+const SPECIAL_RIG: Record<string, Omit<AnimalRig, 'bow'> & { bow?: AnimalRig['bow'] }> = {
+  kangaroo: { fore: [[0.24, 1.24], [0.34, 1.1], [0.46, 1.03], FAR], hind: [[-0.1, 0.86], [0.13, 0.42], [-0.17, 0.09], [0.12, 0.035]], length: 0.86, neck: [[0.2, 1.1], [0.34, 1.62]], tail: [-0.24, 0.72], style: 1 },
+  meerkat: { fore: [FAR, FAR, FAR, FAR], hind: [FAR, FAR, FAR, FAR], length: 0.3, neck: [[0, 0.44], [0, 0.56]], bow: [0.5, 0], tail: [-0.05, 0.09], style: 3 },
+  crocodile: { fore: [[0.56, 0.24], FAR, FAR, FAR], hind: [[-0.6, 0.24], FAR, FAR, FAR], length: 0.24, neck: [[0.7, 0.28], [1.05, 0.3]], bow: [0.05, 0], tail: [-0.9, 0.24], style: 3 },
+  penguin: { fore: [[0.03, 0.7], FAR, FAR, FAR], hind: [[-0.03, 0.06], FAR, FAR, FAR], length: 0.3, neck: [[0.01, 0.66], [0.01, 0.82]], bow: [0.9, 0], tail: [-0.1, 0.12], style: 3 },
+  flamingo: { fore: [FAR, FAR, FAR, FAR], hind: [[0, 0.93], [0.01, 0.78], [0, 0.46], [0, 0.03]], length: 0.93, neck: [[0.2, 1.04], [0.36, 1.6]], tail: [-0.3, 0.94], style: 2 },
+  seal: { fore: [[0.34, 0.26], FAR, FAR, FAR], hind: [FAR, FAR, FAR, FAR], length: 0.3, neck: [[0.45, 0.36], [0.66, 0.6]], bow: [0.5, 0], tail: [-0.9, 0.1], style: 3 },
+};
+const rigs = new Map<string, AnimalRig>();
+/** Bones of a species, worked out from its proportions. */
+export function rigOf(species: string): AnimalRig {
+  let rig = rigs.get(species);
+  if (rig) return rig;
+  const special = SPECIAL_RIG[species], b = buildOf(species);
+  if (special) rig = { ...special, bow: special.bow ?? [0, 0] };
+  else {
+    const span = b!.frontZ - b!.rearZ;
+    rig = { ...legJoints(species)!, neck: [[b!.frontZ + span * 0.04, b!.withers - (b!.withers - b!.brisket) * 0.42], [b!.head[0], b!.head[1]]], bow: [0, 0], tail: [b!.rearZ - span * 0.23, b!.croup - (b!.croup - b!.belly) * 0.2], style: species === 'rabbit' || species === 'squirrel' ? 1 : species === 'elephant' ? 3 : 0 };
+  }
+  if (!special?.bow) {
+    // Lower the neck a little at a time until the mouth meets the ground.
+    const [[bz, by], [hz, hy]] = rig.neck, length = b?.length ?? 0.24, droop = b?.droop ?? 0.4, reach = Math.hypot(hz - bz, hy - by), rise = Math.atan2(hy - by, hz - bz);
+    let turn = 0, mouth = 9;
+    for (; turn < 2.2 && rise - turn > -1.1 && mouth > 0.03 * (b?.withers ?? 1); turn += 0.02) mouth = by + Math.sin(rise - turn) * reach - Math.sin(Math.min(1.35, droop + turn)) * length;
+    rig.bow = species === 'giraffe' ? [-0.12, 0.5] : [turn, Math.max(0, droop + turn - 1.35)];
+  }
+  rigs.set(species, rig);
+  return rig;
+}
+
+/** Which stuff the coat shader makes of a part: hair, eye, horn, bare wet skin, long hair. */
+const STUFF: Partial<Record<Part, number>> = { eye: 1, horn: 2, hoof: 2, nose: 3, mane: 4 };
+/**
+ * Gives every vertex what the rig needs: `rig` holds the leg it belongs to (1 to 4, or 0), how firmly,
+ * its share of the neck's bend and of the tail's swing; `uv` the stuff it is made of and the part.
+ */
+export function dressForRig(geometry: THREE.BufferGeometry, species: string, of: (vertex: number) => { part: Part; leg: number; firm?: number }): void {
+  const p = geometry.attributes.position, rig = new Float32Array(p.count * 4), uv = new Float32Array(p.count * 2);
+  if (species) {
+    const { neck: [[bz, by], [hz, hy]], tail, fore, hind } = rigOf(species), special = SPECIAL_RIG[species], along = (hz - bz) ** 2 + (hy - by) ** 2, reach = Math.max(0.05, Math.abs(tail[0]) * 0.7);
+    if (special) geometry.computeBoundingBox();
+    const box = geometry.boundingBox;
+    for (let i = 0; i < p.count; i++) {
+      const tag = of(i), y = p.getY(i), z = p.getZ(i);
+      let { leg } = tag;
+      if (special && tag.part !== 'body' && box && (tag.part === 'limb' || tag.part === 'horn' || tag.part === 'hoof') && box.min.x * box.max.x >= -1e-4) {
+        const front = Math.abs((box.min.z + box.max.z) / 2 - fore[0][0]) + Math.abs(box.max.y - fore[0][1]) < Math.abs((box.min.z + box.max.z) / 2 - hind[0][0]) + Math.abs(box.max.y - hind[0][1]);
+        leg = (front ? 1 : 3) + (box.max.x > 0.001 ? 1 : 0);
+      }
+      const bend = Math.min(1, Math.max(0, ((z - bz) * (hz - bz) + (y - by) * (hy - by)) / along));
+      const onNeck = leg ? 0 : ['head', 'ear', 'eye', 'nose', 'lid'].includes(tag.part) || (species === 'penguin' && y > 0.8) ? 1 : tag.part === 'tail' || z < bz - 0.02 ? 0 : bend * bend * (3 - 2 * bend);
+      rig.set([leg, leg ? tag.firm ?? 1 : 0, onNeck, tag.part === 'tail' ? Math.min(1, Math.hypot(z - tail[0], y - tail[1]) / reach) : 0], i * 4);
+      uv.set([STUFF[tag.part] ?? 0, ['body', 'neck', 'head', 'tail', 'ear', 'limb'].indexOf(tag.part === 'lid' ? 'head' : tag.part)], i * 2);
+    }
+  }
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geometry.setAttribute('rig', new THREE.BufferAttribute(rig, 4));
+}
+
+/** Joints the legs turn about, forward and up like the tables above: hip, elbow or stifle, knee or hock, fetlock. */
+export function legJoints(species: string): { fore: Array<[z: number, y: number]>; hind: Array<[z: number, y: number]>; length: number } | null {
+  const b = buildOf(species);
+  if (!b) return null;
+  const rig = SPECIES_RIG_SPEC[species] ?? SPECIES_RIG_SPEC.deer, foot = footing(species), T = rig.legThickness, L = b.hipY;
+  const at = (z0: number, list: number[][]): Array<[number, number]> => list.map(([z, y]) => [z0 + z * T, y * L]);
+  const hoofed = foot === 'hoof' || foot === 'cloven' || foot === 'pad';
+  return {
+    length: L,
+    fore: at(b.frontZ, [[0, 0.94], [-0.03, 0.74], hoofed || foot === 'column' ? [0, 0.45] : foot === 'knuckle' ? [0, 0.52] : [0, 0.26], [0, hoofed ? 0.12 : 0.1]]),
+    hind: at(b.rearZ, [[0.02, 0.96], [0.07, 0.68], hoofed ? [-0.09, 0.39] : foot === 'column' ? [0, 0.4] : foot === 'paw' ? [-0.1, 0.29] : [-0.05, 0.12], [-0.03, hoofed ? 0.12 : 0.09]]),
+  };
+}
+
+function sculptLegs(species: string, b: Build, add: Clay): void {
+  const rig = SPECIES_RIG_SPEC[species] ?? SPECIES_RIG_SPEC.deer, foot = footing(species), T = rig.legThickness, L = b.hipY;
+  const hoofed = foot === 'hoof' || foot === 'cloven' || foot === 'pad', slim = foot === 'cloven' ? 0.88 : 1;
+  for (const hind of [false, true]) {
+    const table = hind ? HIND[hoofed ? 'hoof' : foot === 'knuckle' ? 'sole' : foot] : FORE[hoofed ? 'hoof' : foot === 'sole' ? 'paw' : foot];
+    const z0 = hind ? b.rearZ : b.frontZ, end = table[table.length - 1], footZ = z0 + end[0] * T;
+    for (const side of [-1, 1]) {
+      const x = side * rig.legXOff;
+      add.leg = (hind ? 3 : 1) + (side > 0 ? 1 : 0);
+      add.sweep('limb', table.map(([z, y, rx, ry], i) => [z0 + z * T, y * L, rx * T * (i > 3 ? slim : 1), ry * T * (i > 3 ? slim : 1)] as const), 22, 12, x);
+      if (hind && foot !== 'column' && foot !== 'sole' && foot !== 'knuckle') { // the point of the hock and the tendon above it
+        const [hz, hy] = hoofed ? [-0.125, 0.425] : [-0.14, 0.31];
+        add.sweep('limb', [[z0 + (hz + 0.07) * T, (hy + 0.17) * L, 0.012 * T, 0.018 * T], [z0 + (hz + 0.005) * T, (hy + 0.03) * L, 0.018 * T, 0.02 * T], [z0 + (hz + 0.02) * T, (hy - 0.03) * L, 0.022 * T, 0.022 * T]], 7, 7, x);
+      }
+      const toe = (dx: number, stations: Station[]) => add.sweep('hoof', stations.map(([z, y, rx, ry]) => [footZ + z * T, y * T, rx * T, ry * T] as const), 7, 10, x + dx * T);
+      const top = end[1] * L / T;
+      if (foot === 'hoof') toe(0, [[-0.004, top + 0.012, 0.043, 0.048], [0.004, top - 0.004, 0.051, 0.057], [0.02, top * 0.4, 0.058, 0.068], [0.026, 0.006, 0.064, 0.077], [0.026, 0, 0.06, 0.072]]);
+      else if (foot === 'cloven') for (const half of [-1, 1]) {
+        toe(half * 0.024, [[0, top + 0.014, 0.022, 0.036], [0.006, top - 0.004, 0.026, 0.044], [0.028, top * 0.35, 0.027, 0.056], [0.036, 0.004, 0.028, 0.064], [0.036, 0, 0.025, 0.06]]);
+        toe(half * 0.022, [[-0.05, 0.12 * L / T + 0.02, 0.008, 0.01], [-0.068, 0.12 * L / T - 0.012, 0.012, 0.012], [-0.072, 0.12 * L / T - 0.035, 0.004, 0.004]]);
+      } else if (foot === 'column') for (const k of [-1.5, -0.5, 0.5, 1.5]) {
+        add.blob('hoof', x + Math.sin(k * 0.5) * 0.088 * T, 0.03 * T, footZ + Math.cos(k * 0.5) * 0.098 * T, 0.021 * T, 0.024 * T, 0.014 * T, [0.8, 0.75, 0.66], 8);
+      } else {
+        const wide = foot === 'pad' ? 0.075 : 0.062, long = hind && foot !== 'paw' ? (species === 'rabbit' ? 0.22 : 0.15) : foot === 'pad' ? 0.08 : 0.075, middle = footZ + (hind && foot !== 'paw' ? 0.07 : 0.03) * T;
+        add.blob('limb', x, 0.04 * T, middle, wide * T, 0.04 * T, long * T, undefined, 12);
+        const toes = foot === 'pad' ? [-0.5, 0.5] : foot === 'knuckle' || foot === 'sole' ? [-1.6, -0.8, 0, 0.8, 1.6] : [-1.5, -0.5, 0.5, 1.5];
+        for (const k of toes) {
+          const across = (wide * 0.62 * k * 2) / (toes.length - 1 || 1), ahead = middle + (long * (1 - 0.1 * k * k)) * T, big = (foot === 'pad' ? 0.036 : 0.026) * (toes.length > 4 ? 0.85 : 1);
+          add.blob('limb', x + across * T, big * 0.98 * T, ahead - 0.012 * T, big * T, big * T, big * 1.35 * T, undefined, 9);
+          if (foot !== 'knuckle' && foot !== 'pad') add.sweep('hoof', [[ahead + big * 0.9 * T, big * 1.15 * T, 0.007 * T, 0.009 * T], [ahead + big * 1.6 * T, big * 0.75 * T, 0.005 * T, 0.006 * T], [ahead + big * 1.95 * T, big * 0.25 * T, 0.001, 0.001]], 5, 6, x + across * T);
+        }
+      }
+    }
+  }
+  add.leg = 0;
 }
 
 /** A bird in flight without its wings: body, head, hooked beak and fanned tail. */

@@ -22,7 +22,8 @@ import type { WaterSurface } from './waterSurface';
 import { BROAD_LOBES, createTreeTrunk, perturbGeometryWatertight, safeMergeGeometries } from './organicGeometry';
 import type { BuildingFootprintMeta } from './proceduralCrowdBehavior';
 import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
-import { buildCompleteAnimalGrabGeometry } from './wildlife';
+import { buildCompleteAnimalGrabGeometry, nearAnimalGeometry, type LandSpecies } from './wildlife';
+import { heldAnimalMaterial } from './animalRig';
 
 const BODY_POOL_MAX = 160;
 const RAGDOLL_POOL_MAX = 48;
@@ -305,7 +306,7 @@ export class GodModePhysicsSystem {
   private animalPoolOwner: Int32Array = new Int32Array(ANIMAL_MESH_POOL_MAX).fill(-1);
   private animalGeoCache = new Map<
     string,
-    { geometry: THREE.BufferGeometry; halfHeight: number; boundingRadius: number }
+    { geometry: THREE.BufferGeometry; halfHeight: number; boundingRadius: number; material?: THREE.Material }
   >();
   private animalSharedMat: THREE.MeshStandardMaterial;
 
@@ -784,8 +785,20 @@ export class GodModePhysicsSystem {
     if (key.startsWith('alien-')) return alienDoll(key.slice(6) as AlienKind);
     let cached = this.animalGeoCache.get(key);
     if (!cached) {
-      cached = buildCompleteAnimalGrabGeometry(key);
+      const plain = buildCompleteAnimalGrabGeometry(key), { shift } = plain.geometry.userData;
+      cached = plain.geometry.attributes.rig ? { ...plain, material: heldAnimalMaterial(key, shift) } : plain;
+      if (cached.material) this.disposables.push(cached.material);
       this.animalGeoCache.set(key, cached);
+      // The moulded body takes over once it is made, in the hand too.
+      const entry = cached;
+      void nearAnimalGeometry(key as LandSpecies).then((near) => {
+        if (!near) return;
+        if (this.animalGeoCache.get(key) !== entry) return near.dispose();
+        for (const mesh of this.animalPoolMeshes) if (mesh.geometry === entry.geometry) mesh.geometry = near;
+        entry.geometry.dispose();
+        entry.geometry = near;
+        shift.copy(near.userData.shift);
+      });
     }
     return cached;
   }

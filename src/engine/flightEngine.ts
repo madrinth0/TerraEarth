@@ -298,6 +298,8 @@ export class TerraFlightEngine {
   private readonly wildlifeCtx: WildlifeUpdateContext = ((engine: TerraFlightEngine) => ({
     get nightFactor() { return engine.urbanUniforms.uUfNightFactor.value; },
     get share() { return engine.story.people; },
+    eye: new THREE.Vector3(),
+    facing: new THREE.Vector3(),
     elapsed: 0,
     dt: 0,
     playerPos: new THREE.Vector3(),
@@ -654,7 +656,7 @@ export class TerraFlightEngine {
       for (const hand of [0, 1] as const) this.godBridge.pulseHaptic?.(hand, near, what === 'touch' ? 700 : 400);
     };
 
-    this.wildlife = createWildlifeSystem(this.textures);
+    this.wildlife = createWildlifeSystem();
     this.scene.add(this.wildlife.group);
 
     this.worldEvents = createWorldEventsSystem((distance) => { if (distance < 1200) this.audio.playFireworkBurst(1 - distance / 1300); });
@@ -4728,6 +4730,8 @@ export class TerraFlightEngine {
           if (this.wildlifeUpdateAccumulator >= 1 / 45) {
             this.wildlifeCtx.dt = Math.min(this.wildlifeUpdateAccumulator, 0.05);
             this.wildlifeUpdateAccumulator = 0;
+            this.camera.getWorldPosition(this.wildlifeCtx.eye!);
+            this.camera.getWorldDirection(this.wildlifeCtx.facing!);
             this.wildlife.update(this.wildlifeCtx);
           }
 

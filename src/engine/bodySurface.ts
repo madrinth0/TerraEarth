@@ -4,7 +4,7 @@ import * as THREE from 'three';
 export const bodyUniforms: { tfNoise: { value: THREE.Texture | null }; uUfTime: { value: number } } = { tfNoise: { value: null }, uUfTime: { value: 0 } };
 
 /** Reads a surface a second time, a hair to the side, to tilt the light by its small relief. */
-const RELIEF = /* glsl */ `
+export const RELIEF = /* glsl */ `
 vec3 relief( vec3 n, float h, float strength ) {
   vec3 sx = dFdx( -vViewPosition ), sy = dFdy( -vViewPosition ), r1 = cross( sy, n ), r2 = cross( n, sx );
   float det = dot( sx, r1 );
