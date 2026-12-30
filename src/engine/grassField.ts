@@ -54,6 +54,7 @@ export class GrassField {
   private readonly owner = new Int32Array(GRID * GRID * 2).fill(0x7fffffff);
   private readonly centre = { value: new THREE.Vector2() };
   private cursor = 0;
+  enabled = true;
   private stale = GRID * GRID;
   private lastX = NaN;
   private lastZ = NaN;
@@ -101,7 +102,7 @@ export class GrassField {
   }
 
   update(x: number, z: number, height: number): void {
-    this.mesh.visible = height < 38;
+    this.mesh.visible = this.enabled && height < 38;
     if (!this.mesh.visible) return;
     this.centre.value.set(x, z);
     if (Math.abs(x - this.lastX) + Math.abs(z - this.lastZ) > SPACING || Number.isNaN(this.lastX)) {

@@ -3686,6 +3686,7 @@ export function createInfiniteWorld(
     return { density: spec[0] * THREE.MathUtils.smoothstep(patch, 0.12, 0.5), height: spec[1] * (0.65 + patch * 0.7), y };
   });
   group.add(grass.mesh);
+  manageInstances(grass.mesh, { maxDistance: 60 });
   let grassGround = 0;
   /** Share of the usual number of people who are out, by the hour. */
   let outdoors = 1;
@@ -4284,8 +4285,7 @@ export function createInfiniteWorld(
   return {
     group,
     roadCentre: (_axis: 'x' | 'z', corridor: number, along: number) => corridor * CHUNK_SIZE + getGlobalCorridorOffset(along, corridor),
-    // The layer, not `visible`: the field manages that itself.
-    setGrassEnabled: (enabled) => { if (enabled) grass.mesh.layers.enable(0); else grass.mesh.layers.disable(0); },
+    setGrassEnabled: (enabled) => { grass.enabled = enabled; },
     update,
     updateTraffic,
     getGroundHeightAt: (x, z) => Math.max(sampleInfiniteGroundHeight(x, z), landHeightAt(x, z)),

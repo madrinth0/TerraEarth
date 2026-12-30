@@ -13,15 +13,17 @@ export interface QualityStep {
   grass: boolean;
   /** Desktop only, where resolution can change at any time. */
   pixelRatio: number;
+  /** Headset only: share of each eye's width and height that is drawn, where the browser allows it. */
+  viewport: number;
 }
 
 /** Cheapest visual loss first. */
 export const QUALITY_STEPS: ReadonlyArray<QualityStep> = [
-  { detail: 1, reflectionInterval: 2, foveation: 0, lowRefresh: false, grass: true, pixelRatio: 1 },
-  { detail: 0.85, reflectionInterval: 3, foveation: 0.6, lowRefresh: false, grass: true, pixelRatio: 0.9 },
-  { detail: 0.7, reflectionInterval: 4, foveation: 1, lowRefresh: true, grass: true, pixelRatio: 0.8 },
-  { detail: 0.52, reflectionInterval: 6, foveation: 1, lowRefresh: true, grass: false, pixelRatio: 0.7 },
-  { detail: 0.38, reflectionInterval: 10, foveation: 1, lowRefresh: true, grass: false, pixelRatio: 0.6 },
+  { detail: 1, reflectionInterval: 2, foveation: 0, lowRefresh: false, grass: true, pixelRatio: 1, viewport: 1 },
+  { detail: 0.85, reflectionInterval: 3, foveation: 0.6, lowRefresh: false, grass: true, pixelRatio: 0.9, viewport: 1 },
+  { detail: 0.7, reflectionInterval: 4, foveation: 1, lowRefresh: true, grass: true, pixelRatio: 0.8, viewport: 0.85 },
+  { detail: 0.52, reflectionInterval: 6, foveation: 1, lowRefresh: true, grass: false, pixelRatio: 0.7, viewport: 0.75 },
+  { detail: 0.38, reflectionInterval: 10, foveation: 1, lowRefresh: true, grass: false, pixelRatio: 0.6, viewport: 0.66 },
 ];
 
 const WINDOW_SECONDS = 1.5;

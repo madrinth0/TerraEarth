@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { forge } from './bodyForge';
 import { personMaterial } from './bodySurface';
+import { inView, simplifyGeometry } from './instanceLod';
 import { FABRIC, wear, type Cut, type FinePart, type Top } from './humanForms';
 
 /**
@@ -275,6 +276,8 @@ const HEADS: ReadonlySet<string> = new Set(['head', 'face', 'headHe', 'headShe',
 export class PeopleRenderer {
   readonly group = new THREE.Group();
   private readonly batches = {} as Record<PersonPart | FinePart, Batch>;
+  /** Coarser copies of the everyday parts, for people down the street. */
+  private readonly distant = {} as Record<PersonPart | FinePart, Batch>;
   private readonly material = personMaterial();
   private readonly looks: PersonLook[] = [];
   private readonly body = new THREE.Matrix4();
@@ -287,10 +290,12 @@ export class PeopleRenderer {
   private readonly size = new THREE.Vector3();
   private fine = false;
   private close = 0;
+  private afar = false;
+  private readonly origin = new THREE.Vector3();
   private gone = false;
 
   constructor(count: number) {
-    const add = (parts: object, crowd: number) => {
+    const add = (parts: object, crowd: number, into = this.batches) => {
       for (const [name, geometry] of Object.entries(parts) as Array<[PersonPart | FinePart, THREE.BufferGeometry]>) {
         const slots = Math.max(1, crowd * (PAIRED.has(name) ? 2 : 1));
         let faces: THREE.InstancedBufferAttribute | undefined, shape = geometry;
@@ -304,13 +309,16 @@ export class PeopleRenderer {
         mesh.name = `People-${name}`;
         mesh.frustumCulled = false;
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        this.batches[name] = { mesh, owners: new Int32Array(mesh.count).fill(-1), used: 0, faces };
+        mesh.userData.placesItself = true;
+        into[name] = { mesh, owners: new Int32Array(mesh.count).fill(-1), used: 0, faces };
         mesh.setColorAt(0, WHITE);
         mesh.visible = false;
         this.group.add(mesh);
       }
     };
-    add(buildPersonGeometries(), count);
+    const mid = buildPersonGeometries();
+    add(Object.fromEntries(Object.entries(mid).flatMap(([name, geometry]) => { const low = SMALL.has(name) ? null : simplifyGeometry(geometry, 7, 60); return low ? [[name, low]] : []; })), count, this.distant);
+    add(mid, count);
     this.group.visible = count > 0;
     if (count > 0) forge('people').then((parts) => {
       if (this.gone) return;
@@ -325,12 +333,13 @@ export class PeopleRenderer {
 
   /** Starts a frame; only the people posed before `end` are drawn. */
   begin(): void {
-    for (const batch of Object.values(this.batches)) batch.used = 0;
+    for (const batch of this.all()) batch.used = 0;
+    this.origin.setFromMatrixPosition(this.group.matrixWorld);
     this.close = 0;
   }
 
   private put(name: PersonPart | FinePart, index: number, matrix: THREE.Matrix4, tint: THREE.Color): void {
-    const batch = this.batches[name], { mesh, owners } = batch, slot = batch.used++;
+    const batch = (this.afar && this.distant[name]) || this.batches[name], { mesh, owners } = batch, slot = batch.used++;
     mesh.setMatrixAt(slot, matrix);
     // Slots are handed out in crowd order, so a slot rarely changes hands and colours rarely move.
     if (owners[slot] === index) return;
@@ -346,7 +355,9 @@ export class PeopleRenderer {
 
   /** From `distance` metres away. Faces, hands and carried things cannot be made out from afar; the finest bodies are for those within reach. */
   pose(index: number, pose: PersonPose, distance: number): void {
-    const near = distance < 55, fine = this.fine && distance < 9 && this.close < CLOSE;
+    if (!inView(pose.x + this.origin.x, pose.y + this.origin.y + 1, pose.z + this.origin.z, 1.6)) return;
+    this.afar = distance > 26;
+    const near = distance < 45, fine = this.fine && distance < 9 && this.close < CLOSE;
     if (fine) this.close++;
     const { body, torso, joint, part } = this;
     const look = this.looks[index];
@@ -410,8 +421,10 @@ export class PeopleRenderer {
     out.premultiply(parent);
   }
 
+  private all() { return [...Object.values(this.batches), ...Object.values(this.distant)]; }
+
   end(): void {
-    for (const { mesh, used } of Object.values(this.batches)) {
+    for (const { mesh, used } of this.all()) {
       mesh.count = used;
       mesh.visible = used > 0;
       if (!used) continue;
@@ -423,6 +436,7 @@ export class PeopleRenderer {
 
   dispose(): void {
     this.gone = true;
+    for (const { mesh } of Object.values(this.distant)) { mesh.geometry.dispose(); mesh.dispose(); }
     for (const [name, { mesh }] of Object.entries(this.batches)) {
       // The fine parts are shared and stay.
       if (name in MID || HEADS.has(name)) mesh.geometry.dispose();
@@ -431,6 +445,8 @@ export class PeopleRenderer {
     this.material.dispose();
   }
 }
+/** Never drawn far off, or too plain to simplify. */
+const SMALL = new Set(['face', 'hand', 'prop']);
 const MID: Record<PersonPart, 1> = { torso: 1, head: 1, face: 1, hairShort: 1, hairLong: 1, cap: 1, thigh: 1, shin: 1, shoe: 1, upperArm: 1, forearm: 1, hand: 1, skirt: 1, backpack: 1, prop: 1 };
 
 /** A whole relaxed person in four rigid pieces, each about its own joint, for bodies thrown by physics. */

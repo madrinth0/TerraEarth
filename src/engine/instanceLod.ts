@@ -31,13 +31,13 @@ const HIDDEN_Y = -380;
 const simplified = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry | null>();
 
 /** Vertex-cluster decimation; returns null when it would not save at least 40% of triangles. */
-export function simplifyGeometry(source: THREE.BufferGeometry, resolution = 16): THREE.BufferGeometry | null {
+export function simplifyGeometry(source: THREE.BufferGeometry, resolution = 16, least = 540): THREE.BufferGeometry | null {
   const position = source.attributes.position;
   const normal = source.attributes.normal;
   if (!position || !normal || source.groups.length > 1 || source.morphAttributes.position) return null;
   const index = source.index;
   const corners = index ? index.count : position.count;
-  if (corners < 540) return null;
+  if (corners < least) return null;
   if (!source.boundingBox) source.computeBoundingBox();
   const box = source.boundingBox!;
   const size = box.getSize(new THREE.Vector3());
@@ -126,7 +126,31 @@ export function simplifyGeometry(source: THREE.BufferGeometry, resolution = 16):
 
 const _viewer = new THREE.Vector3();
 const _forward = new THREE.Vector3();
+const _up = new THREE.Vector3();
 const _inverse = new THREE.Matrix4();
+
+/** What the viewer (both eyes) can see, as four planes through the viewer facing inwards. */
+const view = {
+  at: new THREE.Vector3(),
+  forward: new THREE.Vector3(),
+  up: new THREE.Vector3(),
+  sides: Array.from({ length: 4 }, () => new THREE.Vector3()),
+  /** Shadows are redrawn this frame, and what stands behind the viewer still casts them. */
+  whole: false,
+};
+/** Turned by less than this, and moved by less than SLACK metres, nothing has to be sorted again. */
+const TURN = Math.cos(THREE.MathUtils.degToRad(3));
+const SLACK = 2;
+/** The turn above, plus the pose a headset predicts being a frame ahead of the one seen here. */
+const MARGIN = THREE.MathUtils.degToRad(8);
+const _sides = Array.from({ length: 4 }, () => new THREE.Vector3());
+
+/** For pools that place themselves. Reads last frame's view, hence the allowance that grows with distance. */
+export function inView(x: number, y: number, z: number, radius: number): boolean {
+  const dx = x - view.at.x, dy = y - view.at.y, dz = z - view.at.z;
+  const out = -radius - 0.1 * Math.hypot(dx, dy, dz);
+  return view.sides.every((n) => dx * n.x + dy * n.y + dz * n.z > out);
+}
 
 class ManagedInstances {
   private readonly levels: Level[] = [];
@@ -136,6 +160,8 @@ class ManagedInstances {
   private lastScale = 1;
   private readonly lastViewer = new THREE.Vector3(Infinity, 0, 0);
   private readonly lastForward = new THREE.Vector3();
+  private readonly lastUp = new THREE.Vector3();
+  private lastWhole = false;
   private attached = false;
 
   constructor(readonly source: THREE.InstancedMesh, private readonly options: InstanceLodOptions) {
@@ -174,7 +200,7 @@ class ManagedInstances {
   }
 
   /** Returns false once the source has left the scene. */
-  update(viewerWorld: THREE.Vector3, forwardWorld: THREE.Vector3): boolean {
+  update(): boolean {
     const source = this.source;
     let root: THREE.Object3D = source;
     let visible = source.visible;
@@ -187,26 +213,33 @@ class ManagedInstances {
     if (!visible) return true;
 
     _inverse.copy(source.matrixWorld).invert();
-    _viewer.copy(viewerWorld).applyMatrix4(_inverse);
-    _forward.copy(forwardWorld).transformDirection(_inverse);
+    _viewer.copy(view.at).applyMatrix4(_inverse);
+    _forward.copy(view.forward).transformDirection(_inverse);
+    _up.copy(view.up).transformDirection(_inverse);
     const matrix = source.instanceMatrix;
     const version = matrix.version + (source.instanceColor?.version ?? 0);
     if (
       version === this.version &&
       source.count === this.lastCount &&
       detailBudget.scale === this.lastScale &&
-      this.lastViewer.distanceToSquared(_viewer) < 9 &&
-      this.lastForward.dot(_forward) > 0.97
+      view.whole === this.lastWhole &&
+      this.lastViewer.distanceToSquared(_viewer) < SLACK * SLACK &&
+      this.lastForward.dot(_forward) > TURN &&
+      this.lastUp.dot(_up) > TURN
     ) return true;
     this.version = version;
     this.lastCount = source.count;
     this.lastScale = detailBudget.scale;
     this.lastViewer.copy(_viewer);
     this.lastForward.copy(_forward);
+    this.lastUp.copy(_up);
+    this.lastWhole = view.whole;
+    for (let k = 0; k < 4; k++) _sides[k].copy(view.sides[k]).transformDirection(_inverse);
+    const [a, b, c, d] = _sides;
 
     const data = matrix.array as Float32Array;
     const colors = source.instanceColor?.array as Float32Array | undefined;
-    const max = (this.options.maxDistance ?? 900) * detailBudget.scale;
+    const max = Math.min(this.options.maxDistance ?? 900, source.geometry.userData.vanish ?? Infinity) * detailBudget.scale;
     const lod = (this.options.lodDistance ?? Infinity) * detailBudget.scale;
     const levels = this.levels;
     for (const level of levels) {
@@ -225,8 +258,10 @@ class ManagedInstances {
       const reach = this.radius * scale * 1.8;
       const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
       if (distance - reach > max) continue;
-      // Generous 78° half-angle: wide enough for the headset plus motion since the last pass.
-      if (distance > reach + 12 && dx * _forward.x + dy * _forward.y + dz * _forward.z < distance * 0.2 - reach) continue;
+      if (!view.whole) {
+        const out = -reach - SLACK;
+        if (dx * a.x + dy * a.y + dz * a.z < out || dx * b.x + dy * b.y + dz * b.z < out || dx * c.x + dy * c.y + dz * c.z < out || dx * d.x + dy * d.y + dz * d.z < out) continue;
+      }
       const level = distance > lod && levels.length > 1 ? levels[1] : levels[0];
       const at = level.used++;
       const target = level.mesh.instanceMatrix.array as Float32Array;
@@ -282,17 +317,25 @@ export function manageInstancesIn(root: THREE.Object3D, options: InstanceLodOpti
   for (const mesh of found) manageInstances(mesh, mesh.userData.reach ? { ...options, maxDistance: mesh.userData.reach, lodDistance: undefined } : options);
 }
 
-export function updateManagedInstances(camera: THREE.Camera): void {
-  camera.getWorldPosition(_worldViewer);
-  camera.getWorldDirection(_worldForward);
+export function updateManagedInstances(camera: THREE.PerspectiveCamera, shadows = false): void {
+  const { elements: p } = camera.projectionMatrix;
+  const m = camera.matrixWorld;
+  view.whole = shadows;
+  view.at.setFromMatrixPosition(m);
+  view.forward.set(0, 0, -1).transformDirection(m);
+  view.up.set(0, 1, 0).transformDirection(m);
+  // Edges of the picture as angles from straight ahead; a headset's differ left and right, up and down.
+  [(1 + p[8]) / p[0], (1 - p[8]) / p[0], (1 + p[9]) / p[5], (1 - p[9]) / p[5]].forEach((slope, k) => {
+    const angle = Math.min(Math.atan(slope) + MARGIN, 1.5), along = Math.cos(angle), ahead = -Math.sin(angle);
+    // The plane at the right edge faces left, and so on.
+    view.sides[k].set(k === 0 ? -along : k === 1 ? along : 0, k === 2 ? -along : k === 3 ? along : 0, ahead).transformDirection(m);
+  });
   for (const [mesh, entry] of managed) {
-    if (entry.update(_worldViewer, _worldForward)) continue;
+    if (entry.update()) continue;
     entry.dispose();
     managed.delete(mesh);
   }
 }
-const _worldViewer = new THREE.Vector3();
-const _worldForward = new THREE.Vector3();
 
 /** Raycaster that also sees the undrawn sources behind managed instances and batched buildings. */
 export function createWorldRaycaster(): THREE.Raycaster {

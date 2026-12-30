@@ -1,5 +1,6 @@
 import type { SkinPart } from './ruins';
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { roofAdverts } from './adverts';
 import { STREET, streetSignMaterial } from './signage';
 import { detailBudget } from './qualityGovernor';
@@ -1295,6 +1296,9 @@ interface CityCell {
 export class CityArchitecture {
   readonly group = new THREE.Group();
   private readonly cells: CityCell[] = [];
+  /** Neighbouring far cells in one draw, used while none of them has its near geometry out. */
+  private readonly districts: Array<{ cells: CityCell[]; mesh: THREE.Mesh | null; rest: number }> = [];
+  private filled = false;
   private readonly cellOf = new Map<BuildingSpec, CityCell>();
   private readonly proxies: THREE.InstancedMesh;
   private proxyVersion = 0;
@@ -1337,6 +1341,15 @@ export class CityArchitecture {
       this.cells.push(cell);
       yield;
     }
+    const wide = new Map<string, CityCell[]>();
+    for (const cell of this.cells) {
+      const key = `${Math.floor(cell.x / (cellSize * 3))},${Math.floor(cell.z / (cellSize * 3))}`;
+      const mates = wide.get(key);
+      if (mates) mates.push(cell);
+      else wide.set(key, [cell]);
+    }
+    for (const cells of wide.values()) if (cells.length > 1) this.districts.push({ cells, mesh: null, rest: 0 });
+    this.filled = true;
   }
 
   private mesh(geometry: THREE.BufferGeometry): THREE.Mesh {
@@ -1389,9 +1402,43 @@ export class CityArchitecture {
       if (cell.near) cell.near.visible = distance < nearDistance * 1.15;
       cell.far.visible = !cell.near?.visible;
     }
+    if (!this.filled) return;
+    for (const district of this.districts) {
+      const whole = district.cells.every((cell) => cell.far.visible);
+      if (whole && !district.mesh && budget > 0 && --district.rest < 0) {
+        district.mesh = this.joined(district.cells);
+        budget--;
+      }
+      if (!district.mesh) continue;
+      district.mesh.visible = whole;
+      if (whole) for (const cell of district.cells) cell.far.visible = false;
+    }
   }
 
   private readonly scratch = new THREE.Matrix4();
+
+  private joined(cells: CityCell[]): THREE.Mesh {
+    const sources = cells.map((cell) => cell.far.geometry);
+    const geometry = mergeGeometries(sources.map((source) => { const bare = new THREE.BufferGeometry(); bare.attributes = source.attributes; bare.index = source.index; return bare; }))!;
+    const signs = sources.flatMap((source) => (source.userData.signs ? [source.userData.signs as THREE.BufferGeometry] : []));
+    if (signs.length) geometry.userData.signs = mergeGeometries(signs);
+    geometry.computeBoundingSphere();
+    return this.mesh(geometry);
+  }
+
+  /** A building in it changed; it is joined again when next wanted. */
+  private part(cell: CityCell): void {
+    for (const district of this.districts) {
+      if (!district.mesh || !district.cells.includes(cell)) continue;
+      district.mesh.removeFromParent();
+      district.mesh.geometry.dispose();
+      district.mesh.geometry.userData.signs?.dispose();
+      district.mesh = null;
+      // Frames to wait, in case more of the block is coming down.
+      district.rest = 240;
+      for (const { far, near } of district.cells) far.visible = !near?.visible;
+    }
+  }
 
   private syncDestruction(): void {
     this.proxyVersion = this.proxies.instanceMatrix.version;
@@ -1415,6 +1462,7 @@ export class CityArchitecture {
       const gone = Math.abs(this.scratch.elements[5]) < 1e-4;
       const cell = this.cellOf.get(spec);
       if (!cell || cell.hidden.has(spec) === gone) return;
+      this.part(cell);
       if (gone) {
         cell.hidden.add(spec);
         blank(cell.near, spec);
@@ -1436,6 +1484,10 @@ export class CityArchitecture {
   }
 
   dispose(): void {
+    for (const { mesh } of this.districts) {
+      mesh?.geometry.dispose();
+      mesh?.geometry.userData.signs?.dispose();
+    }
     for (const cell of this.cells) {
       for (const geometry of [cell.far.geometry, cell.near?.geometry]) {
         geometry?.dispose();

@@ -2645,7 +2645,7 @@ export class TerraFlightEngine {
       await this.renderer.xr.setSession(session);
       this.quality.reset();
       this.applyQualityLevel();
-      this.renderer.setAnimationLoop(() => this.tick());
+      this.renderer.setAnimationLoop(() => { this.shrinkEyes(); this.tick(); });
       return null;
     } catch (err) {
       if (this.xrSession) void this.xrSession.end().catch(() => {}); // its 'end' handler brings the desktop view back
@@ -3107,14 +3107,15 @@ export class TerraFlightEngine {
     });
   }
 
-  /** Resolution is fixed for the life of an XR session, so headsets shed detail, foveation and refresh rate instead. */
+  /** A headset's buffer is fixed for the life of its session, so it sheds detail, foveation and refresh rate, and draws into less of the buffer (see `shrinkEyes`). */
   private applyQualityLevel(): void {
     const step = QUALITY_STEPS[this.quality.level];
     const profile = PROFILE_SETTINGS[this.vrConfig.profile];
     detailBudget.scale = step.detail;
     this.reflection.interval = step.reflectionInterval;
     this.infiniteWorld.setGrassEnabled(step.grass);
-    this.post.glow.allowed = this.quality.level < 3;
+    // The glow reads each eye as a full half of the buffer.
+    this.post.glow.allowed = step.viewport === 1;
     if (this.xrSession) {
       this.renderer.xr.setFoveation(THREE.MathUtils.lerp(this.vrConfig.foveationLevel, 1, step.foveation));
       const refreshRate = step.lowRefresh ? 72 : profile.refreshRate;
@@ -3128,6 +3129,13 @@ export class TerraFlightEngine {
     const full = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, profile.pixelRatioCap);
     const ratio = full * step.pixelRatio;
     if (Math.abs(this.renderer.getPixelRatio() - ratio) > 1e-3) this.renderer.setPixelRatio(ratio);
+  }
+
+  /** The request lasts one frame, and browsers without it ignore it. */
+  private shrinkEyes(): void {
+    const space = this.renderer.xr.getReferenceSpace(), frame = this.renderer.xr.getFrame();
+    const pose = space && frame?.getViewerPose(space);
+    for (const view of pose?.views ?? []) (view as XRView & { requestViewportScale?: (scale: number) => void }).requestViewportScale?.(QUALITY_STEPS[this.quality.level].viewport);
   }
 
   private startDesktopLoop(): void {
@@ -4826,7 +4834,8 @@ export class TerraFlightEngine {
     const nextRingDist = this.updateRings(elapsed);
     this.updateSkyEnvironment(dt, isInside);
     this.heroBatcher?.update(dt);
-    updateManagedInstances(this.camera);
+    const eyes = this.renderer.xr.isPresenting ? this.renderer.xr.getCamera() : null;
+    updateManagedInstances(eyes?.cameras.length ? eyes : this.camera, this.renderer.shadowMap.needsUpdate);
     if (this.portalDissolve?.city && this.portalDissolve.progress === 0.5) this.heroRoot.visible = this.infiniteWorld.group.visible = this.planetRoot.visible = this.space.group.visible = false;
     if (this.warming) return;
     const mirrorHeight = this._waterStateCache.hasWater ? this._waterStateCache.waterLevel : 0.06;

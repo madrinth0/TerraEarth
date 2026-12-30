@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { inView } from './instanceLod';
 
 /** Chunks from the viewer to the far edge of the ring. */
 const REACH = 9;
@@ -18,6 +19,7 @@ export interface DistantTerrainOptions {
 /**
  * Low-detail land out to the horizon, in one draw call. Tiles live in a toroidal grid that is
  * refilled a few at a time as the viewer moves; a tile disappears once detailed ground covers it.
+ * Only the tiles in view are listed in the index.
  */
 export class DistantTerrain {
   readonly mesh: THREE.Mesh;
@@ -28,6 +30,9 @@ export class DistantTerrain {
   private readonly index: THREE.BufferAttribute;
   private readonly built = new Array<string>(SPAN * SPAN).fill('');
   private readonly shown = new Uint8Array(SPAN * SPAN);
+  private readonly middle = new Float32Array(SPAN * SPAN);
+  private readonly radius = new Float32Array(SPAN * SPAN);
+  private stale = true;
   private readonly heights = new Float32Array((SIDE + 2) * (SIDE + 2));
   private readonly tint = new THREE.Color();
   private readonly order: Array<[number, number]> = [];
@@ -69,25 +74,29 @@ export class DistantTerrain {
         this.built[slot] = key;
         working = performance.now() < deadline;
       }
-      this.show(slot, !covered && this.built[slot] === key);
+      const visible = !covered && this.built[slot] === key && inView(cx * this.options.chunkSize, this.middle[slot], cz * this.options.chunkSize, this.radius[slot]);
+      if (this.shown[slot] === Number(visible)) continue;
+      this.shown[slot] = Number(visible);
+      this.stale = true;
     }
+    if (this.stale) this.list();
   }
 
-  private show(slot: number, visible: boolean): void {
-    if (this.shown[slot] === Number(visible)) return;
-    this.shown[slot] = Number(visible);
+  private list(): void {
+    this.stale = false;
     const array = this.index.array as Uint16Array;
-    let at = slot * INDICES;
-    array.fill(0, at, at + INDICES);
-    this.index.addUpdateRange(at, INDICES);
-    this.index.needsUpdate = true;
-    if (!visible) return;
-    for (let z = 0; z < QUADS; z++) {
+    let at = 0;
+    for (let slot = 0; slot < SPAN * SPAN; slot++) if (this.shown[slot]) for (let z = 0; z < QUADS; z++) {
       for (let x = 0; x < QUADS; x++) {
         const a = slot * VERTS + z * SIDE + x, c = a + SIDE;
         for (const v of [a, c, a + 1, a + 1, c, c + 1]) array[at++] = v;
       }
     }
+    this.mesh.geometry.setDrawRange(0, at);
+    if (!at) return;
+    this.index.clearUpdateRanges();
+    this.index.addUpdateRange(0, at);
+    this.index.needsUpdate = true;
   }
 
   private fill(slot: number, cx: number, cz: number): void {
@@ -110,6 +119,10 @@ export class DistantTerrain {
         this.color.setXYZ(v, this.tint.r, this.tint.g, this.tint.b);
       }
     }
+    let low = Infinity, high = -Infinity;
+    for (const y of this.heights) { low = Math.min(low, y); high = Math.max(high, y); }
+    this.middle[slot] = (low + high) / 2;
+    this.radius[slot] = Math.hypot(chunkSize * 0.75, (high - low) / 2);
     for (const attribute of [this.position, this.normal, this.color, this.uv]) {
       attribute.addUpdateRange(slot * VERTS * attribute.itemSize, VERTS * attribute.itemSize);
       attribute.needsUpdate = true;
