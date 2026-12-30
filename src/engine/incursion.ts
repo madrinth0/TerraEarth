@@ -82,6 +82,8 @@ export class Incursion {
   private readonly loose: Slab[] = [];
   private readonly dummy = new THREE.Object3D();
   private readonly pending: THREE.Mesh[][] = [];
+  /** Copies made so far for the set being merged. */
+  private parts: THREE.BufferGeometry[] = [];
   private towers: Array<{ x: number; z: number; height: number; width: number }> = [];
   private origin: readonly [number, number] = [0, 0];
   private clock = -1;
@@ -168,10 +170,16 @@ export class Incursion {
   }
 
   private build(): void {
-    const set = this.pending.pop();
+    const set = this.pending[this.pending.length - 1];
     if (!set) return;
-    const [x, z] = this.origin;
-    const parts = set.map((mesh) => mesh.geometry.clone().applyMatrix4(this.dummy.matrix.makeTranslation(-x, 0, -z).multiply(mesh.matrixWorld)));
+    const [x, z] = this.origin, { parts } = this, until = performance.now() + 2;
+    while (parts.length < set.length) {
+      if (performance.now() > until) return;
+      const mesh = set[parts.length];
+      parts.push(mesh.geometry.clone().applyMatrix4(this.dummy.matrix.makeTranslation(-x, 0, -z).multiply(mesh.matrixWorld)));
+    }
+    this.pending.pop();
+    this.parts = [];
     const merged = parts.length > 1 ? mergeGeometries(parts) : parts[0];
     if (!merged) return;
     if (parts.length > 1) for (const part of parts) part.dispose();
@@ -274,6 +282,8 @@ export class Incursion {
 
   private clearTwin(): void {
     this.pending.length = 0;
+    for (const part of this.parts) part.dispose();
+    this.parts = [];
     for (const child of [...this.twin.children]) {
       if (child === this.cap) continue;
       this.twin.remove(child);

@@ -124,11 +124,11 @@ const noise = (a: number, b = 0) => {
   return n - Math.floor(n);
 };
 
-/** What a hole opens onto: one storey of a unit cell, with broken floors, columns, partitions and bent bars. */
-export function storeyGeometry(): THREE.BufferGeometry {
+/** What a hole opens onto: one storey of a unit cell, with broken floors, columns, partitions and bent bars. `plain` leaves out what cannot be made out from across a street. */
+export function storeyGeometry(plain = false): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const box = (w: number, h: number, d: number, x: number, y: number, z: number, color: string, torn = 0) => {
-    const g = new THREE.BoxGeometry(w, h, d, torn ? 5 : 1, 1, torn ? 5 : 1);
+    const g = new THREE.BoxGeometry(w, h, d, torn && !plain ? 5 : 1, 1, torn && !plain ? 5 : 1);
     const p = g.attributes.position;
     if (torn) for (let i = 0; i < p.count; i++) {
       const k = Math.round((p.getX(i) + 1) * 40) * 13 + Math.round((p.getZ(i) + 1) * 40);
@@ -143,6 +143,7 @@ export function storeyGeometry(): THREE.BufferGeometry {
   for (const [x, z] of [[-0.41, -0.41], [0.41, 0.41]]) box(0.09, 0.9, 0.09, x, 0, z, '#98938a');
   box(0.4, 0.86, 0.03, -0.24, 0, 0.08, '#cdbfa6');
   box(0.03, 0.5, 0.42, 0.16, -0.2, -0.24, '#b9c0bd');
+  if (plain) return join(parts);
   for (let i = 0; i < 7; i++) {
     const size = 0.04 + noise(i, 4) * 0.07;
     box(size, size * 0.5, size * 1.3, noise(i, 5) * 0.8 - 0.4, -0.4, noise(i, 6) * 0.8 - 0.4, ['#8f8a80', '#b5aea1', '#7c5a48'][i % 3]);

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { aircraftMaterial, buildHelicopter, buildLightPlane, buildRotor } from './aircraft';
 import { buildHarbourBoat } from './boats';
 import type { GodModeConfig, GodModeStats } from '../types';
+import type { EmergencyUnit } from './emergency';
 import type { FlightAudioEngine } from './audio';
 import { Calamities, isCalamity } from './calamities';
 import type { BuildingCarveResult, CollapseEvent } from './buildingDestruction';
@@ -330,7 +331,6 @@ export class GodModePhysicsSystem {
   private meteorCooldown = 0;
   private shockwaveCooldown = 0;
   private lightningSoundAccum = 0;
-  private sirenAccum = 0;
   private chaosScore = 0;
   private chaosCombo = 1;
   private chaosComboTimer = 0;
@@ -664,8 +664,7 @@ export class GodModePhysicsSystem {
     const g = new THREE.Group();
     g.visible = false;
 
-    const cuffGeo = new THREE.TorusGeometry(0.055, 0.011, 8, 20);
-    const palmGeo = new THREE.OctahedronGeometry(0.042, 1);
+    const cuffGeo = new THREE.TorusGeometry(0.041, 0.0045, 8, 28);
     const beamGeo = new THREE.CylinderGeometry(0.004, 0.014, 1.0, 8, 1, true);
     beamGeo.rotateX(Math.PI / 2);
     beamGeo.translate(0, 0, -0.5);
@@ -687,17 +686,16 @@ export class GodModePhysicsSystem {
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    this.disposables.push(cuffGeo, palmGeo, beamGeo, glowMat, beamMat);
+    this.disposables.push(cuffGeo, beamGeo, glowMat, beamMat);
 
     const cuff = new THREE.Mesh(cuffGeo, glowMat);
-    cuff.position.set(0, 0, -0.02);
-    const palm = new THREE.Mesh(palmGeo, glowMat);
-    palm.position.set(0, 0.008, -0.055);
+    // Round the wrist of the hand that wears it.
+    cuff.position.set(0, -0.012, 0.168);
     const beam = new THREE.Mesh(beamGeo, beamMat);
     beam.name = 'TelekinesisBeam';
     beam.scale.set(1, 1, 6.0);
 
-    g.add(cuff, palm, beam);
+    g.add(cuff, beam);
     return g;
   }
 
@@ -1405,6 +1403,13 @@ export class GodModePhysicsSystem {
     const { x: tx, y: ty, z: tz } = aim;
     const inHand = handIdx !== 2;
     const beam = handIdx === 1 ? 1 : 0;
+    // On a flat screen the origin is the eye itself: a beam from there would fill the view from inside.
+    const from = this._muzzle.copy(origin);
+    if (!inHand) {
+      const flat = Math.hypot(rayDir.x, rayDir.z) || 1;
+      from.addScaledVector(rayDir, 0.9);
+      from.x -= (rayDir.z / flat) * 0.42; from.z += (rayDir.x / flat) * 0.42; from.y -= 0.38;
+    }
 
     if (power === 'incursion' && justPressed) bridge.startIncursion?.();
     else if (isCalamity(power)) {
@@ -1416,7 +1421,7 @@ export class GodModePhysicsSystem {
       this.meteorCooldown = 0.55;
       if (inHand) bridge.pulseHaptic?.(handIdx, 0.75, 70);
     } else if (power === 'lightning' && holding) {
-      this.effects.setLightningBeam(beam, true, origin.x, origin.y, origin.z, tx, ty, tz);
+      this.effects.setLightningBeam(beam, true, from.x, from.y, from.z, tx, ty, tz);
       this.lightningSoundAccum += 0.016;
       if (this.lightningSoundAccum > 0.16) {
         this.lightningSoundAccum = 0;
@@ -1428,7 +1433,7 @@ export class GodModePhysicsSystem {
       this.beamHeld[beam] = power;
       const now = performance.now() / 1000;
       const draw = power === 'laser-beam' ? 'setLaserBeam' : 'setFreezeBeam';
-      this.effects[draw](beam, true, origin.x, origin.y, origin.z, tx, ty, tz, now);
+      this.effects[draw](beam, true, from.x, from.y, from.z, tx, ty, tz, now);
       if (now - this.beamPulseAt[beam] < 0.12) return;
       this.beamPulseAt[beam] = now;
       if (power === 'laser-beam') this.burnAt(tx, ty, tz, rayDir, config, bridge);
@@ -1762,6 +1767,7 @@ export class GodModePhysicsSystem {
     }
   }
 
+  private readonly _muzzle = new THREE.Vector3();
   private readonly blasts: Blast[] = [];
   private readonly viewer = new THREE.Vector3();
   /** Real seconds for which time is stretched after a big hit nearby. */
@@ -1847,7 +1853,7 @@ export class GodModePhysicsSystem {
       const blast = this.blasts[k], { x, y, z, radius } = blast, seconds = radius / 130;
       blast.age += dt;
       const front = radius * Math.min(1, blast.age / seconds) ** 0.4;
-      let rays = 6;
+      let rays = 2;
       for (const b of this.bodies) {
         if (!b.active || b.heldByHand !== -1) continue;
         const dx = b.x - x, dy = b.y - y, dz = b.z - z, d = Math.hypot(dx, dy, dz) || 1;
@@ -2879,6 +2885,25 @@ export class GodModePhysicsSystem {
     }
   }
 
+  private readonly sirens: [EmergencyUnit | null, EmergencyUnit | null] = [null, null];
+
+  /** Whatever makes a noise for as long as it lasts: the two nearest crews on their way, the well, the funnel, a fire. */
+  private holdSounds(isGodMode: boolean): void {
+    const { audio, viewer, sirens } = this, gap = (u: EmergencyUnit) => Math.hypot(u.x - viewer.x, u.z - viewer.z);
+    const wails = (u: EmergencyUnit | null) => !!u && u.active && !u.parked && !u.leaving && !u.hijacked;
+    // A crew keeps its voice until it stops, or until another is clearly nearer.
+    for (const i of [0, 1] as const) {
+      let best = wails(sirens[i]) ? sirens[i] : null, least = best ? gap(best) * 0.7 : 650;
+      for (const u of this.effects.emergency.units) if (u !== sirens[1 - i] && wails(u) && gap(u) < least) { best = u; least = gap(u); }
+      sirens[i] = best;
+      if (best) audio.hold(i ? 'siren1' : 'siren0', best.x, best.y + 1.5, best.z, 0.3);
+    }
+    if (isGodMode && this.gravityWellActive) audio.hold('hole', this.gravityWellPos.x, this.gravityWellPos.y, this.gravityWellPos.z, 0.55);
+    if (this.tornadoLeft > 0) audio.hold('tornado', this.tornadoPos.x, this.tornadoPos.y + 8, this.tornadoPos.z, 0.6);
+    const fire = this.effects.puffs.nearestFire(viewer.x, viewer.y, viewer.z);
+    if (fire) audio.hold('fire', fire.x, fire.y, fire.z, Math.min(0.5, 0.18 + fire.size * 0.06));
+  }
+
   public update(
     rawDt: number,
     elapsed: number,
@@ -2900,15 +2925,7 @@ export class GodModePhysicsSystem {
       if (this.chaosComboTimer <= 0) this.chaosCombo = 1;
     }
 
-    // Occasional distant emergency siren when responders are active
-    const crew = this.effects.emergency.units.find((u) => u.active && !u.parked);
-    if (crew) {
-      this.sirenAccum += rawDt;
-      if (this.sirenAccum > 4.2) {
-        this.sirenAccum = 0;
-        this.audio.near(crew.x, crew.y, crew.z).playPanicSiren();
-      }
-    }
+    this.holdSounds(isGodMode);
 
     // Telekinetic hum audio when holding anything
     const holdingAny =

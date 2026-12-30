@@ -195,16 +195,17 @@ export class VrDialoguePanel {
   }
 
   public updateInteraction(
-    controllers: [THREE.Group, THREE.Group],
+    controllers: THREE.Object3D[],
     triggersDown: [boolean, boolean],
     session: NpcDialogueSession | null
-  ): boolean {
+  ): number {
     if (!this.isOpen || !session) {
       this.hitDot.visible = false;
-      return false;
+      this.triggerWasDown[0] = this.triggerWasDown[1] = true;
+      return 0;
     }
 
-    let pointingAtPanel = false;
+    let pointing = 0;
     let nextHovered: string | null = null;
     let clickedRegion: DialogueHitRegion | null = null;
 
@@ -222,7 +223,10 @@ export class VrDialoguePanel {
 
       const hits = this._raycaster.intersectObject(this.panelMesh, false);
       if (hits.length > 0 && hits[0].uv) {
-        pointingAtPanel = true;
+        const first = pointing === 0;
+        pointing |= 1 << i;
+        // One dot for two hands: it goes with the one pulling its trigger.
+        if (!first && !trig) continue;
         const uv = hits[0].uv;
         const px = uv.x * CANVAS_W;
         const py = (1 - uv.y) * CANVAS_H;
@@ -241,11 +245,10 @@ export class VrDialoguePanel {
             break;
           }
         }
-        break;
       }
     }
 
-    if (!pointingAtPanel) {
+    if (!pointing) {
       this.hitDot.visible = false;
     }
 
@@ -262,7 +265,7 @@ export class VrDialoguePanel {
       }
     }
 
-    return pointingAtPanel;
+    return pointing;
   }
 
   private redraw(session: NpcDialogueSession): void {

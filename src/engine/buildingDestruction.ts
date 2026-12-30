@@ -9,6 +9,8 @@ const MAX_CELLS = 2400;
 /** Shapes that are not boxes are sampled with rays, which cost more. */
 const MAX_SAMPLED_CELLS = 640;
 const MAX_ROOMS = 2600;
+/** Beyond this, rooms are drawn plain. */
+const ROOM_DETAIL = 60;
 /** Fewer loose cells than this fall as single pieces rather than as a section of building. */
 const SECTION_CELLS = 14;
 const GRAVITY = 9.81;
@@ -138,6 +140,7 @@ export class BuildingDestructionSystem {
 
   /** What is seen through the holes, and what is left of buildings that came down. */
   private readonly rooms: THREE.InstancedMesh;
+  private readonly plainRooms: THREE.InstancedMesh;
   private readonly heaps: THREE.InstancedMesh;
   private readonly sections: FallingSection[] = [];
   private readonly events: CollapseEvent[] = [];
@@ -193,6 +196,7 @@ export class BuildingDestructionSystem {
       return mesh;
     };
     this.rooms = make(storeyGeometry(), MAX_ROOMS);
+    this.plainRooms = make(storeyGeometry(true), MAX_ROOMS);
     this.heaps = make(rubbleHeapGeometry(), MAX_DESTRUCTIBLE_BUILDINGS);
     this.heaps.castShadow = true;
   }
@@ -1204,14 +1208,17 @@ export class BuildingDestructionSystem {
   }
 
   public syncIfDirty(): void {
-    this.probeMs = 0;
-    if (this.visualsDirty) this.syncInstancedMeshes();
+    // A probe that ran over is paid for by the frames after it.
+    this.probeMs = Math.max(0, this.probeMs - PROBE_BUDGET_MS);
+    if (this.visualsDirty || (this.buildings.length && this.viewer.distanceToSquared(this.sortedAt) > 900)) this.syncInstancedMeshes();
   }
+
+  private readonly sortedAt = new THREE.Vector3();
+  private roomsPutOff = false;
 
   private syncInstancedMeshes(): void {
     this.visualsDirty = false;
-    let made = 0, rooms = 0;
-    this.heaps.count = 0;
+    let made = 0, near = 0, plain = 0;
     for (const vb of this.buildings) {
       if (!vb.skin) {
         // One a frame: each means meshing a building afresh.
@@ -1228,6 +1235,18 @@ export class BuildingDestructionSystem {
         vb.skin!.show(vb, (i) => (born[i] ? cells[i] !== 0 : this.besideAny(vb, i, cells) || !this.besideAny(vb, i, gone)));
         vb.skin!.group.visible = vb.aliveCells > 0;
       }
+    }
+    // Meshing a building and laying out every room is too much for one frame; the rooms can wait one.
+    if (made && !this.roomsPutOff) {
+      this.visualsDirty = this.roomsPutOff = true;
+      return;
+    }
+    this.roomsPutOff = false;
+    this.sortedAt.copy(this.viewer);
+    this.heaps.count = 0;
+    for (const vb of this.buildings) {
+      if (!vb.skin) continue;
+      const far = this.gap(vb, this.viewer.x, this.viewer.y, this.viewer.z) > ROOM_DETAIL;
       if (vb.heap > 0) {
         const wide = vb.maxX - vb.minX, deep = vb.maxZ - vb.minZ;
         this._dummy.position.set((vb.minX + vb.maxX) / 2, vb.minY, (vb.minZ + vb.maxZ) / 2);
@@ -1237,7 +1256,7 @@ export class BuildingDestructionSystem {
         this.heaps.setMatrixAt(this.heaps.count, this._dummy.matrix);
         this.heaps.setColorAt(this.heaps.count++, this._color.set('#ffffff').lerp(vb.color, 0.35));
       }
-      for (let i = 0; i < vb.cells.length && rooms < MAX_ROOMS; i++) {
+      for (let i = 0; i < vb.cells.length && near + plain < MAX_ROOMS; i++) {
         if (vb.cells[i] !== 2) continue;
         const layer = vb.nx * vb.nz, iy = Math.floor(i / layer), k = i % layer;
         const ix = k % vb.nx, iz = Math.floor(k / vb.nx);
@@ -1255,12 +1274,14 @@ export class BuildingDestructionSystem {
         this._dummy.scale.set(x1 - x0, vb.cellH, z1 - z0);
         this._dummy.rotation.set(0, (i * 7 + vb.id) % 3 === 0 ? Math.PI : 0, 0);
         this._dummy.updateMatrix();
-        this.rooms.setMatrixAt(rooms, this._dummy.matrix);
-        this.rooms.setColorAt(rooms++, this._color.set('#ffffff').lerp(vb.color, 0.2).multiplyScalar(0.72 + ((i * 13) % 7) * 0.045));
+        const into = far ? this.plainRooms : this.rooms, at = far ? plain++ : near++;
+        into.setMatrixAt(at, this._dummy.matrix);
+        into.setColorAt(at, this._color.set('#ffffff').lerp(vb.color, 0.2).multiplyScalar(0.72 + ((i * 13) % 7) * 0.045));
       }
     }
-    this.rooms.count = rooms;
-    for (const mesh of [this.rooms, this.heaps]) {
+    this.rooms.count = near;
+    this.plainRooms.count = plain;
+    for (const mesh of [this.rooms, this.plainRooms, this.heaps]) {
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       if (mesh.count) mesh.computeBoundingSphere();
@@ -1278,7 +1299,7 @@ export class BuildingDestructionSystem {
       if (vb.skin) this.restoreBuildingSource(vb);
     }
     this.waiting.length = this.events.length = 0;
-    this.rooms.count = this.heaps.count = 0;
+    this.rooms.count = this.plainRooms.count = this.heaps.count = 0;
     this.visualsDirty = false;
   }
 
