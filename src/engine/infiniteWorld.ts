@@ -3154,6 +3154,8 @@ export function createInfiniteWorld(
             batcher = new StaticBatcher(venue.group, 1000, 0.3);
             venueClear = { x: vx, z: vz, r: venue.clearCenter.r + 22 };
             for (const vp of venue.portals) {
+              vp.mesh.position.y = vy - 0.04;
+              cg.add(vp.mesh);
               portals.push({
                 id: vp.id,
                 label: vp.label,

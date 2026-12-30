@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { venueSign } from './venueSigns';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { InteriorArchetype } from '../types';
-import { createLandmarkDoorPortal } from './architecture';
+import { createLandmarkDoorPortal, seatDoor } from './architecture';
 import type { StreetPortal } from './interiors';
 import type { ObstacleRect, ParkingSpotSpec } from './livingCity';
 import { getProceduralNormalMap, type ProceduralTextureBundle } from './proceduralTextures';
@@ -785,23 +785,23 @@ export function createRealWorldVenue(
       roughness: 0.25,
     });
     const basinBase = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.8, 0.72, 20), fountainStone);
-    basinBase.position.set(0, 0.36, 8.2);
+    basinBase.position.set(14, 0.36, 8.2);
     const basinRim = new THREE.Mesh(new THREE.TorusGeometry(3.35, 0.28, 10, 24), fountainStone);
     basinRim.rotation.x = Math.PI / 2;
-    basinRim.position.set(0, 0.74, 8.2);
+    basinRim.position.set(14, 0.74, 8.2);
     const poolWater = new THREE.Mesh(new THREE.CylinderGeometry(3.15, 3.15, 0.14, 20), fountainWater);
-    poolWater.position.set(0, 0.68, 8.2);
+    poolWater.position.set(14, 0.68, 8.2);
     const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.75, 2.0, 14), fountainStone);
-    pedestal.position.set(0, 1.45, 8.2);
+    pedestal.position.set(14, 1.45, 8.2);
     const upperBowl = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 0.55, 0.52, 16), fountainStone);
-    upperBowl.position.set(0, 2.35, 8.2);
+    upperBowl.position.set(14, 2.35, 8.2);
     const upperWater = new THREE.Mesh(new THREE.CylinderGeometry(1.38, 1.38, 0.1, 16), fountainWater);
-    upperWater.position.set(0, 2.58, 8.2);
+    upperWater.position.set(14, 2.58, 8.2);
     const waterJet = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.52, 1.55, 10), sprayMat);
-    waterJet.position.set(0, 3.25, 8.2);
+    waterJet.position.set(14, 3.25, 8.2);
     const waterRippleRing = new THREE.Mesh(new THREE.TorusGeometry(1.75, 0.08, 6, 20), sprayMat);
     waterRippleRing.rotation.x = Math.PI / 2;
-    waterRippleRing.position.set(0, 0.77, 8.2);
+    waterRippleRing.position.set(14, 0.77, 8.2);
     root.add(basinBase, basinRim, poolWater, pedestal, upperBowl, upperWater, waterJet, waterRippleRing);
 
     const signTex = venueSign('mall');
@@ -1884,7 +1884,8 @@ export function createRealWorldVenue(
 
   return {
     group: root,
-    portals,
+    // A market or a skatepark in the open has no wall to put a door in.
+    portals: placement.kind === 'street-concert' ? [] : portals.filter((portal) => seatDoor(portal, root)),
     parkingSpots,
     obstacles,
     clearCenter: { x: placement.x, z: placement.z, r: clearR * venueScale, plaza: true },

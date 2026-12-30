@@ -372,7 +372,9 @@ export function createAthensLandmarks(textures: ProceduralTextureBundle): THREE.
   cellaR.position.x = 14.5;
   const cellaBack = new THREE.Mesh(new THREE.BoxGeometry(31.4, 18.5, 2.4), darkMarble);
   cellaBack.position.set(0, 14.6, -30);
-  parthenon.add(cellaL, cellaR, cellaBack);
+  const cellaFront = cellaBack.clone();
+  cellaFront.position.z = 30;
+  parthenon.add(cellaL, cellaR, cellaBack, cellaFront);
 
   // Full Architrave + Triglyph Frieze + Geison Cornice on Front, Rear & Intact Flanks
   const entY = 29.8;
@@ -483,6 +485,7 @@ export function createSwissAlpsTerrainAndLandmarks(textures: ProceduralTextureBu
   const village = new CityArchitecture(chalets, createCityFacadeMaterial(uniforms));
   village.group.userData.architecture = village;
   g.add(village.group);
+  g.userData.chalets = chalets;
 
   // Alpine Conifer Forest on valley slopes
   const trees = createOrganicTreeGeometries();
