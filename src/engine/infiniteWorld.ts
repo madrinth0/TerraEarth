@@ -2466,7 +2466,7 @@ export function createInfiniteWorld(
                         ? sharedMats.foliage
                         : sharedMats.pine;
 
-          const trunks = new THREE.InstancedMesh(organicTrees.trunk, sharedMats.trunk, tPositions.length);
+          const trunks = new THREE.InstancedMesh(canopyGeo === organicTrees.pineCanopy ? organicTrees.pineTrunk : organicTrees.trunk, sharedMats.trunk, tPositions.length);
           const leaves = new THREE.InstancedMesh(canopyGeo, canopyMat, tPositions.length);
           const treeColorHex =
             biome === 'cherry-blossom'

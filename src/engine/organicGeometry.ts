@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { buildPyramid, limestone } from './landmarkForms';
-import { createBroadCrown, createConiferCrown, createFernCluster, createWillowCrown, type CrownLobe } from './foliage';
+import { createBroadCrown, createConiferCrown, createFernCluster, createPalmCrown, createWillowCrown, type CrownLobe } from './foliage';
 import { blend, mould, solid, type P3, type Solid } from './skin';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { ProceduralTextureBundle } from './proceduralTextures';
@@ -202,6 +202,21 @@ export function createTreeTrunk(): THREE.BufferGeometry {
   return trunk;
 }
 
+/** Straight mast of a conifer, up through the whole crown, with the stubs of lost boughs below it. */
+export function createPineTrunk(): THREE.BufferGeometry {
+  const mast = new THREE.CylinderGeometry(0.03, 0.3, 12.2, 10, 9, true).translate(0, 5.7, 0), p = mast.attributes.position, uv = mast.attributes.uv;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), angle = Math.atan2(z, x), foot = Math.exp(-Math.max(0, y + 0.2) * 1.6);
+    const wide = 1 + foot * (0.75 + 0.55 * Math.cos(angle * 5 + 0.6)) + 0.06 * Math.sin(y * 1.7 + angle);
+    p.setXYZ(i, x * wide + Math.sin(y * 0.55) * 0.05, y, z * wide + Math.cos(y * 0.4) * 0.05);
+    uv.setY(i, y / 3.2);
+  }
+  const stubs = Array.from({ length: 8 }, (_, i) => new THREE.ConeGeometry(0.035, 0.45 + (i % 3) * 0.22, 4, 1, true).translate(0, 0.42, 0).rotateZ(-1.35).rotateY(i * 2.4).translate(0, 1.3 + i * 0.23, 0));
+  const trunk = safeMergeGeometries([mast, ...stubs]);
+  trunk.userData.lod = new THREE.CylinderGeometry(0.03, 0.34, 12.2, 5, 1, true).translate(0, 5.7, 0);
+  return trunk;
+}
+
 /**
  * Creates a gnarled, asymmetrical organic tree trunk with root buttresses & curved limbs,
  * high-subdivision multi-lobe sculpted canopies, scalloped layered conifers, weeping willows,
@@ -209,6 +224,7 @@ export function createTreeTrunk(): THREE.BufferGeometry {
  */
 export function createOrganicTreeGeometries(): {
   trunk: THREE.BufferGeometry;
+  pineTrunk: THREE.BufferGeometry;
   broadCanopy: THREE.BufferGeometry;
   pineCanopy: THREE.BufferGeometry;
   acaciaCanopy: THREE.BufferGeometry;
@@ -222,7 +238,7 @@ export function createOrganicTreeGeometries(): {
   dispose: () => void;
 } {
   // 1. Trunk, boughs and root flare in one skin
-  const trunk = createTreeTrunk();
+  const trunk = createTreeTrunk(), pineTrunk = createPineTrunk();
 
   // 2. Broad deciduous crown of leaf sprays
   const broadCanopy = createBroadCrown(BROAD_LOBES, 1.0, 910);
@@ -238,57 +254,27 @@ export function createOrganicTreeGeometries(): {
     [0.2, 6.6, 0.4, 2.9, 0.5, 2.7],
   ], 0.95, 961, 26);
 
-  // 5. Curved Palm Tree Trunk (14 tubular segments, 10 radial segments) + 10 Arching Tapered Fronds
+  // 5. Palm: a leaning ringed trunk with nuts under a head of feathered fronds
   const pCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0, -0.3, 0),
     new THREE.Vector3(0.45, 3.6, 0.15),
     new THREE.Vector3(1.1, 7.6, -0.2),
     new THREE.Vector3(1.45, 11.2, -0.35),
   ]);
-  const palmTrunk = new THREE.TubeGeometry(pCurve, 14, 0.34, 10, false);
-
-  const frondParts: THREE.BufferGeometry[] = [];
-  const leafletUp = new THREE.Vector3(0, 1, 0);
-  for (let i = 0; i < 10; i++) {
-    const a = (i / 10) * Math.PI * 2 + 0.18;
-    const reach = i % 2 === 0 ? 4.4 : 3.8;
-    const lift = i % 2 === 0 ? 12.25 : 11.85;
-    const drop = i % 2 === 0 ? 10.35 : 9.85;
-    const fCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(1.45, 11.2, -0.35),
-      new THREE.Vector3(1.45 + Math.cos(a) * (reach * 0.48), lift, -0.35 + Math.sin(a) * (reach * 0.48)),
-      new THREE.Vector3(1.45 + Math.cos(a) * reach, drop, -0.35 + Math.sin(a) * reach),
-    ]);
-    const frond = new THREE.TubeGeometry(fCurve, 9, 0.24, 8, false);
-    frond.scale(1, 0.55, 1);
-    frond.translate(0, 11.2 * 0.45, 0);
-    frondParts.push(frond);
-
-    // Paired pinnae along each rachis create the characteristic feathered palm outline.
-    const side = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a));
-    const radial = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
-    for (let leafletIndex = 1; leafletIndex <= 5; leafletIndex++) {
-      const t = leafletIndex / 6;
-      const point = fCurve.getPoint(t);
-      point.y = point.y * 0.55 + 11.2 * 0.45;
-      for (const sign of [-1, 1]) {
-        const direction = side.clone().multiplyScalar(sign * 0.82)
-          .addScaledVector(radial, 0.34)
-          .add(new THREE.Vector3(0, -0.18 - t * 0.10, 0))
-          .normalize();
-        const leaflet = new THREE.ConeGeometry(0.062 + t * 0.012, 0.62 - t * 0.12, 5, 1);
-        leaflet.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(leafletUp, direction));
-        leaflet.translate(
-          point.x + direction.x * 0.27,
-          point.y + direction.y * 0.27,
-          point.z + direction.z * 0.27
-        );
-        frondParts.push(leaflet);
-      }
+  const palmTrunk = ((): THREE.BufferGeometry => {
+    const rows = 44, around = 9, stem = new THREE.TubeGeometry(pCurve, rows, 1, around, false), p = stem.attributes.position, uv = stem.attributes.uv, at = new THREE.Vector3(), core = new THREE.Vector3();
+    for (let i = 0; i < p.count; i++) {
+      const row = Math.floor(i / (around + 1)), t = row / rows;
+      // Swollen foot, slim waist, and the scar of a fallen frond every hand's breadth.
+      const wide = 0.2 + 0.1 * (1 - t) + 0.2 * Math.exp(-t * 16) + 0.07 * THREE.MathUtils.smoothstep(t, 0.93, 1) + (row % 2) * 0.022;
+      core.copy(pCurve.getPointAt(t));
+      at.fromBufferAttribute(p, i).sub(core).multiplyScalar(wide).add(core).toArray(p.array, i * 3);
+      uv.setXY(i, uv.getY(i), t * 4);
     }
-  }
-  const palmFronds = safeMergeGeometries(frondParts);
-  frondParts.forEach((f) => f.dispose());
+    const nuts = [0, 1, 2, 3, 4].map((i) => new THREE.SphereGeometry(0.15, 7, 5).scale(1, 1.2, 1).translate(1.43 + Math.cos(i * 1.26) * 0.3, 10.75 - (i % 2) * 0.16, -0.35 + Math.sin(i * 1.26) * 0.3));
+    return safeMergeGeometries([stem, ...nuts]);
+  })();
+  const palmFronds = createPalmCrown(new THREE.Vector3(1.46, 11.2, -0.35), 4.6, 953);
 
   // 6. Weeping willow
   const weepingWillowCanopy = createWillowCrown(977);
@@ -424,6 +410,7 @@ export function createOrganicTreeGeometries(): {
 
   return {
     trunk,
+    pineTrunk,
     broadCanopy,
     pineCanopy,
     acaciaCanopy,
@@ -437,6 +424,8 @@ export function createOrganicTreeGeometries(): {
     dispose: () => {
       (trunk.userData.lod as THREE.BufferGeometry).dispose();
       trunk.dispose();
+      (pineTrunk.userData.lod as THREE.BufferGeometry).dispose();
+      pineTrunk.dispose();
       (broadCanopy.userData.lod as THREE.BufferGeometry).dispose();
       broadCanopy.dispose();
       (pineCanopy.userData.lod as THREE.BufferGeometry).dispose();
@@ -444,6 +433,7 @@ export function createOrganicTreeGeometries(): {
       (acaciaCanopy.userData.lod as THREE.BufferGeometry).dispose();
       acaciaCanopy.dispose();
       palmTrunk.dispose();
+      (palmFronds.userData.lod as THREE.BufferGeometry).dispose();
       palmFronds.dispose();
       (weepingWillowCanopy.userData.lod as THREE.BufferGeometry).dispose();
       weepingWillowCanopy.dispose();

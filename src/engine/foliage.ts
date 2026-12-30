@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import type { UrbanShaderUniforms } from './urbanShader';
 
-/** Quadrants of the leaf atlas, as (u, v) offsets. */
-const SPRAY = { broadleaf: [0, 0.5], conifer: [0.5, 0.5], fern: [0, 0], strand: [0.5, 0] } as const;
+/** Cells of the leaf atlas, three across and two down, as (u, v) offsets. */
+const SPRAY = { broadleaf: [0, 0.5], conifer: [1 / 3, 0.5], fern: [0, 0], strand: [1 / 3, 0], palm: [2 / 3, 0.5], twig: [2 / 3, 0] } as const;
 type SprayKind = keyof typeof SPRAY;
 
 function mulberry(seed: number): () => number {
@@ -20,10 +20,10 @@ let atlas: THREE.CanvasTexture | null = null;
 /** Leaf sprays with coverage in alpha. Near-neutral greens so instance colours can tint them. */
 function leafAtlas(): THREE.CanvasTexture {
   if (atlas) return atlas;
-  const size = 1024;
-  const half = size / 2;
+  const half = 512, width = half * 3, height = half * 2;
   const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
+  canvas.width = width;
+  canvas.height = height;
   const ctx = canvas.getContext('2d')!;
   const rand = mulberry(77);
   const tone = (light: number) => `rgb(${Math.round(150 * light)},${Math.round(182 * light)},${Math.round(112 * light)})`;
@@ -36,6 +36,12 @@ function leafAtlas(): THREE.CanvasTexture {
     ctx.moveTo(0, 0);
     ctx.quadraticCurveTo(length * 0.45, -width, length, 0);
     ctx.quadraticCurveTo(length * 0.45, width, 0, 0);
+    ctx.fill();
+    // One half of the blade catches more light than the other.
+    ctx.fillStyle = tone(light * 0.8);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(length * 0.45, width, length, 0);
     ctx.fill();
     ctx.strokeStyle = tone(light * 1.22);
     ctx.lineWidth = Math.max(1, width * 0.16);
@@ -63,19 +69,51 @@ function leafAtlas(): THREE.CanvasTexture {
     ctx.restore();
   };
 
-  // Broadleaf cluster, painted back to front so upper leaves catch the light.
+  /** A branchlet that forks on its way, leaves on both sides. */
+  const branchlet = (x: number, y: number, angle: number, length: number, leafSize: number, light: number, forks: number) => {
+    const steps = Math.max(4, Math.round(length / (leafSize * 0.42)));
+    let px = x, py = y, bend = angle;
+    const leaves: Array<() => void> = [];
+    for (let i = 0; i < steps; i++) {
+      bend += (rand() - 0.5) * 0.22;
+      const nx = px + (Math.cos(bend) * length) / steps, ny = py + (Math.sin(bend) * length) / steps, share = i / steps;
+      twig(px, py, nx, ny, 1.2 + 4 * (1 - share) * (length / half));
+      if (forks && i % 2 === 1 && share < 0.75) for (const side of [-1, 1]) branchlet(nx, ny, bend + side * (0.55 + rand() * 0.35), length * (0.5 - share * 0.2) * (0.8 + rand() * 0.4), leafSize, light - 0.08, forks - 1);
+      const own = light + (rand() - 0.5) * 0.3, at = bend;
+      for (const side of [-1, 1]) leaves.push(() => leaf(nx, ny, leafSize * (0.75 + rand() * 0.5), leafSize * 0.3, at + side * (0.6 + rand() * 0.6), own));
+      px = nx;
+      py = ny;
+    }
+    leaves.forEach((draw) => draw());
+    leaf(px, py, leafSize, leafSize * 0.28, bend, light + 0.15);
+  };
+  // Broadleaf cluster seen from outside the crown, painted back to front so upper leaves catch the light.
   clipped(0, 0, () => {
     const c = half / 2;
-    for (let i = 0; i < 9; i++) {
-      const a = (i / 9) * Math.PI * 2 + rand();
-      twig(c, c, c + Math.cos(a) * half * 0.36, c + Math.sin(a) * half * 0.36, 4);
+    // Twigs start all over and lean one way, so that no card reads as a rosette.
+    for (let i = 0; i < 34; i++) {
+      const a = rand() * Math.PI * 2, r = Math.sqrt(rand()) * half * 0.3, x = c + Math.cos(a) * r, y = c + Math.sin(a) * r;
+      const lean = Math.atan2(y - c - half * 0.22, x - c) + (rand() - 0.5) * 1.3;
+      branchlet(x, y, lean, Math.min(half * 0.24, half * 0.46 - r) * (0.8 + rand() * 0.4), 34, 0.5 + (i / 34) * 0.5, i % 3 ? 0 : 1);
     }
-    for (let i = 0; i < 230; i++) {
-      const a = rand() * Math.PI * 2;
-      const r = Math.sqrt(rand()) * half * 0.39;
-      const depth = i / 230;
-      leaf(c + Math.cos(a) * r, c + Math.sin(a) * r, 34 + rand() * 30, 9 + rand() * 7, a + (rand() - 0.5) * 2.2, 0.5 + depth * 0.62 + (rand() - 0.5) * 0.16);
+  });
+  // The same twigs from the side, stem at the bottom.
+  clipped(2, 1, () => {
+    for (let i = 0; i < 5; i++) branchlet(half / 2, half - 6, -Math.PI / 2 + (i - 2) * 0.3 + (rand() - 0.5) * 0.15, half * (0.86 - Math.abs(i - 2) * 0.1), 38, 0.62 + (i % 3) * 0.14, 1);
+  });
+  // Palm frond: a rib along +x, long leaflets swept towards the tip.
+  clipped(2, 0, () => {
+    const mid = half / 2;
+    for (let i = 0; i < 74; i++) {
+      const s = i / 74, x = 26 + s * (half - 70), reach = half * 0.47 * Math.pow(Math.sin(Math.PI * (0.1 + s * 0.86)), 0.55);
+      for (const side of [-1, 1]) leaf(x, mid, reach * (0.86 + rand() * 0.2), 5.4, side * (1.12 - s * 0.72 + (rand() - 0.5) * 0.12), 0.62 + rand() * 0.42);
     }
+    ctx.strokeStyle = 'rgb(168,166,104)';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(4, mid);
+    ctx.lineTo(half - 40, mid);
+    ctx.stroke();
   });
   // Conifer bough: a spine along +x with needles swept forward.
   clipped(1, 0, () => {
@@ -124,7 +162,7 @@ function leafAtlas(): THREE.CanvasTexture {
   });
 
   // Bleed colour under transparent texels so mipmaps do not pick up dark fringes.
-  const image = ctx.getImageData(0, 0, size, size);
+  const image = ctx.getImageData(0, 0, width, height);
   for (let i = 0; i < image.data.length; i += 4) {
     if (image.data[i + 3] < 8) {
       image.data[i] = 104;
@@ -135,7 +173,7 @@ function leafAtlas(): THREE.CanvasTexture {
   }
   const pixels = new Uint8Array(image.data.buffer.slice(0));
   // Uploaded as raw data: canvases premultiply and would discard the bled colour.
-  const texture = new THREE.DataTexture(pixels, size, size, THREE.RGBAFormat) as unknown as THREE.CanvasTexture;
+  const texture = new THREE.DataTexture(pixels, width, height, THREE.RGBAFormat) as unknown as THREE.CanvasTexture;
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.flipY = true;
   texture.generateMipmaps = true;
@@ -156,15 +194,24 @@ class CardWriter {
   private readonly index: number[] = [];
 
   card(center: THREE.Vector3, right: THREE.Vector3, up: THREE.Vector3, normal: THREE.Vector3, kind: SprayKind, shade: number): void {
-    const base = this.position.length / 3;
-    const [u, v] = SPRAY[kind];
-    for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-      this.position.push(center.x + right.x * sx + up.x * sy, center.y + right.y * sx + up.y * sy, center.z + right.z * sx + up.z * sy);
-      this.normal.push(normal.x, normal.y, normal.z);
-      this.uv.push(u + (sx + 1) * 0.25, v + (sy + 1) * 0.25);
-      this.leaf.push(shade);
+    this.sheet(kind, 1, 1, (u, v, p) => p.copy(center).addScaledVector(right, u * 2 - 1).addScaledVector(up, v * 2 - 1), (_, n) => n.copy(normal), () => shade);
+  }
+
+  /** A bent leaf card: `across` by `along` faces over one cell of the atlas. */
+  sheet(kind: SprayKind, across: number, along: number, place: (u: number, v: number, p: THREE.Vector3) => void, facing: (p: THREE.Vector3, n: THREE.Vector3) => void, shade: (p: THREE.Vector3) => number): void {
+    const base = this.position.length / 3, [u0, v0] = SPRAY[kind], p = new THREE.Vector3(), n = new THREE.Vector3();
+    for (let j = 0; j <= along; j++) for (let i = 0; i <= across; i++) {
+      place(i / across, j / along, p);
+      facing(p, n);
+      this.position.push(p.x, p.y, p.z);
+      this.normal.push(n.x, n.y, n.z);
+      this.uv.push(u0 + i / across / 3, v0 + j / along / 2);
+      this.leaf.push(shade(p));
     }
-    this.index.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    for (let j = 0; j < along; j++) for (let i = 0; i < across; i++) {
+      const a = base + j * (across + 1) + i, b = a + across + 1;
+      this.index.push(a, a + 1, b + 1, a, b + 1, b);
+    }
   }
 
   build(): THREE.BufferGeometry {
@@ -182,7 +229,8 @@ class CardWriter {
 
 export type CrownLobe = readonly [x: number, y: number, z: number, rx: number, ry: number, rz: number];
 
-function crown(lobes: ReadonlyArray<CrownLobe>, perLobe: number, size: number, seed: number, kind: SprayKind = 'broadleaf'): THREE.BufferGeometry {
+function crown(lobes: ReadonlyArray<CrownLobe>, perLobe: number, size: number, seed: number, fold = false): THREE.BufferGeometry {
+  const kind = 'broadleaf';
   const rand = mulberry(seed);
   const writer = new CardWriter();
   const heart = new THREE.Vector3();
@@ -194,20 +242,37 @@ function crown(lobes: ReadonlyArray<CrownLobe>, perLobe: number, size: number, s
   }
   heart.divideScalar(lobes.length);
   for (const [x, y, z, rx, ry, rz] of lobes) {
+    const middle = new THREE.Vector3(x, y, z);
     for (let i = 0; i < perLobe; i++) {
       const cosine = 1 - 2 * ((i + 0.5) / perLobe);
       const sine = Math.sqrt(1 - cosine * cosine);
       const angle = i * 2.39996 + rand() * 0.8;
       const direction = new THREE.Vector3(Math.cos(angle) * sine, cosine, Math.sin(angle) * sine);
-      const depth = 0.62 + rand() * 0.4;
+      // Some twigs stick out of the mass, which breaks up its outline.
+      const side = fold && i % 3 === 0, depth = side ? 0.9 + rand() * 0.22 : 0.6 + rand() * 0.38;
       const center = new THREE.Vector3(x + direction.x * rx * depth, y + direction.y * ry * depth, z + direction.z * rz * depth);
-      const facing = direction.clone().add(new THREE.Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).multiplyScalar(1.5)).normalize();
-      const right = new THREE.Vector3(facing.z, 0.0001, -facing.x).normalize().applyAxisAngle(facing, rand() * 6.28);
-      const up = new THREE.Vector3().crossVectors(facing, right);
-      const scale = size * (0.8 + rand() * 0.45);
-      const normal = center.clone().sub(heart).normalize().lerp(direction, 0.35).add(new THREE.Vector3(0, 0.25, 0)).normalize();
-      const shade = THREE.MathUtils.clamp(0.42 + 0.34 * ((center.y - low) / (high - low)) + 0.34 * (depth - 0.6) / 0.4, 0.35, 1);
-      writer.card(center, right.multiplyScalar(scale), up.multiplyScalar(scale), normal, kind, shade);
+      const loose = new THREE.Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5);
+      const scale = size * (side ? 0.7 + rand() * 0.35 : 0.8 + rand() * 0.45);
+      let facing: THREE.Vector3, right: THREE.Vector3, up: THREE.Vector3;
+      if (side) {
+        up = direction.clone().addScaledVector(loose, 1.1).add(new THREE.Vector3(0, 0.3, 0)).normalize();
+        right = new THREE.Vector3(up.z, 0.0001, -up.x).normalize().applyAxisAngle(up, rand() * 6.28);
+        facing = new THREE.Vector3().crossVectors(right, up);
+      } else {
+        facing = direction.clone().addScaledVector(loose, 1.4).normalize();
+        right = new THREE.Vector3(facing.z, 0.0001, -facing.x).normalize().applyAxisAngle(facing, rand() * 6.28);
+        up = new THREE.Vector3().crossVectors(facing, right);
+      }
+      // Lit as one rounded mass of leaves, each lobe standing out a little from the whole.
+      const normal = (p: THREE.Vector3, n: THREE.Vector3) => n.copy(p).sub(heart).normalize().multiplyScalar(0.55).add(new THREE.Vector3().copy(p).sub(middle).normalize().multiplyScalar(0.6)).add(new THREE.Vector3(0, 0.22, 0)).normalize();
+      const shade = (p: THREE.Vector3) => {
+        const out = Math.hypot((p.x - x) / rx, (p.y - y) / ry, (p.z - z) / rz);
+        return THREE.MathUtils.clamp(0.3 + 0.36 * ((p.y - low) / (high - low)) + 0.42 * THREE.MathUtils.clamp(out - 0.3, 0, 0.9), 0.25, 1);
+      };
+      writer.sheet(side ? 'twig' : kind, fold ? 2 : 1, 1, (u, v, p) => {
+        const s = u * 2 - 1;
+        p.copy(center).addScaledVector(right, s * scale).addScaledVector(up, (v * 2 - 1) * scale).addScaledVector(facing, -Math.abs(s) * scale * 0.42 * (fold ? 1 : 0));
+      }, normal, shade);
     }
   }
   return writer.build();
@@ -218,41 +283,62 @@ function withLod(near: THREE.BufferGeometry, far: THREE.BufferGeometry): THREE.B
   return near;
 }
 
-export function createBroadCrown(lobes: ReadonlyArray<CrownLobe>, size: number, seed: number, density = 20): THREE.BufferGeometry {
-  return withLod(crown(lobes, density, size, seed), crown(lobes, Math.max(4, Math.round(density * 0.28)), size * 1.6, seed + 1));
+export function createBroadCrown(lobes: ReadonlyArray<CrownLobe>, size: number, seed: number, density = 24): THREE.BufferGeometry {
+  return withLod(crown(lobes, density, size, seed, true), crown(lobes, Math.max(4, Math.round(density * 0.36)), size * 1.5, seed + 1));
 }
 
-/** Tiers of drooping boughs around a leader. */
+/** Whorls of boughs around a leader: each hangs from the trunk like a roof, lifts again at its tip and sheds its load of needles to both sides. */
 export function createConiferCrown(baseY: number, height: number, radius: number, seed: number): THREE.BufferGeometry {
-  const build = (tiers: number, boughs: number, widen: number) => {
+  const build = (tiers: number, boughs: number, widen: number, near: boolean) => {
     const rand = mulberry(seed);
     const writer = new CardWriter();
     for (let t = 0; t < tiers; t++) {
       // Tiers close up towards the top so the tapering boughs still overlap.
-      const f = 1 - Math.pow(1 - t / (tiers - 1), 1.35);
-      const y = baseY + height * f;
-      const reach = radius * Math.pow(1 - f, 0.8) + 0.6;
-      const count = Math.max(3, Math.round(boughs * (1 - f * 0.55)));
+      const f = 1 - Math.pow(1 - t / (tiers - 0.4), 1.12);
+      const reach = radius * Math.pow(1 - f, 0.82) + 0.45;
+      const count = Math.max(4, Math.round(boughs * (1 - f * 0.5)));
       for (let b = 0; b < count; b++) {
-        const angle = (b / count) * Math.PI * 2 + t * 1.1 + rand() * 0.5;
-        const droop = -0.32 - (1 - f) * 0.18 + rand() * 0.16;
-        const out = new THREE.Vector3(Math.cos(angle), droop, Math.sin(angle)).normalize();
-        const side = new THREE.Vector3(-Math.sin(angle), 0, Math.cos(angle));
-        const roll = (rand() - 0.5) * 0.9;
-        const lift = new THREE.Vector3().crossVectors(side, out);
-        const across = side.clone().multiplyScalar(Math.cos(roll)).addScaledVector(lift, Math.sin(roll));
-        const half = reach * (0.5 + rand() * 0.08);
-        const center = out.clone().multiplyScalar(half).add(new THREE.Vector3(0, y, 0));
-        const normal = new THREE.Vector3(Math.cos(angle), 0.75, Math.sin(angle)).normalize();
-        writer.card(center, out.multiplyScalar(half), across.multiplyScalar(half * 0.62 * widen), normal, 'conifer', 0.5 + 0.4 * f + rand() * 0.12);
+        const angle = (b / count) * Math.PI * 2 + t * 1.1 + (rand() - 0.5) * 0.5;
+        const length = reach * (0.78 + rand() * 0.34), y = baseY + height * f + (rand() - 0.5) * (height / tiers) * 1.5;
+        // Young boughs at the top point up, old ones at the foot hang.
+        const droop = 0.62 - f * 1.05 + (rand() - 0.5) * 0.12, half = length * 0.36 * widen, roll = (rand() - 0.5) * 0.35;
+        const out = new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle)), side = new THREE.Vector3(-out.z, 0, out.x);
+        writer.sheet('conifer', near ? 3 : 1, 2, (u, v, p) => {
+          const s = v * 2 - 1;
+          p.copy(out).multiplyScalar(u * length).addScaledVector(side, s * half);
+          p.y = y - droop * length * (u * 1.25 - u * u * 0.55) - Math.abs(s) * half * (near ? 0.95 : 1.15) + s * roll * half;
+        }, (p, n) => n.set(p.x, 0, p.z).normalize().setY(0.8).normalize(),
+        // Dark next to the trunk and under the skirts, fresh at the tips.
+        (p) => THREE.MathUtils.clamp(0.22 + 0.5 * (Math.hypot(p.x, p.z) / reach) + 0.26 * f, 0.2, 1));
       }
     }
     for (const side of [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1)]) {
-      writer.card(new THREE.Vector3(0, baseY + height * 0.98, 0), new THREE.Vector3(0, height * 0.12, 0), side.multiplyScalar(radius * 0.16), new THREE.Vector3(0, 1, 0), 'conifer', 0.95);
+      writer.card(new THREE.Vector3(0, baseY + height * 0.98, 0), new THREE.Vector3(0, height * 0.09, 0), side.multiplyScalar(radius * 0.13), new THREE.Vector3(0, 1, 0), 'conifer', 0.95);
     }
     return writer.build();
   };
-  return withLod(build(13, 9, 1), build(6, 5, 1.7));
+  return withLod(build(19, 8, 1.05, true), build(9, 5, 1.7, false));
+}
+
+/** Arching feathered fronds around the head of a palm, the oldest hanging down against the trunk. */
+export function createPalmCrown(top: THREE.Vector3, reach: number, seed: number): THREE.BufferGeometry {
+  const build = (count: number, near: boolean) => {
+    const rand = mulberry(seed), writer = new CardWriter();
+    for (let i = 0; i < count; i++) {
+      const old = i / count, angle = i * 2.39996 + (rand() - 0.5) * 0.3, length = reach * (0.82 + rand() * 0.3);
+      // From nearly upright spears in the middle to brown skirts below.
+      const rise = 1.25 - old * 1.75, half = length * (near ? 0.23 : 0.3), twist = (rand() - 0.5) * 0.5;
+      const out = new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle)), side = new THREE.Vector3(-out.z, 0, out.x);
+      writer.sheet('palm', near ? 5 : 2, near ? 2 : 1, (u, v, p) => {
+        const s = v * 2 - 1, along = u * length, bow = Math.cos(Math.max(-1.2, rise * (1 - u * 0.7)));
+        p.copy(top).addScaledVector(out, along * (0.35 + 0.65 * bow) * (1 - u * u * 0.18)).addScaledVector(side, s * half);
+        p.y += along * Math.sin(rise) * 0.85 - u * u * length * (0.42 + old * 0.28) - Math.abs(s) * half * (0.35 + u * 0.5) + s * twist * half * u;
+      }, (p, n) => n.copy(p).sub(top).normalize().add(new THREE.Vector3(0, 0.9, 0)).normalize(),
+      (p) => THREE.MathUtils.clamp(0.95 - old * 0.4 + (p.y - top.y) * 0.05, 0.3, 1));
+    }
+    return writer.build();
+  };
+  return withLod(build(24, true), build(12, false));
 }
 
 export function createWillowCrown(seed: number): THREE.BufferGeometry {
@@ -263,8 +349,9 @@ export function createWillowCrown(seed: number): THREE.BufferGeometry {
       const angle = i * 2.39996;
       const ring = Math.sqrt((i + 0.5) / count);
       const radius = ring * 3.6;
-      const drop = 1.1 + ring * 1.7 + rand() * 0.5;
-      const top = 8.1 - ring * ring * 1.9;
+      const drop = 0.95 + ring * 1.15 + rand() * 0.65;
+      // Several boughs' worth of humps, not one bowl.
+      const top = 8.5 - Math.pow(ring, 1.7) * 3.1 + 0.55 * Math.sin(angle * 5) * ring + (rand() - 0.5) * 0.5;
       const outward = new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle));
       const across = new THREE.Vector3(-Math.sin(angle), 0, Math.cos(angle)).applyAxisAngle(new THREE.Vector3(0, 1, 0), (rand() - 0.5) * 1.6);
       writer.card(
@@ -274,7 +361,7 @@ export function createWillowCrown(seed: number): THREE.BufferGeometry {
     }
     return writer.build();
   };
-  return withLod(build(74, 1), build(24, 1.8));
+  return withLod(build(96, 0.85), build(28, 1.7));
 }
 
 export function createFernCluster(seed: number): THREE.BufferGeometry {
@@ -332,7 +419,7 @@ export function applyFoliageShader(material: THREE.MeshStandardMaterial, uniform
         '#include <map_fragment>',
         `if ( vLeaf > 0.01 ) {
           vec4 leaf = texture2D( tfLeafMap, vLeafUv );
-          vec2 texel = vLeafUv * 1024.0;
+          vec2 texel = vLeafUv * vec2( 1536.0, 1024.0 );
           float level = max( 0.0, 0.5 * log2( max( dot( dFdx( texel ), dFdx( texel ) ), dot( dFdy( texel ), dFdy( texel ) ) ) ) );
           // Sharpen coverage to one pixel and compensate for alpha lost to mipmapping.
           float cover = leaf.a * ( 1.0 + level * 0.25 );
