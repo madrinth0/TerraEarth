@@ -664,8 +664,7 @@ export class GodModePhysicsSystem {
     const g = new THREE.Group();
     g.visible = false;
 
-    const cuffGeo = new THREE.TorusGeometry(0.055, 0.011, 8, 20);
-    const palmGeo = new THREE.OctahedronGeometry(0.042, 1);
+    const cuffGeo = new THREE.TorusGeometry(0.041, 0.0045, 8, 28);
     const beamGeo = new THREE.CylinderGeometry(0.004, 0.014, 1.0, 8, 1, true);
     beamGeo.rotateX(Math.PI / 2);
     beamGeo.translate(0, 0, -0.5);
@@ -687,17 +686,16 @@ export class GodModePhysicsSystem {
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    this.disposables.push(cuffGeo, palmGeo, beamGeo, glowMat, beamMat);
+    this.disposables.push(cuffGeo, beamGeo, glowMat, beamMat);
 
     const cuff = new THREE.Mesh(cuffGeo, glowMat);
-    cuff.position.set(0, 0, -0.02);
-    const palm = new THREE.Mesh(palmGeo, glowMat);
-    palm.position.set(0, 0.008, -0.055);
+    // Round the wrist of the hand that wears it.
+    cuff.position.set(0, -0.012, 0.168);
     const beam = new THREE.Mesh(beamGeo, beamMat);
     beam.name = 'TelekinesisBeam';
     beam.scale.set(1, 1, 6.0);
 
-    g.add(cuff, palm, beam);
+    g.add(cuff, beam);
     return g;
   }
 

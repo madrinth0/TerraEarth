@@ -36,6 +36,7 @@ import {
   type ResolvedWeather,
   TIME_OF_DAY_PRESETS,
 } from './atmosphere';
+import { VrHand } from './vrHands';
 import { Incursion } from './incursion';
 import { Life, type Door, type LifeWorld } from './life/life';
 import type { Spot } from './life/ledger';
@@ -388,6 +389,7 @@ export class TerraFlightEngine {
   private ownSky: { atmosphere: AtmosphereConfig; look: ShaderEnhancementConfig['look'] } | null = null;
   /** Where the blast takes the player, from the centre of the Earth, since space slides to keep them near its origin. */
   private flung: { from: THREE.Vector3; to: THREE.Vector3; t: number } | null = null;
+  private readonly gloves = [new VrHand(true, '#38bdf8'), new VrHand(false, '#f59e0b')];
   private godHand0: THREE.Group;
   private godHand1: THREE.Group;
   private readonly _xrTriggers: [boolean, boolean] = [false, false];
@@ -850,6 +852,8 @@ export class TerraFlightEngine {
     this.godHand1.visible = false;
     this.controller0.add(this.godHand0);
     this.controller1.add(this.godHand1);
+    this.controller0.add(this.gloves[0].group);
+    this.controller1.add(this.gloves[1].group);
     this.flightRig.add(this.controller0, this.controller1);
     this.xrHands = [this.controller0, this.controller1];
     // The browser numbers controllers in the order they wake, so sort them by the hand they report.
@@ -962,24 +966,11 @@ export class TerraFlightEngine {
   private attachHandTools(side: number, controller: THREE.Object3D): void {
     controller.add(side ? this.godHand1 : this.godHand0);
     if (!side) controller.add(this.wristPanel);
+    controller.add(this.gloves[side].group);
   }
 
   private buildVrController(index: number, accentHex: string): THREE.Group {
     const ctrl = this.renderer.xr.getController(index);
-    const visual = new THREE.Group();
-    const gripMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.45, metalness: 0.55 });
-    const accentMat = new THREE.MeshStandardMaterial({
-      color: accentHex,
-      emissive: accentHex,
-      emissiveIntensity: 1.4,
-      roughness: 0.2,
-      metalness: 0.3,
-    });
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.13, 12), gripMat);
-    handle.rotation.x = Math.PI * 0.35;
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.0045, 8, 24), accentMat);
-    ring.position.set(0, 0.02, -0.045);
-    ring.rotation.x = Math.PI * 0.18;
     const rayGeo = new THREE.BufferGeometry().setFromPoints([
       new THREE.Vector3(0, 0, -0.04),
       new THREE.Vector3(0, 0, -3.2),
@@ -990,8 +981,7 @@ export class TerraFlightEngine {
     );
     drawOverWorld(ray);
     ray.renderOrder = 9002;
-    visual.add(handle, ring, ray);
-    ctrl.add(visual);
+    ctrl.add(ray);
     return ctrl;
   }
 
@@ -3634,10 +3624,15 @@ export class TerraFlightEngine {
       }
     }
 
+    for (const i of [0, 1] as const) {
+      const pad = i ? this.xrRightGamepad : this.xrLeftGamepad;
+      this.gloves[i].update(dt, pad?.buttons[0]?.value ?? 0, pad?.buttons[1]?.value ?? 0, !!this.items.held(i));
+    }
+
     // Only display the left-wrist HUD when the user intentionally turns their left wrist toward their face!
     // Eliminates the floating black/dark rectangle in lower-left peripheral vision both indoors & outdoors.
     // Hands and shop counters come close to the eyes; high up, depth is better spent on the distance.
-    const near = this.activeInterior !== 'none' || this.driver.mine ? 0.1 : this._worldPos.y < 60 || this.landedPlanet !== 'earth' ? 0.3 : NEAR_PLANE;
+    const near = this.activeInterior !== 'none' || this.driver.mine ? 0.1 : this._worldPos.y < 60 || this.landedPlanet !== 'earth' ? 0.2 : NEAR_PLANE;
     if (this.camera.near !== near) {
       this.camera.near = near;
       this.camera.updateProjectionMatrix();
