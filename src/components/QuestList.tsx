@@ -11,25 +11,22 @@ export function QuestList({ read, onAct }: { read: () => QuestView[]; onAct: Que
     return () => clearInterval(timer);
   }, [read]);
   const act: QuestAct = (what, id) => { onAct(what, id); setQuests(read()); };
-  const button = 'shrink-0 rounded-lg border px-2.5 py-1 text-xs font-semibold whitespace-nowrap';
   return (
-    <ul className="grid max-h-[46vh] gap-2 overflow-y-auto pr-1 md:grid-cols-2">
+    <ul className="grid gap-2.5 md:grid-cols-2">
       {quests.map((q) => (
-        <li key={q.id} className={`flex items-start justify-between gap-3 rounded-lg border p-3 ${q.state === 'active' ? 'border-amber-400/60 bg-amber-500/10 md:col-span-2' : 'border-white/10 bg-white/5'} ${q.state === 'locked' ? 'opacity-55' : ''}`}>
-          <div>
-            <h3 className="text-sm font-semibold text-slate-100">
+        <li key={q.id} className={`flex items-start justify-between gap-4 rounded-2xl px-5 py-4 ${q.state === 'active' ? 'bg-[#f4f2ee] text-[#121316] md:col-span-2' : 'bg-white/8'} ${q.state === 'locked' ? 'opacity-50' : ''}`}>
+          <div className="min-w-0 flex-1">
+            <h3 className="font-display text-[15px] font-semibold">
               {q.title}
-              {q.progress && <span className="ml-2 text-xs font-normal text-amber-200">{q.progress[0]} of {q.progress[1]}</span>}
-              {q.state === 'done' && <span className="ml-2 text-xs font-normal text-emerald-300">{q.verb ?? 'Done'}</span>}
+              {q.state === 'done' && <span className="ml-2 font-sans text-xs font-medium text-[#6fe0a5]">{q.verb ?? 'Done'}</span>}
             </h3>
-            <p className="mt-0.5 text-xs leading-relaxed text-slate-300">{q.summary}</p>
-            {q.objective && <p className="mt-1.5 text-xs font-medium text-amber-200">{q.objective}</p>}
-            {q.choices?.map((c) => (
-              <button key={c.id} type="button" onClick={() => act('choose', c.id)} className={`${button} mr-1.5 mt-2 border-amber-400/60 text-amber-100 hover:bg-amber-500/20`}>{c.label}</button>
-            ))}
+            <p className="mt-1 text-[13px] leading-relaxed opacity-70">{q.summary}</p>
+            {q.objective && <p className="mt-2.5 text-sm font-semibold">{q.objective}</p>}
+            {q.progress && q.progress[1] > 0 && <span className="mt-2.5 flex items-center gap-3"><span className="h-1 flex-1 overflow-hidden rounded-full bg-current/15"><i className="block h-full rounded-full bg-[#d88a34]" style={{ width: `${(q.progress[0] / q.progress[1]) * 100}%` }} /></span><span className="font-mono-tabular text-xs opacity-60">{q.progress[0]}/{q.progress[1]}</span></span>}
+            {q.choices && <div className="mt-3 flex flex-wrap gap-2">{q.choices.map((c) => <button key={c.id} type="button" onClick={() => act('choose', c.id)} className="rounded-full bg-[#ffc27a] px-3.5 py-1.5 text-[13px] font-semibold text-[#1b1409] hover:bg-[#ffd4a1]">{c.label}</button>)}</div>}
           </div>
-          {q.state === 'open' && <button type="button" onClick={() => act('start', q.id)} className={`${button} border-amber-400 bg-amber-500 text-slate-950`}>{q.verb ?? 'Start'}</button>}
-          {q.state === 'active' && <button type="button" onClick={() => act('drop', q.id)} className={`${button} border-white/20 text-slate-200 hover:bg-white/10`}>Set aside</button>}
+          {q.state === 'open' && <button type="button" onClick={() => act('start', q.id)} className="shrink-0 whitespace-nowrap rounded-full bg-[#ffc27a] px-4 py-1.5 text-[13px] font-semibold text-[#1b1409] hover:bg-[#ffd4a1]">{q.verb ?? 'Start'}</button>}
+          {q.state === 'active' && <button type="button" onClick={() => act('drop', q.id)} className="shrink-0 whitespace-nowrap rounded-full bg-black/8 px-4 py-1.5 text-[13px] font-medium hover:bg-black/15">Set aside</button>}
         </li>
       ))}
     </ul>

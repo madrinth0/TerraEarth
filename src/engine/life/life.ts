@@ -87,8 +87,8 @@ export class Life {
   private hub: string | null = null;
   private officerRest = 0;
   /** Whoever walks beside the player for the pleasure of it. */
-  companion: { name: string; npc: number; rest: number } | null = null;
-  walkWith(name: string, npc: number | null): void { this.world.bring(npc); this.companion = npc === null ? null : { name, npc, rest: 9 }; }
+  companion: { name: string; npc: number; voice: number; rest: number } | null = null;
+  walkWith(name: string, npc: number | null, voice = 0): void { this.world.bring(npc); this.companion = npc === null ? null : { name, npc, voice, rest: 9 }; }
 
   constructor(private readonly world: LifeWorld, store: { get(key: string): string | null; set(key: string, text: string): void }) {
     this.ledger = new Ledger(store);
@@ -313,7 +313,7 @@ export class Life {
       const line = some(REMARKS);
       this.companion.rest = 24 + Math.random() * 20;
       this.tell(`${this.companion.name}: ${line}`);
-      world.sound.speak(line, this.companion.npc);
+      world.sound.speak(line, this.companion.voice);
     }
     this.view = this.look();
   }

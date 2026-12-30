@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { drawOverWorld } from './vrMenu';
+import { drawOverWorld, FONT, GO, HEAD, INK, PAPER } from './vrMenu';
 import type { NpcDialogueSession } from '../types';
 
 interface DialogueHitRegion {
@@ -12,32 +12,14 @@ interface DialogueHitRegion {
   choiceId?: string;
 }
 
-const CANVAS_W = 860;
-const CANVAS_H = 500;
-const PANEL_W = 1.16;
-const PANEL_H = 0.675;
-
-function drawRoundedRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number
-): void {
-  const rad = Math.min(r, w * 0.5, h * 0.5);
-  ctx.beginPath();
-  ctx.moveTo(x + rad, y);
-  ctx.lineTo(x + w - rad, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
-  ctx.lineTo(x + w, y + h - rad);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
-  ctx.lineTo(x + rad, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
-  ctx.lineTo(x, y + rad);
-  ctx.quadraticCurveTo(x, y, x + rad, y);
-  ctx.closePath();
-}
+const CANVAS_W = 940;
+const CANVAS_H = 600;
+const SHARPNESS = 1.6;
+const PANEL_W = 1.12;
+const PANEL_H = (PANEL_W * CANVAS_H) / CANVAS_W;
+/** Letters a second in which a line appears, and seconds between drawings while it does. */
+const LETTERS = 55;
+const STEP = 0.13;
 
 function wrapLines(
   ctx: CanvasRenderingContext2D,
@@ -79,6 +61,9 @@ export class VrDialoguePanel {
   private hoveredId: string | null = null;
   private triggerWasDown = [false, false];
   private lastSessionKey = '';
+  /** When the line on show began to be said, and how much of it was drawn the last time. */
+  private said = 0;
+  private shown = 0;
 
   private readonly _raycaster = new THREE.Raycaster();
   private readonly _rayOrigin = new THREE.Vector3();
@@ -105,26 +90,14 @@ export class VrDialoguePanel {
     this.group.visible = false;
 
     this.canvas = document.createElement('canvas');
-    this.canvas.width = CANVAS_W;
-    this.canvas.height = CANVAS_H;
+    this.canvas.width = CANVAS_W * SHARPNESS;
+    this.canvas.height = CANVAS_H * SHARPNESS;
     this.ctx = this.canvas.getContext('2d')!;
+    this.ctx.scale(SHARPNESS, SHARPNESS);
 
     this.texture = new THREE.CanvasTexture(this.canvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;
     this.texture.anisotropy = Math.min(4, maxAnisotropy);
-
-    const frame = new THREE.Mesh(
-      new THREE.BoxGeometry(PANEL_W + 0.032, PANEL_H + 0.032, 0.016),
-      new THREE.MeshStandardMaterial({
-        color: '#1e293b',
-        emissive: '#0b1222',
-        emissiveIntensity: 0.4,
-        roughness: 0.42,
-        metalness: 0.5,
-        fog: false,
-      })
-    );
-    frame.position.z = -0.011;
 
     this.panelMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(PANEL_W, PANEL_H),
@@ -137,13 +110,13 @@ export class VrDialoguePanel {
     );
 
     this.hitDot = new THREE.Mesh(
-      new THREE.SphereGeometry(0.011, 10, 10),
-      new THREE.MeshBasicMaterial({ color: '#f59e0b', fog: false })
+      new THREE.SphereGeometry(0.009, 12, 10),
+      new THREE.MeshBasicMaterial({ color: '#ffc27a', fog: false })
     );
     this.hitDot.visible = false;
 
-    drawOverWorld(frame, this.panelMesh, new THREE.Object3D(), this.hitDot);
-    this.group.add(frame, this.panelMesh, this.hitDot);
+    drawOverWorld(this.panelMesh, new THREE.Object3D(), this.hitDot);
+    this.group.add(this.panelMesh, this.hitDot);
   }
 
   public open(camera: THREE.Camera, flightRig: THREE.Group, session: NpcDialogueSession): void {
@@ -160,16 +133,18 @@ export class VrDialoguePanel {
 
     this._localPos.copy(this._camPos);
     flightRig.worldToLocal(this._localPos);
-    this._localTarget.copy(this._camPos).addScaledVector(this._camDir, 1.38 * flightRig.scale.x);
+    this._localTarget.copy(this._camPos).addScaledVector(this._camDir, 1.18 * flightRig.scale.x);
     flightRig.worldToLocal(this._localTarget);
 
     this.group.position.set(
       this._localTarget.x,
-      Math.max(1.05, this._localPos.y - 0.06),
+      // Below the eyes, so that whoever is speaking can be seen over it.
+      Math.max(0.7, this._localPos.y - 0.46),
       this._localTarget.z
     );
-    this.group.lookAt(this._camPos.x, this._camPos.y - 0.04, this._camPos.z);
+    this.group.lookAt(this._camPos.x, this._camPos.y, this._camPos.z);
 
+    this.said = performance.now();
     this.redraw(session);
   }
 
@@ -190,6 +165,7 @@ export class VrDialoguePanel {
     const key = `${session.npcId}|${session.mood}|${session.line}|${session.choices.map((c) => c.id).join(',')}`;
     if (key !== this.lastSessionKey) {
       this.lastSessionKey = key;
+      this.said = performance.now();
       this.redraw(session);
     }
   }
@@ -252,6 +228,8 @@ export class VrDialoguePanel {
       this.hitDot.visible = false;
     }
 
+    const due = ((performance.now() - this.said) / 1000) * LETTERS;
+    if (this.shown < session.line.length && due - this.shown > LETTERS * STEP) this.redraw(session);
     if (nextHovered !== this.hoveredId) {
       this.hoveredId = nextHovered;
       this.redraw(session);
@@ -269,132 +247,59 @@ export class VrDialoguePanel {
   }
 
   private redraw(session: NpcDialogueSession): void {
-    const ctx = this.ctx;
+    const { ctx } = this, { choices, line, like } = session, tall = 262 + choices.length * 60;
     this.regions = [];
+    this.shown = ((performance.now() - this.said) / 1000) * LETTERS;
 
-    // Dark translucent-feel panel background
-    ctx.fillStyle = '#070b14';
-    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-
-    // Subtle top accent line
-    const moodAccent =
-      session.mood === 'angry'
-        ? '#f97316'
-        : session.mood === 'chatting'
-          ? '#38bdf8'
-          : session.mood === 'nervous'
-            ? '#eab308'
-            : '#f59e0b';
-    ctx.fillStyle = moodAccent;
-    ctx.fillRect(0, 0, CANVAS_W, 5);
-
-    // Header: NPC Name + Occupation + Mood pill + Close button
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = '700 28px system-ui, -apple-system, sans-serif';
-    ctx.fillText(session.name, 28, 48);
-
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '500 18px system-ui, -apple-system, sans-serif';
-    ctx.fillText(`${session.occupation} · ${session.cityLabel}`, 28, 76);
-
-    // Mood badge
-    const moodLabel =
-      session.mood === 'angry'
-        ? 'Irritated'
-        : session.mood === 'chatting'
-          ? 'Friendly'
-          : session.mood === 'nervous'
-            ? 'In a Hurry'
-            : 'Relaxed';
-    drawRoundedRect(ctx, 560, 24, 134, 34, 8);
-    ctx.fillStyle = 'rgba(255,255,255,0.08)';
-    ctx.fill();
-    ctx.strokeStyle = moodAccent;
+    ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+    ctx.fillStyle = 'rgba(19, 20, 23, 0.94)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
     ctx.lineWidth = 1.5;
-    ctx.stroke();
-    ctx.fillStyle = moodAccent;
-    ctx.font = '600 16px system-ui, -apple-system, sans-serif';
-    ctx.fillText(moodLabel, 582, 47);
-
-    // Close button
-    const closeRegion: DialogueHitRegion = {
-      id: 'close',
-      x: 714,
-      y: 22,
-      w: 118,
-      h: 38,
-      action: 'close',
-    };
-    this.regions.push(closeRegion);
-    drawRoundedRect(ctx, closeRegion.x, closeRegion.y, closeRegion.w, closeRegion.h, 8);
-    ctx.fillStyle = this.hoveredId === 'close' ? '#ef4444' : 'rgba(255,255,255,0.1)';
-    ctx.fill();
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = '600 16px system-ui, -apple-system, sans-serif';
-    ctx.fillText('End Chat', 738, 47);
-
-    // Divider
-    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-    ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(24, 96);
-    ctx.lineTo(CANVAS_W - 24, 96);
-    ctx.stroke();
-
-    // Dialogue speech box
-    drawRoundedRect(ctx, 28, 114, CANVAS_W - 56, 138, 12);
-    ctx.fillStyle = '#0e1628';
+    ctx.roundRect(1, 1, CANVAS_W - 2, tall, 34);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-    ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    ctx.fillStyle = '#f1f5f9';
-    ctx.font = '500 22px system-ui, -apple-system, sans-serif';
-    const lines = wrapLines(ctx, `“${session.line}”`, CANVAS_W - 104, 4);
-    lines.forEach((ln, idx) => {
-      ctx.fillText(ln, 50, 152 + idx * 30);
-    });
-
-    // Choice buttons
-    const startY = 272;
-    const btnH = 46;
-    const gap = 10;
-    session.choices.slice(0, 4).forEach((choice, idx) => {
-      const y = startY + idx * (btnH + gap);
-      const region: DialogueHitRegion = {
-        id: `choice-${choice.id}`,
-        x: 28,
-        y,
-        w: CANVAS_W - 56,
-        h: btnH,
-        action: 'choice',
-        choiceId: choice.id,
-      };
+    ctx.fillStyle = PAPER;
+    ctx.font = `600 30px ${HEAD}`;
+    ctx.fillText(session.name, 34, 52, 420);
+    ctx.fillStyle = 'rgba(244, 242, 238, 0.6)';
+    ctx.font = `500 18px ${FONT}`;
+    ctx.fillText(session.hint ? `${session.occupation}, ${session.hint}` : session.occupation, 34, 80, 560);
+    if (like !== undefined) {
+      ctx.textAlign = 'right';
+      ctx.fillText(session.standing ?? '', 782, 48, 300);
+      ctx.textAlign = 'left';
+      for (let n = 1; n < 6; n++) {
+        ctx.fillStyle = like >= n ? '#6fe0a5' : like <= -n ? '#ff6a5c' : 'rgba(255, 255, 255, 0.16)';
+        ctx.beginPath();
+        ctx.roundRect(782 - (6 - n) * 26, 64, 21, 7, 3.5);
+        ctx.fill();
+      }
+    }
+    const button = (region: DialogueHitRegion, label: string, quiet: boolean, number = 0) => {
+      const { x, y, w, h } = region, lit = this.hoveredId === region.id;
       this.regions.push(region);
-
-      const isHover = this.hoveredId === region.id;
-      drawRoundedRect(ctx, region.x, region.y, region.w, region.h, 10);
-      ctx.fillStyle = isHover
-        ? '#f59e0b'
-        : choice.tone === 'apologize'
-          ? 'rgba(245, 158, 11, 0.18)'
-          : choice.tone === 'goodbye'
-            ? 'rgba(148, 163, 184, 0.10)'
-            : 'rgba(56, 189, 248, 0.12)';
+      ctx.fillStyle = lit ? PAPER : `rgba(255, 255, 255, ${quiet ? 0.05 : 0.1})`;
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, h / 2);
       ctx.fill();
-      ctx.strokeStyle = isHover
-        ? '#fbbf24'
-        : choice.tone === 'apologize'
-          ? 'rgba(245, 158, 11, 0.55)'
-          : 'rgba(255,255,255,0.15)';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
+      ctx.fillStyle = lit ? 'rgba(18, 19, 22, 0.55)' : GO;
+      ctx.font = `600 18px ${FONT}`;
+      if (number) ctx.fillText(String(number), x + 22, y + h / 2 + 7);
+      ctx.fillStyle = lit ? INK : quiet ? 'rgba(244, 242, 238, 0.7)' : PAPER;
+      ctx.font = `500 20px ${FONT}`;
+      ctx.fillText(label, x + (number ? 50 : 24), y + h / 2 + 7, w - (number ? 72 : 46));
+    };
+    button({ id: 'close', x: 804, y: 28, w: 102, h: 46, action: 'close' }, 'Leave', true);
 
-      ctx.fillStyle = isHover ? '#0f172a' : '#f8fafc';
-      ctx.font = '600 18px system-ui, -apple-system, sans-serif';
-      ctx.fillText(`[${idx + 1}]  ${choice.label}`, 46, y + 29);
-    });
+    ctx.fillStyle = PAPER;
+    ctx.font = `500 25px ${FONT}`;
+    // Broken into lines whole, so that no word jumps to the next while it appears.
+    let left = this.shown;
+    wrapLines(ctx, line, CANVAS_W - 72, 4).forEach((part, i) => { if (left > 0) ctx.fillText(part.slice(0, left), 34, 130 + i * 34); left -= part.length + 1; });
+
+    choices.slice(0, 5).forEach((choice, i) => button({ id: `choice-${choice.id}`, x: 24, y: 256 + i * 60, w: CANVAS_W - 48, h: 52, action: 'choice', choiceId: choice.id }, choice.label, choice.tone === 'goodbye', i + 1));
 
     this.texture.needsUpdate = true;
   }
