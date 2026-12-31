@@ -16,7 +16,7 @@ import { bar, blend, carve, dye, mirrored, mould, ring, sinew, skin, solid, type
 export const ALIEN_KINDS = ['vesh', 'korrim', 'threll', 'ombari', 'sporrel'] as const;
 export type AlienKind = (typeof ALIEN_KINDS)[number];
 export type AlienMood = 'idle' | 'talk' | 'alarm' | 'walk';
-export interface Alien { group: THREE.Group; update(elapsed: number, dt: number, mood: AlienMood): void; dispose(): void }
+export interface Alien { group: THREE.Group; /** The part that casts the shadow. */ shadow: THREE.Mesh; update(elapsed: number, dt: number, mood: AlienMood): void; dispose(): void }
 
 const FAR = 42, TAU = Math.PI * 2, { sin, cos, abs, min, max, PI } = Math;
 /** What a surface is made of. `kind`: skin and cloth take a tint of their own per person, eyes blink. */
@@ -112,8 +112,8 @@ class Rig {
 }
 
 /** How strongly each mood holds just now, eased so that one flows into the next. */
-interface Feeling { t: number; walk: number; talk: number; alarm: number; stride: number; phase: number }
-interface Species { frame: () => Frame; pose: (rig: Rig, f: Feeling) => void; stride: number; tints: string[]; cloths: string[]; sheen: number; grain: number; far: number; cracks?: boolean }
+interface Feeling { t: number; walk: number; talk: number; alarm: number; stride: number; phase: number; /** Something done to pass the time, 0 to 1 and back, by one who only stands there. */ act: number }
+interface Species { frame: () => Frame; pose: (rig: Rig, f: Feeling) => void; stride: number; tints: string[]; cloths: string[]; sheen: number; grain: number; far: number; cracks?: boolean; /** Sets `tone` and `high`, the shade and the height of the hide at `p`; `cell` and `pore` are to hand. */ hide?: string }
 
 /** Stuffed leather: a box without a hard edge on it. */
 const pad = (w: number, h: number, d: number): THREE.BufferGeometry => mergeVertices(new RoundedBoxGeometry(w, h, d, 2, Math.min(w, h, d) * 0.32));
@@ -171,17 +171,17 @@ function veshFrame(): Frame {
 }
 function veshPose(r: Rig, f: Feeling): void {
   const beat = f.t * (1.5 + f.alarm * 3 + f.walk), push = max(0, sin(beat)) ** 2, lift = 0.09 * sin(beat - 0.9) + 0.05 * sin(f.t * 0.7) + f.alarm * 0.3, tilt = 0.24 * f.walk;
-  r.root('bell', 0.03 * sin(f.t * 0.6), lift, 0, tilt + 0.05 * sin(f.t * 0.8), 0.25 * sin(f.t * 0.23), 0.05 * cos(f.t * 0.7));
+  r.root('bell', 0.03 * sin(f.t * 0.6), lift, 0, tilt + 0.05 * sin(f.t * 0.8) - 0.12 * f.act, 0.25 * sin(f.t * 0.23) + 0.7 * f.act * sin(f.t * 0.9), 0.05 * cos(f.t * 0.7));
   r.get('bell').scale.set(1 - push * 0.09, 1 + push * 0.08, 1 - push * 0.09);
   r.child('heart', 'bell', -tilt * 0.5, 0, 0);
   for (let k = 0; k < SPOKES; k++) {
-    const a = ((k + 0.5) / SPOKES) * TAU + PI / 2, c = cos(a), s = sin(a), swing = 0.16 * sin(beat - 1.2 + k * 0.5) + push * 0.18 - 0.06 + f.alarm * 0.75, drag = 0.55 * f.walk;
+    const a = ((k + 0.5) / SPOKES) * TAU + PI / 2, c = cos(a), s = sin(a), swing = 0.16 * sin(beat - 1.2 + k * 0.5) + push * 0.18 - 0.06 + f.alarm * 0.75 + f.act * (0.42 + 0.16 * sin(f.t * 2.2 + k * 1.8)), drag = 0.55 * f.walk;
     r.child(NAMES[k][0], 'heart', -swing * s + drag, 0, swing * c);
     r.child(NAMES[k][1], NAMES[k][0], -(swing * 0.6 + 0.2 * sin(beat - 2.3 + k)) * s + drag * 0.7, 0, (swing * 0.6 + 0.2 * sin(beat - 2.3 + k)) * c);
   }
   const g = f.talk;
-  r.limb('upR', 'loR', 'heart', _t.set(0.3 + 0.12 * g * sin(f.t * 1.7), 0.93 + lift + g * (0.28 + 0.12 * sin(f.t * 2.3)) + f.alarm * 0.65 + 0.03 * sin(f.t), 0.5 - 0.15 * f.alarm), 1, -0.4, -0.4);
-  r.limb('upL', 'loL', 'heart', _t.set(-0.3 - 0.2 * g * cos(f.t * 1.3), 0.92 + lift + g * (0.22 + 0.16 * cos(f.t * 1.9)) + f.alarm * 0.7 + 0.03 * cos(f.t * 1.1), 0.48 - 0.12 * f.alarm), -1, -0.4, -0.4);
+  r.limb('upR', 'loR', 'heart', _t.set(0.3 + 0.12 * g * sin(f.t * 1.7), 0.93 + lift + g * (0.28 + 0.12 * sin(f.t * 2.3)) + f.alarm * 0.65 + 0.03 * sin(f.t) + f.act * (0.42 + 0.06 * sin(f.t * 2.6)), 0.5 - 0.15 * f.alarm - 0.12 * f.act), 1, -0.4, -0.4);
+  r.limb('upL', 'loL', 'heart', _t.set(-0.3 - 0.2 * g * cos(f.t * 1.3), 0.92 + lift + g * (0.22 + 0.16 * cos(f.t * 1.9)) + f.alarm * 0.7 + 0.03 * cos(f.t * 1.1) + f.act * (0.42 - 0.06 * sin(f.t * 2.6)), 0.48 - 0.12 * f.alarm - 0.12 * f.act), -1, -0.4, -0.4);
 }
 const NAMES = Array.from({ length: SPOKES }, (_, k) => [`t${k}a`, `t${k}b`]);
 
@@ -222,7 +222,7 @@ function korrimFrame(): Frame {
 function korrimPose(r: Rig, f: Feeling): void {
   const breath = sin(f.t * 0.9), sway = sin(f.phase * TAU * 3);
   r.root('trunk', 0.02 * sway * f.walk, 0.015 * breath - 0.14 * f.alarm + 0.02 * abs(sway) * f.walk, 0, 0.05 * f.walk + 0.03 * sin(f.t * 0.5), 0.14 * sin(f.t * 0.31) * (1 - f.walk) + 0.06 * sway * f.walk, 0.03 * sin(f.t * 0.43));
-  r.child('crown', 'trunk', 0.05 * f.talk * sin(f.t * 5), 0.5 * sin(f.t * 0.37) + 0.3 * f.talk * sin(f.t * 1.1), 0.05 * f.talk * cos(f.t * 4.1));
+  r.child('crown', 'trunk', 0.05 * f.talk * sin(f.t * 5) + 0.05 * f.act * max(0, sin(f.t * 4.2)), 0.5 * sin(f.t * 0.37) + 0.3 * f.talk * sin(f.t * 1.1), 0.05 * f.talk * cos(f.t * 4.1));
   r.get('crown').position.y += 0.02 * f.talk * abs(sin(f.t * 5)) - 0.05 * f.alarm;
   for (let k = 0; k < 3; k++) {
     const { a, arm, names: [hip, shin, sole], arms: [up, fist] } = LEGS[k], c = cos(a), s = sin(a), u = cos(arm), v = sin(arm);
@@ -230,8 +230,8 @@ function korrimPose(r: Rig, f: Feeling): void {
     const foot = step(_u, r.rest.get(shin)!.to, f.phase + k / 3, f, 0.2, f.stride);
     r.limb(hip, shin, 'trunk', foot, c, 0.9, s);
     const b = r.get(sole); b.position.copy(foot); b.quaternion.identity();
-    const g = f.talk * (0.5 + 0.5 * sin(f.t * 1.9 + k * 2.1)), reach = 0.84 - 0.1 * g;
-    r.limb(up, fist, 'trunk', _t.set(u * reach, 0.68 + 0.03 * breath + 0.5 * g + 0.75 * f.alarm + 0.05 * f.walk * sin(f.phase * TAU + k * 2.1), v * reach + 0.1 * f.walk * sin(f.phase * TAU + k * 2.1)), u, 0.7, v);
+    const knock = f.act * (k ? 0.25 : 0.7 + 0.3 * sin(f.t * 4.2)), g = f.talk * (0.5 + 0.5 * sin(f.t * 1.9 + k * 2.1)), reach = 0.84 - 0.1 * g - 0.3 * knock;
+    r.limb(up, fist, 'trunk', _t.set(u * reach, 0.68 + 0.03 * breath + 0.5 * g + 0.52 * knock + 0.75 * f.alarm + 0.05 * f.walk * sin(f.phase * TAU + k * 2.1), v * reach + 0.1 * f.walk * sin(f.phase * TAU + k * 2.1)), u, 0.7, v);
   }
 }
 
@@ -283,8 +283,8 @@ function threllPose(r: Rig, f: Feeling): void {
   r.child('tail', 'body', 0.06 * breath - 0.25 * f.alarm, 0.05 * sway * f.walk, 0);
   r.child('neckA', 'body', 0.12 * f.walk * cos(f.phase * TAU * 2) - 0.25 * f.alarm + 0.08 * f.talk * sin(f.t * 2.1), 0.2 * glance, 0.05 * sin(f.t * 0.6));
   r.child('neckB', 'neckA', -0.1 * f.walk - 0.1 * f.alarm, 0.25 * glance, 0.05 * cos(f.t * 0.7));
-  r.child('head', 'neckB', 0.1 * f.talk * sin(f.t * 4.3) - 0.12 * f.walk + 0.1 * f.alarm, 0.35 * glance, 0.2 * sin(f.t * 0.41 + 1) + 0.12 * f.talk * sin(f.t * 1.7));
-  const flare = 0.75 * f.alarm + 0.05 + 0.03 * breath + (f.alarm > 0.5 ? 0.05 * sin(f.t * 40) : 0);
+  r.child('head', 'neckB', 0.1 * f.talk * sin(f.t * 4.3) - 0.12 * f.walk + 0.1 * f.alarm, 0.35 * glance, 0.2 * sin(f.t * 0.41 + 1) + 0.12 * f.talk * sin(f.t * 1.7) + 0.34 * f.act);
+  const flare = 0.75 * f.alarm + 0.05 + 0.03 * breath + (f.alarm > 0.5 ? 0.05 * sin(f.t * 40) : 0) + 0.22 * f.act * max(0, sin(f.t * 1.7)) * (0.8 + 0.2 * sin(f.t * 34));
   r.child('wingL', 'body', 0.25 * f.walk + 0.5 * f.alarm, 0, -flare); r.child('wingR', 'body', 0.25 * f.walk + 0.5 * f.alarm, 0, flare);
   r.child('sashF', 'body', -0.2 * f.walk + 0.12 * f.walk * sin(f.phase * TAU * 2) + 0.03 * breath, 0, 0.06 * sway * f.walk); r.child('sashB', 'body', 0.2 * f.walk + 0.12 * f.walk * cos(f.phase * TAU * 2), 0, 0.06 * sway * f.walk);
   for (const s of [1, -1]) {
@@ -294,7 +294,7 @@ function threllPose(r: Rig, f: Feeling): void {
     const b = r.get(FOOT[S]); b.position.copy(ankle); b.quaternion.setFromEuler(_e.set(0.5 * f.walk * max(0, sin((p - 0.62) * TAU)), 0, 0));
   }
   const g = f.talk;
-  r.limb('armL', 'wristL', 'body', _t.set(-0.34 - 0.12 * g * sin(f.t * 1.3), 1.16 + 0.02 * breath + g * (0.34 + 0.12 * sin(f.t * 2.2)) + 0.5 * f.alarm, 0.38 + 0.06 * sway * f.walk + 0.1 * g), -1, -0.2, -0.7);
+  r.limb('armL', 'wristL', 'body', _t.set(-0.34 - 0.12 * g * sin(f.t * 1.3) + 0.2 * f.act, 1.16 + 0.02 * breath + g * (0.34 + 0.12 * sin(f.t * 2.2)) + 0.5 * f.alarm + f.act * (0.9 + 0.16 * sin(f.t * 2.4)), 0.38 + 0.06 * sway * f.walk + 0.1 * g - 0.02 * f.act), -1, -0.2, -0.7);
   // The staff keeps its foot near the ground, so this hand moves little.
   r.limb('armR', 'wristR', 'body', _t.set(0.34, 1.17 + 0.05 * f.walk * max(0, sway) + 0.12 * f.alarm, 0.38 + 0.08 * f.walk * sway), 1, -0.2, -0.7);
   r.get('wristR').quaternion.identity();
@@ -348,18 +348,18 @@ function ombariFrame(): Frame {
 function ombariPose(r: Rig, f: Feeling): void {
   const sway = sin(f.phase * TAU), breath = sin(f.t * 1.4), glance = Math.tanh(3 * sin(f.t * 0.53) + sin(f.t * 1.31)), g = f.talk;
   r.root('rump', 0.02 * sway * f.walk, 0.01 * breath + 0.02 * f.walk * cos(f.phase * TAU * 2) - 0.05 * f.alarm, 0, 0.02 * breath + 0.1 * f.alarm, 0.09 * sway * f.walk + 0.03 * sin(f.t * 0.4), 0.05 * sway * f.walk);
-  r.child('chest', 'rump', 0.05 * breath * (1 - f.walk) - 0.2 * f.alarm + 0.08 * f.walk + 0.05 * g * sin(f.t * 1.6), -0.12 * sway * f.walk + 0.12 * glance, 0.05 * sin(f.t * 0.7));
+  r.child('chest', 'rump', 0.05 * breath * (1 - f.walk) - 0.2 * f.alarm + 0.08 * f.walk + 0.05 * g * sin(f.t * 1.6) - 0.3 * f.act, -0.12 * sway * f.walk + 0.12 * glance, 0.05 * sin(f.t * 0.7));
   r.child('tailA', 'rump', 0.12 * sin(f.t * 0.9) - 0.45 * f.alarm, 0.35 * sin(f.t * 1.1) + 0.3 * sin(f.phase * TAU - 1) * f.walk, 0);
   r.child('tailB', 'tailA', 0.15 * sin(f.t * 0.9 - 1) - 0.4 * f.alarm, 0.5 * sin(f.t * 1.1 - 1) + 0.35 * sin(f.phase * TAU - 2) * f.walk, 0);
-  r.child('head', 'chest', 0.12 * g * sin(f.t * 4.7) - 0.05 * f.walk + 0.12 * f.alarm, 0.45 * glance, 0.22 * sin(f.t * 0.61) * (1 - f.walk * 0.6) + 0.12 * g * sin(f.t * 2.1));
-  for (let k = 0; k < 3; k++) { const q = 0.16 * sin(f.t * 1.9 - k * 0.7) + 0.5 * f.alarm + 0.22 * g * sin(f.t * 5 - k); r.child(GILL[k][0], 'head', q * 0.4, 0, -q); r.child(GILL[k][1], 'head', q * 0.4, 0, q); }
+  r.child('head', 'chest', 0.12 * g * sin(f.t * 4.7) - 0.05 * f.walk + 0.12 * f.alarm + f.act * (0.42 + 0.05 * sin(f.t * 7)), 0.45 * glance * (1 - 0.8 * f.act), 0.22 * sin(f.t * 0.61) * (1 - f.walk * 0.6) + 0.12 * g * sin(f.t * 2.1));
+  for (let k = 0; k < 3; k++) { const q = 0.16 * sin(f.t * 1.9 - k * 0.7) + 0.5 * f.alarm + 0.22 * g * sin(f.t * 5 - k) + 0.14 * f.act * sin(f.t * 9 - k); r.child(GILL[k][0], 'head', q * 0.4, 0, -q); r.child(GILL[k][1], 'head', q * 0.4, 0, q); }
   for (let k = 0; k < 4; k++) {
     const [x, , n] = PAWS[k], foot = step(_u, r.rest.get(PAW[k])!.to, f.phase + (k === 0 || k === 3 ? 0 : 0.5), f, 0.12, f.stride);
     foot.x += Math.sign(x) * 0.06 * f.alarm;
     r.limb(LEG[k], PAW[k], n[0] === 'f' ? 'chest' : 'rump', foot, Math.sign(x) * 0.6, 0, n[0] === 'f' ? 0.6 : 1);
   }
-  r.limb('armR', 'handR', 'chest', _t.set(0.26 + 0.06 * sin(f.t * 1.2) * g, 0.82 + 0.02 * breath + g * (0.2 + 0.1 * sin(f.t * 2.6)) + 0.34 * f.alarm, 0.55), 1, -0.6, -0.3);
-  r.limb('armL', 'handL', 'chest', _t.set(-0.26 - 0.16 * g * (0.5 + 0.5 * sin(f.t * 1.9)), 0.82 + 0.02 * breath + g * (0.26 + 0.14 * cos(f.t * 2.2)) + 0.4 * f.alarm, 0.55 - 0.05 * g), -1, -0.6, -0.3);
+  r.limb('armR', 'handR', 'chest', _t.set(0.26 + 0.06 * sin(f.t * 1.2) * g, 0.82 + 0.02 * breath + g * (0.2 + 0.1 * sin(f.t * 2.6)) + 0.34 * f.alarm + 0.16 * f.act, 0.55 - 0.04 * f.act), 1, -0.6, -0.3);
+  r.limb('armL', 'handL', 'chest', _t.set(-0.26 - 0.16 * g * (0.5 + 0.5 * sin(f.t * 1.9)) + 0.36 * f.act, 0.82 + 0.02 * breath + g * (0.26 + 0.14 * cos(f.t * 2.2)) + 0.4 * f.alarm + f.act * (0.2 + 0.05 * sin(f.t * 3.1)), 0.55 - 0.05 * g), -1, -0.6, -0.3);
   r.get('handR').quaternion.identity();
 }
 const GILL = [0, 1, 2].map((k) => [`gill${k}L`, `gill${k}R`]), LEG = PAWS.map(([, , n]) => `leg${n}`), PAW = PAWS.map(([, , n]) => `paw${n}`);
@@ -405,29 +405,37 @@ function sporrelFrame(): Frame {
 function sporrelPose(r: Rig, f: Feeling): void {
   const breath = sin(f.t * 0.8), sway = sin(f.phase * TAU);
   r.root('stem', 0.03 * sway * f.walk, 0.012 * breath - 0.1 * f.alarm + 0.02 * abs(sway) * f.walk, 0, 0.1 * f.walk + 0.03 * sin(f.t * 0.47), 0.2 * sin(f.t * 0.3) * (1 - f.walk), 0.05 * sin(f.t * 0.6) + 0.06 * sway * f.walk);
-  r.child('cap', 'stem', 0.05 * sin(f.t * 0.7 - 0.8) + 0.12 * f.talk * sin(f.t * 1.9) + 0.18 * f.alarm, 0.1 * f.talk * sin(f.t * 1.2), 0.06 * sin(f.t * 0.6 - 0.9) + 0.09 * f.talk * sin(f.t * 1.5));
+  r.child('cap', 'stem', 0.05 * sin(f.t * 0.7 - 0.8) + 0.12 * f.talk * sin(f.t * 1.9) + 0.18 * f.alarm + 0.05 * f.act * cos(f.t * 11), 0.1 * f.talk * sin(f.t * 1.2) + 0.3 * f.act * sin(f.t * 8), 0.06 * sin(f.t * 0.6 - 0.9) + 0.09 * f.talk * sin(f.t * 1.5));
   const puff = 1 + 0.02 * breath + 0.05 * f.talk * sin(f.t * 3.2) - 0.2 * f.alarm; r.get('cap').scale.set(puff, 2 - puff, puff);
   for (let k = 0; k < 5; k++) { const { a, names: [n, m] } = ROOTS[k]; r.limb(n, m, 'stem', step(_u, r.rest.get(m)!.to, f.phase + ((k * 2) % 5) / 5, f, 0.13, f.stride), cos(a) * 0.5, 1, sin(a) * 0.5); }
   const g = f.talk;
   r.limb('boughR', 'twigR', 'stem', _t.set(0.46, 1.02 + 0.02 * breath + 0.1 * g * sin(f.t * 1.4) + 0.05 * f.alarm, 0.45 + 0.05 * sway * f.walk), 1, -0.7, 0);
-  r.limb('boughL', 'twigL', 'stem', _t.set(-0.46 - 0.05 * g * sin(f.t), 1.02 + 0.02 * breath + g * (0.18 + 0.16 * sin(f.t * 1.8)) + 0.4 * f.alarm, 0.45 - 0.1 * f.alarm), -1, -0.7, 0);
+  r.limb('boughL', 'twigL', 'stem', _t.set(-0.46 - 0.05 * g * sin(f.t), 1.02 + 0.02 * breath + g * (0.18 + 0.16 * sin(f.t * 1.8)) + 0.4 * f.alarm + 0.26 * f.act, 0.45 - 0.1 * f.alarm), -1, -0.7, 0);
   r.get('twigR').quaternion.identity();
 }
 
 const SPECIES: Record<AlienKind, Species> = {
-  vesh: { frame: veshFrame, pose: veshPose, stride: 0.9, tints: ['#ffffff', '#ffd0e8', '#b8ffe6', '#ffe6b0'], cloths: ['#ffffff'], sheen: 0.3, grain: 0.12, far: 0.1 },
+  vesh: { frame: veshFrame, pose: veshPose, stride: 0.9, tints: ['#ffffff', '#ffd0e8', '#b8ffe6', '#ffe6b0'], cloths: ['#ffffff'], sheen: 0.3, grain: 0.12, far: 0.1,
+    // Vessels branching under wet skin, and rows of small lights.
+    hide: 'float w = pore(p * 5.0), v = 1.0 - abs(2.0 * pore(p * 13.0 + w * 3.0) - 1.0), v2 = 1.0 - abs(2.0 * pore(p * 31.0 + w * 5.0) - 1.0); vec2 c = cell(p * 26.0); tone = mix(1.0, 0.55, smoothstep(0.82, 0.97, v)) * mix(1.0, 0.75, smoothstep(0.86, 0.98, v2)) + 0.9 * smoothstep(0.2, 0.08, c.x) * step(0.55, w); high = 0.004 * v + 0.001 * v2;' },
   korrim: { frame: korrimFrame, pose: korrimPose, stride: 0.75, tints: ['#ffffff', '#ffd2b0', '#b8c8dc', '#9a90a0', '#cfe0b8'], cloths: ['#ffffff', '#c8dcec', '#e6cdb8'], sheen: 0, grain: 0.6, far: 0.13, cracks: true },
-  threll: { frame: threllFrame, pose: threllPose, stride: 1.25, tints: ['#ffffff', '#ffc8b0', '#d8ccff', '#ffe8b8'], cloths: ['#ffffff', '#9ab8ff', '#a8ffb8', '#ffd890'], sheen: 0.4, grain: 0.22, far: 0.075 },
-  ombari: { frame: ombariFrame, pose: ombariPose, stride: 0.62, tints: ['#ffffff', '#c8dcf0', '#dcf0c8', '#f0d8d0'], cloths: ['#ffffff', '#ffb0a0', '#c8ff9a', '#ffe08a'], sheen: 0.12, grain: 0.2, far: 0.09 },
-  sporrel: { frame: sporrelFrame, pose: sporrelPose, stride: 0.5, tints: ['#ffffff', '#ffe0c0', '#c8d8c0', '#d8c8e8'], cloths: ['#ffffff', '#a8c8ff', '#ffe08a', '#d0a8ff'], sheen: 0, grain: 0.4, far: 0.1 },
+  threll: { frame: threllFrame, pose: threllPose, stride: 1.25, tints: ['#ffffff', '#ffc8b0', '#d8ccff', '#ffe8b8'], cloths: ['#ffffff', '#9ab8ff', '#a8ffb8', '#ffd890'], sheen: 0.4, grain: 0.22, far: 0.075,
+    // Shell in plates that overlap, each pitted and paler along its free edge.
+    hide: 'vec2 c = cell(p * vec3(30.0, 21.0, 30.0)), d = cell(p * 95.0); float edge = c.y - c.x; tone = (0.7 + 0.3 * smoothstep(0.0, 0.3, edge)) * (0.8 + 0.4 * pore(p * 12.0)) * (0.9 + 0.2 * smoothstep(0.1, 0.4, d.x)); high = 0.0028 * smoothstep(0.0, 0.45, edge) + 0.0005 * smoothstep(0.1, 0.4, d.x);' },
+  ombari: { frame: ombariFrame, pose: ombariPose, stride: 0.62, tints: ['#ffffff', '#c8dcf0', '#dcf0c8', '#f0d8d0'], cloths: ['#ffffff', '#ffb0a0', '#c8ff9a', '#ffe08a'], sheen: 0.12, grain: 0.2, far: 0.09,
+    // Warts of two sizes with wet skin stretched between them, and dark rings round the larger ones.
+    hide: 'vec2 c = cell(p * 24.0), d = cell(p * 62.0 + 4.0); float big = step(0.5, pore(p * 7.0)); tone = (0.72 + 0.5 * smoothstep(0.42, 0.12, d.x)) * mix(1.0, (1.0 - 0.6 * smoothstep(0.1, 0.0, abs(c.x - 0.4))) * (1.0 + 0.5 * smoothstep(0.3, 0.1, c.x)), big); high = 0.005 * big * smoothstep(0.5, 0.0, c.x) + 0.0016 * smoothstep(0.5, 0.0, d.x);' },
+  sporrel: { frame: sporrelFrame, pose: sporrelPose, stride: 0.5, tints: ['#ffffff', '#ffe0c0', '#c8d8c0', '#d8c8e8'], cloths: ['#ffffff', '#a8c8ff', '#ffe08a', '#d0a8ff'], sheen: 0, grain: 0.4, far: 0.1,
+    // Bark: long furrows that split and close, cross-cracks, and crusts of lichen.
+    hide: 'float w = pore(p * 6.0), f1 = abs(2.0 * pore(vec3(p.x * 30.0, p.y * 5.0, p.z * 30.0) + w * 2.2) - 1.0), f2 = abs(2.0 * pore(vec3(p.x * 70.0, p.y * 16.0, p.z * 70.0)) - 1.0), x = abs(2.0 * pore(vec3(p.x * 9.0, p.y * 42.0, p.z * 9.0)) - 1.0); vec2 c = cell(p * 34.0); float crust = smoothstep(0.62, 0.7, pore(p * 8.0 + 3.0)) * smoothstep(0.5, 0.35, c.x); tone = (0.35 + 0.75 * smoothstep(0.0, 0.42, f1)) * (0.72 + 0.4 * smoothstep(0.0, 0.5, f2)) * (0.8 + 0.2 * smoothstep(0.0, 0.16, x)) + crust * 0.7; high = 0.014 * smoothstep(0.0, 0.5, f1) + 0.004 * smoothstep(0.0, 0.5, f2) + 0.003 * crust;' },
 };
 
 /** Skin tints, pores, blinking and inner light, all in one standard material. */
 function flesh(species: Species, uniforms: Record<string, THREE.IUniform>, clear: boolean, thin = clear): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, transparent: clear, depthWrite: !clear, side: thin ? THREE.DoubleSide : THREE.FrontSide });
   const sheen = species.sheen.toFixed(2), grain = species.grain.toFixed(2);
-  const cracks = species.cracks && !thin;
-  material.customProgramCacheKey = () => `alien ${sheen} ${grain} ${clear} ${cracks}`;
+  const cracks = species.cracks && !thin, hide = !thin || clear ? species.hide : undefined;
+  material.customProgramCacheKey = () => `alien ${sheen} ${grain} ${clear} ${cracks} ${Boolean(hide)}`;
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aSurface; varying vec4 vSurface; varying vec3 vRest;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvSurface = aSurface; vRest = position;');
@@ -435,6 +443,7 @@ function flesh(species: Species, uniforms: Record<string, THREE.IUniform>, clear
 varying vec4 vSurface; varying vec3 vRest; uniform vec3 uSkin, uCloth; uniform float uBlink, uPulse, uFlush, uTime;
 float pore(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); vec4 h = vec4(0.0, 57.0, 113.0, 170.0) + dot(i, vec3(1.0, 57.0, 113.0));
   vec4 a = fract(sin(h) * 43758.5453), b = fract(sin(h + 1.0) * 43758.5453); a = mix(a, b, f.x); return mix(mix(a.x, a.y, f.y), mix(a.z, a.w, f.y), f.z); }
+${hide ? `vec2 cell(vec3 p) { vec3 i = floor(p - 0.5); float a = 9.0, b = 9.0; for (int k = 0; k < 8; k++) { vec3 o = i + vec3(k & 1, (k >> 1) & 1, k >> 2), r = o + 0.15 + 0.7 * fract(sin(vec3(dot(o, vec3(127.1, 311.7, 74.7)), dot(o, vec3(269.5, 183.3, 246.1)), dot(o, vec3(113.5, 271.9, 124.6)))) * 43758.5453) - p; float d = dot(r, r); if (d < a) { b = a; a = d; } else b = min(b, d); } return sqrt(vec2(a, b)); }` : ''}
 ${cracks ? `vec3 spot(vec3 p) { return fract(sin(vec3(dot(p, vec3(127.1, 311.7, 74.7)), dot(p, vec3(269.5, 183.3, 246.1)), dot(p, vec3(113.5, 271.9, 124.6)))) * 43758.5453); }
 // Distance to the joint between two blocks.
 float joint(vec3 p) { vec3 i = floor(p - 0.5); float a = 9.0, b = 9.0; for (int k = 0; k < 8; k++) { vec3 o = i + vec3(k & 1, (k >> 1) & 1, k >> 2), r = o + 0.15 + spot(o) * 0.7 - p; float d = dot(r, r); if (d < a) { b = a; a = d; } else b = min(b, d); } return sqrt(b) - sqrt(a); }` : ''}`)
@@ -442,11 +451,13 @@ float joint(vec3 p) { vec3 i = floor(p - 0.5); float a = 9.0, b = 9.0; for (int 
 bool hide = vSurface.w < -0.5 && vSurface.w > -1.5; float eye = step(0.5, vSurface.w), n0 = 0.5;
 if (hide) diffuseColor.rgb *= uSkin; else if (vSurface.w < -1.5) diffuseColor.rgb *= uCloth;
 ${cracks ? 'float seam = 1.0; if (hide) { vec3 bent = vRest + 0.05 * vec3(pore(vRest * 6.0), pore(vRest * 6.0 + 7.0), pore(vRest * 6.0 + 13.0)); seam = min(joint(bent * 4.2), joint(bent * 11.0 + 3.0) * 1.3 + 0.06); diffuseColor.rgb *= 0.25 + 0.75 * smoothstep(0.02, 0.16, seam); }' : ''}
+${hide ? `float high = 0.0, tone = 1.0, near_ = 1.0 - smoothstep(5.0, 16.0, length(vViewPosition)); if (hide && near_ > 0.0) { vec3 p = vRest; ${hide} diffuseColor.rgb *= mix(1.0, tone, near_); high *= near_; }` : ''}
 diffuseColor.rgb = mix(diffuseColor.rgb, uSkin * vec3(0.16, 0.12, 0.13), eye * uBlink);
 if (vSurface.w < -0.5) { n0 = pore(vRest * 34.0); diffuseColor.rgb *= 1.0 + ${grain} * (0.7 * n0 + 0.3 * pore(vRest * 9.0) - 0.5); }`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(vSurface.y + (n0 - 0.5) * 0.3, 0.04, 1.0);').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vSurface.z;')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 ${cracks ? 'if (hide) { float lip = smoothstep(0.0, 0.14, seam) * 0.03; vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition), r1 = cross(sy, normal), r2 = cross(normal, sx); float det = dot(sx, r1); normal = normalize(abs(det) * normal - sign(det) * (dFdx(lip) * r1 + dFdy(lip) * r2)); }' : ''}
+${hide ? 'if (hide && near_ > 0.0) { vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition), r1 = cross(sy, normal), r2 = cross(normal, sx); float det = dot(sx, r1); normal = normalize(abs(det) * normal - sign(det) * (dFdx(high) * r1 + dFdy(high) * r2)); }' : ''}
 ${species.grain > 0 ? `if (hide) { vec3 q = vRest * 34.0; normal = normalize(normal - ${(species.grain * 0.7).toFixed(2)} * vec3(pore(q + vec3(0.6, 0.0, 0.0)) - n0, pore(q + vec3(0.0, 0.6, 0.0)) - n0, pore(q + vec3(0.0, 0.0, 0.6)) - n0)); q = vRest * 120.0; float n1 = pore(q); normal = normalize(normal - ${(species.grain * 0.5).toFixed(2)} * vec3(pore(q + vec3(0.6, 0.0, 0.0)) - n1, pore(q + vec3(0.0, 0.6, 0.0)) - n1, pore(q + vec3(0.0, 0.0, 0.6)) - n1)); }` : ''}
 float rim = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 2.5);
 ${species.sheen > 0 ? `if (hide) diffuseColor.rgb = mix(diffuseColor.rgb, 0.5 + 0.5 * cos(6.2832 * (rim * 0.8 + vRest.y * 0.35 + vec3(0.0, 0.33, 0.67))), ${sheen} * rim * 0.75);` : ''}
@@ -488,6 +499,19 @@ function coarsen(source: THREE.BufferGeometry, cell: number): THREE.BufferGeomet
 interface Mould { rest: Map<string, Bone>; near: THREE.BufferGeometry; clear: THREE.BufferGeometry | null; far: THREE.BufferGeometry }
 // shortcut: bodies are kept for the whole visit (five at most, about 5 MB), so meeting a people again costs nothing.
 const moulds = new Map<AlienKind, Mould>();
+/** Takes in a body that `buildAlienParts` made elsewhere. */
+export function keepAlienParts(kind: AlienKind, { near, clear, far }: Record<string, THREE.BufferGeometry>): void {
+  if (moulds.has(kind)) return;
+  [near, clear, far].forEach((g) => { if (g) g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1.2, 0), 2); });
+  const rest = new Map((near.userData.rest as Array<[string, P3, P3, number, number]>).map(([name, at, to, r, index]) => [name, { at: new THREE.Vector3(...at), to: new THREE.Vector3(...to), r, index }]));
+  moulds.set(kind, { rest, near, clear: clear ?? null, far });
+}
+/** The same work, for the worker to do: the bones travel with the body. */
+export function buildAlienParts(kind: AlienKind): Record<string, THREE.BufferGeometry> {
+  const { rest, near, clear, far } = mouldOf(kind);
+  near.userData.rest = [...rest].map(([name, b]) => [name, b.at.toArray(), b.to.toArray(), b.r, b.index]);
+  return clear ? { near, clear, far } : { near, far };
+}
 function mouldOf(kind: AlienKind): Mould {
   let m = moulds.get(kind);
   if (m) return m;
@@ -510,18 +534,18 @@ export function createAlien(kind: AlienKind, seed = 1): Alien {
   const group = new THREE.Group(), lod = new THREE.LOD(), body = new THREE.Group(), materials = [flesh(species, uniforms, false)], size = 0.92 + chance(seed, 3) * 0.18;
   group.name = `Alien ${kind}`;
   body.add(...rig.bones);
-  const wear = (geometry: THREE.BufferGeometry, material: THREE.Material) => { const mesh = new THREE.SkinnedMesh(geometry, material); mesh.bind(skeleton, new THREE.Matrix4()); mesh.boundingSphere = geometry.boundingSphere!.clone(); mesh.castShadow = material === materials[0]; body.add(mesh); };
-  wear(m.near, materials[0]);
+  const wear = (geometry: THREE.BufferGeometry, material: THREE.Material): THREE.Mesh => { const mesh = new THREE.SkinnedMesh(geometry, material); mesh.bind(skeleton, new THREE.Matrix4()); mesh.boundingSphere = geometry.boundingSphere!.clone(); mesh.castShadow = material === materials[0]; body.add(mesh); return mesh; };
+  const shadow = wear(m.near, materials[0]);
   if (m.clear) { const clear = flesh(species, uniforms, true); materials.push(clear); wear(m.clear, clear); }
   const thin = flesh(species, uniforms, false, true), distant = new THREE.Mesh(m.far, thin);
   materials.push(thin);
   body.scale.setScalar(size); distant.scale.setScalar(size);
   lod.addLevel(body, 0).addLevel(distant, FAR, 0.06);
   group.add(lod);
-  const feel: Feeling = { t: 0, walk: 0, talk: 0, alarm: 0, stride: species.stride, phase: chance(seed, 4) }, last = new THREE.Vector3(NaN), now = new THREE.Vector3(), skew = chance(seed, 5) * 60;
+  const feel: Feeling = { t: 0, walk: 0, talk: 0, alarm: 0, stride: species.stride, phase: chance(seed, 4), act: 0 }, last = new THREE.Vector3(NaN), now = new THREE.Vector3(), skew = chance(seed, 5) * 60;
   let pace = 0;
   const alien: Alien = {
-    group,
+    group, shadow,
     update(elapsed, dt, mood) {
       const ease = 1 - Math.exp(-dt * 5), t = elapsed + skew;
       feel.t = t;
@@ -530,6 +554,8 @@ export function createAlien(kind: AlienKind, seed = 1): Alien {
       const moved = Math.hypot(now.x - last.x, now.z - last.z);
       last.copy(now);
       pace += ((dt > 0 && moved > 1e-4 && moved < 1 ? moved / dt : species.stride * 0.9) - pace) * ease;
+      // One spell of five seconds in every sixteen, no two of them together.
+      feel.act = smooth(sin(t * 0.39 + skew * 7), 0.45, 0.8) * (1 - feel.walk) * (1 - feel.talk) * (1 - feel.alarm);
       feel.phase = (feel.phase + (pace * dt) / (species.stride * size)) % 1;
       uniforms.uTime.value = t % 1000; uniforms.uPulse.value = feel.talk; uniforms.uFlush.value = feel.alarm * (0.6 + 0.4 * sin(t * 9));
       const wink = (t * 0.23 + skew) % 1; uniforms.uBlink.value = wink < 0.035 ? sin((wink / 0.035) * PI) * (1 - feel.alarm) : 0;

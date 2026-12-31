@@ -68,7 +68,12 @@ export type Step = Common & (
   | { kind: 'race'; marks: number; gap: number; seconds: number }
   /** Marks that light one after another, to be touched in the same order; `length` of the longest run. */
   | { kind: 'order'; marks: number; length: number }
-  | { kind: 'gather'; count: number; spread: number }
+  /** `drift` is how far each of them wanders on the wind. */
+  | { kind: 'gather'; count: number; spread: number; drift?: number }
+  /** Somebody who runs away, to be caught `catches` times. */
+  | { kind: 'chase'; who: 'puppet' | People; catches: number }
+  /** Coals that fall on a lamp, so many in each wave. */
+  | { kind: 'rain'; waves: readonly number[] }
   /** Stand quite still inside the circle. */
   | { kind: 'still'; seconds: number });
 
@@ -80,6 +85,8 @@ export interface Quest {
   hidden?: boolean;
   /** Can be done again. */
   again?: boolean;
+  /** Paid and scored: by seconds taken or by how many were missed, up to so many for gold and for silver. */
+  job?: { by: 'time' | 'missed'; gold: number; silver: number; pay: number };
   steps: readonly Step[];
 }
 
@@ -126,6 +133,8 @@ export interface StoryWorld {
   raise(x: number, z: number): number;
   sound: StorySound;
   buzz(strength: number): void;
+  /** Money for the player, and what for. */
+  pay(amount: number, why: string): void;
 }
 export interface StorySound {
   near(x: number, y: number, z: number): StorySound;

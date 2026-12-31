@@ -1,3 +1,4 @@
+import type { AlienKind } from './alienModels';
 import { createInhabitants, type Inhabitants } from './inhabitants';
 import * as THREE from 'three';
 import { clearTerrainDamage, createTerrainCrater, getTerrainDamageOffset, type TerrainCrater } from './terrainDamage';
@@ -12,6 +13,7 @@ import { ridged } from './rockForms';
 import { craters, fbm, noise2, rng } from './worldRelief';
 import { buildRelic, coarsen, groundOf, nearbyGround, type Growth } from './alienWorlds';
 import { isAlien, lookUp, type AlienWorld } from './galaxyMap';
+import { createMoons } from './moons';
 import { buildSettlement, STREET_GLSL, type SettlementPlan } from './settlements';
 import type { BuildingFootprintMeta } from './proceduralCrowdBehavior';
 import { createDrifters, createProminences, growthMaterial, strew, waterMaterial } from './worldLife';
@@ -46,10 +48,13 @@ export interface PlanetarySurfaceHandle {
   sunColor: string;
   airless: boolean;
   /** Haze: density at the ground, how fast it thins with height, density of the whole column, and where the ground dissolves. */
+  sunHeight?: number;
   fog?: readonly [number, number, number, number];
   /** Where the visitor sets foot, and which way they face. */
   spawn: { x: number; z: number; yaw: number };
   getGroundHeightAt: (x: number, z: number) => number;
+  /** Metres a second for whoever floats about in a place that has no ground to walk on. */
+  drift?: number;
   /** Buildings a walker has to go round. */
   solids: BuildingFootprintMeta[];
   /** Who lives here. */
@@ -95,6 +100,10 @@ export interface World {
   relics?: { count: number; seed: number; stone: string };
   /** Who has built here, and how. */
   town?: SettlementPlan;
+  /** Degrees the sun stands above the horizon on arrival. */
+  sunHeight?: number;
+  /** Other worlds hanging in the sky, from this seed. */
+  moons?: number;
   /** No ground at all, only cloud tops or fire: nothing is levelled and nothing lies about. */
   deck?: boolean;
   plumes?: boolean;
@@ -208,8 +217,11 @@ const uTime = { value: 0 };
 /** One copy of the ground texture covers this many metres. */
 const TILE = 5;
 
+/** What lies underfoot, where it is not the grey dust of a moon. */
+const SOIL: Partial<Record<string, 'sand' | 'dirt' | 'mountainRock' | 'cracked'>> = { dunes: 'sand', mesa: 'sand', mars: 'sand', titan: 'sand', forest: 'dirt', ocean: 'dirt', fungus: 'dirt', toxic: 'dirt', ruins: 'dirt', crystal: 'mountainRock', lava: 'mountainRock' };
 function groundMaterial(world: string, def: World, base: number, textures: ProceduralTextureBundle, far: boolean, town: THREE.Vector4 | null): THREE.MeshStandardMaterial {
-  const plain = new THREE.MeshStandardMaterial({ map: def.plates ? textures.cracked : textures.planetRegolith, normalMap: def.plates ? textures.crackedNormal : textures.planetRegolithNormal, vertexColors: true, roughness: def.roughness ?? 0.95, metalness: 0 });
+  const soil = def.structure ? 'planetRegolith' : def.plates ? 'cracked' : SOIL[def.kind ?? world] ?? 'planetRegolith';
+  const plain = new THREE.MeshStandardMaterial({ map: textures[soil], normalMap: textures[`${soil}Normal`], vertexColors: true, roughness: def.roughness ?? 0.95, metalness: 0 });
   const material = def.deck ? plain : deepen(plain, def.relief);
   material.normalScale.setScalar(def.deck ? 0 : def.structure ? 0.1 : 0.8);
   material.customProgramCacheKey = () => `tf-world-${def.structure ?? def.kind ?? world}-${far}${town ? '-town' : ''}`;
@@ -311,6 +323,9 @@ function createArch(haze: string): THREE.Mesh {
 const CHUNK = 380;
 const REACH = 3;
 
+/** Who lives there now, if anybody does. */
+export function peopleOf(id: PlanetId): AlienKind | null { const town = worldFor(id).town; return town && town.rank !== 'ruin' ? town.people : null; }
+
 function worldFor(id: PlanetId): World {
   if (isAlien(id)) {
     const { star, world } = lookUp(id)!;
@@ -385,7 +400,7 @@ export function createPlanetarySurface(planetId: PlanetId, textures: ProceduralT
   const rockMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(def.rocks.color).multiplyScalar(2), map: textures.planetRegolith, normalMap: textures.mountainRockNormal, roughness: def.roughness ?? 1 });
   const dummy = new THREE.Object3D();
   // What is few stands on the land for good; what is many is strewn around the visitor and follows them.
-  const FEW = 80, tall = (def.growth ?? []).filter((g) => g.count < FEW), tallMats = tall.map((g) => growthMaterial(uTime, g.sway, g.stone));
+  const FEW = 80, tall = (def.growth ?? []).filter((g) => g.count < FEW), tallMats = tall.map((g) => growthMaterial(uTime, g.sway, textures, g.stone));
   const afar = tall.map((g) => { g.geometry.computeBoundingSphere(); return coarsen(g.geometry, g.geometry.boundingSphere!.radius / 9); });
   interface Chunk { cx: number; cz: number; near: boolean; mesh: THREE.Mesh; rocks: THREE.InstancedMesh; plants: THREE.InstancedMesh[] }
   const chunks = new Map<string, Chunk>();
@@ -461,7 +476,7 @@ export function createPlanetarySurface(planetId: PlanetId, textures: ProceduralT
   const strewn = def.deck ? [] : [
     strew({ geometry: pebble, material: rockMat.clone(), count: 1400, span: 64, seed: 91, size: (u) => 0.02 + 0.13 * u ** 4, squash: 0.7, sink: -0.2, ground: (x, z) => ground(x, z) }),
     strew({ geometry: stone, material: rockMat.clone(), count: 620, span: 96, seed: 92, size: (u) => 0.07 + 0.42 * u ** 5, squash: def.rocks.flat ?? 0.8, sink: 0.05, ground: (x, z) => noise2(x * 0.06, z * 0.06, 402) < 0.4 ? null : ground(x, z) }),
-    ...(def.growth ?? []).filter((g) => g.count >= FEW).map((g, i) => strew({ geometry: g.geometry, material: growthMaterial(uTime, g.sway), count: g.count, span: g.count > 400 ? 90 : 130, seed: 140 + i, size: (u) => g.size * (0.5 + u * 0.8), squash: 1, sink: 0.03, ground: (x, z) => ground(x, z, g.above) })),
+    ...(def.growth ?? []).filter((g) => g.count >= FEW).map((g, i) => strew({ geometry: g.geometry, material: growthMaterial(uTime, g.sway, textures), count: g.count, span: g.count > 400 ? 90 : 130, seed: 140 + i, size: (u) => g.size * (0.5 + u * 0.8), squash: 1, sink: 0.03, ground: (x, z) => ground(x, z, g.above) })),
   ];
   strewn.forEach((s) => group.add(s.mesh));
 
@@ -680,7 +695,7 @@ export function createPlanetarySurface(planetId: PlanetId, textures: ProceduralT
     animated.push(() => { water.position.x = here.x; water.position.z = here.z; });
   }
   if (def.relics) {
-    const { count, seed, stone } = def.relics, rand = rng(seed), stoneMat = growthMaterial(uTime, 0);
+    const { count, seed, stone } = def.relics, rand = rng(seed), stoneMat = growthMaterial(uTime, 0, textures);
     for (let i = 0; i < count; i++) {
       const a = i ? rand() * 6.28 : (rand() - 0.5) * 0.7, r = 95 + i * 190 + rand() * 60, [x, z] = flattest(Math.sin(a) * r, -Math.cos(a) * r);
       const mesh = new THREE.Mesh(buildRelic(seed + i * 77, stone, def.light ?? '#ffffff'), stoneMat);
@@ -689,13 +704,14 @@ export function createPlanetarySurface(planetId: PlanetId, textures: ProceduralT
       place(mesh, x, z, rand() * 6.28, 2.4);
     }
   }
-  const home = town ? buildSettlement(town, { kind: def.kind as AlienWorld['kind'], seed: town.seed }, townAt, height, level, uTime) : null;
+  const home = town ? buildSettlement(town, { kind: def.kind as AlienWorld['kind'], seed: town.seed }, townAt, height, level, uTime, textures) : null;
   if (home) { wreck.roots.push(home.group); group.add(home.group); animated.push((t) => home.update(t, here)); }
   const floor = (x: number, z: number) => home?.decks.find((d) => Math.hypot(x - d.x, z - d.z) < d.r)?.y ?? height(x, z);
   const people = home && town!.rank !== 'ruin' ? createInhabitants(town!.people, home.spots, home.solids, floor, town!.seed) : null;
   let last = 0;
   if (people) { group.add(people.group); animated.push((t) => { people.update(t, Math.min(0.1, Math.max(0, t - last)), here); last = t; }); }
   if (def.arch) { const arch = createArch(def.sky[1]); group.add(arch); animated.push(() => arch.position.set(here.x, 0, here.z)); }
+  if (def.moons !== undefined) { const moons = createMoons(def.moons, def.ground, def.airless); group.add(moons); animated.push(() => moons.position.copy(here)); }
   if (def.life === 'drifters') { const flock = createDrifters(uTime, def.leaf ?? '#88aaff', def.light ?? '#ffffff'); group.add(flock.mesh); animated.push((t) => flock.update(t, here, height)); }
   if (def.plumes) { const arcs = createProminences(uTime); group.add(arcs); }
 
@@ -704,7 +720,7 @@ export function createPlanetarySurface(planetId: PlanetId, textures: ProceduralT
   while (work || farDue || pending.length > 40) build(1e3);
 
   return {
-    planetId, kind: def.kind, name: def.name, group, airless: def.airless, fog: def.fog,
+    planetId, kind: def.kind, name: def.name, group, airless: def.airless, fog: def.fog, sunHeight: def.sunHeight,
     skyZenith: def.sky[0], skyHorizon: def.sky[1], fogColor: def.sky[2], sunColor: def.sky[3],
     // Off the grid lines: a vertex level with the eye has no defined depth.
     spawn: { x: 0.7, z: 1.3, yaw: town ? Math.atan2(-townAt[0], -townAt[1]) : 0 },

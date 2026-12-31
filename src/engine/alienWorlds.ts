@@ -91,7 +91,7 @@ function capTree(rand: () => number, stem: string, cap: string, light: string): 
     const h = (4 + rand() * 4) * (i ? 0.55 : 1), a = rand() * 6.28, lean = i ? 1.6 : 0.5, x = Math.cos(a) * lean, z = Math.sin(a) * lean, r = h * (0.32 + rand() * 0.2);
     parts.push(paint(limb([[x * 0.15, -0.3, z * 0.15], [x * 0.3, h * 0.45, z * 0.3], [x, h, z]], h * 0.075, h * 0.035, 7), [stem, 0], [stem, 0.05]));
     const top = [new THREE.Vector2(0.01, 0.42), new THREE.Vector2(0.4, 0.38), new THREE.Vector2(0.75, 0.24), new THREE.Vector2(0.97, 0.02), new THREE.Vector2(1, -0.07), new THREE.Vector2(0.93, -0.06), new THREE.Vector2(0.5, 0.07), new THREE.Vector2(0.06, 0.1)].reverse();
-    parts.push(paint(new THREE.LatheGeometry(top, 14).scale(r, r, r).translate(x, h, z), [light, 0.5], [cap, 0.03]));
+    parts.push(paint(new THREE.LatheGeometry(top, 20).scale(r, r, r).translate(x, h, z), [light, 0.5], [cap, 0.03]));
   }
   return merge(parts);
 }
@@ -158,7 +158,7 @@ function outcrop(seed: number, low: string, high: string): THREE.BufferGeometry 
     for (let i = 0; i < at.count; i++) {
       p.fromBufferAttribute(at, i);
       // Beds of harder and softer stone run level through the whole of it.
-      const bed = (noise2(p.y * 0.55, 3, seed) - 0.5) * 1.6 + (noise2(p.x * 0.3 + p.y * 0.12, p.z * 0.3, seed + 5) - 0.5) * 2.4 + (noise2(p.x * 1.1 + p.y, p.z * 1.1 - p.y * 0.7, seed + 9) - 0.5) * 1.1;
+      const bed = (noise2(p.y * 0.55, 3, seed) - 0.5) * 1.6 + (noise2(p.x * 0.3 + p.y * 0.12, p.z * 0.3, seed + 5) - 0.5) * 2.4 + (noise2(p.x * 1.1 + p.y, p.z * 1.1 - p.y * 0.7, seed + 9) - 0.5) * 1.1 + (noise2(p.x * 2.6 + p.y * 1.9, p.z * 2.6 - p.y * 2.3, seed + 13) - 0.5) * 0.55;
       at.setXYZ(i, p.x + n.getX(i) * bed * amount, p.y + n.getY(i) * bed * amount * 0.4, p.z + n.getZ(i) * bed * amount);
     }
     // Broken faces, not a smooth skin.
@@ -169,14 +169,14 @@ function outcrop(seed: number, low: string, high: string): THREE.BufferGeometry 
   const roll = rand();
   if (roll < 0.25) {
     const w = 8 + rand() * 7, h = 13 + rand() * 9, lean = (rand() - 0.5) * 6;
-    parts.push(rough(limb([[-w - 2, -4, 0], [-w, h * 0.5, 1], [-w * 0.4 + lean, h, 0], [w * 0.5 + lean, h * 0.96, -1], [w * 1.05, h * 0.42, 0], [w + 3, -4, 1]], 4.4, 3.2, 10, 26), 1.2));
-    parts.push(rough(new THREE.CylinderGeometry(1.6, 3.4, 12, 9, 8).translate(w * 2.1, 3, 5), 1));
+    parts.push(rough(limb([[-w - 2, -4, 0], [-w, h * 0.5, 1], [-w * 0.4 + lean, h, 0], [w * 0.5 + lean, h * 0.96, -1], [w * 1.05, h * 0.42, 0], [w + 3, -4, 1]], 4.4, 3.2, 18, 60), 1.2));
+    parts.push(rough(new THREE.CylinderGeometry(1.6, 3.4, 12, 15, 18).translate(w * 2.1, 3, 5), 1));
   } else if (roll < 0.7) for (let i = 0; i < 5; i++) {
     const h = (i ? 9 : 24) + rand() * 9, r = h * (0.13 + rand() * 0.06), a = rand() * 6.28, d = i ? 7 + rand() * 9 : 0;
-    parts.push(rough(new THREE.CylinderGeometry(r * (0.8 + rand() * 0.6), r * 1.35, h, 10, 12).rotateX((rand() - 0.5) * 0.24).translate(Math.cos(a) * d, h / 2 - 3, Math.sin(a) * d), 1.3));
+    parts.push(rough(new THREE.CylinderGeometry(r * (0.8 + rand() * 0.6), r * 1.35, h, 16, 26).rotateX((rand() - 0.5) * 0.24).translate(Math.cos(a) * d, h / 2 - 3, Math.sin(a) * d), 1.3));
   } else for (let i = 0; i < 5; i++) {
     const h = 11 + rand() * 15;
-    parts.push(rough(new THREE.CylinderGeometry(0.7, 3.6, h, 9, 10).scale(0.55, 1, 2.6).rotateZ((i - 2) * 0.17).translate((i - 2) * 6.5, h / 2 - 4, (rand() - 0.5) * 7), 1));
+    parts.push(rough(new THREE.CylinderGeometry(0.7, 3.6, h, 16, 24).scale(0.55, 1, 2.6).rotateZ((i - 2) * 0.17).translate((i - 2) * 6.5, h / 2 - 4, (rand() - 0.5) * 7), 1));
   }
   return merge(parts);
 }
@@ -212,7 +212,9 @@ const shelves = (h: number, step: number, soft: number) => { const t = h / step,
 
 export function groundOf(place: Pick<AlienWorld, 'kind' | 'seed' | 'name' | 'structure'> & { id?: string }): World {
   if (place.structure === 'station' || place.structure === 'forge') return plating(place, place.structure);
-  const world = landOf(place), form = landform(place.kind, place.seed), town = settlementOf(place, Boolean(place.id?.startsWith(`x:${RULED_GALAXY}.`)));
+  const hour = stream(place.seed ^ 0x5bd1e995), plain = landOf(place), form = landform(place.kind, place.seed), town = settlementOf(place, Boolean(place.id?.startsWith(`x:${RULED_GALAXY}.`)));
+  // Every world is met at an hour of its own; two in five of the cities with their lights on.
+  const world: World = { ...plain, moons: plain.deck ? undefined : place.seed, sunHeight: hour() < (town ? 0.4 : 0.2) ? 4 + hour() * 5 : 17 + hour() * 28 };
   if (!form && !town) return world;
   const { height, broad } = world;
   return { ...world, arch: place.structure === 'ring', town: town ?? undefined, height: form ? (x, z) => height(x, z) + form(x, z) : height, broad: form && broad ? (x, z) => broad(x, z) + form(x, z) : broad };
@@ -235,7 +237,7 @@ function plating(place: Pick<AlienWorld, 'kind' | 'seed' | 'name'> & { id?: stri
   };
   const people = settlementOf(place, true);
   return {
-    name: place.name, kind: place.kind, structure: shape, airless: true, sky: ['#000000', '#000000', '#000000', '#fff8ec'], relief: 0.012, level: 24, light: lamp, ground: [dark, steel, hot ? '#7a6c60' : '#8d939a'], height: deck, roughness: 0.55,
+    moons: place.seed, name: place.name, kind: place.kind, structure: shape, airless: true, sky: ['#000000', '#000000', '#000000', '#fff8ec'], relief: 0.012, level: 24, light: lamp, ground: [dark, steel, hot ? '#7a6c60' : '#8d939a'], height: deck, roughness: 0.55,
     rocks: { perChunk: 0, size: 1, color: steel },
     growth: [{ geometry: block(6), count: 14, size: 1.5, sway: 0 }, { geometry: block(3), count: 46, size: 1, sway: 0 }, { geometry: mast, count: 5, size: 1, sway: 0 }],
     pattern: `vec2 big = abs( fract( w / 18.5 ) - 0.5 ), mid = abs( fract( w / vec2( 4.6, 3.1 ) + vec2( 0.0, 0.0 ) ) - 0.5 ); vec2 cell = floor( w / vec2( 4.6, 3.1 ) );
@@ -342,7 +344,7 @@ function landOf({ kind, seed, name }: Pick<AlienWorld, 'kind' | 'seed' | 'name'>
         heat += vec3( 1.0, 0.22, 0.03 ) * melt * 3.2 + vec3( 1.0, 0.65, 0.2 ) * melt * melt * 0.9;` };
     case 'toxic':
       growth.push({ geometry: coral(rand, p.ground[0], bloom), count: 40, size: 2.4, sway: 0.08, above: -2 }, { geometry: pods(rand, leaf, bloom), count: 200, size: 1.3, sway: 0.08, above: -2.6 });
-      return { ...base, relief: 0.08, water: { level: -3, color: p.water, glow: 0.22 }, fog: [0.0002, 0.0055, 0.0006, 1900], height: (x, z) => roll(x, z, 240 * scale, 60) + roll(x, z, 40, 4, 5),
+      return { ...base, relief: 0.08, water: { level: -3, color: p.water, glow: 0.05 }, fog: [0.0002, 0.0055, 0.0006, 1900], height: (x, z) => roll(x, z, 240 * scale, 60) + roll(x, z, 40, 4, 5),
         pattern: 'ground *= 0.7 + 0.6 * n2( w * 0.35 ); ground = mix( tfLight * 0.16, ground, smoothstep( -3.0, -1.4, vHeight + n2( w * 0.5 ) * 0.8 ) );' };
     case 'fungus':
       growth.push({ geometry: capTree(rand, '#cfc3ad', leaf, bloom), count: 46, size: 4.2, sway: 0.06 }, { geometry: capTree(rand, '#9d907c', bright, bloom), count: 60, size: 1.5, sway: 0.06 }, { geometry: capTree(rand, '#d8cdb8', bright, bloom), count: 90, size: 0.24, sway: 0.03 }, { geometry: blades(rand, leaf, bright, 0.8), count: 700, size: 1, sway: 0.15 }, { geometry: pods(rand, leaf, bloom), count: 130, size: 0.8, sway: 0.07 });
@@ -366,7 +368,7 @@ function landOf({ kind, seed, name }: Pick<AlienWorld, 'kind' | 'seed' | 'name'>
       growth.push({ geometry: blades(rand, leaf, bright, 0.8), count: 700, size: 1, sway: 0.18 }, { geometry: tendril(rand, '#4c443c', bright), count: 14, size: 2.4, sway: 0.1 });
       return { ...base, relics: { count: 7, seed, stone: p.ground[1] }, height: (x, z) => roll(x, z, 520, 110 * high) + roll(x, z, 60, 4, 2) + peaks(x, z, 1300, 480 * high, 2.6),
         pattern: `vec2 pave = cells( w * 0.33 ); float old = smoothstep( 0.45, 0.6, n2( w * 0.012 ) ) * step( 0.93, vUp ); ground *= 0.8 + 0.4 * n2( w * 0.5 );
-          ground = mix( ground, ground * ( 0.55 + pave.y * 0.5 ) * smoothstep( 0.0, 0.05, pave.x ), old ); ground = mix( ground, mix( ground, tfLeaf, 0.6 ), ( 1.0 - old ) * smoothstep( 0.4, 0.7, n2( w * 0.05 ) ) * smoothstep( 0.8, 0.95, vUp ) * 0.7 );` };
+          ground = mix( ground, ground * ( 0.55 + pave.y * 0.5 ) * mix( smoothstep( 0.0, 0.05, pave.x ), 0.9, smoothstep( 0.15, 0.6, fwidth( w.x ) + fwidth( w.y ) ) ), old ); ground = mix( ground, mix( ground, tfLeaf, 0.6 ), ( 1.0 - old ) * smoothstep( 0.4, 0.7, n2( w * 0.05 ) ) * smoothstep( 0.8, 0.95, vUp ) * 0.7 );` };
     case 'cloud': return { ...base, deck: true, relief: 0, roughness: 1, rocks: { perChunk: 0, size: 0, color: '#ffffff' }, fog: [0.00005, 0.0012, 0.0002, 7000], level: 1,
       height: (x, z) => -150 + (fbm(x / 640, z / 640, s, 5) ** 1.5 * 330 + ridged(x / 260, z / 260, s + 4, 3) * 34),
       pattern: 'ground = mix( ground * vec3( 0.62, 0.66, 0.8 ), ground * 1.25 + 0.06, smoothstep( -130.0, 60.0, vHeight ) ); heat += ground * 0.12;' };

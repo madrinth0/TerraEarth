@@ -45,6 +45,8 @@ export interface PlanetAtmosphereOverride {
   airless?: boolean;
   /** Haze: density at the ground, thinning with height, density of the whole column, metres to where the ground dissolves. */
   fog?: readonly [number, number, number, number];
+  /** Degrees the sun stands above the horizon; omitted, it is mid-morning. */
+  sunHeight?: number;
 }
 
 export interface AtmosphereSystem {
@@ -416,7 +418,7 @@ export function createAtmosphereSystem(
     urbanUniforms.uUfScatterStrength.value = scatter;
 
     // Other worlds are always met in raking daylight, coming from behind the visitor's shoulder.
-    const elevation = planetOverride ? 27 : config.sunElevation;
+    const elevation = planetOverride ? planetOverride.sunHeight ?? 27 : config.sunElevation;
     const elevRad = THREE.MathUtils.degToRad(elevation);
     const azimRad = THREE.MathUtils.degToRad(planetOverride ? 62 : config.sunAzimuth);
     _sunVec
@@ -442,6 +444,13 @@ export function createAtmosphereSystem(
       _ground.set(planetOverride.fogColor).multiplyScalar(0.5);
       _fogCol.set(planetOverride.fogColor);
       _sunCol.set(planetOverride.sunColor);
+      // Toward evening the air overhead goes dark first, and what light is left is warm.
+      const late = planetOverride.airless ? 0 : 1 - THREE.MathUtils.smoothstep(elevation, 3, 17);
+      _zenith.multiplyScalar(1 - 0.84 * late);
+      _horizon.multiplyScalar(1 - 0.5 * late).lerp(_tmpCol.set('#c8643a'), 0.24 * late);
+      _fogCol.multiplyScalar(1 - 0.66 * late);
+      _ground.multiplyScalar(1 - 0.6 * late);
+      _sunCol.lerp(_tmpCol.set('#ff9a4e'), 0.6 * late);
     } else {
       _zenith.set('#1c5bb5');
       _zenith.lerp(_tmpCol.set('#27528f'), goldenFactor * 0.75);
@@ -531,7 +540,7 @@ export function createAtmosphereSystem(
 
     hemiLight.color.copy(_hemiSky);
     hemiLight.groundColor.copy(_hemiGnd);
-    baseHemiIntensity = planetOverride?.airless ? 0.16 : THREE.MathUtils.lerp(1.55, 3.2, nightFactor);
+    baseHemiIntensity = planetOverride?.airless ? 0.16 : THREE.MathUtils.lerp(planetOverride ? 0.95 : 1.55, 3.2, nightFactor);
     hemiLight.intensity = baseHemiIntensity;
 
     baseRimIntensity = planetOverride?.airless ? 0 : THREE.MathUtils.lerp(0.36, 0.18, nightFactor);

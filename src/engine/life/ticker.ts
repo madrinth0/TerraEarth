@@ -13,26 +13,28 @@ export class Ticker {
     this.texture = new THREE.CanvasTexture(this.canvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.15), new THREE.MeshBasicMaterial({ map: this.texture, transparent: true, fog: false, toneMapped: false }));
-    this.mesh.position.set(0, -0.46, -1.5);
-    this.mesh.rotation.x = -0.25;
     this.mesh.visible = false;
     drawOverWorld(this.mesh);
   }
-  show(breaking: string | null, note: string | null): void {
+  /** Behind a wheel it hangs above the view: low down it would cover the dashboard. */
+  show(breaking: string | null, note: string | null, driving: boolean): void {
     const text = breaking ?? note ?? '';
+    this.mesh.position.set(0, driving ? 0.42 : -0.46, -1.5);
+    this.mesh.rotation.x = driving ? 0.25 : -0.25;
     this.mesh.visible = text !== '';
     if (!text || text === this.shown) return;
     this.shown = text;
     const ctx = this.canvas.getContext('2d')!;
     ctx.clearRect(0, 0, 1024, 192);
-    ctx.fillStyle = 'rgba(10,13,22,0.9)';
+    ctx.fillStyle = 'rgba(18,19,22,0.92)';
     ctx.fillRect(0, breaking ? 0 : 60, 1024, breaking ? 192 : 90);
     ctx.textBaseline = 'middle';
     if (breaking) {
-      ctx.fillStyle = '#c8102e'; ctx.fillRect(0, 0, 1024, 48);
-      ctx.fillStyle = '#ffffff'; ctx.font = '800 30px system-ui, sans-serif'; ctx.fillText('BREAKING NEWS', 24, 26);
+      ctx.fillStyle = '#ff6a5c'; ctx.fillRect(0, 0, 1024, 48);
+      ctx.fillStyle = '#121316'; ctx.font = '800 30px system-ui, sans-serif'; ctx.fillText('BREAKING NEWS', 24, 26);
+      ctx.fillStyle = '#f4f2ee';
       wrap(ctx, breaking, 24, 86, 976, 52, 2, '600 40px system-ui, sans-serif');
-    } else { ctx.fillStyle = '#ffe9c8'; ctx.textAlign = 'center'; ctx.font = '600 40px system-ui, sans-serif'; ctx.fillText(text, 512, 106, 980); ctx.textAlign = 'left'; }
+    } else { ctx.fillStyle = '#ffc27a'; ctx.textAlign = 'center'; ctx.font = '600 40px system-ui, sans-serif'; ctx.fillText(text, 512, 106, 980); ctx.textAlign = 'left'; }
     this.texture.needsUpdate = true;
   }
   dispose(): void { this.texture.dispose(); this.mesh.geometry.dispose(); this.mesh.material.dispose(); }

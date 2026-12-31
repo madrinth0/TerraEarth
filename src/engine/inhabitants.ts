@@ -1,7 +1,11 @@
 import * as THREE from 'three';
-import { alienDoll, createAlien, createAlienCrowd, type Alien, type AlienKind, type AlienMood } from './alienModels';
+import { alienDoll, createAlien, createAlienCrowd, keepAlienParts, type Alien, type AlienKind, type AlienMood } from './alienModels';
+import { forge } from './bodyForge';
 import type { GrabbableEntitySpec } from './godModeEffects';
 import type { BuildingFootprintMeta } from './proceduralCrowdBehavior';
+
+/** Sculpts a people away from the frame, which takes most of a second here; done once this resolves. */
+export const mouldAhead = (kind: AlienKind): Promise<void> => forge(`alien-${kind}`).then((parts) => keepAlienParts(kind, parts));
 
 /** Full figures at once; everybody further off is part of one plain crowd. */
 const FULL = 6, CLOSE = 38;
@@ -92,6 +96,8 @@ export function createInhabitants(kind: AlienKind, spots: ReadonlyArray<{ x: num
           if (at.length() > 0.3) { yaw = Math.atan2(at.x, at.z); g.position.add(at.setLength(1.3 * dt)); mood = 'walk'; }
         }
         g.position.y = ground(g.position.x, g.position.z);
+        // Thirty thousand triangles again for every shadow: only where it can be seen for what it is.
+        alien.shadow.castShadow = gap < 9;
         const turn = Math.atan2(Math.sin(yaw - g.rotation.y), Math.cos(yaw - g.rotation.y));
         g.rotation.y += turn * (1 - Math.exp(-dt * 5));
         alien.update(elapsed + p.seed, dt, mood);

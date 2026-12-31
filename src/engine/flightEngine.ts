@@ -1,3 +1,4 @@
+import './threeTuning';
 import { bodyUniforms } from './bodySurface';
 import { setMoverLight } from './moverGround';
 import { streetLifeAt, type StreetLife } from './placement';
@@ -58,7 +59,8 @@ import { clearTerrainDamage } from './terrainDamage';
 import { BuildingDestructionSystem } from './buildingDestruction';
 import { NEARBY } from './alienWorlds';
 import { anyWorld, capital, isAlien, lookUp, worldAt } from './galaxyMap';
-import { createPlanetarySurface, type PlanetarySurfaceHandle } from './planetSurface';
+import { mouldAhead } from './inhabitants';
+import { createPlanetarySurface, peopleOf, type PlanetarySurfaceHandle } from './planetSurface';
 import { createTesseract } from './tesseract';
 import { createUnlitHall } from './unlitHall';
 import { canLand, createSpace, LEAVE_EARTH_AT, REJOIN_EARTH_AT, type BodyId, type SpaceSystem } from './space';
@@ -74,6 +76,7 @@ import {
   createInfiniteWorld,
   getInfiniteBiomeName,
   sampleInfiniteBiome,
+  riverWetness,
   type InfiniteBiomeKind,
   type InfiniteWorldHandle,
 } from './infiniteWorld';
@@ -129,6 +132,8 @@ interface SpatialPortalDissolveState {
   onSwap: () => void;
   /** The fade stays closed until this city stands. */
   city?: DestinationConfig;
+  /** Or until this says yes. */
+  ready?: () => boolean;
 }
 
 const WEATHER_DISPLAY_LABELS: Record<ResolvedWeather, string> = {
@@ -309,6 +314,7 @@ export class TerraFlightEngine {
     visible: false,
     sampleBiomeAt: sampleInfiniteBiome,
     getGroundHeightAt: this.sampleGroundHeightBound,
+    riverAt: riverWetness,
     getNearestHubAt: findNearestWorldDestination,
   }))(this);
   private streetLife: StreetLife = streetLifeAt('crisp-noon', 0);
@@ -1120,6 +1126,11 @@ export class TerraFlightEngine {
       this.streamHeroHub(pd.city);
       return;
     }
+    if (p >= 0.48 && !pd.swapped && pd.ready && !pd.ready()) {
+      pd.progress = 0.48;
+      this.atmosphere.setAtmosphereVeil(1, pd.tintHex);
+      return;
+    }
     if (p >= (pd.city ? 0.5 : 0.48) && !pd.swapped) {
       pd.swapped = true;
       pd.onSwap();
@@ -1777,6 +1788,7 @@ export class TerraFlightEngine {
         this.godPhysics.effects.flash(bx, by + 1, bz, 22, '#c9b4ff', 9);
       }),
       buzz: (strength) => { this.godBridge.pulseHaptic?.(0, strength, 90); this.godBridge.pulseHaptic?.(1, strength, 90); },
+      pay: (amount, why) => this.life.gift(amount, why),
     };
   }
   private readonly beforeHall = new THREE.Vector3();
@@ -1830,7 +1842,8 @@ export class TerraFlightEngine {
 
   /** Short fade to black, the change while nothing is visible, and back. */
   private nextTrip: (() => void) | null = null;
-  private fadeTo(label: string, change: () => void, tint = '#020308', city?: DestinationConfig): void {
+  /** `ready` holds the dark until it says yes. */
+  private fadeTo(label: string, change: () => void, tint = '#020308', city?: DestinationConfig, ready?: () => boolean): void {
     if (this.activeInterior !== 'none') this.exitInterior();
     const trip = this.portalDissolve;
     if (trip?.city && !trip.swapped && city) {
@@ -1839,10 +1852,11 @@ export class TerraFlightEngine {
     }
     if (trip?.label) {
       // Already on the way somewhere: go to the latest choice once this trip has landed.
-      this.nextTrip = () => this.fadeTo(label, change, tint, city);
+      this.nextTrip = () => this.fadeTo(label, change, tint, city, ready);
       return;
     }
     this.startSpatialPortalDissolve(tint, change, 0.9, label, city);
+    this.portalDissolve!.ready = ready;
     this.audio.playTeleportWhoosh();
   }
 
@@ -1911,6 +1925,10 @@ export class TerraFlightEngine {
     if (planetId === 'tesseract') { this.enterTesseract(); return; }
     if (!canLand(planetId)) return;
     const wasGoing = this._scratchVec.copy(this.velocity).clampLength(0, 260).clone(), { yaw: heading } = this;
+    // Bodies for whoever lives there are sculpted in the background meanwhile; six seconds at most, then here.
+    const people = peopleOf(planetId), latest = performance.now() + 6000;
+    let ready = !people;
+    if (people) void mouldAhead(people).then(() => { ready = true; });
     this.fadeTo('Landing', () => {
       // The new ground must not start out with the craters of the old.
       this.godPhysics.resetWorld(this.godBridge);
@@ -1921,7 +1939,7 @@ export class TerraFlightEngine {
       this.placeRig(this._scratchVec.set(x, ground + high, z), flying ? heading : yaw, flying ? -0.5 : -0.22);
       if (flying) this.velocity.copy(wasGoing);
       else this.descent = { from: ground + high, to: ground, t: 0 };
-    });
+    }, undefined, undefined, () => ready || performance.now() > latest);
   }
 
   private standOn(surface: PlanetarySurfaceHandle): void {
@@ -1948,6 +1966,7 @@ export class TerraFlightEngine {
       sunColor: surface.sunColor,
       airless: surface.airless,
       fog: surface.fog,
+      sunHeight: surface.sunHeight,
       cloudCover: surface.airless ? 0 : CLOUDS[surface.kind ?? surface.planetId] ?? 0,
     });
   }
@@ -1957,7 +1976,9 @@ export class TerraFlightEngine {
     this.fadeTo('Past the horizon', () => {
       this.story.event('tesseract');
       this.standOn(createTesseract(() => this.flyToSpace('saturn', 'Through the wormhole')));
-      this.placeRig(this._scratchVec.set(0.7, 0, 0.4), 0, 0);
+      this.velocity.set(0, 0, 0);
+      const { x, z, yaw } = this.activePlanetSurface!.spawn;
+      this.placeRig(this._scratchVec.set(x, x - (this.xrSession ? 1.6 : 0), z), yaw, 0);
     });
   }
 
@@ -2389,7 +2410,7 @@ export class TerraFlightEngine {
       this.manualOverride = false;
     }
 
-    if (prevMode !== config.movementMode && config.movementMode === 'walk' && this.activeInterior === 'none' && !this.space.active) {
+    if (prevMode !== config.movementMode && config.movementMode === 'walk' && this.activeInterior === 'none' && !this.space.active && !this.drift) {
       const groundBase = this.getOutdoorGroundHeight(this.flightRig.position.x, this.flightRig.position.z);
       // A headset wearer falls the last few metres, or is faded down.
       if (!this.xrSession) this.flightRig.position.y = groundBase + this.getEffectiveEyeHeight(false);
@@ -3339,12 +3360,12 @@ export class TerraFlightEngine {
     }
 
     const altitude = Math.max(1, this.flightRig.position.y);
-    const isWalking = this.vrConfig.movementMode === 'walk' && !this.space.active;
+    const { drift } = this, isWalking = this.vrConfig.movementMode === 'walk' && !this.space.active && !drift;
 
     const { position } = this.flightRig;
     const effectiveSpeed = isWalking
       ? 5.4 * Math.sqrt(Math.max(0.2, this.vrConfig.playerScale)) * this.vrConfig.speedMultiplier * this.wheelBoost
-      : cruiseSpeed(
+      : drift ? Math.min(2.5, this.vrConfig.speedMultiplier * this.wheelBoost) * drift : cruiseSpeed(
           this.space.active,
           this.space.active ? this.space.clearance : position.y - this.getOutdoorGroundHeight(position.x, position.z),
           this.vrConfig.speedMultiplier * this.wheelBoost
@@ -3506,6 +3527,9 @@ export class TerraFlightEngine {
     this._euler.set(this.pitch + shakePitch, this.yaw + shakeYaw, this.roll + shakeRoll, 'YXZ');
     this.camera.quaternion.setFromEuler(this._euler);
   }
+
+  /** How fast one floats where there is no ground, or 0 where there is. */
+  private get drift(): number { return (this.landedPlanet !== 'earth' && this.activePlanetSurface?.drift) || 0; }
 
   private jump(): void {
     if (!this.walkGrounded) return;
@@ -3678,7 +3702,7 @@ export class TerraFlightEngine {
         rightTrig = trig;
         if (btnA && !this.vehicleButton && this.activeInterior === 'none' && !this.activeDialogueSession) {
           if (this.driver.mine || this.driver.offer) { this.driver.use(); this.dialogueToggleCooldown = 0.6; }
-          else if (this.vrConfig.movementMode === 'walk' && !this.space.active && !this.nearNpcInfo && !this.doorInReach()) this.jump();
+          else if (this.vrConfig.movementMode === 'walk' && !this.space.active && !this.drift && !this.nearNpcInfo && !this.doorInReach()) this.jump();
         }
         this.vehicleButton = btnA;
         if (btnA && !this.driver.mine) rightTalkPressed = true;
@@ -3841,7 +3865,7 @@ export class TerraFlightEngine {
       spray: (at, size) => { effects.puffs.add({ x: at.x, y: at.y + 0.3, z: at.z, size: 0.7 + size, grow: 1.2, life: 0.7, alpha: 0.4 * size, vy: 1.6, color: '#eef5f8', drag: 1.5 }); this.atmosphere.waves.disturb(at.x, at.z, 1.8, 0.12 * size); },
       shake: (amount) => { this.addCameraShake(amount); bridge().pulseHaptic?.(0, Math.min(1, amount), 70); bridge().pulseHaptic?.(1, Math.min(1, amount), 70); },
       inSpace: () => this.space.active,
-      cruise: (boost) => cruiseSpeed(this.space.active, this.space.active ? this.space.clearance : this.flightRig.position.y - this.getOutdoorGroundHeight(this.flightRig.position.x, this.flightRig.position.z), this.vrConfig.speedMultiplier * (boost ? 4 : 1.2)),
+      cruise: (boost) => this.drift * (boost ? 2 : 1) || cruiseSpeed(this.space.active, this.space.active ? this.space.clearance : this.flightRig.position.y - this.getOutdoorGroundHeight(this.flightRig.position.x, this.flightRig.position.z), this.vrConfig.speedMultiplier * (boost ? 4 : 1.2)),
       gravity: () => 9.8 * gravityOn(this.landedPlanet),
       gone: (v) => { if (v.owned) this.life.garage.drive(v.owned, false); },
       street: (at, reach, take) => {
@@ -4380,7 +4404,7 @@ export class TerraFlightEngine {
     this.camera.getWorldPosition(this._worldPos);
     if (this.activeInterior === 'none') { this.updateSpaceTravel(); this.updateDescent(dt); }
     if (!this.paused) { this.story.update(elapsed, dt); this.life.update(dt); }
-    if (this.xrSession) this.ticker.show(this.life.view.breaking, this.life.view.note);
+    if (this.xrSession) this.ticker.show(this.life.view.breaking, this.life.view.note, !!this.driver.mine);
     else this.ticker.mesh.visible = false;
 
     const simDt = this.paused

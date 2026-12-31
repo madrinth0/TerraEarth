@@ -598,12 +598,13 @@ export function createSpace(renderer: THREE.WebGLRenderer): SpaceSystem {
   /** Names over the few stars and galaxies the player is looking toward, so that they read as places to go. */
   const nameStars = (eye: THREE.Vector3, camera: THREE.Quaternion, away: number) => {
     const ahead = new THREE.Vector3(0, 0, -1).applyQuaternion(camera), wanted: Array<[string, string, THREE.Vector3, number]> = [];
+    const behind = (to: THREE.Vector3) => sorted.some((o) => { const along = _w.subVectors(o.position, eye).dot(to); return o.mesh.visible && along > 0 && _w.lengthSq() - along * along < o.radius * o.radius; });
     if (away < 0.5) for (const star of near) {
       if (system?.star.id === star.id || star.at.distanceToSquared(local) > 1.7e10 ** 2) continue;
       const to = starAt(star, now, new THREE.Vector3()).sub(eye), d = to.length(), facing = to.divideScalar(d).dot(ahead);
-      if (facing > 0.86 && !sorted.some((o) => { const along = _w.subVectors(o.position, eye).dot(to); return o.mesh.visible && along > 0 && _w.lengthSq() - along * along < o.radius * o.radius; })) wanted.push([star.id, `${star.name} · ${(d / LIGHT_YEAR).toFixed(1)} ly`, to, d * (1.4 - facing)]);
+      if (facing > 0.86 && !behind(to)) wanted.push([star.id, `${star.name} · ${(d / LIGHT_YEAR).toFixed(1)} ly`, to, d * (1.4 - facing)]);
     }
-    galaxies.forEach((g, i) => { if (i === now) return; const to = new THREE.Vector3().subVectors(g.at, eye).normalize(), facing = to.dot(ahead); if (facing > 0.8) wanted.push([g.name, g.name, to, 2e10 * (2 - facing) * (1.2 - away)]); });
+    galaxies.forEach((g, i) => { if (i === now) return; const to = new THREE.Vector3().subVectors(g.at, eye).normalize(), facing = to.dot(ahead); if (facing > 0.8 && !behind(to)) wanted.push([g.name, g.name, to, 2e10 * (2 - facing) * (1.2 - away)]); });
     wanted.sort((a, b) => a[3] - b[3]).length = Math.min(wanted.length, 5);
     named.forEach((label) => { label.sprite.visible = false; });
     for (const [id, text, to] of wanted) {

@@ -408,3 +408,20 @@ export function deepen(material: THREE.MeshStandardMaterial, metres: number): TH
   material.defines = { ...material.defines, TF_RELIEF: metres.toFixed(3) };
   return material;
 }
+
+/**
+ * Lays a surface on a shape that has no texture coordinates, from whichever side faces it. `GRAIN_AT` goes
+ * into the colour, given `vP` (place), `vFace` (which way it faces) and `uTile` (copies to a metre); it
+ * leaves `grain`, one on average. `GRAIN_NORMAL` then makes it stand out.
+ */
+export const GRAIN_HEAD = 'uniform float uTile; uniform sampler2D uSkin, uSkinRelief; vec2 skinSlope = vec2( 0.0 ), skinAt, gx, gy;';
+export const GRAIN_AT = /* glsl */ `
+  vec3 side_ = abs( vFace ), px = dFdx( vP ) * uTile, py = dFdy( vP ) * uTile, pt = vP * uTile;
+  if ( side_.y > max( side_.x, side_.z ) ) { skinAt = pt.xz; gx = px.xz; gy = py.xz; } else if ( side_.x > side_.z ) { skinAt = pt.zy; gx = px.zy; gy = py.zy; } else { skinAt = pt.xy; gx = px.xy; gy = py.xy; }
+  const vec3 grey = vec3( 0.2126, 0.7152, 0.0722 );
+  float grain = dot( textureGrad( uSkin, skinAt, gx, gy ).rgb, grey ) / max( 0.02, dot( textureLod( uSkin, skinAt, 9.0 ).rgb, grey ) );
+  skinSlope = textureGrad( uSkinRelief, skinAt, gx, gy ).xy * 2.0 - 1.0;`;
+export const GRAIN_NORMAL = /* glsl */ `{ // Its two directions, as seen from here.
+  vec3 dx = dFdx( -vViewPosition ), dy = dFdy( -vViewPosition ), ax = cross( dy, normal ), ay = cross( normal, dx );
+  vec3 along = ax * gx.x + ay * gy.x, up_ = ax * gx.y + ay * gy.y; float size_ = inversesqrt( max( max( dot( along, along ), dot( up_, up_ ) ), 1e-12 ) );
+  normal = normalize( normal + ( along * skinSlope.x + up_ * skinSlope.y ) * size_ * 0.9 ); }`;

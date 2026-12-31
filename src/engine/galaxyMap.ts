@@ -131,7 +131,7 @@ export function palette(kind: WorldKind, seed: number): Palette {
     case 'ice': return { ground: [hsl(0.55 + h * 0.1, 0.25, 0.5), hsl(0.55 + h * 0.1, 0.2, 0.76), hsl(0.56, 0.2, 0.93)], sky: sky(0.55 + air * 0.2, 0.4, 0.2, 0.6), life, water };
     case 'crystal': return { ground: [hsl(h, 0.3, 0.13), hsl(h, 0.28, 0.27), hsl(h + 0.05, 0.25, 0.45)], sky: sky(h + 0.5, 0.45, 0.12, 0.42), life: [hsl(plant, 0.75, 0.45), hsl(plant + 0.08, 0.7, 0.55), hsl(plant + 0.12, 0.95, 0.7)], water };
     case 'lava': return { ground: ['#140f0d', '#2b211d', '#4a3a32'], sky: sky(0.02 + air * 0.04, 0.6, 0.1, 0.34), life, water };
-    case 'toxic': return { ground: [hsl(0.08 + h * 0.1, 0.25, 0.08), hsl(0.1 + h * 0.1, 0.22, 0.18), hsl(0.14 + h * 0.1, 0.24, 0.3)], sky: sky(0.16 + h * 0.2, 0.5, 0.34, 0.58), life, water: hsl(0.2 + h * 0.2, 0.9, 0.24) };
+    case 'toxic': return { ground: [hsl(0.08 + h * 0.1, 0.25, 0.08), hsl(0.1 + h * 0.1, 0.22, 0.18), hsl(0.14 + h * 0.1, 0.24, 0.3)], sky: sky(0.16 + h * 0.2, 0.5, 0.34, 0.58), life, water: hsl(0.2 + h * 0.2, 0.7, 0.07) };
     case 'fungus': return { ground: [hsl(h, 0.25, 0.12), hsl(h, 0.28, 0.24), hsl(h + 0.05, 0.3, 0.38)], sky: sky(plant + 0.45, 0.35, 0.14, 0.4), life, water };
     case 'cloud': return { ground: [hsl(h, 0.4, 0.42), hsl(h + 0.03, 0.35, 0.62), hsl(h + 0.06, 0.32, 0.82)], sky: sky(h + 0.04, 0.45, 0.32, 0.74), life, water };
     case 'plasma': return { ground: ['#7a1c04', '#ff6a12', '#ffd27a'], sky: ['#1a0500', '#ff7a22', '#ff5a10', '#fff0d0'], life, water };

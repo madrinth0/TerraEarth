@@ -344,11 +344,11 @@ export function sampleInfiniteBiome(worldX: number, worldZ: number): InfiniteBio
   // Landmark biome edges use a low-frequency warped distance field rather than
   // perfect circles. The warp is world-anchored, so chunk load order cannot change it.
   const biomeEdgeWarp = (valueNoise2D(worldX * 0.00115 + 63.7, worldZ * 0.00115 - 28.4) - 0.5) * 260;
-  const organicDistance = (dx: number, dz: number) => Math.hypot(dx, dz) + biomeEdgeWarp;
+  const organicDistance = (dx: number, dz: number) => Math.sqrt(dx * dx + dz * dz) + biomeEdgeWarp;
   if (organicDistance(worldX - CANYON_ORIGIN[0], worldZ - CANYON_ORIGIN[1]) < 2500) return 'canyon';
   if (organicDistance(worldX - GIZA_ORIGIN[0], worldZ - GIZA_ORIGIN[1]) < 2150) return 'desert';
 
-  const urbanRegion = sampleUrbanRegion(worldX, worldZ, urbanRegionScratch);
+  const urbanRegion = sampleUrbanRegion(worldX, worldZ, urbanRegionScratch, false);
   const dDubai = organicDistance(worldX - DUBAI_ORIGIN[0], worldZ - DUBAI_ORIGIN[1]);
   if (dDubai < 2100 && urbanRegion.urbanDensity <= 0.075) return 'desert';
   const dRio = organicDistance(worldX - RIO_ORIGIN[0], worldZ - RIO_ORIGIN[1]);
@@ -460,27 +460,29 @@ function sampleDrainageIncision(worldX: number, worldZ: number, moisture: number
 }
 
 function sampleNaturalGroundHeight(worldX: number, worldZ: number): number {
+  const urbanRegion = sampleUrbanRegion(worldX, worldZ, urbanRegionScratch, false), pad = cityPad(urbanRegion.distance);
+  // City ground is flat whatever lies beneath it.
+  if (pad >= 1 && urbanRegion.distance <= 1100) return 0;
+
   // 1. Base continuous procedural Earth topography (multi-octave ridged mountains + rolling valleys + atolls)
+  // Every layer below is only worked out where its weight is not zero.
   const continental = fbm2D(worldX * 0.0002 + 11.3, worldZ * 0.0002 - 7.1, 3);
   const heat = fbm2D(worldX * 0.00017 - 34.7, worldZ * 0.00017 + 19.2, 2);
   const urban = fbm2D(worldX * 0.0004 + 82.1, worldZ * 0.0004 + 53.4, 2);
 
   // Smooth ocean floor -> coral atoll ring -> shoreline -> inland transition
   const landMask = THREE.MathUtils.smoothstep(continental, 0.25, 0.37);
-  const islandNoise = fbm2D(worldX * 0.0018, worldZ * 0.0018, 3);
+  const islandNoise = landMask < 1 ? fbm2D(worldX * 0.0018, worldZ * 0.0018, 3) : 0;
   const oceanBase = -8.5 + Math.max(0, islandNoise - 0.58) * 54;
 
   // Multi-octave rolling hills + ridged tectonic alpine peaks & stepped mesa plateaus
   const roll = fbm2D(worldX * 0.00125 + 4.1, worldZ * 0.00125 - 2.7, 3);
   const mtnWeight = THREE.MathUtils.smoothstep(continental, 0.65, 0.79);
-  const ridgeNoise = ridgedFbm2D(worldX * 0.00085 + 5, worldZ * 0.00085 - 9, 4);
+  const ridgeNoise = mtnWeight > 0 && landMask > 0 ? ridgedFbm2D(worldX * 0.00085 + 5, worldZ * 0.00085 - 9, 4) : 0;
   const ridgeH = Math.pow(Math.max(0, ridgeNoise - 0.18), 1.55) * 285;
-  const moisture = fbm2D(worldX * 0.00019 + 47.9, worldZ * 0.00019 - 28.6, 2);
-  const tectonicUplift = sampleTectonicUplift(worldX, worldZ, continental);
-  const drainageIncision = sampleDrainageIncision(worldX, worldZ, moisture);
+  const tectonicUplift = continental > 0.53 ? sampleTectonicUplift(worldX, worldZ, continental) : 0;
 
   // Urban valleys gently flatten toward 2.2m dry elevation so procedural suburbs/megacities never sit below water
-  const urbanRegion = sampleUrbanRegion(worldX, worldZ, urbanRegionScratch);
   const climateUrbanFlat =
     THREE.MathUtils.smoothstep(urban, 0.52, 0.62) *
     THREE.MathUtils.smoothstep(continental, 0.35, 0.43) *
@@ -503,39 +505,39 @@ function sampleNaturalGroundHeight(worldX: number, worldZ: number): number {
   );
   // Fluvial erosion is strongest in moist, elevated terrain and fades naturally across dry basins.
   const drainageWeight = landMask * (1 - urbanFlat) * THREE.MathUtils.smoothstep(continental, 0.31, 0.48);
-  h -= drainageIncision * drainageWeight;
+  if (drainageWeight > 0) h -= sampleDrainageIncision(worldX, worldZ, fbm2D(worldX * 0.00019 + 47.9, worldZ * 0.00019 - 28.6, 2)) * drainageWeight;
   h = THREE.MathUtils.lerp(h, 2.2, urbanFlat * 0.92);
 
   // Fine-scale geomorphology: broad heightfields alone look airbrushed at
   // flight altitude. Add two continuous, world-space erosion bands for
   // broken foothills, rocky shoulders and subtle ground undulation. The
   // urban mask keeps roads, runways and city pads stable.
-  const surfaceGrain = fbm2D(worldX * 0.0091 + 18.7, worldZ * 0.0091 - 36.2, 3);
-  const talusGrain = ridgedFbm2D(worldX * 0.021 + 7.4, worldZ * 0.021 - 13.8, 2);
   const reliefMask = landMask * (1 - urbanFlat * 0.985);
+  const surfaceGrain = reliefMask > 0 ? fbm2D(worldX * 0.0091 + 18.7, worldZ * 0.0091 - 36.2, 3) : 0;
+  const talusGrain = reliefMask > 0 ? ridgedFbm2D(worldX * 0.021 + 7.4, worldZ * 0.021 - 13.8, 2) : 0;
   const foothillRelief = THREE.MathUtils.smoothstep(continental, 0.48, 0.72);
   h += ((surfaceGrain - 0.5) * 2.1 + (talusGrain - 0.5) * 1.25 * (0.35 + foothillRelief)) * reliefMask;
 
   // 2. Smoothly blend each hero region's signature terrain over a generous 650m transition skirt!
-  const dCanyon = Math.hypot(worldX - CANYON_ORIGIN[0], worldZ - CANYON_ORIGIN[1]);
+  const dCanyon = Math.sqrt((worldX - CANYON_ORIGIN[0]) ** 2 + (worldZ - CANYON_ORIGIN[1]) ** 2);
   if (dCanyon < CANYON_REACH.gone) {
     const w = 1 - THREE.MathUtils.smoothstep(dCanyon, CANYON_REACH.full, CANYON_REACH.gone);
     h = THREE.MathUtils.lerp(h, getGrandCanyonHeightAt(worldX - CANYON_ORIGIN[0], worldZ - CANYON_ORIGIN[1]), w);
   }
 
-  const dGiza = Math.hypot(worldX - GIZA_ORIGIN[0], worldZ - GIZA_ORIGIN[1]);
+  const dGiza = Math.sqrt((worldX - GIZA_ORIGIN[0]) ** 2 + (worldZ - GIZA_ORIGIN[1]) ** 2);
   if (dGiza < 2450) {
     const w = 1 - THREE.MathUtils.smoothstep(dGiza, 1650, 2450);
     h = THREE.MathUtils.lerp(h, getGizaDesertHeightAt(worldX - GIZA_ORIGIN[0], worldZ - GIZA_ORIGIN[1]), w);
   }
 
-  const dAlps = Math.hypot(worldX - ALPS_ORIGIN[0], worldZ - ALPS_ORIGIN[1]);
+  const dAlps = Math.sqrt((worldX - ALPS_ORIGIN[0]) ** 2 + (worldZ - ALPS_ORIGIN[1]) ** 2);
   if (dAlps < 2450) {
     const w = 1 - THREE.MathUtils.smoothstep(dAlps, 1650, 2450);
     h = THREE.MathUtils.lerp(h, getAlpineMountainHeightAt(worldX - ALPS_ORIGIN[0], worldZ - ALPS_ORIGIN[1]), w);
   }
 
-  const dWall = Math.hypot(worldX - WALL_ORIGIN[0], worldZ - WALL_ORIGIN[1]);
+  const dWall = Math.sqrt((worldX - WALL_ORIGIN[0]) ** 2 + (worldZ - WALL_ORIGIN[1]) ** 2);
   if (dWall < 2450) {
     const w = 1 - THREE.MathUtils.smoothstep(dWall, 1650, 2450);
     h = THREE.MathUtils.lerp(h, getGreatWallHeightAt(worldX - WALL_ORIGIN[0], worldZ - WALL_ORIGIN[1]), w);
@@ -543,7 +545,6 @@ function sampleNaturalGroundHeight(worldX: number, worldZ: number): number {
 
   // The same continuous land-use field used by city and chunk generation shapes the city pad
   // and its dry suburban terrace. No separate destination-radius loop can disagree with biome sampling.
-  const pad = cityPad(urbanRegion.distance);
   // Big cities sit on plains; hills only build up again beyond the suburbs.
   if (h > 2.45) h = 2.45 + (h - 2.45) * (1 - urbanRegion.suburbDensity * 0.88);
   h = THREE.MathUtils.lerp(h, 0, pad);
@@ -636,7 +637,7 @@ function sampleRoadProfile(axis: 'x' | 'z', corridorIdx: number, along: number):
 
 /** Highways leave authored landscapes and city cores alone. */
 function roadAuthority(worldX: number, worldZ: number): number {
-  let authority = 1 - cityPad(sampleUrbanRegion(worldX, worldZ, roadRegionScratch).distance);
+  let authority = 1 - cityPad(sampleUrbanRegion(worldX, worldZ, roadRegionScratch, false).distance);
   for (const origin of [CANYON_ORIGIN, GIZA_ORIGIN, ALPS_ORIGIN, WALL_ORIGIN]) {
     const distance = Math.hypot(worldX - origin[0], worldZ - origin[1]);
     if (distance < 2450) authority *= THREE.MathUtils.smoothstep(distance, 1900, 2450);
@@ -686,6 +687,24 @@ function streamStrength(x: number, z: number): number {
   return Math.min((moisture - 0.26) / 0.04, (sampleDrainageField(x, z, moisture).network - 0.5) / 0.22);
 }
 
+/** Between the points a river is drawn from. */
+const RIVER_STEP = INFINITE_WORLD_CHUNK_SIZE / 40;
+
+/** Standing water cannot lie on a hillside, nor below the tide line. */
+function waterRests(x: number, z: number, height: number): number {
+  const grade = Math.max(
+    Math.abs(sampleInfiniteGroundHeight(x + RIVER_STEP, z) - height),
+    Math.abs(sampleInfiniteGroundHeight(x, z + RIVER_STEP) - height)
+  ) / RIVER_STEP;
+  return Math.min((0.075 - grade) / 0.04, (height - 1.4) / 0.4);
+}
+
+/** Above 0 where a river outside the cities covers the ground. */
+export function riverWetness(x: number, z: number): number {
+  const stream = streamStrength(x, z);
+  return stream <= -1 ? -1 : Math.min(stream, waterRests(x, z, sampleInfiniteGroundHeight(x, z)));
+}
+
 export function sampleInfiniteGroundHeight(worldX: number, worldZ: number): number {
   let height = sampleNaturalGroundHeight(worldX, worldZ);
   const grade = roadGradeScratch;
@@ -712,7 +731,7 @@ function sampleHighwayDeck(worldX: number, worldZ: number): number {
 
 /** Half the width of a road where it passes a point: even corridors are highways, every other one a motorway. */
 function roadHalfWidth(corridorIdx: number, x: number, z: number): number {
-  const density = sampleUrbanRegion(x, z, roadRegionScratch).roadDensity;
+  const density = sampleUrbanRegion(x, z, roadRegionScratch, false).roadDensity;
   if (corridorIdx % 2 !== 0) return THREE.MathUtils.lerp(4.2, 5.5, density);
   return corridorIdx % 4 === 0 ? THREE.MathUtils.lerp(6.6, 8.2, density) : THREE.MathUtils.lerp(4.1, 5.8, density);
 }
@@ -1090,6 +1109,19 @@ export function createInfiniteWorld(
     opts?: Parameters<typeof applyWeatherSurfaceShader>[2]
   ) => applyWeatherSurfaceShader(mat, uniforms, opts);
 
+  const paving = () => makeSurface(
+    new THREE.MeshStandardMaterial({
+      map: textures.slabs,
+      normalMap: textures.slabsNormal,
+      normalScale: new THREE.Vector2(0.18, 0.18),
+      color: '#a9a69f',
+      roughness: 0.88,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    }),
+    { puddleBias: 0.58 }
+  );
   const sharedMats = {
     cityFacade: createCityFacadeMaterial(uniforms),
     seamlessTerrain: makeSurface(
@@ -1181,19 +1213,9 @@ export function createInfiniteWorld(
       polygonOffsetFactor: -4,
       polygonOffsetUnits: -4,
     }),
-    sidewalk: makeSurface(
-      new THREE.MeshStandardMaterial({
-        map: textures.slabs,
-        normalMap: textures.slabsNormal,
-        normalScale: new THREE.Vector2(0.18, 0.18),
-        color: '#a9a69f',
-        roughness: 0.88,
-        polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
-      }),
-      { puddleBias: 0.58 }
-    ),
+    sidewalk: paving(),
+    // One material for single meshes and one for instanced ones: sharing it makes three.js look its shader up again at every switch.
+    kerbSlab: paving(),
     towerShaft: makeUrban('#a6b2c0', 0.56),
     podium: makeUrban('#7e8792', 0.2, textures.concrete),
     brick: makeUrban('#b56e57', 0.14, textures.brick),
@@ -1640,7 +1662,7 @@ export function createInfiniteWorld(
     dummy.rotation.order = 'XYZ';
   };
   const slabMesh = (slabs: THREE.Matrix4[]): THREE.InstancedMesh => {
-    const mesh = new THREE.InstancedMesh(unitBox, sharedMats.sidewalk, slabs.length);
+    const mesh = new THREE.InstancedMesh(unitBox, sharedMats.kerbSlab, slabs.length);
     slabs.forEach((matrix, i) => mesh.setMatrixAt(i, matrix));
     mesh.computeBoundingSphere();
     return mesh;
@@ -2127,7 +2149,7 @@ export function createInfiniteWorld(
     // The surface sits above the bed mid-channel and dives under the banks, so the shoreline is
     // wherever it meets the ground: a smooth curve, not the edge of a cell.
     const divisions = 40;
-    const step = CHUNK_SIZE / divisions;
+    const step = RIVER_STEP;
     const side = divisions + 1;
     const depth = new Float32Array(side * side).fill(-1);
     const bed = new Float32Array(side * side).fill(NaN);
@@ -2148,12 +2170,7 @@ export function createInfiniteWorld(
       const height = sampleInfiniteGroundHeight(worldX, worldZ);
       // The canyon floor is level, so its river is too and meets the banks in a clean line.
       bed[i] = colorado && hubDistance < CANYON_REACH.full ? COLORADO_BED : height;
-      // Standing water cannot lie on a hillside, nor below the tide line.
-      const grade = Math.max(
-        Math.abs(sampleInfiniteGroundHeight(worldX + step, worldZ) - height),
-        Math.abs(sampleInfiniteGroundHeight(worldX, worldZ + step) - height)
-      ) / step;
-      if (!colorado) f = Math.min(f, (0.075 - grade) / 0.04, (height - 1.4) / 0.4);
+      if (!colorado) f = Math.min(f, waterRests(worldX, worldZ, height));
       depth[i] = THREE.MathUtils.clamp(f, -1, 1);
       if (f > 0.25) wet++;
     }
