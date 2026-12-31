@@ -94,7 +94,15 @@ export class Rain implements Trial {
     if (this.wave < waves.length && (this.wait -= dt) <= 0) {
       if (this.sent < waves[this.wave]) {
         // All from ahead, so that nobody has to spin round on the spot.
-        const a = this.from + (Math.random() - 0.5) * 1.9, r = 30 + Math.random() * 28, y = at.y + 46 + Math.random() * 18, x = at.x - Math.sin(a) * r, z = at.z - Math.cos(a) * r, last = Math.max(3.4, 6.2 - this.wave * 0.8);
+        const r = 20 + Math.random() * 24, y = at.y + 46 + Math.random() * 18;
+        let x = 0, z = 0;
+        // Not out of a building, as long as there is a way round it.
+        for (let k = 0; k < 12; k++) {
+          const a = this.from + (Math.random() - 0.5) * 1.9, sx = -Math.sin(a) * r, sz = -Math.cos(a) * r;
+          x = at.x + sx; z = at.z + sz;
+          if ([1, 0.75, 0.5, 0.25].every((f) => world.free(at.x + sx * f, at.z + sz * f))) break;
+        }
+        const last = Math.max(3.4, 6.2 - this.wave * 0.8);
         rocks.push({ x, y, z, vx: (at.x + (Math.random() - 0.5) * 4 - x) / last, vy: (at.y + 0.5 - y) / last, vz: (at.z + (Math.random() - 0.5) * 4 - z) / last, size: 0.7 + Math.random() * 0.5 });
         this.sent++;
         this.wait = Math.max(0.55, 1.6 - this.wave * 0.35);
@@ -121,7 +129,7 @@ export class Rain implements Trial {
     }
     glows.clear();
     glows.put(at.x, at.y + 1.3 + Math.sin(elapsed * 1.6) * 0.08, at.z, 0.42, '#ffd9a0', 0.8 + (LAMP - this.missed) * 0.6, elapsed);
-    for (const r of rocks) for (let k = 0; k < 4; k++) glows.put(r.x - r.vx * k * 0.07, r.y - r.vy * k * 0.07, r.z - r.vz * k * 0.07, r.size * (1 - k * 0.22), k ? '#ff5a24' : '#ffc27a', 3 - k * 0.7, elapsed * 3 + k);
+    for (const r of rocks) for (let k = 0; k < 4; k++) glows.put(r.x - r.vx * k * 0.13, r.y - r.vy * k * 0.13, r.z - r.vz * k * 0.13, r.size * (1 - k * 0.2), k ? '#ff4a18' : '#ff9a40', 2.4 - k * 0.5, elapsed * 3 + k);
     return this.missed >= LAMP ? 'lost' : this.wave >= waves.length ? 'won' : null;
   }
   dispose(): void { this.sparks.clear(); }
