@@ -86,6 +86,12 @@ void main() {
     float thin = fbm( vec3( 9.0, y * uBands * 3.7, uSeed + 4.0 ) );
     c = mix( uDark, uLight, smoothstep( 0.32, 0.64, band ) );
     c = mix( c, uAccent, smoothstep( 0.52, 0.72, thin ) * 0.7 );
+    if ( uBands < 4.0 ) {
+      // Deep, slow air has no belts: veils swept back into arrowheads by the wind along the equator.
+      float turn = lat * lat * 2.6; vec3 v = vec3( n.x * cos( turn ) - n.z * sin( turn ), n.y * 2.6, n.x * sin( turn ) + n.z * cos( turn ) ) * 1.7 + uSeed;
+      float veil = fbm( v + fbm( v * 1.9 ) * 1.3 );
+      c = mix( mix( uDark, uLight, smoothstep( 0.25, 0.6, veil ) ), uAccent, smoothstep( 0.5, 0.7, fbm( v * 2.6 + veil * 2.0 ) ) * 0.6 );
+    }
     c *= 0.9 + eddy * 0.55;
     if ( uBands > 12.0 ) {
       vec2 d = vec2( atan( n.z, n.x ) - 0.7, n.y + 0.37 ) * vec2( 1.0, 2.1 );
@@ -309,19 +315,42 @@ uniform mat4 modelMatrix;
 uniform sampler2D uPits;
 ${NOISE_GLSL}
 ${FIRE_GLSL}
-float relief( vec2 uv, float wide ) {
-  float h = texture2D( uMap, uv ).a;
-  #ifndef EARTH
-  if ( uNear > 0.0 ) h += ( ( texture2D( uMap, uv * 11.0 ).a - 0.5 ) * 0.084 + ( texture2D( uMap, uv * 67.0 + 0.31 ).a - 0.5 ) * 0.072 * smoothstep( 0.004, 0.001, wide ) ) * uNear;
-  #endif
-  return h;
+float relief( vec2 uv ) { return texture2D( uMap, uv ).a; }
+// Noise and its slope in one go: x, then how fast it climbs along each axis.
+vec4 noised( vec3 p ) {
+  vec3 i = floor( p ), f = fract( p ), u = f * f * f * ( f * ( f * 6.0 - 15.0 ) + 10.0 ), du = 30.0 * f * f * ( f * ( f - 2.0 ) + 1.0 );
+  float a = h31( i ), b = h31( i + vec3( 1, 0, 0 ) ), c = h31( i + vec3( 0, 1, 0 ) ), d = h31( i + vec3( 1, 1, 0 ) ), e = h31( i + vec3( 0, 0, 1 ) ), g = h31( i + vec3( 1, 0, 1 ) ), h = h31( i + vec3( 0, 1, 1 ) ), k = h31( i + 1.0 );
+  float x = b - a, y = c - a, z = e - a, xy = a - b - c + d, yz = a - c - e + h, zx = a - b - e + g, xyz = -a + b + c - d + e - g - h + k;
+  return vec4( a + x * u.x + y * u.y + z * u.z + xy * u.x * u.y + yz * u.y * u.z + zx * u.z * u.x + xyz * u.x * u.y * u.z,
+    du * vec3( x + xy * u.y + zx * u.z + xyz * u.y * u.z, y + yz * u.z + xy * u.x + xyz * u.z * u.x, z + zx * u.x + yz * u.y + xyz * u.x * u.y ) );
+}
+// Small craters: every corner of a net of triangles takes its own piece of the picture, so no field of them comes round twice.
+vec4 pits( vec2 p, vec2 dx, vec2 dy ) {
+  vec2 t = mat2( 1.0, 0.0, -0.57735, 1.1547 ) * p * 1.3, base = floor( t ), f = t - base;
+  float z = 1.0 - f.x - f.y, far = step( z, 0.0 );
+  vec3 w = mix( vec3( z, f.y, f.x ), vec3( -z, 1.0 - f.y, 1.0 - f.x ), far );
+  w *= w; w *= w; w /= w.x + w.y + w.z;
+  return textureGrad( uPits, p + h33( vec3( base + far, 1.0 ) ).xy, dx, dy ) * w.x + textureGrad( uPits, p + h33( vec3( base + vec2( far, 1.0 - far ), 1.0 ) ).xy, dx, dy ) * w.y + textureGrad( uPits, p + h33( vec3( base + vec2( 1.0 - far, far ), 1.0 ) ).xy, dx, dy ) * w.z;
 }
 void main() {
   vec3 view = normalize( cameraPosition - vWorld );
-  vec4 map = texture2D( uMap, vUv );
+  vec2 at_ = vUv;
+  #ifndef CLOUDS
+  if ( uNear > 0.0 && uBump == 0.0 ) {
+    // Close in, the edges of a gas giant's bands curl over one another.
+    vec3 q = normalize( vLocal ) * vec3( 26.0, 60.0, 26.0 );
+    float a = vnoise( q ), b = vnoise( q * 2.7 + a * 3.0 ), c = vnoise( q * vec3( 7.0, 9.0, 7.0 ) + b * 4.0 );
+    at_ += vec2( b - 0.5, ( a - 0.5 ) * 0.9 + ( b - 0.5 ) * 0.5 + ( c - 0.5 ) * 0.22 ) * 0.016 * uNear;
+  } else if ( uNear > 0.0 ) {
+    // The same trick, much smaller, breaks up the straight edges of the map's dots.
+    vec3 q = normalize( vLocal );
+    at_ += ( vec2( vnoise( q * 150.0 ), vnoise( q * 150.0 + 40.0 ) ) + vec2( vnoise( q * 420.0 ), vnoise( q * 420.0 + 40.0 ) ) * 0.5 - 0.75 ) * vec2( 0.0035, 0.007 ) * uNear;
+  }
+  #endif
+  vec4 map = texture2D( uMap, at_ );
   vec3 color = map.rgb * map.rgb;
   float height = map.a;
-  // Close in, the map repeats on itself at smaller sizes instead of turning to mush.
+  // Close in, finer ground is made up on the spot: solid noise, which neither repeats nor stretches at the poles.
   vec3 pitted = vec3( 0.0 );
   #ifdef EARTH
   if ( uNear > 0.0 ) {
@@ -332,17 +361,31 @@ void main() {
   }
   #else
   if ( uNear > 0.0 ) {
-    float d1 = texture2D( uMap, vUv * vec2( 11.0, 11.0 ) ).a, d2 = texture2D( uMap, vUv * vec2( 67.0, 67.0 ) + 0.31 ).a;
-    float detail = ( d1 - 0.5 ) * 0.7 + ( d2 - 0.5 ) * 0.6;
-    color *= 1.0 + detail * uNear; height += detail * 0.12 * uNear;
+    vec3 q = normalize( vLocal ); float dry = 1.0, detail = 0.0, foot = length( fwidth( vLocal ) );
+    #ifdef CLOUDS
+      dry = 1.0 - texture2D( uAux, vUv ).g;
+    #endif
+    if ( uBump > 0.0 ) {
+      vec4 a = noised( q * 41.0 ), b = noised( q * 173.0 + a.x * 1.5 ), c = noised( q * 830.0 + 5.0 ) * smoothstep( 0.0009, 0.0003, foot );
+      vec3 climb = a.yzw * 0.10 + b.yzw * 0.13 + c.yzw * 0.10;
+      pitted = -( climb - q * dot( climb, q ) ) * uNear * dry;
+      detail = ( a.x - 0.5 ) * 0.4 + ( b.x - 0.5 ) * 0.4 + ( c.x - 0.5 * step( 0.0001, c.x ) ) * 0.35;
+    } else {
+      detail = ( vnoise( q * vec3( 90.0, 260.0, 90.0 ) + vnoise( q * 60.0 ) * 5.0 ) - 0.5 ) * 0.09;
+    }
+    color *= 1.0 + detail * uNear * dry;
     if ( uPitted > 0.0 ) {
       // Craters below the size of the map, laid on from three sides so that nothing stretches at the
-      // poles. Thinned out here and there, which hides that they repeat.
-      vec3 q = normalize( vLocal ), side = pow( abs( q ), vec3( 6.0 ) ); side /= side.x + side.y + side.z;
+      // poles. Thinned out here and there.
+      vec3 side = pow( abs( q ), vec3( 6.0 ) ); side /= side.x + side.y + side.z;
+      vec3 qx = dFdx( q ), qy = dFdy( q ), side_ = step( 0.02, side ); vec4 none = vec4( 0.5, 0.5, 0.6, 0.0 );
       float some = smoothstep( 0.3, 0.6, vnoise( q * 5.0 + 3.0 ) );
       for ( int i = 0; i < 2; i++ ) {
         float size = i == 0 ? 3.1 : 17.0, k = ( i == 0 ? some : 1.0 - some * 0.6 ) * uNear * uPitted;
-        vec4 a = texture2D( uPits, q.yz * size ), b = texture2D( uPits, q.zx * size + 0.3 ), c = texture2D( uPits, q.xy * size + 0.6 );
+        vec4 a = none, b = none, c = none;
+        if ( side_.x > 0.0 ) a = pits( q.yz * size, qx.yz * size, qy.yz * size );
+        if ( side_.y > 0.0 ) b = pits( q.zx * size + 0.3, qx.zx * size, qy.zx * size );
+        if ( side_.z > 0.0 ) c = pits( q.xy * size + 0.6, qx.xy * size, qy.xy * size );
         vec2 sa = a.xy * 2.0 - 1.0, sb = b.xy * 2.0 - 1.0, sc = c.xy * 2.0 - 1.0;
         pitted += ( vec3( 0.0, sa ) * side.x + vec3( sb.y, 0.0, sb.x ) * side.y + vec3( sc, 0.0 ) * side.z ) * k;
         vec4 mean = a * side.x + b * side.y + c * side.z;
@@ -359,18 +402,23 @@ void main() {
   }
   vec3 n = normalize( vN );
   // Slopes taken from the map itself: differences between screen pixels come in blocks of four and show.
-  float step_ = clamp( fwidth( vUv.y ) * 1.5, 0.0006, 0.02 );
+  // Never finer than the dots of the map, which would show as squares.
+  #ifdef EARTH
+    float step_ = clamp( fwidth( vUv.y ) * 1.5, 0.0006, 0.02 );
+  #else
+    float step_ = clamp( fwidth( vUv.y ) * 1.5, mix( 0.0006, 0.0045, uNear ), 0.02 );
+  #endif
   vec3 east = normalize( vec3( local.z, 1e-5, -local.x ) ), north = cross( local, east );
-  float here = relief( vUv, step_ );
-  vec2 slope = vec2( ( relief( vUv + vec2( step_ * 0.5, 0.0 ), step_ ) - here ) / max( 0.12, length( local.xz ) ), relief( vUv + vec2( 0.0, step_ ), step_ ) - here ) / ( step_ * 3.1416 );
+  float here = relief( at_ );
+  vec2 slope = vec2( ( relief( at_ + vec2( step_ * 0.5, 0.0 ) ) - here ) / max( 0.12, length( local.xz ) ), relief( at_ + vec2( 0.0, step_ ) ) - here ) / ( step_ * 3.1416 );
   vec3 bumped = normalize( n - normalize( mat3( modelMatrix ) * ( east * slope.x + north * slope.y ) + n * 1e-4 ) * min( length( slope ) * uBump * 0.085, 1.4 ) );
-  if ( uPitted * uNear > 0.0 ) bumped = normalize( bumped - normalize( mat3( modelMatrix )[ 0 ] ) * pitted.x - normalize( mat3( modelMatrix )[ 1 ] ) * pitted.y - normalize( mat3( modelMatrix )[ 2 ] ) * pitted.z );
+  if ( uNear > 0.0 ) bumped = normalize( bumped - normalize( mat3( modelMatrix )[ 0 ] ) * pitted.x - normalize( mat3( modelMatrix )[ 1 ] ) * pitted.y - normalize( mat3( modelMatrix )[ 2 ] ) * pitted.z );
   float day = dot( n, uSun ), lit = clamp( dot( bumped, uSun ), 0.0, 1.0 ) * smoothstep( -0.06, 0.12, day );
   #ifdef CLOUDS
     vec4 aux = texture2D( uAux, vUv );
     vec2 drift = vec2( uTime * 0.00008, 0.0 );
     float cloud = texture2D( uAux, vUv + drift ).r;
-    if ( uNear > 0.0 ) cloud = clamp( cloud + ( texture2D( uAux, vUv * 9.0 + drift ).r - 0.4 ) * uNear * cloud, 0.0, 1.0 );
+    if ( uNear > 0.0 ) cloud = clamp( cloud + ( vnoise( local * 34.0 + vnoise( local * 90.0 ) * 1.4 ) * 0.6 + vnoise( local * 150.0 ) * 0.4 - 0.45 ) * 1.3 * uNear * cloud, 0.0, 1.0 );
     // Cloud tops lean toward the sun: lit in front, grey behind, with a shadow thrown on the ground.
     mat3 turn = mat3( modelMatrix ); vec2 toSun = vec2( dot( normalize( turn * east ), uSun ), dot( normalize( turn * north ), uSun ) );
     float ahead = texture2D( uAux, vUv + drift + toSun * 0.0011 ).r, shade = texture2D( uAux, vUv + drift + toSun * 0.0024 ).r;

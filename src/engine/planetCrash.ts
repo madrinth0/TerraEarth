@@ -18,14 +18,19 @@ const HOLE = 16;
 const { clamp, lerp, smoothstep } = THREE.MathUtils;
 
 const DEBRIS_VERTEX = /* glsl */ `
-attribute vec4 aAt, aRun; varying vec3 vN, vAt; varying float vHeat;
+attribute vec4 aAt, aRun; varying vec3 vN, vAt, vR; varying float vHeat;
 uniform float uTime;
 float h1( float n ) { return fract( sin( n * 91.7 ) * 4375.5 ); }
 void main() {
   float seed = float( gl_InstanceID );
   vec3 p = position;
   #ifdef CHUNK
-    p *= 1.0 + 0.32 * sin( p.x * 5.0 + seed ) * sin( p.y * 4.0 + seed * 2.3 ) + 0.2 * sin( p.z * 9.0 + seed * 1.7 );
+    // Broken off, not grown: a ball cleft along nine planes, no two pieces alike, then chipped.
+    for ( float i = 0.0; i < 9.0; i++ ) {
+      vec3 cut = normalize( vec3( h1( seed * 1.3 + i * 5.1 ), h1( seed * 2.1 + i * 3.7 ), h1( seed * 0.7 + i * 8.3 ) ) - 0.5 );
+      p -= cut * max( dot( p, cut ) - mix( 0.34, 0.8, h1( seed + i * 2.9 ) ), 0.0 );
+    }
+    p *= 1.0 + 0.05 * sin( p.x * 17.0 + seed ) * sin( p.y * 15.0 + p.z * 13.0 + seed );
   #endif
   vec3 axis = normalize( vec3( h1( seed ) - 0.5, h1( seed + 3.0 ) - 0.5, h1( seed + 7.0 ) - 0.5 ) + 1e-4 );
   float t = uTime * ( 0.2 + h1( seed + 11.0 ) ) + seed, c = cos( t ), s = sin( t );
@@ -36,17 +41,30 @@ void main() {
     float speed = length( aRun.xyz ); vec3 d = aRun.xyz / max( speed, 1e-4 );
     r += d * dot( r, d ) * min( speed * 14.0, 9.0 ) * aRun.w * aRun.w;
   #endif
-  vN = n; vAt = p * 3.0 + seed; vHeat = aRun.w;
+  vN = n; vR = r; vAt = p * 3.0 + seed; vHeat = aRun.w;
   gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4( aAt.xyz + r * aAt.w, 1.0 );
 }`;
 const DEBRIS_FRAGMENT = /* glsl */ `
-varying vec3 vN, vAt; varying float vHeat; uniform vec3 uSun, uTone;
+varying vec3 vN, vAt, vR; varying float vHeat; uniform vec3 uSun, uTone;
 ${FIRE_GLSL}
+float h3( vec3 p ) { p = fract( p * vec3( 0.1031, 0.1030, 0.0973 ) ); p += dot( p, p.yxz + 33.33 ); return fract( ( p.x + p.y ) * p.z ); }
+float n3( vec3 p ) {
+  vec3 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f );
+  return mix( mix( mix( h3( i ), h3( i + vec3( 1, 0, 0 ) ), f.x ), mix( h3( i + vec3( 0, 1, 0 ) ), h3( i + vec3( 1, 1, 0 ) ), f.x ), f.y ),
+    mix( mix( h3( i + vec3( 0, 0, 1 ) ), h3( i + vec3( 1, 0, 1 ) ), f.x ), mix( h3( i + vec3( 0, 1, 1 ) ), h3( i + 1.0 ), f.x ), f.y ), f.z );
+}
 void main() {
-  vec3 n = normalize( cross( dFdx( vAt ), dFdy( vAt ) ) );
-  float grain = 0.5 + 0.5 * sin( vAt.x * 7.0 + sin( vAt.y * 5.0 ) ) * sin( vAt.z * 6.0 );
-  float seam = pow( 1.0 - abs( sin( vAt.x * 2.1 + sin( vAt.z * 1.7 ) * 1.4 ) * cos( vAt.y * 1.9 ) ), 5.0 );
-  vec3 c = uTone * ( 0.5 + grain * 0.6 ) * ( 0.03 + max( dot( normalize( vN ), uSun ), 0.0 ) * 2.2 );
+  #ifdef CHUNK
+    vec3 n = normalize( cross( dFdx( vR ), dFdy( vR ) ) );
+    float broad = n3( vAt * 1.1 ), grain = n3( vAt * 3.1 ) * 0.6 + n3( vAt * 8.3 ) * 0.4;
+    // Melt shows where two folds of the rock pull apart.
+    float seam = smoothstep( 0.05, 0.0, abs( broad + grain * 0.16 - 0.58 ) );
+  #else
+    vec3 n = normalize( vN );
+    float grain = 0.5 + 0.5 * sin( vAt.x * 7.0 + sin( vAt.y * 5.0 ) ) * sin( vAt.z * 6.0 );
+    float seam = pow( 1.0 - abs( sin( vAt.x * 2.1 + sin( vAt.z * 1.7 ) * 1.4 ) * cos( vAt.y * 1.9 ) ), 5.0 );
+  #endif
+  vec3 c = uTone * ( 0.5 + grain * 0.6 ) * ( 0.03 + max( dot( n, uSun ), 0.0 ) * 2.2 );
   gl_FragColor = vec4( c + fire( vHeat * ( 0.75 + grain * 0.25 ) + seam * min( vHeat * 1.6, 0.8 ) ), 1.0 );
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
