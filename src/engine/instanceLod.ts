@@ -148,8 +148,9 @@ const _sides = Array.from({ length: 4 }, () => new THREE.Vector3());
 /** For pools that place themselves. Reads last frame's view, hence the allowance that grows with distance. */
 export function inView(x: number, y: number, z: number, radius: number): boolean {
   const dx = x - view.at.x, dy = y - view.at.y, dz = z - view.at.z;
-  const out = -radius - 0.1 * Math.hypot(dx, dy, dz);
-  return view.sides.every((n) => dx * n.x + dy * n.y + dz * n.z > out);
+  const out = -radius - 0.1 * Math.sqrt(dx * dx + dy * dy + dz * dz), { sides } = view;
+  for (let i = 0; i < sides.length; i++) if (dx * sides[i].x + dy * sides[i].y + dz * sides[i].z <= out) return false;
+  return true;
 }
 
 class ManagedInstances {

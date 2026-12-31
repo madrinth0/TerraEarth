@@ -436,20 +436,36 @@ export function getDestinationById(id: string): DestinationConfig {
   return DESTINATIONS.find((d) => d.id === id) ?? DESTINATIONS[0];
 }
 
+const NEAR_CELL = 512;
+/** For each square of the map asked about so far, the only places that can be nearest anywhere in it. */
+const nearestCandidates = new Map<number, DestinationConfig[]>();
+
 export function findNearestWorldDestination(
   worldX: number,
   worldZ: number
 ): { dest: DestinationConfig; distance: number } {
-  let best = DESTINATIONS[0];
-  let bestDist = Infinity;
-  for (const d of DESTINATIONS) {
-    const dist = Math.hypot(worldX - d.worldOrigin[0], worldZ - d.worldOrigin[1]);
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = d;
+  const cellX = Math.floor(worldX / NEAR_CELL), cellZ = Math.floor(worldZ / NEAR_CELL), key = cellX * 1048576 + cellZ;
+  let candidates = nearestCandidates.get(key);
+  if (!candidates) {
+    if (nearestCandidates.size > 20000) nearestCandidates.clear();
+    const midX = (cellX + 0.5) * NEAR_CELL, midZ = (cellZ + 0.5) * NEAR_CELL;
+    const away = (d: DestinationConfig) => Math.hypot(midX - d.worldOrigin[0], midZ - d.worldOrigin[1]);
+    let least = Infinity;
+    for (const d of DESTINATIONS) least = Math.min(least, away(d));
+    // Moving to a corner brings one place nearer and another further by at most half the diagonal each.
+    candidates = DESTINATIONS.filter((d) => away(d) <= least + NEAR_CELL * 1.4143);
+    nearestCandidates.set(key, candidates);
+  }
+  let best = candidates[0];
+  let bestSq = Infinity;
+  for (let i = 0; i < candidates.length; i++) {
+    const [x, z] = candidates[i].worldOrigin, dx = worldX - x, dz = worldZ - z, sq = dx * dx + dz * dz;
+    if (sq < bestSq) {
+      bestSq = sq;
+      best = candidates[i];
     }
   }
-  return { dest: best, distance: bestDist };
+  return { dest: best ?? DESTINATIONS[0], distance: Math.sqrt(bestSq) };
 }
 
 /**

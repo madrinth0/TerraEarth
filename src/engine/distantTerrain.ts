@@ -28,8 +28,13 @@ export class DistantTerrain {
   private readonly color: THREE.BufferAttribute;
   private readonly uv: THREE.BufferAttribute;
   private readonly index: THREE.BufferAttribute;
-  private readonly built = new Array<string>(SPAN * SPAN).fill('');
+  /** The chunk each slot holds, as x and z. */
+  private readonly built = new Int32Array(SPAN * SPAN * 2).fill(0x7fffffff);
+  /** 0 out of view, 1 near enough to the view to be listed, 2 in view. */
   private readonly shown = new Uint8Array(SPAN * SPAN);
+  private readonly listed = new Uint8Array(SPAN * SPAN);
+  /** The index with every tile in it, for copying. */
+  private readonly all = new Uint16Array(SPAN * SPAN * INDICES);
   private readonly middle = new Float32Array(SPAN * SPAN);
   private readonly radius = new Float32Array(SPAN * SPAN);
   private stale = true;
@@ -45,6 +50,11 @@ export class DistantTerrain {
     this.color = make(3);
     this.uv = make(2);
     this.index = new THREE.BufferAttribute(new Uint16Array(slots * INDICES), 1).setUsage(THREE.DynamicDrawUsage);
+    for (let slot = 0, at = 0; slot < slots; slot++) for (let z = 0; z < QUADS; z++) for (let x = 0; x < QUADS; x++) {
+      const a = slot * VERTS + z * SIDE + x, c = a + SIDE;
+      this.all.set([a, c, a + 1, a + 1, c, c + 1], at);
+      at += 6;
+    }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', this.position);
     geometry.setAttribute('normal', this.normal);
@@ -63,21 +73,25 @@ export class DistantTerrain {
   }
 
   update(pcx: number, pcz: number, isCovered: (cx: number, cz: number) => boolean, budgetMs: number): void {
-    const deadline = performance.now() + budgetMs;
+    const deadline = performance.now() + budgetMs, { built, shown, listed, middle, radius } = this, { chunkSize } = this.options;
     let working = true;
-    for (const [ox, oz] of this.order) {
-      const cx = pcx + ox, cz = pcz + oz, slot = this.slot(cx, cz);
-      const key = `${cx},${cz}`;
+    for (let i = 0; i < this.order.length; i++) {
+      const cx = pcx + this.order[i][0], cz = pcz + this.order[i][1], slot = this.slot(cx, cz);
       const covered = isCovered(cx, cz);
-      if (this.built[slot] !== key && !covered && working) {
+      if ((built[slot * 2] !== cx || built[slot * 2 + 1] !== cz) && !covered && working) {
         this.fill(slot, cx, cz);
-        this.built[slot] = key;
+        built[slot * 2] = cx;
+        built[slot * 2 + 1] = cz;
         working = performance.now() < deadline;
       }
-      const visible = !covered && this.built[slot] === key && inView(cx * this.options.chunkSize, this.middle[slot], cz * this.options.chunkSize, this.radius[slot]);
-      if (this.shown[slot] === Number(visible)) continue;
-      this.shown[slot] = Number(visible);
-      this.stale = true;
+      let now = 0;
+      if (!covered && built[slot * 2] === cx && built[slot * 2 + 1] === cz) {
+        const x = cx * chunkSize, z = cz * chunkSize;
+        now = inView(x, middle[slot], z, radius[slot]) ? 2 : inView(x, middle[slot], z, radius[slot] + chunkSize * 1.5) ? 1 : 0;
+      }
+      shown[slot] = now;
+      // A new list takes in what lies beside the view too, so that turning the head seldom calls for another.
+      if (now === 2 ? !listed[slot] : covered && listed[slot]) this.stale = true;
     }
     if (this.stale) this.list();
   }
@@ -86,11 +100,11 @@ export class DistantTerrain {
     this.stale = false;
     const array = this.index.array as Uint16Array;
     let at = 0;
-    for (let slot = 0; slot < SPAN * SPAN; slot++) if (this.shown[slot]) for (let z = 0; z < QUADS; z++) {
-      for (let x = 0; x < QUADS; x++) {
-        const a = slot * VERTS + z * SIDE + x, c = a + SIDE;
-        for (const v of [a, c, a + 1, a + 1, c, c + 1]) array[at++] = v;
-      }
+    for (let slot = 0; slot < SPAN * SPAN; slot++) {
+      this.listed[slot] = this.shown[slot];
+      if (!this.shown[slot]) continue;
+      array.set(this.all.subarray(slot * INDICES, (slot + 1) * INDICES), at);
+      at += INDICES;
     }
     this.mesh.geometry.setDrawRange(0, at);
     if (!at) return;

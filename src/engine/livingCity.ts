@@ -2,6 +2,7 @@ import type { Move } from './motion';
 import * as THREE from 'three';
 import { buildBusBody, buildCarBody, buildCarCabin, buildLorryBody, buildWheel, cabinStyle } from './carBody';
 import { getDestinationById, laneSide } from '../data/destinations';
+import { inView } from './instanceLod';
 import { createHeadlightBeams, GroundShadows, isMoverNight } from './moverGround';
 import { citizenLook, PeopleRenderer, type PersonPose } from './people';
 import { getCitySchedule } from './worldSystems';
@@ -1119,6 +1120,11 @@ export function createLivingCity(
   let frameCounter = 0;
   const zeroMat = new THREE.Matrix4().makeScale(0.0001, 0.0001, 0.0001);
   const vehicleSimulationTime = new Float32Array(carN);
+  /** Cars whose instances are already folded away, out of sight or off the road. */
+  const carGone = new Uint8Array(carN);
+  const cityAt = new THREE.Vector3();
+  /** Cars turning into or out of a parking place, as the frame begins. */
+  const parkers: VehicleAgent[] = [];
   const pedestrianSimulationTime = new Float32Array(pedN);
 
   // Nearby agents retain responsive full-rate behaviour. Distant ambient agents
@@ -1237,6 +1243,8 @@ export function createLivingCity(
     street.hour = streetLife.hour;
     if (!settled && street.map) settleStanding(street.map);
     countBoxes();
+    parkers.length = 0;
+    for (const v of vehicles) if (v.state === 'turning-in' || v.state === 'pulling-out') parkers.push(v);
 
     // 1. Surroundings-Aware, Bridge-Climbing & Parking Vehicle Kinematics
     for (let i = 0; i < carN; i++) {
@@ -1280,11 +1288,9 @@ export function createLivingCity(
         // B) Yield for any car currently turning into or pulling out of a parking spot ahead!
         const sinY = Math.sin(v.yaw);
         const cosY = Math.cos(v.yaw);
-        for (let j = 0; j < carN; j++) {
-          if (j === i) continue;
-          const o = vehicles[j];
-          if (o.state !== 'turning-in' && o.state !== 'pulling-out') continue;
-          if (Math.abs(o.yHeight - v.yHeight) > 2.2) continue;
+        for (let j = 0; j < parkers.length; j++) {
+          const o = parkers[j];
+          if (o === v || Math.abs(o.yHeight - v.yHeight) > 2.2) continue;
           const rx = o.worldX - v.worldX;
           const rz = o.worldZ - v.worldZ;
           const fwdDist = rx * sinY + rz * cosY;
@@ -1333,10 +1339,11 @@ export function createLivingCity(
             const distToStop = (stopLine - v.pos) * v.dir;
             if (distToStop <= -0.5 || distToStop >= 18) continue;
             // On green too nobody enters a junction that is still being crossed the other way, or cannot be left again.
-            const taken = inBox[k * 2 + (v.axis === 'x' ? 0 : 1)] > 0 || (distToStop < 5 && laneList?.some((o) => {
-              const gap = (o.pos - v.pos) * v.dir;
-              return o !== v && !o.away && o.state !== 'parked' && o.currentSpeed < 2.5 && gap > 0 && gap < 23 + v.length + o.length * 0.5;
-            }));
+            let taken = inBox[k * 2 + (v.axis === 'x' ? 0 : 1)] > 0;
+            if (distToStop < 5 && laneList) for (let j = 0; j < laneList.length && !taken; j++) {
+              const o = laneList[j], gap = (o.pos - v.pos) * v.dir;
+              taken = o !== v && !o.away && o.state !== 'parked' && o.currentSpeed < 2.5 && gap > 0 && gap < 23 + v.length + o.length * 0.5;
+            }
             if (signal === 'green' && !taken) continue;
             // On amber, vehicles already too close to stop safely are allowed through.
             if (signal === 'amber' && distToStop < 3 && !taken) continue;
@@ -1543,9 +1550,13 @@ export function createLivingCity(
 
     groundShadows.begin();
     // Write Multi-Part Vehicle Instance Matrices (Full Pitch & Yaw Alignment for Bridge Ramps & Garages!)
+    cityAt.setFromMatrixPosition(group.matrixWorld);
     for (let i = 0; i < carN; i++) {
       const v = vehicles[i];
-      if (v.hijacked || v.away) {
+      // The allowance is as long as the pool of light a car throws ahead of it.
+      if (v.hijacked || v.away || !inView(v.worldX + cityAt.x, v.yHeight + cityAt.y + 1, v.worldZ + cityAt.z, 18)) {
+        if (carGone[i]) continue;
+        carGone[i] = 1;
         chassisInst.setMatrixAt(i, zeroMat);
         cabinInst.setMatrixAt(i, zeroMat);
         headlightInst.setMatrixAt(i, zeroMat);
@@ -1558,6 +1569,7 @@ export function createLivingCity(
         }
         continue;
       }
+      carGone[i] = 0;
       const sinY = Math.sin(v.yaw);
       const cosY = Math.cos(v.yaw);
       // Distant cars think less often; between thoughts they roll on, so they never visibly step.

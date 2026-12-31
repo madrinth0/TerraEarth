@@ -181,7 +181,9 @@ export function createUrbanRegionSample(): UrbanRegionSample {
 export function sampleUrbanRegion(
   worldX: number,
   worldZ: number,
-  out: UrbanRegionSample = createUrbanRegionSample()
+  out: UrbanRegionSample = createUrbanRegionSample(),
+  /** False leaves out what the land is used for (parks, homes, shops, and the densities they thin out). */
+  landUse = true
 ): UrbanRegionSample {
   let nearestId: DestinationId | null = null;
   let nearestDistanceSq = Number.POSITIVE_INFINITY;
@@ -245,6 +247,8 @@ export function sampleUrbanRegion(
   out.roadDensity = Math.min(1, Math.max(coreDensity * 0.96, suburbDensity * 0.72 + fringeDensity * 0.2));
   out.populationDensity = Math.min(1, Math.max(coreDensity, suburbDensity * 0.58 + fringeDensity * 0.08));
   out.vegetationDensity = Math.max(0, Math.min(1, 1 - Math.max(coreDensity * 0.96, suburbDensity * 0.5 + fringeDensity * 0.12)));
+
+  if (!landUse) return out;
 
   // Land use is a continuous, deterministic field rather than a per-chunk random
   // choice. Neighbouring chunks agree on broad districts regardless of stream order.

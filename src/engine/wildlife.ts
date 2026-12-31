@@ -443,6 +443,8 @@ export interface WildlifeUpdateContext {
   readonly share: number;
   sampleBiomeAt: (x: number, z: number) => InfiniteBiomeKind;
   getGroundHeightAt: (x: number, z: number) => number;
+  /** Above 0 where a river covers the ground. */
+  riverAt: (x: number, z: number) => number;
   getNearestHubAt: (x: number, z: number) => { dest: DestinationConfig; distance: number };
 }
 
@@ -462,6 +464,11 @@ export interface WildlifeSystemHandle {
   dispose: () => void;
 }
 
+const SPECIES_IDS = Object.keys(WILDLIFE_HABITAT_RULES) as WildlifeSpeciesId[];
+
+/** No river is drawn in these. */
+const RIVERLESS = new Set<InfiniteBiomeKind>(['desert', 'salt-flat', 'ocean', 'coral-atoll']);
+
 const WILDERNESS_PLAZA_RADIUS: Partial<Record<DestinationId, number>> = {
   giza: 420,
   'swiss-alps': 260,
@@ -470,6 +477,8 @@ const WILDERNESS_PLAZA_RADIUS: Partial<Record<DestinationId, number>> = {
 };
 
 interface BirdAgent {
+  /** The ground beneath when last looked at, and the height it has settled to since. */
+  below?: number; floor?: number;
   homeX: number;
   homeZ: number;
   biome: InfiniteBiomeKind;
@@ -995,6 +1004,8 @@ export function buildCompleteAnimalGrabGeometry(species: string): {
     const wingR = b.rightWing.clone();
     wingR.rotateZ(-0.22);
     const flat = b.body.toNonIndexed();
+    // Only what all three have can be merged.
+    for (const part of [flat, wingL, wingR]) for (const name of Object.keys(part.attributes)) if (![flat, wingL, wingR].every((g) => g.attributes[name])) part.deleteAttribute(name);
     geo = mergeGeometries([flat, wingL, wingR])!;
     flat.dispose();
     b.body.dispose();
@@ -1510,12 +1521,28 @@ export class WildlifeManager implements WildlifeSystemHandle {
     return { ...this.stats };
   }
 
-  private isPointInsideHabitat(
+  /** Answers of `isPointInsideHabitat` for two-metre squares; the land hardly ever changes, and herds ask about the same few squares all the time. */
+  private readonly habitat = new Map<number, boolean>();
+  private habitatSince = 0;
+  private ticks = 0;
+
+  private isPointInsideHabitat(species: WildlifeSpeciesId, x: number, z: number, ctx: WildlifeUpdateContext, checkSlope = true): boolean {
+    const cellX = Math.floor(x / 2), cellZ = Math.floor(z / 2);
+    const key = ((cellX + 1048576) * 2097152 + cellZ + 1048576) * 128 + SPECIES_IDS.indexOf(species) * 2 + (checkSlope ? 1 : 0);
+    let inside = this.habitat.get(key);
+    if (inside === undefined) {
+      inside = this.surveyHabitat(species, cellX * 2 + 1, cellZ * 2 + 1, ctx, checkSlope);
+      this.habitat.set(key, inside);
+    }
+    return inside;
+  }
+
+  private surveyHabitat(
     species: WildlifeSpeciesId,
     x: number,
     z: number,
     ctx: WildlifeUpdateContext,
-    checkSlope = true
+    checkSlope: boolean
   ): boolean {
     const rule = WILDLIFE_HABITAT_RULES[species];
     const biomeHere = ctx.sampleBiomeAt(x, z);
@@ -1544,6 +1571,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
     }
 
     if (rule.domain === 'land') {
+      if (species !== 'crocodile' && !RIVERLESS.has(biomeHere) && ctx.riverAt(x, z) > -0.1) return false;
       if (biomeHere !== 'suburbs') {
       const buf = 52;
       for (const [ox, oz] of [
@@ -1679,6 +1707,8 @@ export class WildlifeManager implements WildlifeSystemHandle {
       agent.active = false;
       const podSize = POD_SIZE[agent.species] ?? 1;
       const index = pool.indexOf(agent);
+      // Looking for water twice a second is plenty, above all where there is none.
+      if ((this.ticks + index) % 15) return false;
       const lead = pool[index - (index % podSize)];
       const follow = lead !== agent && lead.active && Math.hypot(lead.x - px, lead.z - pz) < maxDistFromPlayer * 0.9;
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -1767,6 +1797,12 @@ export class WildlifeManager implements WildlifeSystemHandle {
     if (this.simulationAccumulator < 1 / 30) return;
     const simulationDt = this.simulationAccumulator;
     this.simulationAccumulator = 0;
+    this.ticks++;
+    // Craters do change the land, so nothing is believed for long.
+    if (this.habitat.size > 6000 || Math.abs(ctx.elapsed - this.habitatSince) > 20) {
+      this.habitat.clear();
+      this.habitatSince = ctx.elapsed;
+    }
 
     const { elapsed, playerPos, waterLevel, hasWater } = ctx;
     const dt = simulationDt;
@@ -1815,6 +1851,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
           b.angularSpeed = lead.angularSpeed;
         }
         b.biome = ctx.sampleBiomeAt(b.homeX, b.homeZ);
+        b.floor = undefined;
         b.active = true;
         this._tmpColor.set(resolveBirdColor(b.biome, i));
         this.birdBodies.setColorAt(i, this._tmpColor);
@@ -1838,7 +1875,9 @@ export class WildlifeManager implements WildlifeSystemHandle {
       b.angle += b.angularSpeed * dt;
       const bx = b.homeX + Math.cos(b.angle) * b.orbitRadius;
       const bz = b.homeZ + Math.sin(b.angle) * b.orbitRadius;
-      const groundHere = ctx.getGroundHeightAt(bx, bz);
+      // High up, a look at the ground four times a second is enough; the bird rises and sinks gently to what it saw.
+      if ((this.ticks + i) % 8 === 0 || b.floor === undefined) b.below = ctx.getGroundHeightAt(bx, bz);
+      const groundHere = b.floor = (b.floor ?? b.below!) + (b.below! - (b.floor ?? b.below!)) * 0.12;
       const by = Math.max(groundHere + 13, waterLevel + 6, b.altitude + Math.sin(elapsed * 0.35 + b.homeX * 0.01) * 7 + Math.sin(elapsed * 0.65 + b.flapPhase) * 1.4);
       b.worldX = bx;
       b.worldY = by;
@@ -2031,7 +2070,7 @@ export class WildlifeManager implements WildlifeSystemHandle {
           const schoolDz = sc.z - pz;
           if (!sc.active || schoolDx * schoolDx + schoolDz * schoolDz > 420 * 420) {
             sc.active = false;
-            for (let attempt = 0; attempt < 5; attempt++) {
+            for (let attempt = (this.ticks + s) % 15 ? 5 : 0; attempt < 5; attempt++) {
               const ang = Math.random() * Math.PI * 2;
               const dist = 36 + Math.sqrt(Math.random()) * 320;
               const sx = px + Math.cos(ang) * dist;

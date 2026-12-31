@@ -1,3 +1,4 @@
+import './threeTuning';
 import { bodyUniforms } from './bodySurface';
 import { setMoverLight } from './moverGround';
 import { streetLifeAt, type StreetLife } from './placement';
@@ -74,6 +75,7 @@ import {
   createInfiniteWorld,
   getInfiniteBiomeName,
   sampleInfiniteBiome,
+  riverWetness,
   type InfiniteBiomeKind,
   type InfiniteWorldHandle,
 } from './infiniteWorld';
@@ -309,6 +311,7 @@ export class TerraFlightEngine {
     visible: false,
     sampleBiomeAt: sampleInfiniteBiome,
     getGroundHeightAt: this.sampleGroundHeightBound,
+    riverAt: riverWetness,
     getNearestHubAt: findNearestWorldDestination,
   }))(this);
   private streetLife: StreetLife = streetLifeAt('crisp-noon', 0);
