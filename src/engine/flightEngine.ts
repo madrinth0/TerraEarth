@@ -59,7 +59,8 @@ import { clearTerrainDamage } from './terrainDamage';
 import { BuildingDestructionSystem } from './buildingDestruction';
 import { NEARBY } from './alienWorlds';
 import { anyWorld, capital, isAlien, lookUp, worldAt } from './galaxyMap';
-import { createPlanetarySurface, type PlanetarySurfaceHandle } from './planetSurface';
+import { mouldAhead } from './inhabitants';
+import { createPlanetarySurface, peopleOf, type PlanetarySurfaceHandle } from './planetSurface';
 import { createTesseract } from './tesseract';
 import { createUnlitHall } from './unlitHall';
 import { canLand, createSpace, LEAVE_EARTH_AT, REJOIN_EARTH_AT, type BodyId, type SpaceSystem } from './space';
@@ -131,6 +132,8 @@ interface SpatialPortalDissolveState {
   onSwap: () => void;
   /** The fade stays closed until this city stands. */
   city?: DestinationConfig;
+  /** Or until this says yes. */
+  ready?: () => boolean;
 }
 
 const WEATHER_DISPLAY_LABELS: Record<ResolvedWeather, string> = {
@@ -1123,6 +1126,11 @@ export class TerraFlightEngine {
       this.streamHeroHub(pd.city);
       return;
     }
+    if (p >= 0.48 && !pd.swapped && pd.ready && !pd.ready()) {
+      pd.progress = 0.48;
+      this.atmosphere.setAtmosphereVeil(1, pd.tintHex);
+      return;
+    }
     if (p >= (pd.city ? 0.5 : 0.48) && !pd.swapped) {
       pd.swapped = true;
       pd.onSwap();
@@ -1834,7 +1842,8 @@ export class TerraFlightEngine {
 
   /** Short fade to black, the change while nothing is visible, and back. */
   private nextTrip: (() => void) | null = null;
-  private fadeTo(label: string, change: () => void, tint = '#020308', city?: DestinationConfig): void {
+  /** `ready` holds the dark until it says yes. */
+  private fadeTo(label: string, change: () => void, tint = '#020308', city?: DestinationConfig, ready?: () => boolean): void {
     if (this.activeInterior !== 'none') this.exitInterior();
     const trip = this.portalDissolve;
     if (trip?.city && !trip.swapped && city) {
@@ -1843,10 +1852,11 @@ export class TerraFlightEngine {
     }
     if (trip?.label) {
       // Already on the way somewhere: go to the latest choice once this trip has landed.
-      this.nextTrip = () => this.fadeTo(label, change, tint, city);
+      this.nextTrip = () => this.fadeTo(label, change, tint, city, ready);
       return;
     }
     this.startSpatialPortalDissolve(tint, change, 0.9, label, city);
+    this.portalDissolve!.ready = ready;
     this.audio.playTeleportWhoosh();
   }
 
@@ -1915,6 +1925,10 @@ export class TerraFlightEngine {
     if (planetId === 'tesseract') { this.enterTesseract(); return; }
     if (!canLand(planetId)) return;
     const wasGoing = this._scratchVec.copy(this.velocity).clampLength(0, 260).clone(), { yaw: heading } = this;
+    // Bodies for whoever lives there are sculpted in the background meanwhile; six seconds at most, then here.
+    const people = peopleOf(planetId), latest = performance.now() + 6000;
+    let ready = !people;
+    if (people) void mouldAhead(people).then(() => { ready = true; });
     this.fadeTo('Landing', () => {
       // The new ground must not start out with the craters of the old.
       this.godPhysics.resetWorld(this.godBridge);
@@ -1925,7 +1939,7 @@ export class TerraFlightEngine {
       this.placeRig(this._scratchVec.set(x, ground + high, z), flying ? heading : yaw, flying ? -0.5 : -0.22);
       if (flying) this.velocity.copy(wasGoing);
       else this.descent = { from: ground + high, to: ground, t: 0 };
-    });
+    }, undefined, undefined, () => ready || performance.now() > latest);
   }
 
   private standOn(surface: PlanetarySurfaceHandle): void {

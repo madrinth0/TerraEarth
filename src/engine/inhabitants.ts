@@ -1,7 +1,11 @@
 import * as THREE from 'three';
-import { alienDoll, createAlien, createAlienCrowd, type Alien, type AlienKind, type AlienMood } from './alienModels';
+import { alienDoll, createAlien, createAlienCrowd, keepAlienParts, type Alien, type AlienKind, type AlienMood } from './alienModels';
+import { forge } from './bodyForge';
 import type { GrabbableEntitySpec } from './godModeEffects';
 import type { BuildingFootprintMeta } from './proceduralCrowdBehavior';
+
+/** Sculpts a people away from the frame, which takes most of a second here; done once this resolves. */
+export const mouldAhead = (kind: AlienKind): Promise<void> => forge(`alien-${kind}`).then((parts) => keepAlienParts(kind, parts));
 
 /** Full figures at once; everybody further off is part of one plain crowd. */
 const FULL = 6, CLOSE = 38;

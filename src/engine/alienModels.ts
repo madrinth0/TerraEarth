@@ -499,6 +499,19 @@ function coarsen(source: THREE.BufferGeometry, cell: number): THREE.BufferGeomet
 interface Mould { rest: Map<string, Bone>; near: THREE.BufferGeometry; clear: THREE.BufferGeometry | null; far: THREE.BufferGeometry }
 // shortcut: bodies are kept for the whole visit (five at most, about 5 MB), so meeting a people again costs nothing.
 const moulds = new Map<AlienKind, Mould>();
+/** Takes in a body that `buildAlienParts` made elsewhere. */
+export function keepAlienParts(kind: AlienKind, { near, clear, far }: Record<string, THREE.BufferGeometry>): void {
+  if (moulds.has(kind)) return;
+  [near, clear, far].forEach((g) => { if (g) g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1.2, 0), 2); });
+  const rest = new Map((near.userData.rest as Array<[string, P3, P3, number, number]>).map(([name, at, to, r, index]) => [name, { at: new THREE.Vector3(...at), to: new THREE.Vector3(...to), r, index }]));
+  moulds.set(kind, { rest, near, clear: clear ?? null, far });
+}
+/** The same work, for the worker to do: the bones travel with the body. */
+export function buildAlienParts(kind: AlienKind): Record<string, THREE.BufferGeometry> {
+  const { rest, near, clear, far } = mouldOf(kind);
+  near.userData.rest = [...rest].map(([name, b]) => [name, b.at.toArray(), b.to.toArray(), b.r, b.index]);
+  return clear ? { near, clear, far } : { near, far };
+}
 function mouldOf(kind: AlienKind): Mould {
   let m = moulds.get(kind);
   if (m) return m;

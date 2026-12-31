@@ -1,3 +1,4 @@
+import type { AlienKind } from './alienModels';
 import { createInhabitants, type Inhabitants } from './inhabitants';
 import * as THREE from 'three';
 import { clearTerrainDamage, createTerrainCrater, getTerrainDamageOffset, type TerrainCrater } from './terrainDamage';
@@ -321,6 +322,9 @@ function createArch(haze: string): THREE.Mesh {
 
 const CHUNK = 380;
 const REACH = 3;
+
+/** Who lives there now, if anybody does. */
+export function peopleOf(id: PlanetId): AlienKind | null { const town = worldFor(id).town; return town && town.rank !== 'ruin' ? town.people : null; }
 
 function worldFor(id: PlanetId): World {
   if (isAlien(id)) {
