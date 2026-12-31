@@ -1961,7 +1961,9 @@ export class TerraFlightEngine {
     this.fadeTo('Past the horizon', () => {
       this.story.event('tesseract');
       this.standOn(createTesseract(() => this.flyToSpace('saturn', 'Through the wormhole')));
-      this.placeRig(this._scratchVec.set(0.7, 0, 0.4), 0, 0);
+      this.velocity.set(0, 0, 0);
+      const { x, z, yaw } = this.activePlanetSurface!.spawn;
+      this.placeRig(this._scratchVec.set(x, x - (this.xrSession ? 1.6 : 0), z), yaw, 0);
     });
   }
 
@@ -2393,7 +2395,7 @@ export class TerraFlightEngine {
       this.manualOverride = false;
     }
 
-    if (prevMode !== config.movementMode && config.movementMode === 'walk' && this.activeInterior === 'none' && !this.space.active) {
+    if (prevMode !== config.movementMode && config.movementMode === 'walk' && this.activeInterior === 'none' && !this.space.active && !this.drift) {
       const groundBase = this.getOutdoorGroundHeight(this.flightRig.position.x, this.flightRig.position.z);
       // A headset wearer falls the last few metres, or is faded down.
       if (!this.xrSession) this.flightRig.position.y = groundBase + this.getEffectiveEyeHeight(false);
@@ -3343,12 +3345,12 @@ export class TerraFlightEngine {
     }
 
     const altitude = Math.max(1, this.flightRig.position.y);
-    const isWalking = this.vrConfig.movementMode === 'walk' && !this.space.active;
+    const { drift } = this, isWalking = this.vrConfig.movementMode === 'walk' && !this.space.active && !drift;
 
     const { position } = this.flightRig;
     const effectiveSpeed = isWalking
       ? 5.4 * Math.sqrt(Math.max(0.2, this.vrConfig.playerScale)) * this.vrConfig.speedMultiplier * this.wheelBoost
-      : cruiseSpeed(
+      : drift ? Math.min(2.5, this.vrConfig.speedMultiplier * this.wheelBoost) * drift : cruiseSpeed(
           this.space.active,
           this.space.active ? this.space.clearance : position.y - this.getOutdoorGroundHeight(position.x, position.z),
           this.vrConfig.speedMultiplier * this.wheelBoost
@@ -3510,6 +3512,9 @@ export class TerraFlightEngine {
     this._euler.set(this.pitch + shakePitch, this.yaw + shakeYaw, this.roll + shakeRoll, 'YXZ');
     this.camera.quaternion.setFromEuler(this._euler);
   }
+
+  /** How fast one floats where there is no ground, or 0 where there is. */
+  private get drift(): number { return (this.landedPlanet !== 'earth' && this.activePlanetSurface?.drift) || 0; }
 
   private jump(): void {
     if (!this.walkGrounded) return;
@@ -3682,7 +3687,7 @@ export class TerraFlightEngine {
         rightTrig = trig;
         if (btnA && !this.vehicleButton && this.activeInterior === 'none' && !this.activeDialogueSession) {
           if (this.driver.mine || this.driver.offer) { this.driver.use(); this.dialogueToggleCooldown = 0.6; }
-          else if (this.vrConfig.movementMode === 'walk' && !this.space.active && !this.nearNpcInfo && !this.doorInReach()) this.jump();
+          else if (this.vrConfig.movementMode === 'walk' && !this.space.active && !this.drift && !this.nearNpcInfo && !this.doorInReach()) this.jump();
         }
         this.vehicleButton = btnA;
         if (btnA && !this.driver.mine) rightTalkPressed = true;
@@ -3845,7 +3850,7 @@ export class TerraFlightEngine {
       spray: (at, size) => { effects.puffs.add({ x: at.x, y: at.y + 0.3, z: at.z, size: 0.7 + size, grow: 1.2, life: 0.7, alpha: 0.4 * size, vy: 1.6, color: '#eef5f8', drag: 1.5 }); this.atmosphere.waves.disturb(at.x, at.z, 1.8, 0.12 * size); },
       shake: (amount) => { this.addCameraShake(amount); bridge().pulseHaptic?.(0, Math.min(1, amount), 70); bridge().pulseHaptic?.(1, Math.min(1, amount), 70); },
       inSpace: () => this.space.active,
-      cruise: (boost) => cruiseSpeed(this.space.active, this.space.active ? this.space.clearance : this.flightRig.position.y - this.getOutdoorGroundHeight(this.flightRig.position.x, this.flightRig.position.z), this.vrConfig.speedMultiplier * (boost ? 4 : 1.2)),
+      cruise: (boost) => this.drift * (boost ? 2 : 1) || cruiseSpeed(this.space.active, this.space.active ? this.space.clearance : this.flightRig.position.y - this.getOutdoorGroundHeight(this.flightRig.position.x, this.flightRig.position.z), this.vrConfig.speedMultiplier * (boost ? 4 : 1.2)),
       gravity: () => 9.8 * gravityOn(this.landedPlanet),
       gone: (v) => { if (v.owned) this.life.garage.drive(v.owned, false); },
       street: (at, reach, take) => {

@@ -523,7 +523,9 @@ export class Story {
       let x = 0, z = 0;
       // The nearest open ground to where it was left.
       for (let k = 0; k < 40; k++) { const a = k * 2.4, r = k * 0.45; x = here.from.x + Math.sin(best.turn * 6.283) * best.far + Math.sin(a) * r; z = here.from.z + Math.cos(best.turn * 6.283) * best.far + Math.cos(a) * r; if (free(x, z)) break; }
-      this.find = { find: best, x, y: ground(x, z), z };
+      const y = ground(x, z);
+      // In places without ground it hangs in the air.
+      this.find = { find: best, x, y: y < eye.y - 5000 ? eye.y - 1.2 : y, z };
     }
     const f = this.find!, gap = Math.hypot(f.x - eye.x, f.z - eye.z);
     if (gap < 60) this.lights.put(f.x, f.y + 0.16, f.z, 0.075, '#fff2c4', 1.6, gap);

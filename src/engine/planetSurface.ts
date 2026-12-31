@@ -50,6 +50,8 @@ export interface PlanetarySurfaceHandle {
   /** Where the visitor sets foot, and which way they face. */
   spawn: { x: number; z: number; yaw: number };
   getGroundHeightAt: (x: number, z: number) => number;
+  /** Metres a second for whoever floats about in a place that has no ground to walk on. */
+  drift?: number;
   /** Buildings a walker has to go round. */
   solids: BuildingFootprintMeta[];
   /** Who lives here. */
