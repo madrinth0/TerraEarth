@@ -92,6 +92,8 @@ export function createInhabitants(kind: AlienKind, spots: ReadonlyArray<{ x: num
           if (at.length() > 0.3) { yaw = Math.atan2(at.x, at.z); g.position.add(at.setLength(1.3 * dt)); mood = 'walk'; }
         }
         g.position.y = ground(g.position.x, g.position.z);
+        // Thirty thousand triangles again for every shadow: only where it can be seen for what it is.
+        alien.shadow.castShadow = gap < 9;
         const turn = Math.atan2(Math.sin(yaw - g.rotation.y), Math.cos(yaw - g.rotation.y));
         g.rotation.y += turn * (1 - Math.exp(-dt * 5));
         alien.update(elapsed + p.seed, dt, mood);

@@ -2,7 +2,11 @@ import type { AlienKind } from './alienModels';
 import * as THREE from 'three';
 import { createBuildingProxies } from './cityArchitecture';
 import type { SkinPart } from './ruins';
-import { coarsen, limb, merge, paint } from './alienWorlds';
+import { limb } from './alienWorlds';
+import { GRAIN_AT, GRAIN_HEAD, GRAIN_NORMAL, TILE_METRES } from './surfaceTextures';
+import type { ProceduralTextureBundle } from './proceduralTextures';
+import { block, flat, lathe, Site, type Colors, type Made, type Rand } from './townParts';
+import { createHolograms, buildCruiser, buildRail, buildWonder } from './wonders';
 import { palette, stream, type AlienWorld, type WorldKind } from './galaxyMap';
 import type { BuildingFootprintMeta } from './proceduralCrowdBehavior';
 
@@ -12,7 +16,6 @@ import type { BuildingFootprintMeta } from './proceduralCrowdBehavior';
  * water, houses hung in trees, sealed tanks in bad air. The seed decides whether anyone is there at all.
  */
 
-type Rand = () => number;
 type Style = 'adobe' | 'terrace' | 'pod' | 'burrow' | 'canopy' | 'stilt' | 'cap' | 'prism' | 'forge' | 'tank' | 'raft';
 export type Rank = 'camp' | 'town' | 'city' | 'ruin';
 export interface SettlementPlan {
@@ -63,51 +66,11 @@ export const STREET_GLSL = /* glsl */ `{
   else { vec2 g = abs( mod( q, ${PITCH.toFixed(1)} ) - ${(PITCH / 2).toFixed(1)} ); lane = ${(PITCH / 2).toFixed(1)} - max( g.x, g.y ); }
   lane = td < ${PLAZA.toFixed(1)} ? 0.0 : lane;
   vec2 slab = cells( w * 0.85 ); float worn = n2( w * 0.13 ), town = smoothstep( uTown.z + 8.0, uTown.z - 14.0, td + worn * 22.0 );
-  vec3 paving = uPave * ( 0.7 + slab.y * 0.35 ) * smoothstep( 0.0, 0.07, slab.x ) * ( 0.75 + worn * 0.5 );
+  vec3 paving = uPave * ( 0.7 + slab.y * 0.35 ) * mix( 0.3 + 0.7 * smoothstep( 0.0, 0.07, slab.x ), 0.9, smoothstep( 0.12, 0.5, fwidth( w.x ) + fwidth( w.y ) ) ) * ( 0.75 + worn * 0.5 );
   ground = mix( ground, paving, smoothstep( 2.9, 2.4, lane + worn * 0.5 ) * town );
-  ground *= mix( 1.0, 0.82 + 0.18 * smoothstep( 2.4, 7.0, lane ), town ); }`;
-
-interface Colors { leaf: [string, string]; wall: string; dark: string; pale: string; trim: string; cloth: string; glow: string; metal: string }
-interface Made { geometry: THREE.BufferGeometry; /** Without what is too small to see from across the town. */ plain: THREE.BufferGeometry; /** Half-width of what stands in a walker's way. */ solid: number; tall: number }
-
-const lathe = (profile: Array<[r: number, y: number]>, sides = 14) => new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(Math.max(r, 0.01), y)), sides);
-const flat = (g: THREE.BufferGeometry) => { const n = g.index ? g.toNonIndexed() : g; n.computeVertexNormals(); return n; };
-/** A block whose top is `k` times as wide as its foot. */
-function block(w: number, h: number, d: number, k = 1): THREE.BufferGeometry {
-  const g = new THREE.BoxGeometry(w, h, d).translate(0, h / 2, 0), at = g.attributes.position;
-  for (let i = 0; i < at.count; i++) if (at.getY(i) > h / 2) { at.setX(i, at.getX(i) * k); at.setZ(i, at.getZ(i) * k); }
-  return flat(g);
-}
-
-/** Collects the parts of one building. */
-class Site {
-  readonly parts: THREE.BufferGeometry[] = [];
-  constructor(readonly rand: Rand, readonly c: Colors) {}
-  add(g: THREE.BufferGeometry, low: string, high = low, x = 0, y = 0, z = 0, yaw = 0, glow = 0): this {
-    this.parts.push(paint(g.rotateY(yaw).translate(x, y, z), [low, glow], [high, glow]));
-    return this;
-  }
-  /** Lit panes round a wall: `n` of them on a circle, or only those `keep` allows. */
-  panes(r: number, y: number, n: number, w: number, h: number, x = 0, z = 0, keep = 0.75): this {
-    const from = this.rand() * 6.28;
-    for (let i = 0; i < n; i++) {
-      if (this.rand() > keep) continue;
-      const a = from + (i / n) * 6.28;
-      this.add(new THREE.BoxGeometry(w + 0.22, h + 0.22, 0.16), this.c.dark, this.c.dark, x + Math.sin(a) * r, y, z + Math.cos(a) * r, a);
-      this.add(new THREE.BoxGeometry(w, h, 0.24), this.c.glow, this.c.glow, x + Math.sin(a) * r, y, z + Math.cos(a) * r, a, 0.55 + this.rand() * 0.7);
-    }
-    return this;
-  }
-  door(z: number, y = 0, x = 0, yaw = 0, wide = 1.3): this {
-    const out = (d: number): [number, number, number] => [x + Math.sin(yaw) * (z + d), y, Math.cos(yaw) * (z + d)];
-    return this.add(block(wide + 0.8, 2.9, 0.7, 0.86), this.c.trim, this.c.trim, ...out(0), yaw).add(block(wide, 2.4, 0.76, 0.9), this.c.dark, this.c.dark, ...out(0.03), yaw)
-      .add(new THREE.BoxGeometry(wide * 0.7, 0.1, 0.8), this.c.glow, this.c.glow, out(0.03)[0], y + 2.56, out(0.03)[2], yaw, 1.6);
-  }
-  made(solid: number, tall: number): Made {
-    const big = this.parts.filter((g) => { g.computeBoundingSphere(); return g.boundingSphere!.radius > 1.15; }).map((g) => g.clone());
-    return { plain: coarsen(merge(big), Math.max(0.9, tall / 14)), geometry: merge(this.parts), solid, tall };
-  }
-}
+  ground *= mix( 1.0, 0.82 + 0.18 * smoothstep( 2.4, 7.0, lane ), town );
+  // A thread of light along both kerbs.
+  float thread = max( fwidth( lane ), 0.01 ); heat += tfLight * smoothstep( 0.05 + thread, 0.05, abs( lane - 2.55 ) ) * min( 1.0, 0.1 / thread ) * step( thread, 0.8 ) * town * ( 0.35 + 0.65 * smoothstep( 0.0, 0.35, abs( fract( td * 0.05 - tfTime * 0.25 ) - 0.5 ) ) ); }`;
 
 type Builder = (s: Site, grand: boolean) => Made;
 const BUILD: Record<Style, Builder> = {
@@ -330,27 +293,34 @@ function wreck(g: THREE.BufferGeometry, tall: number, rand: Rand): THREE.BufferG
   return g;
 }
 
+/** What the walls are of, by the way they are built. */
+const SKIN = {
+  adobe: 'stuccoWall', burrow: 'stuccoWall', terrace: 'sandstone', forge: 'slabs', prism: 'concrete', pod: 'metal', tank: 'metal', raft: 'metal', canopy: 'planks', stilt: 'planks', cap: 'stuccoWall',
+} as const satisfies Record<Style, string>;
+
 /** `courses` is how plainly the walls show the layers they were laid in: 1 for blocks, 0 for shells and hulls. */
-function townMaterial(uTime: { value: number }, courses: number): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0.08, side: THREE.DoubleSide });
+function townMaterial(uTime: { value: number }, courses: number, skin: (typeof SKIN)[Style], textures: ProceduralTextureBundle): THREE.MeshStandardMaterial {
+  const hull = skin === 'metal', material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: hull ? 0.42 : 0.78, metalness: hull ? 0.35 : 0.08, side: THREE.DoubleSide });
   material.customProgramCacheKey = () => 'tf-town';
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, { tfTime: uTime, uCourses: { value: courses } });
-    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute float aGlow; varying float vGlow, vHome; varying vec3 vP;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlow = aGlow; vP = position; vHome = 0.0;\n#ifdef USE_INSTANCING\nvHome = fract( instanceMatrix[ 3 ].x * 0.37 + instanceMatrix[ 3 ].z * 0.73 );\n#endif');
+    Object.assign(shader.uniforms, { tfTime: uTime, uCourses: { value: courses }, uSkin: { value: textures[skin] }, uSkinRelief: { value: textures[`${skin}Normal`] }, uTile: { value: 1 / (TILE_METRES[skin] ?? 2.5) } });
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute float aGlow; varying float vGlow, vHome; varying vec3 vP, vFace;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlow = aGlow; vP = position; vFace = normal; vHome = 0.0;\n#ifdef USE_INSTANCING\nvHome = fract( instanceMatrix[ 3 ].x * 0.37 + instanceMatrix[ 3 ].z * 0.73 );\n#endif');
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
-      varying float vGlow, vHome; varying vec3 vP; uniform float tfTime, uCourses;
+      varying float vGlow, vHome; varying vec3 vP, vFace; uniform float tfTime, uCourses; ${GRAIN_HEAD}
       float t3( vec3 p ) { p = fract( p * 0.1031 ); p += dot( p, p.zyx + 31.32 ); return fract( ( p.x + p.y ) * p.z ); }
       float tn( vec3 p ) { vec3 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f );
         return mix( mix( mix( t3( i ), t3( i + vec3( 1, 0, 0 ) ), f.x ), mix( t3( i + vec3( 0, 1, 0 ) ), t3( i + vec3( 1, 1, 0 ) ), f.x ), f.y ), mix( mix( t3( i + vec3( 0, 0, 1 ) ), t3( i + vec3( 1, 0, 1 ) ), f.x ), mix( t3( i + vec3( 0, 1, 1 ) ), t3( i + vec3( 1, 1, 1 ) ), f.x ), f.y ), f.z ); }`)
-      // Joints between courses, rain streaks, soil splashed up the foot, and grain that goes as it recedes.
+      // The wall's own grain, laid on from whichever side faces it; then joints between courses, rain streaks, and soil splashed up the foot.
       .replace('#include <color_fragment>', `#include <color_fragment>
-      vec3 lightOwn = diffuseColor.rgb;
+      vec3 lightOwn = diffuseColor.rgb; ${GRAIN_AT}
       if ( vGlow < 0.05 ) { float near_ = 1.0 - smoothstep( 20.0, 110.0, length( vViewPosition ) ), row = fract( vP.y * 1.18 );
         float joint = smoothstep( 0.0, 0.06, row ) * smoothstep( 1.0, 0.94, row );
-        diffuseColor.rgb *= mix( 1.0, 0.72 + 0.28 * joint, near_ * uCourses ) * ( 0.8 + 0.4 * tn( vP * vec3( 2.2, 0.35, 2.2 ) + vHome * 40.0 ) ) * mix( 1.0, 0.72 + 0.56 * tn( vP * 9.0 ), near_ * 0.7 );
-        diffuseColor.rgb *= 0.62 + 0.38 * smoothstep( -0.4, 2.6, vP.y + tn( vP * 1.3 ) ); }`)
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += lightOwn * vGlow * ( 0.9 + 0.1 * sin( tfTime * 1.3 + vHome * 50.0 ) );');
+        diffuseColor.rgb *= mix( 1.0, grain, 0.85 ) * mix( 1.0, 0.72 + 0.28 * joint, near_ * uCourses ) * ( 0.76 + 0.48 * tn( vP * vec3( 0.8, 0.22, 0.8 ) / max( 1.0, length( vP.xz ) * 0.12 ) + vHome * 40.0 ) );
+        diffuseColor.rgb *= 0.58 + 0.42 * smoothstep( -0.4, 2.6, vP.y + tn( vP * 1.3 ) ); }`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${GRAIN_NORMAL}`)
+      // Rooms are not lit evenly.
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += lightOwn * vGlow * ( 0.9 + 0.1 * sin( tfTime * 1.3 + vHome * 50.0 ) ) * ( vGlow > 1.26 ? 1.0 : 0.45 + 0.9 * tn( vP * 1.9 + vHome * 9.0 ) );');
   };
   return material;
 }
@@ -359,7 +329,9 @@ function townMaterial(uTime: { value: number }, courses: number): THREE.MeshStan
 const buildSkiff = (c: Colors): THREE.BufferGeometry => new Site(Math.random, c)
   .add(lathe([[0, -3], [0.9, -1.8], [1.25, 0], [0.9, 2], [0, 3.6]], 12).rotateX(Math.PI / 2).scale(1.3, 0.5, 1), c.wall, c.pale)
   .add(new THREE.SphereGeometry(0.7, 10, 7).scale(1, 0.7, 1.6), c.dark, c.dark, 0, 0.45, 1)
-  .add(new THREE.BoxGeometry(5.6, 0.12, 1.4), c.trim, c.trim, 0, 0, -1).add(new THREE.BoxGeometry(0.5, 0.2, 4), c.glow, c.glow, 0, -0.6, 0, 0, 1.8).add(new THREE.CylinderGeometry(0.4, 0.5, 0.3, 10).rotateX(Math.PI / 2), c.glow, c.glow, 0, 0, -3, 0, 2.6).made(0, 1).geometry;
+  .add(new THREE.BoxGeometry(5.6, 0.12, 1.4), c.trim, c.trim, 0, 0, -1).add(new THREE.BoxGeometry(0.5, 0.2, 4), c.glow, c.glow, 0, -0.6, 0, 0, 1.8).add(new THREE.CylinderGeometry(0.4, 0.5, 0.3, 10).rotateX(Math.PI / 2), c.glow, c.glow, 0, 0, -3, 0, 2.6)
+  // The light it leaves behind.
+  .add(limb([[0, 0, -3], [0, 0, -6], [0, 0, -10]], 0.13, 0.01, 5, 3), c.glow, c.glow, 0, 0, 0, 0, 0.9).whole();
 
 export interface Settlement {
   group: THREE.Group;
@@ -372,16 +344,21 @@ export interface Settlement {
   update: (elapsed: number, here: THREE.Vector3) => void;
 }
 
-export function buildSettlement(plan: SettlementPlan, world: Pick<AlienWorld, 'kind' | 'seed'>, at: readonly [number, number], height: (x: number, z: number) => number, level: number, uTime: { value: number }): Settlement {
+export function buildSettlement(plan: SettlementPlan, world: Pick<AlienWorld, 'kind' | 'seed'>, at: readonly [number, number], height: (x: number, z: number) => number, level: number, uTime: { value: number }, textures: ProceduralTextureBundle): Settlement {
   const { rank, style, seed, radius, streets, spokes, turn } = plan, rand = stream(seed ^ 0x19f3a7), p = palette(world.kind, world.seed), [cx, cz] = at, ruin = rank === 'ruin';
   const shade = (color: string, to: string, t: number) => `#${new THREE.Color(color).lerp(new THREE.Color(to), t).getHexString()}`;
   // Built of what the ground gives; cloth and trim from the plants, light from what glows here.
   const local = shade(p.ground[1], p.ground[2], 0.35 + rand() * 0.4), paintwork = `#${new THREE.Color().setHSL(rand(), 0.35 + rand() * 0.3, 0.42).getHexString()}`;
-  const wall = ['adobe', 'terrace', 'forge', 'burrow'].includes(style) ? local : shade(local, ['#d8d2c4', '#aeb8c0', '#e6dccb'][Math.floor(rand() * 3)], 0.65);
-  const c: Colors = { leaf: [shade(p.life[0], '#000000', 0.45), shade(p.life[1], '#ffffff', 0.06)], wall, dark: shade(wall, '#14100e', 0.78), pale: shade(wall, '#ffffff', 0.28), trim: shade(paintwork, '#ffffff', 0.12), cloth: ruin ? shade(paintwork, '#5a5046', 0.7) : paintwork, glow: ['#ffd08a', '#ffe2b8', '#9fe8ff', p.life[2]][Math.floor(rand() * 4)], metal: '#8b9096' };
+  const wall = ['adobe', 'terrace', 'forge', 'burrow'].includes(style) ? local : shade(local, ['#d8d2c4', '#aeb8c0', '#e6dccb'][Math.floor(rand() * 3)], 0.42);
+  const c: Colors = { leaf: [shade(p.life[0], '#000000', 0.45), shade(p.life[1], '#ffffff', 0.06)], wall, dark: shade(wall, '#14100e', 0.78), pale: shade(wall, '#ffffff', 0.13), trim: shade(paintwork, '#ffffff', 0.12), cloth: ruin ? shade(paintwork, '#5a5046', 0.7) : paintwork, glow: ['#ffd08a', '#ffe2b8', '#9fe8ff', p.life[2]][Math.floor(rand() * 4)], metal: '#8b9096' };
 
-  const group = new THREE.Group(), material = townMaterial(uTime, { adobe: 0.25, terrace: 1, forge: 1, prism: 0, burrow: 0 }[style as string] ?? 0), solids: BuildingFootprintMeta[] = [], decks: Settlement['decks'] = [], spots: Settlement['spots'] = [];
+  const group = new THREE.Group(), material = townMaterial(uTime, { adobe: 0.25, terrace: 1, forge: 1, prism: 0, burrow: 0 }[style as string] ?? 0, SKIN[style], textures), solids: BuildingFootprintMeta[] = [], decks: Settlement['decks'] = [], spots: Settlement['spots'] = [];
+  /** Whatever here is never still, told the time every frame. */
+  const moving: Array<(t: number) => void> = [];
   const spotsFor: Array<[x: number, z: number, yaw: number]> = [];
+  // The great houses of a city stand round its landmark, a town has one beside it.
+  const great = rank === 'city' ? [0, 1, 2, 3].map((i) => [turn + i * 1.571 + 0.785, PLAZA + PITCH * 4.5]) : rank === 'camp' ? [] : [[turn + 0.785, PLAZA + PITCH * 1.5]];
+  const around = great.map(([a, r]): [number, number, number, number] => [Math.cos(a) * r, Math.sin(a) * r, -a - Math.PI / 2, 0.75]);
   if (rank === 'camp') for (let i = 0; i < 7; i++) { const a = turn + i * 0.9, r = 21 + (i % 2) * 14; spotsFor.push([Math.sin(a) * r, Math.cos(a) * r, a + Math.PI]); }
   else if (streets === 'grid') { const n = Math.floor(radius / PITCH); for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) { const x = i * PITCH, z = j * PITCH; if ((i || j) && Math.hypot(x, z) < radius - 8) spotsFor.push([x * Math.cos(turn) - z * Math.sin(turn), x * Math.sin(turn) + z * Math.cos(turn), -turn + Math.floor(rand() * 4) * 1.571]); } }
   else for (let r = PLAZA + PITCH / 2; r < radius - 4; r += PITCH) {
@@ -428,6 +405,7 @@ export function buildSettlement(plan: SettlementPlan, world: Pick<AlienWorld, 'k
   const buckets: Array<Array<[number, number, number, number]>> = Array.from({ length: kinds }, () => []);
   for (const [x, z, yaw] of spotsFor) {
     if (ruin && rand() < 0.3) continue;
+    if (around.some(([ax, az]) => Math.hypot(x - ax, z - az) < 15)) continue;
     // Taller toward the middle of a city.
     const middle = 1 - Math.hypot(x, z) / radius;
     // The inner streets of a city are towers.
@@ -439,9 +417,55 @@ export function buildSettlement(plan: SettlementPlan, world: Pick<AlienWorld, 'k
   if (rank !== 'camp') {
     const heart = BUILD[style](new Site(rand, c), true);
     if (ruin) wreck(heart.geometry, heart.tall, rand);
-    const around: Array<[number, number, number, number]> = [[0, 0, turn, rank === 'city' ? 1.5 : 1]];
-    if (rank === 'city') for (let i = 0; i < 4; i++) { const a = turn + i * 1.571 + 0.785, r = PLAZA + PITCH * 4.5; around.push([Math.cos(a) * r, Math.sin(a) * r, -a - Math.PI / 2, 0.75]); }
     stand(heart, around);
+    const wonder = buildWonder(plan.people, c, rand), size = rank === 'city' ? 1 : 0.5, tall = wonder.tall * size;
+    if (ruin) wreck(wonder.geometry, wonder.tall, rand);
+    stand({ geometry: wonder.geometry, plain: wonder.geometry, solid: 9, tall: wonder.tall }, [[0, 0, turn, size]]);
+    // Of a landmark nobody keeps any more, whatever once hung in the air lies about its foot, or is gone.
+    const own = crowds.length - 1, foot = Math.max(height(cx, cz), level) + (style === 'raft' ? 9 : 0);
+    if (ruin) wonder.moving.forEach(({ geometry }) => geometry.dispose());
+    else for (const { geometry, at: [x, y, z], axis, speed, bob } of wonder.moving) {
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.castShadow = true;
+      mesh.scale.setScalar(size);
+      mesh.userData.nonDestructibleBuilding = true;
+      group.add(mesh);
+      moving.push((t) => { mesh.visible = !crowds[own].gone.size; mesh.position.set(cx + x * size, foot + (y + bob * Math.sin(t * 0.4)) * size, cz + z * size); mesh.quaternion.setFromAxisAngle(axis, (t * speed) % 6.2832); });
+    }
+    if (!ruin) {
+      // Signs hang over the streets, the largest round the landmark.
+      const signs: Array<[number, number, number, number, number]> = [];
+      for (let i = 0; i < (rank === 'city' ? 34 : 12); i++) {
+        const ring = 1 + (i % Math.min(5, Math.floor(radius / PITCH) - 1)), a = i * 2.4 + turn, big = i < 4, r = big ? 24 * (0.5 + size / 2) : PLAZA + ring * PITCH, x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r, tallness = big ? 11 * (0.4 + size * 0.6) : 3.4 + rand() * 2.6;
+        signs.push([x, (style === 'raft' ? foot : Math.max(height(x, z), level)) + (big ? tall * 0.16 : 7.5) + tallness, z, -a + Math.PI / 2, tallness]);
+      }
+      group.add(createHolograms(signs, plan.people, [c.glow, shade(paintwork, '#ffffff', 0.35)], uTime));
+    }
+    if (rank === 'city' && !ruin) {
+      if (style !== 'raft') {
+        const r = PLAZA + PITCH * 6, top = Math.max(...Array.from({ length: 28 }, (_, i) => height(cx + Math.sin((i / 28) * 6.2832) * r, cz + Math.cos((i / 28) * 6.2832) * r)), level) + 17;
+        const { track, car } = buildRail(r, c, (x, z) => Math.max(height(cx + x, cz + z), level - 6), top), line = new THREE.Mesh(track, material), cars = new THREE.InstancedMesh(car, material, 18);
+        line.position.set(cx, 0, cz);
+        line.castShadow = line.receiveShadow = cars.castShadow = true;
+        line.userData.nonDestructibleBuilding = cars.userData.nonDestructibleBuilding = true;
+        cars.frustumCulled = false;
+        group.add(line, cars);
+        moving.push((t) => {
+          for (let i = 0; i < 18; i++) {
+            // Three trains of six.
+            const a = Math.floor(i / 6) * 2.0944 + ((i % 6) * 11.6 + t * 24) / r;
+            dummy.position.set(cx + Math.sin(a) * r, top + 0.3, cz + Math.cos(a) * r); dummy.rotation.set(0, a + Math.PI / 2, 0); dummy.scale.setScalar(1); dummy.updateMatrix();
+            cars.setMatrixAt(i, dummy.matrix);
+          }
+          cars.instanceMatrix.needsUpdate = true;
+        });
+      }
+      const ship = new THREE.Mesh(buildCruiser(plan.people, c), material);
+      ship.castShadow = true;
+      ship.userData.nonDestructibleBuilding = true;
+      group.add(ship);
+      moving.push((t) => { const a = t * 0.012 + turn, r = radius * 1.05; ship.position.set(cx + Math.sin(a) * r, foot + 128 + 3 * Math.sin(t * 0.17), cz + Math.cos(a) * r); ship.rotation.set(0, a + Math.PI / 2, 0.03 * Math.sin(t * 0.23)); });
+    }
   }
 
   // Rays and blasts meet these boxes; whichever is hit is redrawn on its own, so that holes can be cut in it.
@@ -488,20 +512,30 @@ export function buildSettlement(plan: SettlementPlan, world: Pick<AlienWorld, 'k
     const post = new Site(rand, c).add(limb([[0, -1, 0], [0, 2.6, 0], [0.5, 3.5, 0]], 0.09, 0.05, 6, 5), c.metal, c.trim).add(new THREE.SphereGeometry(0.24, 9, 7).scale(1, 1.3, 1), c.glow, c.glow, 0.6, 3.3, 0, 0, 2.6).made(0, 3);
     if (style !== 'raft') stand(post, Array.from({ length: rank === 'city' ? 90 : rank === 'town' ? 46 : 9 }, (_, i): [number, number, number, number] => { const ring = rank === 'camp' ? 0 : i % Math.floor(radius / PITCH), a = i * 2.4, r = PLAZA + ring * PITCH + 2.6; return [Math.cos(a) * r, Math.sin(a) * r, a, 1]; }));
     for (let i = 0; i < (rank === 'city' ? 96 : rank === 'town' ? 52 : 8); i++) { const a = i * 2.4 + 1, r = PLAZA + (rank === 'camp' ? -4 : Math.floor(rand() * Math.min(4, radius / PITCH)) * PITCH) + (rand() - 0.5) * 2; spots.push({ x: cx + Math.cos(a) * r, z: cz + Math.sin(a) * r, yaw: rand() * 6.28 }); }
-    if (rank !== 'camp' && world.kind !== 'barren') { skiffs = new THREE.InstancedMesh(buildSkiff(c), material, rank === 'city' ? 18 : 6); skiffs.frustumCulled = false; group.add(skiffs); }
+    if (rank !== 'camp' && world.kind !== 'barren') { skiffs = new THREE.InstancedMesh(buildSkiff(c), material, rank === 'city' ? 64 : 16); skiffs.frustumCulled = false; group.add(skiffs); }
   }
   return {
     group, solids, spots, decks,
     update(t, here) {
       syncRuins();
       sort(here);
+      moving.forEach((run) => run(t));
       if (!skiffs) return;
+      const base = Math.max(height(cx, cz), level);
       for (let i = 0; i < skiffs.count; i++) {
-        // Lanes at a few heights; every other one runs the other way.
-        const way = i % 2 ? 1 : -1, r = 40 + (i * 47) % (radius * 1.1), a = way * t * (9 / r) + i * 2.4, y = 26 + (i % 5) * 9 + Math.sin(t * 0.3 + i) * 1.5;
-        dummy.position.set(cx + Math.cos(a) * r, Math.max(height(cx, cz), level) + y, cz + Math.sin(a) * r);
-        dummy.rotation.set(0, -a + (way > 0 ? 0 : Math.PI), way * -0.14);
-        dummy.scale.setScalar(1.2);
+        const way = i % 2 ? 1 : -1;
+        if (i % 3) {
+          // Lanes round the city at a few heights; every other one runs the other way.
+          const lane = i % 5, r = (0.42 + lane * 0.2) * radius + way * 5, a = way * t * (16 / r) + i * 2.4;
+          dummy.position.set(cx + Math.cos(a) * r, base + 44 + lane * 11 + Math.sin(t * 0.3 + i) * 1.5, cz + Math.sin(a) * r);
+          dummy.rotation.set(0, -a + (way > 0 ? 0 : Math.PI), way * -0.14);
+        } else {
+          // And two roads through the air to the horizon, clear of the landmark.
+          const a = turn + (i % 2) * 1.9, u = ((((t * 34 * way + i * 173) % 2400) + 2400) % 2400) - 1200, side = 62 + way * 7;
+          dummy.position.set(cx + Math.sin(a) * u + Math.cos(a) * side, base + 74 + (i % 2) * 15 + (u * u) / 26000, cz + Math.cos(a) * u - Math.sin(a) * side);
+          dummy.rotation.set(0, a + (way > 0 ? 0 : Math.PI), 0);
+        }
+        dummy.scale.setScalar(1.5);
         dummy.updateMatrix();
         skiffs.setMatrixAt(i, dummy.matrix);
       }

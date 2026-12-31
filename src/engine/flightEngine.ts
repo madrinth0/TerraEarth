@@ -1952,6 +1952,7 @@ export class TerraFlightEngine {
       sunColor: surface.sunColor,
       airless: surface.airless,
       fog: surface.fog,
+      sunHeight: surface.sunHeight,
       cloudCover: surface.airless ? 0 : CLOUDS[surface.kind ?? surface.planetId] ?? 0,
     });
   }

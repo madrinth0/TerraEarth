@@ -1,30 +1,42 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { ProceduralTextureBundle } from './proceduralTextures';
+import { GRAIN_AT, GRAIN_HEAD, GRAIN_NORMAL } from './surfaceTextures';
 import { rng } from './worldRelief';
 
 type Clock = { value: number };
 
+const ROCK_NOISE = `float r3( vec3 p ) { p = fract( p * 0.1031 ); p += dot( p, p.zyx + 31.32 ); return fract( ( p.x + p.y ) * p.z ); }
+      float rn( vec3 p ) { vec3 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f );
+        return mix( mix( mix( r3( i ), r3( i + vec3( 1, 0, 0 ) ), f.x ), mix( r3( i + vec3( 0, 1, 0 ) ), r3( i + vec3( 1, 1, 0 ) ), f.x ), f.y ), mix( mix( r3( i + vec3( 0, 0, 1 ) ), r3( i + vec3( 1, 0, 1 ) ), f.x ), mix( r3( i + vec3( 0, 1, 1 ) ), r3( i + vec3( 1, 1, 1 ) ), f.x ), f.y ), f.z ); }`;
+
 /** Painted growth and stonework: vertex colours, light of its own (`aGlow`), tops that move with the air. */
-export function growthMaterial(uTime: Clock, sway: number, stone = false): THREE.MeshStandardMaterial {
+export function growthMaterial(uTime: Clock, sway: number, textures: ProceduralTextureBundle, stone = false): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, side: THREE.DoubleSide });
+  const skin = stone ? 'mountainRock' : 'stuccoWall';
   material.customProgramCacheKey = () => (stone ? 'tf-outcrop' : 'tf-growth');
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, { tfTime: uTime, uSway: { value: sway } });
-    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute float aGlow; varying float vGlow; uniform float tfTime, uSway; varying vec3 vRock;').replace('#include <begin_vertex>', `#include <begin_vertex>
+    Object.assign(shader.uniforms, { tfTime: uTime, uSway: { value: sway }, uSkin: { value: textures[skin] }, uSkinRelief: { value: textures[`${skin}Normal`] }, uTile: { value: stone ? 0.2 : 0.9 } });
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute float aGlow; varying float vGlow; uniform float tfTime, uSway; varying vec3 vP, vFace;').replace('#include <begin_vertex>', `#include <begin_vertex>
       vGlow = aGlow;
-${stone ? 'vRock = ( instanceMatrix * vec4( position, 1.0 ) ).xyz;' : ''}
+${stone ? 'vP = ( instanceMatrix * vec4( position, 1.0 ) ).xyz; vFace = mat3( instanceMatrix ) * normal;' : 'vP = position; vFace = normal;'}
       #ifdef USE_INSTANCING
         vec2 stand = instanceMatrix[ 3 ].xz; float bend = uSway * min( position.y * position.y * 0.05 + position.y * 0.1, 3.0 );
         transformed.xz += bend * vec2( sin( tfTime * 1.1 + stand.x * 0.09 + stand.y * 0.05 ) + 0.4 * sin( tfTime * 2.7 + stand.y * 0.6 ), cos( tfTime * 0.9 + stand.x * 0.07 ) );
       #endif`);
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
-varying float vGlow; uniform float tfTime; varying vec3 vRock;
-      float r3( vec3 p ) { p = fract( p * 0.1031 ); p += dot( p, p.zyx + 31.32 ); return fract( ( p.x + p.y ) * p.z ); }
-      float rn( vec3 p ) { vec3 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f );
-        return mix( mix( mix( r3( i ), r3( i + vec3( 1, 0, 0 ) ), f.x ), mix( r3( i + vec3( 0, 1, 0 ) ), r3( i + vec3( 1, 1, 0 ) ), f.x ), f.y ), mix( mix( r3( i + vec3( 0, 0, 1 ) ), r3( i + vec3( 1, 0, 1 ) ), f.x ), mix( r3( i + vec3( 0, 1, 1 ) ), r3( i + vec3( 1, 1, 1 ) ), f.x ), f.y ), f.z ); }`)
+varying float vGlow; uniform float tfTime; varying vec3 vP, vFace; ${GRAIN_HEAD}
+${ROCK_NOISE}`)
       .replace('#include <color_fragment>', stone ? `#include <color_fragment>
-      float beds = rn( vec3( vRock.x * 0.05, vRock.y * 0.9 + rn( vRock * 0.13 ) * 2.4, vRock.z * 0.05 ) );
-      diffuseColor.rgb *= ( 0.5 + beds * 0.75 ) * ( 0.72 + 0.56 * rn( vRock * vec3( 2.6, 5.0, 2.6 ) ) );` : '#include <color_fragment>')
+      ${GRAIN_AT}
+      float beds = rn( vec3( vP.x * 0.05, vP.y * 0.9 + rn( vP * 0.13 ) * 2.4, vP.z * 0.05 ) );
+      diffuseColor.rgb *= ( 0.5 + beds * 0.75 ) * mix( 1.0, grain, 0.8 );` : `#include <color_fragment>
+      ${GRAIN_AT}
+      // Fibres along the stems, darker blotches and pale flecks on what spreads out.
+      float spread = smoothstep( 0.35, 0.8, normalize( vFace ).y ), fleck = smoothstep( 0.66, 0.74, rn( vP * 4.3 + 7.0 ) );
+      diffuseColor.rgb *= mix( 1.0, grain, 0.7 ) * mix( 0.62 + 0.76 * rn( vP * vec3( 9.0, 0.7, 9.0 ) ), 0.7 + 0.6 * rn( vP * 1.7 ), spread );
+      diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * 0.5 + 0.35, fleck * spread * 0.7 );`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${GRAIN_NORMAL}`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vColor.rgb * vGlow * ( 0.8 + 0.2 * sin( tfTime * 0.8 ) );');
   };
   return material;
@@ -83,6 +95,7 @@ export function waterMaterial(uTime: Clock, color: string, light: string, glow: 
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vSea;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvSea = ( modelMatrix * vec4( position, 1.0 ) ).xz;');
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
       varying vec2 vSea; uniform float tfTime, uGlow; uniform vec3 tfLight;
+      ${ROCK_NOISE}
       vec2 wave( vec2 d, float k, float s, float a ) { return d * k * a * cos( dot( d, vSea ) * k + tfTime * s ); }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       float far_ = length( vViewPosition ), near_ = 1.0 - smoothstep( 30.0, 260.0, far_ );
@@ -91,6 +104,9 @@ export function waterMaterial(uTime: Clock, color: string, light: string, glow: 
       normal = normalize( normal - ( viewMatrix * vec4( lap.x, 0.0, lap.y, 0.0 ) ).xyz * mix( 0.25, 1.0, 1.0 - smoothstep( 200.0, 1500.0, far_ ) ) );`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
       float streak = sin( vSea.x * 0.05 + sin( vSea.y * 0.07 + tfTime * 0.2 ) * 2.0 ) * sin( vSea.y * 0.043 + sin( vSea.x * 0.06 - tfTime * 0.15 ) * 2.0 );
+      // A lake with light in it carries scum: dark rafts with a pale rim, torn by the drift.
+      if ( uGlow > 0.0 ) { vec2 q = vSea + vec2( tfTime * 0.25, 0.0 ); float raft = 0.0, a = 0.55, k = 0.045; for ( int i = 0; i < 4; i ++ ) { raft += a * rn( vec3( q * k + float( i ) * 9.0, tfTime * 0.03 ) ); a *= 0.5; k *= 2.3; }
+        float skin_ = smoothstep( 0.52, 0.56, raft ), rim = skin_ * smoothstep( 0.64, 0.56, raft ); diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * 0.45 + 0.02, skin_ ) + rim * vec3( 0.11, 0.1, 0.06 ); roughnessFactor = mix( roughnessFactor, 0.8, skin_ ); }
       totalEmissiveRadiance += tfLight * uGlow * ( 0.35 + 0.65 * smoothstep( 0.1, 0.9, streak ) );`);
   };
   return material;
