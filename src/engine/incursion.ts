@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { FlightAudioEngine } from './audio';
 import type { GodModeEffectsSystem } from './godModeEffects';
 import type { HeroCityHandle } from './heroCities';
+import { cityRiver } from './worldRegions';
 import { CORE_FOG_GLSL, coreUniforms } from './renderCore';
 import { FIRE_GLSL, turnToPlace } from './spaceBodies';
 
@@ -33,6 +34,7 @@ varying vec3 vDir;
 uniform float uGap, uTime, uPixel, uHeat, uFlash, uSeen;
 uniform mat3 uLean, uTurn;
 uniform vec3 uLight;
+uniform vec4 uRiver;
 uniform sampler2D tfNoise, uMap, uAux;
 ${FIRE_GLSL}
 const float R = ${EARTH.toFixed(1)};
@@ -83,6 +85,9 @@ void main() {
     float land = max( smoothstep( 0.5 - soft, 0.5 + soft, 1.0 - aux.g ), near );
     // Valleys drain to one line, which is only drawn where it is wide enough to be water.
     float river = smoothstep( 0.012, 0.004, abs( g2.b - 0.5 + ( g3.r - 0.5 ) * 0.14 + ( g4.r - 0.5 ) * 0.03 ) ) * smoothstep( 1500.0, 500.0, foot ) * land;
+    // The city's own river runs on between the same banks, and only wanders once it is out of the streets.
+    float along = abs( dot( q, uRiver.yx ) ), bank = abs( dot( q, uRiver.xy ) - uRiver.z + ( g2.r - 0.5 ) * 9000.0 * smoothstep( 5200.0, 15000.0, along ) );
+    river = max( river, smoothstep( uRiver.w + foot, uRiver.w - foot, bank ) * step( 1.0, uRiver.w ) * smoothstep( 40000.0, 20000.0, along ) );
     // The lie of the land, from the measured heights and then from finer noise.
     vec2 rise = vec2( textureLod( uMap, at + vec2( 0.00045, 0.0 ), lod ).a, textureLod( uMap, at + vec2( 0.0, 0.0009 ), lod ).a ) - photo.a;
     float rough = smoothstep( 0.02, 0.2, photo.a - 0.42 );
@@ -107,7 +112,7 @@ void main() {
     vec4 ward = textureLod( tfNoise, floor( q / vec2( 276.0, 340.0 ) ) * 0.071, 0.0 );
     roofs = mix( roofs * ( 0.8 + ward.r * 0.4 ), vec3( 0.03, 0.055, 0.02 ) * ( 0.6 + g5.g ), smoothstep( 0.68, 0.72, ward.b ) * seen );
     roofs = mix( roofs, vec3( 0.03 ), smoothstep( 0.4, 0.43, max( block.x, block.y ) ) * seen );
-    soil = mix( soil, mix( mix( soil, roofs, 0.45 ), roofs, max( seen, smoothstep( 30000.0, 9000.0, r ) ) ), town * 0.9 );
+    soil = mix( soil, mix( mix( soil, roofs, 0.45 ), roofs, max( seen, smoothstep( 30000.0, 9000.0, r ) ) ), town * 0.9 * ( 1.0 - river ) );
     // Shallow water shows its bed along every coast.
     vec3 sea = mix( map, vec3( 0.006, 0.026, 0.05 ), near ) * ( 1.0 + ( g2.r - 0.5 ) * 0.25 + ( g4.r - 0.5 ) * 0.2 );
     sea += vec3( 0.004, 0.035, 0.036 ) * smoothstep( 0.2, 0.48, 1.0 - aux.g ) * ( 1.0 - land );
@@ -182,7 +187,7 @@ void main() {
 }`;
 
 /** The rest of the city, past the streets that really exist: how far it reaches, and its blocks, which are those the ground is painted with. */
-const SPRAWL = 5200, BLOCK = [92, 68] as const, HOUSES = 11000;
+const SPRAWL = 5200, BLOCK = [92, 68] as const, HOUSES = 14000;
 
 function houseSkin(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d')!;
@@ -237,6 +242,8 @@ export class Incursion {
   private readonly pending: THREE.Mesh[][] = [];
   /** Copies made so far for the set being merged. */
   private parts: THREE.BufferGeometry[] = [];
+  /** The outer houses, still being put up: some each frame, long before they can be seen. */
+  private outskirts: Generator<void> | null = null;
   private towers: Array<{ x: number; z: number; height: number; width: number }> = [];
   private origin: readonly [number, number] = [0, 0];
   private clock = -1;
@@ -253,7 +260,7 @@ export class Incursion {
       fragmentShader: SKY_FRAGMENT.replace('void main', `${CORE_FOG_GLSL}\nvoid main`),
       uniforms: {
         ...coreUniforms, tfNoise: noise, uMap: { value: null }, uAux: { value: null }, uGap: { value: FIRST }, uTime: { value: 0 }, uPixel: { value: 0.001 }, uHeat: { value: 0 }, uFlash: { value: 0 }, uSeen: { value: 0 },
-        uLean: { value: new THREE.Matrix3() }, uTurn: { value: new THREE.Matrix3() }, uLight: { value: new THREE.Vector3(0, -1, 0) },
+        uLean: { value: new THREE.Matrix3() }, uTurn: { value: new THREE.Matrix3() }, uLight: { value: new THREE.Vector3(0, -1, 0) }, uRiver: { value: new THREE.Vector4() },
       },
       side: THREE.BackSide, depthWrite: false, transparent: true, premultipliedAlpha: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
     }));
@@ -299,7 +306,11 @@ export class Incursion {
     this.group.position.set(origin[0], 0, origin[1]);
     this.towers = city?.crowdMetadata.buildings.filter((b) => b.height > 14) ?? [];
     if (city) this.gather(city.group);
-    this.spread();
+    const river = city ? cityRiver(city.crowdMetadata.cityId) : undefined, [ox, oz] = origin;
+    if (river) this.dome.material.uniforms.uRiver.value.set(river.axis === 'z' ? 1 : 0, river.axis === 'z' ? 0 : 1, river.center + (river.axis === 'z' ? ox : oz), river.halfWidth);
+    else this.dome.material.uniforms.uRiver.value.setScalar(0);
+    this.houses.count = 0;
+    this.outskirts = this.spread(river);
     // It is first seen where the player is looking, well up the sky.
     this.toward.set(ahead.x, 0, ahead.z);
     if (this.toward.lengthSq() < 0.01) this.toward.set(0, 0, -1);
@@ -311,27 +322,35 @@ export class Incursion {
   }
 
   /** Builds on where the real streets stop, thinner and lower the further out, so that the city has no edge. */
-  private spread(): void {
+  private *spread(river?: ReturnType<typeof cityRiver>): Generator<void> {
     const { houses, dummy, towers } = this, [ox, oz] = this.origin, tint = new THREE.Color(), paints = ['#d8d0c6', '#cbbfb2', '#b7b4b2', '#e2dcd2', '#b08a78', '#c4bcb2'];
-    const taken = new Set(towers.map((b) => `${Math.floor((b.x + ox) / BLOCK[0])},${Math.floor((b.z + oz) / BLOCK[1])}`));
+    // How far the real streets reach each way. Whatever stands empty short of that is a park, a square or the river.
+    const reach = new Float32Array(48), way = (x: number, z: number) => Math.floor((Math.atan2(z, x) / Math.PI + 1) * 24) % 48;
+    for (const b of towers) for (const w of [47, 48, 49]) { const i = (way(b.x, b.z) + w) % 48; reach[i] = Math.max(reach[i], Math.hypot(b.x, b.z)); }
+    const rim = towers.reduce((m, b) => Math.max(m, Math.hypot(b.x, b.z)), 0) * 0.75, edge = towers.filter((b) => Math.hypot(b.x, b.z) > rim);
     let n = 0;
     const cells: Array<[number, number, number]> = [];
     for (let i = -Math.ceil(SPRAWL / BLOCK[0]); i * BLOCK[0] < SPRAWL; i++) for (let k = -Math.ceil(SPRAWL / BLOCK[1]); k * BLOCK[1] < SPRAWL; k++) {
       const a = i + Math.floor(ox / BLOCK[0]), b = k + Math.floor(oz / BLOCK[1]), far = Math.hypot(i * BLOCK[0], k * BLOCK[1]);
-      if (far < SPRAWL && !taken.has(`${a},${b}`)) cells.push([a, b, far]);
+      const x = (a + 0.5) * BLOCK[0] - ox, z = (b + 0.5) * BLOCK[1] - oz;
+      if (river && Math.abs((river.axis === 'z' ? x : z) - river.center) < river.halfWidth + 46) continue;
+      if (far < SPRAWL && Math.hypot(x, z) > reach[way(x, z)]) cells.push([a, b, far]);
     }
+    yield;
     cells.sort((a, b) => a[2] - b[2]);
-    for (const [a, b, far] of cells) {
-      const rows = far < 1200 ? 4 : far < 2400 ? 2 : 1, high = 14 + 46 * Math.exp(-far / 1500);
+    for (const [i, [a, b, far]] of cells.entries()) {
+      if (i % 60 === 0) yield;
+      const rows = far < 1500 ? 6 : far < 2200 ? 4 : far < 3200 ? 2 : 1, wide = rows === 6 ? 3 : rows > 1 ? 2 : 1, deep = rows / wide, low = THREE.MathUtils.lerp(1, 0.45, THREE.MathUtils.smoothstep(far, 1100, 3600));
       for (let j = 0; j < rows && n < HOUSES; j++) {
-        if (Math.random() < 0.1 + 0.9 * THREE.MathUtils.smoothstep(far, SPRAWL * 0.35, SPRAWL)) continue;
-        const w = rows > 1 ? 30 + Math.random() * 8 : 40 + Math.random() * 28, d = rows > 2 ? 22 + Math.random() * 5 : 34 + Math.random() * 20;
-        dummy.position.set((a + (rows > 1 ? 0.3 + 0.4 * (j & 1) : 0.5)) * BLOCK[0] - ox, 0, (b + (rows > 2 ? 0.3 + 0.4 * (j >> 1) : 0.5)) * BLOCK[1] - oz);
+        if (Math.random() < 0.2 + 0.8 * THREE.MathUtils.smoothstep(far, SPRAWL * 0.35, SPRAWL)) continue;
+        const w = 78 / wide * (0.5 + Math.random() * 0.46), d = 54 / deep * (0.56 + Math.random() * 0.4);
+        dummy.position.set((a + 0.5) * BLOCK[0] - ox + ((j % wide + 0.5) / wide - 0.5) * 78, 0, (b + 0.5) * BLOCK[1] - oz + ((Math.floor(j / wide) + 0.5) / deep - 0.5) * 54);
         dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(w, high * (0.4 + Math.random() ** 3 * 2.2), d);
+        // As tall as the buildings where the real streets end.
+        dummy.scale.set(w, (edge.length ? edge[Math.floor(Math.random() * edge.length)].height : 30) * low * (0.8 + Math.random() * 0.4), d);
         dummy.updateMatrix();
         houses.setMatrixAt(n, dummy.matrix);
-        houses.setColorAt(n++, tint.set(paints[Math.floor(Math.random() * paints.length)]).multiplyScalar(0.7 + Math.random() * 0.5));
+        houses.setColorAt(n++, tint.set(paints[Math.floor(Math.random() * paints.length)]).multiplyScalar(0.55 + Math.random() * 0.6));
       }
     }
     houses.count = n;
@@ -346,7 +365,7 @@ export class Incursion {
     root.updateMatrixWorld(true);
     root.traverse((object) => {
       const mesh = object as THREE.Mesh;
-      if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh || !(mesh.layers.mask & 1) || Array.isArray(mesh.material) || mesh.material.transparent) return;
+      if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh || !(mesh.layers.mask & 1) || mesh.name === 'UnifiedCityTerrainTiles' || Array.isArray(mesh.material) || mesh.material.transparent) return;
       if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
       box.copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrixWorld);
       if (box.max.y < 40 && !/^(City|Unified)/.test(mesh.name)) return;
@@ -359,12 +378,18 @@ export class Incursion {
 
   private build(): void {
     const set = this.pending[this.pending.length - 1];
-    if (!set) return;
+    if (!set) {
+      if (this.outskirts?.next().done) this.outskirts = null;
+      return;
+    }
     const [x, z] = this.origin, { parts } = this, until = performance.now() + 2;
     while (parts.length < set.length) {
       if (performance.now() > until) return;
       const mesh = set[parts.length];
-      parts.push(mesh.geometry.clone().applyMatrix4(this.dummy.matrix.makeTranslation(-x, 0, -z).multiply(mesh.matrixWorld)));
+      const part = mesh.geometry.clone().applyMatrix4(this.dummy.matrix.makeTranslation(-x, 0, -z).multiply(mesh.matrixWorld)), normal = part.attributes.normal;
+      // Streets hang face down, where no light would reach them: they take what slips in from the side.
+      if (/^City(Roads|Sidewalks|Crossings|Lawn|Gardens)/.test(mesh.name) && normal) for (let i = 0, { x: sx, z: sz } = coreUniforms.tfSun.value; i < normal.count; i++) normal.setXYZ(i, -sz * 0.8, 0.6, sx * 0.8);
+      parts.push(part);
     }
     this.pending.pop();
     this.parts = [];
@@ -495,6 +520,7 @@ export class Incursion {
 
   private clearTwin(): void {
     this.pending.length = 0;
+    this.outskirts = null;
     for (const part of this.parts) part.dispose();
     this.parts = [];
     for (const child of [...this.twin.children]) {
