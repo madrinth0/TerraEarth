@@ -282,15 +282,17 @@ const BUILD: Record<Style, Builder> = {
 };
 
 /** Breaks a building off along a ragged line and puts its lights out. */
-function wreck(g: THREE.BufferGeometry, tall: number, rand: Rand): THREE.BufferGeometry {
-  const at = g.attributes.position, glow = g.attributes.aGlow, cut = tall * (0.3 + rand() * 0.45), ax = rand() * 6, az = rand() * 6;
-  for (let i = 0; i < at.count; i++) {
-    const x = at.getX(i), z = at.getZ(i), top = cut * (1 + 0.45 * Math.sin(x * 0.7 + ax) * Math.cos(z * 0.6 + az) + 0.25 * Math.sin(x * 2.1 + z * 1.7));
-    if (at.getY(i) > top) at.setXYZ(i, x * 0.94, Math.max(0.1, top), z * 0.94);
-    glow.setX(i, 0);
+function wreck(shapes: THREE.BufferGeometry[], tall: number, rand: Rand, torn = 1): void {
+  const cut = tall * (0.3 + rand() * 0.45), ax = rand() * 6, az = rand() * 6;
+  for (const g of new Set(shapes)) {
+    const at = g.attributes.position, glow = g.attributes.aGlow;
+    for (let i = 0; i < at.count; i++) {
+      const x = at.getX(i), z = at.getZ(i), top = cut * (1 + torn * (0.45 * Math.sin(x * 0.7 + ax) * Math.cos(z * 0.6 + az) + 0.25 * Math.sin(x * 2.1 + z * 1.7)));
+      if (at.getY(i) > top) at.setXYZ(i, x * 0.94, Math.max(0.1, top), z * 0.94);
+      glow.setX(i, 0);
+    }
+    g.computeVertexNormals();
   }
-  g.computeVertexNormals();
-  return g;
 }
 
 /** What the walls are of, by the way they are built. */
@@ -369,6 +371,8 @@ export function buildSettlement(plan: SettlementPlan, world: Pick<AlienWorld, 'k
       spotsFor.push([Math.cos(a) * d, Math.sin(a) * d, -a - Math.PI / 2]);
     }
   }
+  // Walls break off in teeth; a soft cap only sinks.
+  const torn = style === 'cap' ? 0.15 : 1;
   const kinds = rank === 'city' ? 7 : rank === 'camp' ? 3 : 5, dummy = new THREE.Object3D(), tint = new THREE.Color();
   /** Every group of like buildings is drawn twice over: in full near the visitor, plainly further off. */
   const crowds: Array<{ full: THREE.InstancedMesh; plain: THREE.InstancedMesh; at: THREE.Matrix4[]; tint: Float32Array; gone: Set<number> }> = [];
@@ -412,14 +416,14 @@ export function buildSettlement(plan: SettlementPlan, world: Pick<AlienWorld, 'k
     if (rank === 'city' && middle > 0.42 && rand() < 0.5) { towers.push([x, z, yaw, 0.42 + rand() * 0.3 + middle * 0.2]); continue; }
     buckets[Math.floor(rand() * kinds)].push([x, z, yaw + (streets === 'none' ? (rand() - 0.5) * 0.8 : 0), (0.86 + rand() * 0.26) * (rank === 'city' ? 1 + middle * middle * 0.9 : 1)]);
   }
-  buckets.forEach((places) => { if (!places.length) return; const made = BUILD[style](new Site(rand, c), false); if (ruin) wreck(made.geometry, made.tall, rand); stand(made, places); });
+  buckets.forEach((places) => { if (!places.length) return; const made = BUILD[style](new Site(rand, c), false); if (ruin) wreck([made.geometry, made.plain], made.tall, rand, torn); stand(made, places); });
   if (towers.length) stand(BUILD[style](new Site(rand, c), true), towers);
   if (rank !== 'camp') {
     const heart = BUILD[style](new Site(rand, c), true);
-    if (ruin) wreck(heart.geometry, heart.tall, rand);
+    if (ruin) wreck([heart.geometry, heart.plain], heart.tall, rand, torn);
     stand(heart, around);
     const wonder = buildWonder(plan.people, c, rand), size = rank === 'city' ? 1 : 0.5, tall = wonder.tall * size;
-    if (ruin) wreck(wonder.geometry, wonder.tall, rand);
+    if (ruin) wreck([wonder.geometry], wonder.tall, rand);
     stand({ geometry: wonder.geometry, plain: wonder.geometry, solid: 9, tall: wonder.tall }, [[0, 0, turn, size]]);
     // Of a landmark nobody keeps any more, whatever once hung in the air lies about its foot, or is gone.
     const own = crowds.length - 1, foot = Math.max(height(cx, cz), level) + (style === 'raft' ? 9 : 0);

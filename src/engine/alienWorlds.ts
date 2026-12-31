@@ -368,7 +368,7 @@ function landOf({ kind, seed, name }: Pick<AlienWorld, 'kind' | 'seed' | 'name'>
       growth.push({ geometry: blades(rand, leaf, bright, 0.8), count: 700, size: 1, sway: 0.18 }, { geometry: tendril(rand, '#4c443c', bright), count: 14, size: 2.4, sway: 0.1 });
       return { ...base, relics: { count: 7, seed, stone: p.ground[1] }, height: (x, z) => roll(x, z, 520, 110 * high) + roll(x, z, 60, 4, 2) + peaks(x, z, 1300, 480 * high, 2.6),
         pattern: `vec2 pave = cells( w * 0.33 ); float old = smoothstep( 0.45, 0.6, n2( w * 0.012 ) ) * step( 0.93, vUp ); ground *= 0.8 + 0.4 * n2( w * 0.5 );
-          ground = mix( ground, ground * ( 0.55 + pave.y * 0.5 ) * smoothstep( 0.0, 0.05, pave.x ), old ); ground = mix( ground, mix( ground, tfLeaf, 0.6 ), ( 1.0 - old ) * smoothstep( 0.4, 0.7, n2( w * 0.05 ) ) * smoothstep( 0.8, 0.95, vUp ) * 0.7 );` };
+          ground = mix( ground, ground * ( 0.55 + pave.y * 0.5 ) * mix( smoothstep( 0.0, 0.05, pave.x ), 0.9, smoothstep( 0.15, 0.6, fwidth( w.x ) + fwidth( w.y ) ) ), old ); ground = mix( ground, mix( ground, tfLeaf, 0.6 ), ( 1.0 - old ) * smoothstep( 0.4, 0.7, n2( w * 0.05 ) ) * smoothstep( 0.8, 0.95, vUp ) * 0.7 );` };
     case 'cloud': return { ...base, deck: true, relief: 0, roughness: 1, rocks: { perChunk: 0, size: 0, color: '#ffffff' }, fog: [0.00005, 0.0012, 0.0002, 7000], level: 1,
       height: (x, z) => -150 + (fbm(x / 640, z / 640, s, 5) ** 1.5 * 330 + ridged(x / 260, z / 260, s + 4, 3) * 34),
       pattern: 'ground = mix( ground * vec3( 0.62, 0.66, 0.8 ), ground * 1.25 + 0.06, smoothstep( -130.0, 60.0, vHeight ) ); heat += ground * 0.12;' };
