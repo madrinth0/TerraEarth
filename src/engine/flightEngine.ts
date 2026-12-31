@@ -4404,7 +4404,7 @@ export class TerraFlightEngine {
     this.camera.getWorldPosition(this._worldPos);
     if (this.activeInterior === 'none') { this.updateSpaceTravel(); this.updateDescent(dt); }
     if (!this.paused) { this.story.update(elapsed, dt); this.life.update(dt); }
-    if (this.xrSession) this.ticker.show(this.life.view.breaking, this.life.view.note);
+    if (this.xrSession) this.ticker.show(this.life.view.breaking, this.life.view.note, !!this.driver.mine);
     else this.ticker.mesh.visible = false;
 
     const simDt = this.paused
