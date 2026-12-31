@@ -60,16 +60,16 @@ const canvas = { width: 0, height: 0, getContext: () => new Proxy({}, { get: (_,
 Object.assign(globalThis, { document: { createElement: () => canvas, createElementNS: () => canvas } });
 const still = (): never => new Proxy({}, { get: (_, k) => (k === 'near' ? still : () => {}) }) as never;
 
-function play(choose: (labels: string[], turn: number) => number, kept: Record<string, string> = {}): { story: Story; run(id: string): void; kept: Record<string, string> } {
+function play(choose: (labels: string[], turn: number) => number, kept: Record<string, string> = {}): { story: Story; run(id: string): void; kept: Record<string, string>; paid(): number } {
   const eye = new THREE.Vector3(0, 1.7, 0);
-  let incursions = 0, hall = false;
+  let incursions = 0, hall = false, paid = 0;
   const world: StoryWorld = {
     scene: { add() {}, remove() {} }, eye, sound: still(), facing: () => 0, ground: () => 0, free: () => true, wall: () => false, buzz() {}, burst() {}, blast() {}, show() {}, wear(dress) { hall = Boolean(dress?.hall); }, mend() {},
     where: () => ({ on: 'earth', place: 'Nowhere', hub: 'x', spot: hall ? 'hall' : 'new-york', kind: null, from: { x: 0, z: 0 }, folk: null }), fade: (_l, change) => change(), put: (x, y, z) => { eye.set(x, y + 1.7, z); }, go() {}, corner: () => null, crowd: () => [],
-    incursion: () => { incursions++; }, still: () => true, swap: () => null, follow: () => 0, raise: () => 0,
+    incursion: () => { incursions++; }, still: () => true, swap: () => null, follow: () => 0, raise: () => 0, pay: (sum) => { paid += sum; },
   };
   const story = new Story(world, { get: (k) => kept[k] ?? null, set: (k, v) => { kept[k] = v; } });
-  const inner = story as never as { scene: { x: number; y: number; z: number; marks: THREE.Vector3[]; at: number; run: number[]; clock: number; spoke: boolean; fight: { foes: Array<{ x: number; z: number }>; light: number } | null } | null; save: { active: string | null; step: number }; session: { choices: Array<{ id: string; label: string }> } | null };
+  const inner = story as never as { scene: { x: number; y: number; z: number; marks: THREE.Vector3[]; at: number; run: number[]; clock: number; spoke: boolean; fight: { foes: Array<{ x: number; z: number }>; light: number } | null; trial: { rocks: THREE.Vector3[] } | null } | null; save: { active: string | null; step: number }; session: { choices: Array<{ id: string; label: string }> } | null };
   let t = 0, turn = 0;
   const run = (id: string) => {
     assert(story.start(id), `${id} does not start`);
@@ -88,11 +88,13 @@ function play(choose: (labels: string[], turn: number) => number, kept: Record<s
       else if (step.kind === 'gather') { const m = s.marks[0]; if (m) eye.set(m.x, 1.7, m.z); }
       else if (step.kind === 'order') { if (s.clock > s.run.length * 0.75) { const m = s.marks[s.run[s.at]]; if (n % 2 && m) eye.set(m.x, 1.7, m.z); else eye.set(s.x, 1.7, s.z); } }
       else if (step.kind === 'fight') { if (s.fight && n % 8 === 0) { s.fight.light = 4; for (const f of s.fight.foes) story.harm(f.x, f.z, 2); } }
+      else if (step.kind === 'chase') eye.set(s.x, 1.7, s.z);
+      else if (step.kind === 'rain') { const m = s.trial?.rocks[0]; if (m && n % 6 === 0) story.strike(eye, new THREE.Vector3(m.x, m.y, m.z).sub(eye).normalize()); }
       else if (step.kind === 'talk' && s.spoke) { if (PEOPLE[step.who].figure === 'voice') story.greet(); else eye.set(s.x, 1.7, s.z + 20); }
       else eye.set(s.x, Math.max(1.7, s.y), s.z + (step.kind === 'talk' ? 2 : 0.2));
     }
   };
-  return { story, run, kept };
+  return { story, run, kept, paid: () => paid };
 }
 const six = ['lamps', 'waystar', 'coal', 'knot', 'seam', 'glass', 'breath'];
 // Many players who answer at random, so that every branch is met.
@@ -103,6 +105,7 @@ const any = (labels: string[]) => Math.floor(random() * labels.length);
 /** Takes the wanted answer whenever it is offered, and otherwise any. */
 const wanting = (...wanted: string[]) => (labels: string[]) => { const i = labels.findIndex((l) => wanted.includes(l)); return i < 0 ? any(labels) : i; };
 const ledger = 'Tell him, when I see him.', against = 'No offers. Fight me.', serve = ['What offer?', 'What are you offering?', 'I will stand with you.', 'Send me.', 'Then I will go round you.', 'Move, Ishenne.'];
+const enough = (labels: string[]) => { const i = labels.indexOf('Enough for now.'); return i < 0 ? any(labels) : i; };
 const players: Record<string, (labels: string[]) => number> = {
   ended: wanting('Stop putting out lamps.', against, 'Quickly, then.', 'It is time.', 'Put him out.'),
   spared: wanting('Stop putting out lamps.', against, 'Not at all. Get up.', 'Get up, Regent.'),
@@ -120,6 +123,23 @@ for (const [ending, choose] of Object.entries(players)) {
   endings.add(got);
   for (const id of errands) player.run(id);
   if (ending === 'any') for (const w of KEPT) for (const d of ['guard', 'rule', 'end']) player.run(`deed:${w}:${d}`);
+}
+// Every job can be done, pays, and remembers the best score only.
+{
+  const player = play(enough), jobs = QUESTS.filter((q) => q.job), best = () => (JSON.parse(player.kept['terraearth:story']) as { best: Record<string, number> }).best;
+  let before = 0;
+  for (const q of jobs) {
+    player.run(q.id);
+    assert(player.paid() > before && q.job!.gold < q.job!.silver, q.id);
+    before = player.paid();
+    const first = best()[q.id];
+    assert(first >= 0, q.id);
+    player.story.choose('1');
+    player.run(q.id);
+    assert(best()[q.id] <= first, q.id);
+    player.story.choose('1');
+  }
+  assert.equal(readSave(JSON.stringify({ active: jobs[0].id })).active, null);
 }
 // The tale on no list opens once enough has been read, and not before.
 const read = (n: number) => play(any, { 'terraearth:story': JSON.stringify({ found: FINDS.slice(0, n).map((f) => f.id), flags: n >= ENOUGH ? ['reader'] : [] }) });

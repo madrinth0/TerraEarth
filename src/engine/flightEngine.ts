@@ -1780,6 +1780,7 @@ export class TerraFlightEngine {
         this.godPhysics.effects.flash(bx, by + 1, bz, 22, '#c9b4ff', 9);
       }),
       buzz: (strength) => { this.godBridge.pulseHaptic?.(0, strength, 90); this.godBridge.pulseHaptic?.(1, strength, 90); },
+      pay: (amount, why) => this.life.gift(amount, why),
     };
   }
   private readonly beforeHall = new THREE.Vector3();

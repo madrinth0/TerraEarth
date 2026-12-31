@@ -3,18 +3,20 @@ import type { NearNpcInfo, NpcDialogueSession } from '../../types';
 import { buildOrreryGlove, buildPortal, buildRelic, RELICS, type Portal, type StoryModel } from '../storyModels';
 import { buildBody, type Body } from './bodies';
 import { Fight } from './fight';
-import { Beacon, Glows, Lanterns, Sparks } from './stage';
+import { Beacon, Cheer, Glows, Lanterns, Sparks } from './stage';
 import { ENOUGH, FINDS, type Find } from './finds';
+import { JOBS } from './jobs';
 import { ELDERS, errand, FOLK, isPeople, street } from './peoples';
 import { SIDE, SIDE_PEOPLE } from './side';
 import { deed, GREETINGS, KEPT, MAIN, PEOPLE as CAST, RELIC_LORE, WORLDS, type Deed } from './tale';
+import { Chase, Rain, type Trial } from './trials';
 import { heldRelics, STONES, type Dress, type People, type Person, type Quest, type QuestView, type Step, type StoneKind, type StoryWorld, type Talk } from './types';
 
 const KEY = 'terraearth:story';
 /** Where the step in hand began, for places that a city street cannot stand in for. */
 interface Begun { on: 'world' | 'space'; spot: string; place: string }
-interface Save { begun?: Begun | null; done: string[]; flags: string[]; stones: StoneKind[]; active: string | null; step: number; world: string; light: number; like: Record<string, number>; found: string[]; kept: Record<string, Deed> }
-const fresh = (): Save => ({ done: [], flags: [], stones: [], active: null, step: 0, world: 'home', light: 6, like: {}, found: [], kept: {} });
+interface Save { begun?: Begun | null; done: string[]; flags: string[]; stones: StoneKind[]; active: string | null; step: number; world: string; light: number; like: Record<string, number>; found: string[]; kept: Record<string, Deed>; /** The best score of each job. */ best: Record<string, number> }
+const fresh = (): Save => ({ done: [], flags: [], stones: [], active: null, step: 0, world: 'home', light: 6, like: {}, found: [], kept: {}, best: {} });
 
 /** Whatever was stored, made safe: anything unknown or of the wrong kind falls back to a new start. */
 export function readSave(text: string | null): Save {
@@ -29,7 +31,9 @@ export function readSave(text: string | null): Save {
   if (raw.light === 6 || raw.light === 4) save.light = raw.light;
   if (raw.like && typeof raw.like === 'object') for (const [k, v] of Object.entries(raw.like)) if (Number.isFinite(v)) save.like[k] = THREE.MathUtils.clamp(v as number, -5, 5);
   if (raw.kept && typeof raw.kept === 'object') for (const [k, v] of Object.entries(raw.kept)) if (k in WORLDS && (v === 'guard' || v === 'rule' || v === 'end')) save.kept[k] = v;
-  if (typeof raw.active === 'string' && questOf(raw.active)) {
+  if (raw.best && typeof raw.best === 'object') for (const [k, v] of Object.entries(raw.best)) if (JOBS.some((j) => j.id === k) && Number.isFinite(v) && (v as number) >= 0) save.best[k] = v as number;
+  // A job is timed, so it is not taken up again half way.
+  if (typeof raw.active === 'string' && questOf(raw.active) && !questOf(raw.active)!.job) {
     save.active = raw.active;
     save.step = Number.isInteger(raw.step) ? THREE.MathUtils.clamp(raw.step as number, 0, questOf(raw.active)!.steps.length - 1) : 0;
     if (typeof raw.world === 'string' && raw.world in WORLDS) save.world = raw.world;
@@ -39,7 +43,7 @@ export function readSave(text: string | null): Save {
   return save;
 }
 
-export const QUESTS: readonly Quest[] = [...MAIN, ...SIDE];
+export const QUESTS: readonly Quest[] = [...MAIN, ...SIDE, ...JOBS];
 export const PEOPLE: Readonly<Record<string, Person>> = { ...CAST, ...SIDE_PEOPLE, ...Object.fromEntries(Object.entries(ELDERS).map(([kind, person]) => [`elder-${kind}`, person])) };
 /** A quest by its name, including the errands that are made up as they are asked for. */
 export function questOf(id: string): Quest | null {
@@ -50,12 +54,15 @@ export function questOf(id: string): Quest | null {
 }
 
 /** What stands on stage for the step in hand. */
-interface Scene { x: number; y: number; z: number; body: Body | null; portal: Portal | null; relic: StoryModel | null; fight: Fight | null; marks: Array<{ x: number; y: number; z: number }>; at: number; clock: number; run: number[]; shown: number; near: number; spoke: boolean; time: number }
+interface Scene { x: number; y: number; z: number; body: Body | null; portal: Portal | null; relic: StoryModel | null; fight: Fight | null; trial: Trial | null; marks: Array<{ x: number; y: number; z: number }>; at: number; clock: number; run: number[]; shown: number; near: number; spoke: boolean; time: number }
 
 /** Somebody who can be met without a quest. */
 interface Standing { who: string; body: Body; x: number; y: number; z: number; talk: () => Talk }
 
 const NEAR = 5.5;
+const MEDALS = { Gold: ['#ffd27a', '#fff2c4'], Silver: ['#dfe8f5', '#9fb8ff'], Bronze: ['#ff9d5c', '#ffd9a0'] } as const;
+const medal = ({ gold, silver }: NonNullable<Quest['job']>, score: number): keyof typeof MEDALS => (score <= gold ? 'Gold' : score <= silver ? 'Silver' : 'Bronze');
+const tell = (by: 'time' | 'missed', score: number): string => (by === 'missed' ? (score ? `${score} missed` : 'none missed') : `${Math.floor(score / 60)}:${String(Math.floor(score % 60)).padStart(2, '0')}`);
 const event = (name: string, detail?: string): string | null => (detail && (name === 'megastructure' || name === 'megastructure-destroyed') ? `${name}-${detail}` : null);
 
 export class Story {
@@ -70,6 +77,9 @@ export class Story {
   private readonly beacon = new Beacon();
   private readonly glows = new Glows(new THREE.OctahedronGeometry(1, 0), 48);
   private readonly sparks = new Sparks();
+  private readonly cheer = new Cheer();
+  /** Seconds the job in hand has taken. */
+  private taken = 0;
   private readonly lanterns = new Lanterns();
   private readonly standing: Standing[] = [];
   private readonly portals: Array<{ model: Portal; x: number; y: number; z: number }> = [];
@@ -92,7 +102,7 @@ export class Story {
     this.save = readSave(store.get(KEY));
     this.stones.clear();
     this.save.stones.forEach((s) => this.stones.add(s));
-    this.root.add(this.beacon.group, this.glows.mesh, this.sparks.glows.mesh, this.lanterns.mesh, this.lights.mesh);
+    this.root.add(this.beacon.group, this.glows.mesh, this.sparks.glows.mesh, this.cheer.glows.mesh, this.lanterns.mesh, this.lights.mesh);
     world.scene.add(this.root);
   }
 
@@ -103,13 +113,16 @@ export class Story {
     for (const q of QUESTS) {
       const state = this.stateOf(q);
       if (q.hidden && state === 'locked') continue;
-      views.push({ id: q.id, title: q.title, summary: q.summary, state, ...(state === 'active' ? this.progress(q) : {}) });
+      const best = this.save.best[q.id], score = q.job && `${best === undefined ? '' : ` Best: ${tell(q.job.by, best)}, ${medal(q.job, best).toLowerCase()}.`} Gold: ${q.job.by === 'missed' ? tell(q.job.by, q.job.gold) : `within ${tell(q.job.by, q.job.gold)}`}.`;
+      views.push({ id: q.id, title: q.title, summary: q.summary + (score ?? ''), ...(q.job ? { verb: best === undefined ? 'Go' : 'Again' } : {}), state, ...(state === 'active' ? this.progress(q) : {}) });
     }
     const { found } = this.save, last = FINDS.find((f) => f.id === found[found.length - 1]);
     if (last) views.push({ id: 'finds', title: 'Things Nobody Mentioned', summary: `${found.length} found. The last: ${last.title.toLowerCase()}. "${last.text}"`, state: 'done' });
     const active = this.quest();
     if (active && !QUESTS.includes(active) && !views.some((v) => v.id === active.id)) views.unshift({ id: active.id, title: active.title, summary: active.summary, state: 'active', ...this.progress(active) });
-    return views;
+    // What can be done now comes first, and only the next of what cannot.
+    const rank = (v: QuestView) => (v.state === 'active' ? 0 : v.state === 'open' ? (v.id.startsWith('job:') ? 2 : 1) : v.state === 'locked' ? 3 : 4), next = views.find((v) => v.state === 'locked');
+    return views.filter((v) => v.state !== 'locked' || v === next).sort((a, b) => rank(a) - rank(b));
   }
   private stateOf(q: Quest): QuestView['state'] {
     if (this.save.active === q.id) return 'active';
@@ -127,7 +140,12 @@ export class Story {
   /** The line for the player to follow now, or null without a quest. */
   get goal(): string | null {
     const q = this.quest();
-    return q && (this.elsewhere()?.goal ?? (q.steps[this.save.step].goal || null));
+    return q && (this.indoors() ?? this.elsewhere()?.goal ?? (q.steps[this.save.step].goal || null));
+  }
+  /** Most things need open ground. */
+  private indoors(): string | null {
+    const step = this.quest()?.steps[this.save.step];
+    return step && this.world.where().on === 'inside' && step.kind !== 'event' ? 'Step outside first' : null;
   }
   /** Where the player has to go before the step in hand can go on. */
   private elsewhere(): { goal: string; place: string } | null {
@@ -144,7 +162,7 @@ export class Story {
     const offer = away ? [{ id: 'offer', label: `${away.goal}.` }] : step.kind === 'event' && step.offer ? [{ id: 'offer', label: step.offer[0] }] : undefined;
     // Branches lie one after another, so the count runs only to the end of the present one.
     const end = q.steps.findIndex((s, i) => i >= this.save.step && s.kind === 'event' && s.on === 'never');
-    return { objective: away?.goal ?? step.goal, progress: [this.save.step, end < 0 ? q.steps.length : end], ...(picks?.length ? { choices: picks } : offer ? { choices: offer } : {}) };
+    return { objective: this.indoors() ?? away?.goal ?? step.goal, progress: [this.save.step, end < 0 ? q.steps.length : end], ...(picks?.length ? { choices: picks } : offer ? { choices: offer } : {}) };
   }
 
   start(id: string): boolean {
@@ -155,6 +173,7 @@ export class Story {
     this.hush();
     if (this.save.active) this.abandon();
     Object.assign(this.save, { active: id, step: 0, world: 'home', begun: null });
+    this.taken = 0;
     this.keep();
     this.lay();
     return true;
@@ -297,6 +316,7 @@ export class Story {
     if (!q) return;
     // Standing still in the glove's circle puts out the lamp of that Earth.
     if (q.id === 'regent' && q.steps[this.save.step].kind === 'still' && step === this.save.step + 1) this.act(`set out-${this.worn}`);
+    const missed = this.scene?.trial?.missed ?? 0, { eye } = this.world, a = this.world.facing();
     this.clearStage();
     let at = q.steps[step];
     while (at?.kind === 'event' && this.save.flags.includes(event(at.on, at.detail) ?? '')) at = q.steps[++step];
@@ -307,6 +327,9 @@ export class Story {
       Object.assign(this.save, { active: null, step: 0, world: 'home', begun: null });
       this.keep();
       this.world.sound.playRingChime(6);
+      const score = q.job && (q.job.by === 'missed' ? missed : Math.round(this.taken * 10) / 10), won = q.job && medal(q.job, score!);
+      if (!kind.startsWith('deed')) this.cheer.go(eye.x - Math.sin(a) * 11, eye.y, eye.z - Math.cos(a) * 11, MEDALS[won ?? 'Gold']);
+      if (q.job && won) { this.settle(q, q.job, score!, won); return; }
       const relic = q.steps.map((s) => (s.kind === 'reach' ? s.relic : undefined)).find(Boolean) ?? null, opened = QUESTS.filter((o) => this.stateOf(o) === 'open' && !before.includes(o) && o !== q);
       const card = () => {
         if (this.session || this.save.active) return;
@@ -323,13 +346,22 @@ export class Story {
     this.keep();
     this.lay();
   }
+  /** Pays for a job and says how it went. */
+  private settle(q: Quest, { by, gold, pay }: NonNullable<Quest['job']>, score: number, won: keyof typeof MEDALS): void {
+    const { best } = this.save, was = best[q.id], sum = Math.round((pay * (won === 'Gold' ? 2 : won === 'Silver' ? 1.5 : 1)) / 5) * 5;
+    if (was === undefined || score < was) { best[q.id] = score; this.keep(); }
+    this.world.pay(sum, `${q.title}: ${won.toLowerCase()}.`);
+    const line = `${won}! ${by === 'missed' ? tell(by, score)[0].toUpperCase() + tell(by, score).slice(1) : tell(by, score)}. $${sum}.${was === undefined ? '' : score < was ? ' Your best yet.' : ` Your best is ${tell(by, was)}.`}${won === 'Gold' ? '' : ` Gold is ${by === 'missed' ? tell(by, gold) : `within ${tell(by, gold)}`}.`}`;
+    this.talk = { talk: { start: { say: line, picks: [['Once more.', null, `start ${q.id}`], ['Enough for now.', null]] } }, node: 'start', who: 'card', step: false };
+    this.speak([]);
+  }
   /** Clears the stage. */
   private clearStage(): void {
     const s = this.scene;
     this.scene = null;
     this.beacon.hide(); this.glows.clear(); this.sparks.clear();
     if (!s) return;
-    s.body?.dispose(); s.fight?.dispose();
+    s.body?.dispose(); s.fight?.dispose(); s.trial?.dispose();
     for (const m of [s.portal, s.relic]) if (m) { m.group.removeFromParent(); m.dispose(); }
   }
   private wear(name: string): void {
@@ -391,8 +423,8 @@ export class Story {
     if (here.on === 'earth' && this.save.world !== this.worn && step.kind !== 'event') { this.world.fade(WORLDS[this.save.world]?.name ?? 'Home', () => { this.wear(this.save.world); this.lay(); }); return; }
     if (!this.save.begun && here.on !== 'earth' && step.kind !== 'event') { this.save.begun = { on: here.on, spot: here.spot ?? 'orbit', place: here.place || 'where you were' }; this.keep(); }
     if (step.kind === 'event' && step.on === 'incursion-over') this.world.incursion();
-    const far = step.kind === 'talk' ? step.far ?? 6 : step.kind === 'door' ? 9 : step.kind === 'reach' ? step.far : step.kind === 'order' ? 13 : step.kind === 'still' ? 11 : 0;
-    const at = this.spot(far), s: Scene = (this.scene = { ...at, body: null, portal: null, relic: null, fight: null, marks: [], at: 0, clock: 0, run: [], shown: 0, near: -1, spoke: false, time: 0 });
+    const far = step.kind === 'talk' ? step.far ?? 6 : step.kind === 'door' ? 9 : step.kind === 'reach' ? step.far : step.kind === 'order' ? 13 : step.kind === 'still' ? 11 : step.kind === 'chase' ? 12 : step.kind === 'rain' ? 9 : 0;
+    const at = this.spot(far), s: Scene = (this.scene = { ...at, body: null, portal: null, relic: null, fight: null, trial: null, marks: [], at: 0, clock: 0, run: [], shown: 0, near: -1, spoke: false, time: 0 });
     if (step.kind === 'talk') {
       const { figure, seed } = PEOPLE[step.who];
       if (figure !== 'voice') { s.body = buildBody(figure, seed); s.body.group.position.set(s.x, s.y, s.z); this.root.add(s.body.group); }
@@ -410,6 +442,8 @@ export class Story {
       s.relic.group.position.set(s.x, s.y, s.z);
       this.root.add(s.relic.group);
     } else if (step.kind === 'fight') s.fight = new Fight(step, this.save.light, this.save.flags.includes('pell') ? 3 : 2, this.world, this.root, this.sparks);
+    else if (step.kind === 'chase') s.trial = new Chase(step, s, this.world, this.root, this.sparks);
+    else if (step.kind === 'rain') s.trial = new Rain(step, s, this.world, this.glows, this.sparks);
     else if (step.kind === 'race') {
       let from: { x: number; z: number } = this.world.eye, turn = 0;
       for (let i = 0; i < step.marks; i++) {
@@ -441,6 +475,7 @@ export class Story {
     this.lanterns.update(elapsed, dt);
     this.updateTears(elapsed, dt);
     this.updateGlove(elapsed, dt);
+    this.cheer.update(dt);
     const s = this.scene, step = s && this.quest()?.steps[this.save.step];
     if (s && step) this.run(s, step, elapsed, dt);
   }
@@ -523,7 +558,7 @@ export class Story {
     const line = GREETINGS.find(([when]) => this.meets(when)), hello = line ? (line.slice(1) as string[]) : null, active = this.quest();
     if (!this.save.done.includes('lamps') && !active) return { start: { say: hello ?? 'You can see me. Most people here look at my coat and decide that it is an advertisement.', picks: [['Who are you?', null, 'start lamps'], ['Nice coat.', 'coat'], ['Excuse me.', null]] }, coat: { say: 'It is a shell. It is several shells. I grew them. Thank you.', picks: [['Who are you?', null, 'start lamps'], ['You are welcome.', null]] } };
     if (active) return { start: { say: active.steps[this.save.step].goal ? `You are in the middle of something. Item: ${active.title}. Next: ${active.steps[this.save.step].goal.toLowerCase()}.` : 'You are in the middle of something.', picks: [['I am on my way.', null], ['I want to let it go.', 'drop']] }, drop: { say: 'Then I shall put it back on the shelf. It does not spoil.', picks: [['Put it back.', null, 'quit'], ['No, I will finish it.', null]] } };
-    const open = QUESTS.filter((q) => this.stateOf(q) === 'open'), page = open.length ? Array.from({ length: Math.min(2, open.length) }, (_, i) => open[(this.asked + i) % open.length]) : [];
+    const open = QUESTS.filter((q) => !q.job && this.stateOf(q) === 'open'), page = open.length ? Array.from({ length: Math.min(2, open.length) }, (_, i) => open[(this.asked + i) % open.length]) : [];
     const picks: Talk[string]['picks'] = [...page.map((q) => [`${q.title}?`, q.id] as const), ...(open.length > 2 ? [['What else is on the list?', null, 'more'] as const] : []), ...(this.save.done.includes('regent') && open.length <= 2 ? [['The other Earths.', 'earths'] as const] : []), ['Nothing now, thank you.', null]];
     const talk: Record<string, Talk[string]> = { start: { say: hello!, picks } };
     for (const q of page) talk[q.id] = { say: q.summary, picks: [['Open the door.', null, `start ${q.id}`], ['Something else.', 'start']] };
@@ -538,8 +573,9 @@ export class Story {
 
   /** One frame of the step in hand. */
   private run(s: Scene, step: Step, elapsed: number, dt: number): void {
-    const { eye, sound } = this.world, dx = s.x - eye.x, dz = s.z - eye.z, away = Math.hypot(dx, dz), sign = (text: string, x = s.x, y = s.y, z = s.z, shaft = away > 14, lift = 2.6) => this.beacon.show(text, x, y, z, eye, shaft, lift);
+    const { eye, sound } = this.world, dx = s.x - eye.x, dz = s.z - eye.z, away = Math.hypot(dx, dz), sign = (text: string, x = s.x, y = s.y, z = s.z, shaft = away > 14, lift = 2.6) => this.beacon.show(away > 25 ? `${text}\n${Math.round(away / 10) * 10} m` : text, x, y, z, eye, shaft, lift);
     s.clock += dt;
+    if (step.kind !== 'race' || s.at) this.taken += dt;
     if (step.kind !== 'talk' && step.kind !== 'event' && step.kind !== 'fight' && this.session) this.beacon.hide();
     switch (step.kind) {
       case 'talk': {
@@ -567,11 +603,11 @@ export class Story {
         sign(step.goal, s.x, s.y, s.z, !s.relic, s.relic ? 1.2 : 2.6);
         if (away < 2.6 && Math.abs(eye.y - s.y) < 4) { if (step.relic) this.gain(step.relic); this.next(); }
         break;
-      case 'fight': {
-        const how = s.fight!.update(elapsed, dt), over = s.fight!.sign();
-        if (over) this.beacon.show(over.text, over.x, over.y, over.z, eye, false, 2.7); else this.beacon.hide();
+      case 'fight': case 'chase': case 'rain': {
+        const game = s.fight ?? s.trial!, how = game.update(elapsed, dt), over = game.sign();
+        if (over) this.beacon.show(over.text, over.x, over.y, over.z, eye, step.kind === 'chase' && away > 22, 2.7); else this.beacon.hide();
         if (how === 'won') this.next();
-        else if (how === 'lost') { sound.playShockwaveSlam(); this.world.fade('Your light goes out. Someone lights it again.', () => this.lay()); s.fight = null; this.clearStage(); }
+        else if (how === 'lost') { sound.playShockwaveSlam(); this.world.fade('Your light goes out. Someone lights it again.', () => this.lay()); this.clearStage(); }
         break;
       }
       case 'race': {
@@ -588,8 +624,9 @@ export class Story {
         this.glows.clear();
         for (let i = s.marks.length - 1; i >= 0; i--) {
           const m = s.marks[i];
-          this.glows.put(m.x, m.y + Math.sin(elapsed * 1.7 + i) * 0.12, m.z, 0.22, '#ffd9a0', 2, elapsed + i);
-          if (Math.hypot(m.x - eye.x, m.z - eye.z) < 2.6 && Math.abs(eye.y - m.y) < 6) { s.marks.splice(i, 1); sound.playRingChime(step.count - s.marks.length); }
+          const wind = step.drift ?? 0, x = m.x + Math.sin(elapsed * 0.5 + m.z) * wind, z = m.z + Math.cos(elapsed * 0.37 + m.x) * wind;
+          this.glows.put(x, m.y + Math.sin(elapsed * 1.7 + i) * (0.12 + wind * 0.08), z, 0.22, '#ffd9a0', 2, elapsed + i);
+          if (Math.hypot(x - eye.x, z - eye.z) < 2.6 && Math.abs(eye.y - m.y) < 6) { s.marks.splice(i, 1); sound.playRingChime(step.count - s.marks.length); }
         }
         if (!s.marks.length) this.next();
         else { const m = s.marks.reduce((a, b) => (Math.hypot(a.x - eye.x, a.z - eye.z) < Math.hypot(b.x - eye.x, b.z - eye.z) ? a : b)); this.beacon.show(`${step.goal}\n${step.count - s.marks.length} of ${step.count}`, m.x, m.y - 1, m.z, eye, true); }
@@ -632,7 +669,7 @@ export class Story {
   // --- The player's own hand --------------------------------------------------------------------
 
   /** Whether a click or a trigger throws a spark just now. */
-  get armed(): boolean { const step = this.scene && this.quest()?.steps[this.save.step].kind; return !this.session && (step === 'fight' || step === 'order'); }
+  get armed(): boolean { const step = this.scene && this.quest()?.steps[this.save.step].kind; return !this.session && (step === 'fight' || step === 'order' || step === 'chase' || step === 'rain'); }
   strike(from: THREE.Vector3, dir: THREE.Vector3): void {
     const s = this.scene, step = this.quest()?.steps[this.save.step];
     if (!s || !this.armed) return;
@@ -730,7 +767,7 @@ export class Story {
   dispose(): void {
     this.hush(); this.clearStage(); this.dismiss(); this.shut();
     this.glove?.model.dispose();
-    this.beacon.dispose(); this.glows.dispose(); this.lights.dispose(); this.sparks.glows.dispose(); this.lanterns.dispose();
+    this.beacon.dispose(); this.glows.dispose(); this.lights.dispose(); this.sparks.glows.dispose(); this.cheer.dispose(); this.lanterns.dispose();
     this.world.scene.remove(this.root);
   }
 }

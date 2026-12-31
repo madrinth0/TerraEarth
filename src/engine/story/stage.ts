@@ -116,6 +116,35 @@ export class Sparks {
   clear(): void { this.live.length = 0; this.glows.clear(); }
 }
 
+/** Three rockets for something well done. */
+export class Cheer {
+  readonly glows = new Glows(new THREE.OctahedronGeometry(1, 0), 72);
+  private readonly bits: Array<{ x: number; y: number; z: number; vx: number; vy: number; vz: number; t: number; color: string }> = [];
+  go(x: number, y: number, z: number, colors: readonly string[]): void {
+    this.bits.length = 0;
+    for (let i = 0; i < 72; i++) {
+      const rocket = i % 3, k = Math.floor(i / 3), up = 1 - (2 * (k + 0.5)) / 24, r = Math.sqrt(1 - up * up), a = k * 2.4;
+      this.bits.push({ x: x + (rocket - 1) * 3.4, y: y + 3.6 + rocket * 0.9, z, vx: Math.cos(a) * r * 5.5, vy: up * 5.5, vz: Math.sin(a) * r * 5.5, t: -rocket * 0.4, color: colors[i % colors.length] });
+    }
+  }
+  update(dt: number): void {
+    if (!this.bits.length) return;
+    this.glows.clear();
+    let live = false;
+    for (const b of this.bits) {
+      if ((b.t += dt) > 1.7) continue;
+      live = true;
+      if (b.t < 0) continue;
+      const slow = Math.exp(-dt * 1.6);
+      b.vx *= slow; b.vy = b.vy * slow - 3 * dt; b.vz *= slow;
+      b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+      this.glows.put(b.x, b.y, b.z, 0.13 * (1 - b.t / 1.7), b.color, 3, b.t * 6);
+    }
+    if (!live) this.bits.length = 0;
+  }
+  dispose(): void { this.glows.dispose(); }
+}
+
 const LANTERNS = 180;
 /** Those who have been put out: each rises as a paper lantern and hangs over the place until it is called back. */
 export class Lanterns {

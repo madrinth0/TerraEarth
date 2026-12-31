@@ -60,7 +60,7 @@ const coalStart: Talk = {
   start: { say: 'Halt. Name, number, side. No side? Ha! Then you are the first sensible person I have met in ninety years of war.', picks: [['What are you fighting over?', 'over'], ['I am looking for the First Coal.', 'coal']] },
   over: { say: 'A coal that never goes out. First we fought to own it. Then we fought because it was warm. Now only the dolls fight. We forgot to tell them it was over.', picks: [['I can stop them.', 'coal'], ['Dolls?', 'dolls']] },
   dolls: { say: 'Copper and bone, a coal for a heart. He makes them, the pale one. He sent them to end the war. They are very thorough.', picks: [['I will deal with them.', 'coal']] },
-  coal: { say: 'It lies behind them. Two lots, then the big one. Strike when they lift their arms. Never stand where you stood a moment ago.', picks: [['Understood.', null, 'next'], ['Give me a moment.', null]] },
+  coal: { say: 'It lies behind them. First they shell our lamp: shoot the coals out of the sky. Then three lots, each one bigger. Strike when they lift their arms. Never stand where you stood a moment ago.', picks: [['Understood.', null, 'next'], ['Give me a moment.', null]] },
 };
 const coalEnd: Talk = {
   start: { say: 'Listen. Hear that? No, nor do I. Ninety years, and that is the first quiet. Take the coal. Take it far from here.', picks: [['What will you do now?', 'now'], ['Thank you, Marshal.', null, 'relic coal', 'next']] },
@@ -186,6 +186,7 @@ export const MAIN: readonly Quest[] = [
   ] },
   { id: 'coal', title: 'The First Coal', summary: 'On Ember Earth a war has gone on so long that only the dolls still fight it.', needs: ['lamps'], steps: visit('ember', '#ff7a35',
     { kind: 'talk', goal: 'Speak to the last officer', who: 'warden', talk: coalStart, far: 9 },
+    { kind: 'rain', goal: 'Shoot the coals before they reach the lamp', waves: [4, 6] },
     { kind: 'fight', goal: 'Put out the dolls', foe: 'puppet', waves: [3, 4, 5] },
     { kind: 'talk', goal: 'Return to the Marshal', who: 'warden', talk: coalEnd, far: 10 }) },
   { id: 'knot', title: 'The Knot', summary: 'On Chorus Earth nobody has argued for a hundred years. Talk them out of it.', needs: ['lamps'], steps: visit('chorus', '#8dffc9',

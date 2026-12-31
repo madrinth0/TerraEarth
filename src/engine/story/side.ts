@@ -157,12 +157,13 @@ const night = '#9fb8ff';
 export const SIDE: readonly Quest[] = [
   { id: 'tally', title: 'Mislaid, Not Lost', summary: 'An under-archivist has dropped eight pages of the list of universes, and would rather that Ishenne did not hear of it.', needs: ['lamps'], steps: [
     { kind: 'talk', goal: 'Hear a nervous librarian out', who: 'clerk', talk: tallyStart, far: 7 },
-    { kind: 'gather', goal: 'Find the loose pages', count: 8, spread: 55 },
+    { kind: 'gather', goal: 'Find the loose pages', count: 7, spread: 45, drift: 1.5 },
+    { kind: 'chase', goal: 'Page one is running away. Catch that doll', who: 'puppet', catches: 2 },
     { kind: 'talk', goal: 'Bring back the pages', who: 'clerk', talk: tallyEnd, far: 7 },
   ] },
   { id: 'post', title: 'The Night Post', summary: 'Somebody carries letters between Earths, for people who took the other road. Seven have blown away.', needs: ['lamps'], steps: [
     { kind: 'talk', goal: 'Speak to the postal round', who: 'round', talk: postStart, far: 7 },
-    { kind: 'gather', goal: 'Pick up the letters', count: 7, spread: 60 },
+    { kind: 'gather', goal: 'Pick up the letters', count: 7, spread: 45, drift: 4 },
     { kind: 'talk', goal: 'Hand over the letters', who: 'round', talk: postMiddle, far: 6 },
     { kind: 'door', goal: 'Take the round to Patchwork Earth', to: 'patchwork', color: night },
     { kind: 'race', goal: 'Deliver each letter within its minute', marks: 7, gap: 35, seconds: 60 },
@@ -194,6 +195,7 @@ export const SIDE: readonly Quest[] = [
   { id: 'hour', title: 'Eleven Pockets', summary: "Pell's aunt has a loose hour in her bag, and several people want it back.", needs: ['seam'], steps: [
     { kind: 'talk', goal: 'Look dull and listen', who: 'mab', talk: hourStart, far: 6 },
     { kind: 'race', goal: "Follow Mab's lights out of the street", marks: 7, gap: 35, seconds: 60 },
+    { kind: 'chase', goal: 'A mason has the bag. Get it back', who: 'korrim', catches: 2 },
     { kind: 'fight', goal: 'Hold off the masons', foe: 'korrim', waves: [2, 3] },
     { kind: 'talk', goal: 'Decide who gets the hour', who: 'mab', talk: hourEnd, far: 6 },
   ] },
